@@ -1,0 +1,20 @@
+# Godot 4+ caches and local import artifacts
+.godot/
+*.translation
+
+# Dev scratch & offline generator assets (kept local to keep repo lean)
+scratch/
+tools/
+
+# Local export builds & crash/debug logs
+export_presets.cfg
+*.log
+*.tmp
+
+# OS & editor clutter
+.DS_Store
+Thumbs.db
+desktop.ini
+*.swp
+*.swo
+*~

@@ -1,0 +1,101 @@
+{
+  "version": "2.0.0",
+  "count": 4,
+  "heroes": [
+    {
+      "id": "crag_forge",
+      "legacyId": "gruul_tectonic_forge",
+      "name": "Torvald, the Iron-Breaker",
+      "heroName": "Torvald",
+      "title": "The Siege Juggernaut",
+      "gender": "MALE",
+      "archetype": "TANK",
+      "archetypeLabel": "Mass & Billiards Juggernaut",
+      "difficulty": 2,
+      "difficultyLabel": "★★ Standard",
+      "colors": ["G", "R"],
+      "description": "Unstoppable human wrecking ball (48 HP · 4 Armor · Momentum Economy). Builds kinetic Momentum in motion to baseball-bat rolling Boulders and airborne foes with his Forge Maul, collapses crumbling pillars, and dominates close-quarters billiards.",
+      "personalHook": "Descends to shatter the siege-foundry forged from his clan's stolen ore and reclaim the Crown from Malakor's grip.",
+      "stats": { "str": 6, "dex": 1, "con": 6, "arc": 1, "int": 1 },
+      "skills": { "melee": 7, "evasion": 2, "stealth": 1, "perception": 3, "arcana": 1 },
+      "equipment": [
+        { "id": "wpn_forge_maul", "name": "Earthbreaker Maul", "slot": "WEAPON", "weight": 3.6, "attackMod": 2, "damageDice": 2, "damageSides": 6, "twoHanded": true, "weaponCategory": "AXE_MACE" },
+        { "id": "arm_iron_hauberk", "name": "Riveted Foundry Plate", "slot": "ARMOR", "weight": 4.0, "protectionDice": 2, "protectionSides": 5 },
+        { "id": "bts_iron_greaves", "name": "Anchor-Cleat Greaves", "slot": "BOOTS", "weight": 1.4, "protectionDice": 1, "protectionSides": 3 },
+        { "id": "lnt_miner_lamp", "name": "Foundry Furnace Lamp", "slot": "LANTERN", "weight": 0.6, "lightRadius": 5, "lit": true }
+      ],
+      "startingMasteries": ["HEAVY_ARMOUR_USE"]
+    },
+    {
+      "id": "night_veil",
+      "legacyId": "dimir_shadow_ice",
+      "name": "Nyx, Veil-Walker of Rime",
+      "heroName": "Nyx",
+      "title": "The Veil-Wraith",
+      "gender": "FEMALE",
+      "archetype": "STEALTH",
+      "archetypeLabel": "Stealth & Vertical Acrobat",
+      "difficulty": 4,
+      "difficultyLabel": "★★★★ Master",
+      "colors": ["U", "B"],
+      "description": "Zero-weight shadow predator (24 HP · 0 Armor · Phantom Eclipse). Weaves blinding smoke ambushes, links targets with Kinetic Tether & Phase Swap, and executes 3× crits on Unwary, Smoke-blinded, Flanked, or Airborne targets.",
+      "personalHook": "Accepted a death-row pardon to steal the Crown from Malakor's throne—though she hasn't decided if she'll give it back.",
+      "stats": { "str": 1, "dex": 7, "con": 2, "arc": 3, "int": 3 },
+      "skills": { "melee": 6, "evasion": 7, "stealth": 6, "perception": 5, "arcana": 2 },
+      "equipment": [
+        { "id": "wpn_whisper_dagger", "name": "Twin Rime Dirks", "slot": "WEAPON", "weight": 0.6, "attackMod": 3, "damageDice": 2, "damageSides": 4, "critThresholdReduction": 1, "weaponCategory": "DAGGER" },
+        { "id": "clk_rime_cloak", "name": "Veil-Weave Shroud", "slot": "CLOAK", "weight": 0.4, "evasionMod": 2, "stealthMod": 3 },
+        { "id": "arm_night_jerkin", "name": "Shadow-Tanned Jerkin", "slot": "ARMOR", "weight": 0.7, "evasionMod": 1, "protectionDice": 1, "protectionSides": 3, "stealthMod": 2 },
+        { "id": "lnt_shuttered_lantern", "name": "Shuttered Eclipse Lamp", "slot": "LANTERN", "weight": 0.3, "lightRadius": 4, "lit": true }
+      ],
+      "startingMasteries": ["ASSASSINATION"]
+    },
+    {
+      "id": "cinder_pact",
+      "legacyId": "rakdos_cinder_shadow",
+      "name": "Vesper, Crucible Alchemist",
+      "heroName": "Vesper",
+      "title": "The Crucible Alchemist",
+      "gender": "MALE",
+      "archetype": "ALCHEMIST",
+      "archetypeLabel": "Fluid Chemistry & Demolition",
+      "difficulty": 3,
+      "difficultyLabel": "★★★ Tactical",
+      "colors": ["B", "R", "G"],
+      "description": "Armored reagent demolitionist (32 HP · 2 Armor · Brass Bellows). Strikes and parries bolts with his heavy Brass Bellows, collapses clusters with Vacuum Implosion, and ignites 2× longer chained Crucible alchemy.",
+      "personalHook": "Watched Malakor's soot-legions burn his border town; he means to turn his own subterranean oil vaults into his pyre.",
+      "stats": { "str": 2, "dex": 4, "con": 3, "arc": 5, "int": 4 },
+      "skills": { "melee": 4, "evasion": 5, "stealth": 3, "perception": 4, "arcana": 5 },
+      "equipment": [
+        { "id": "wpn_alchemist_bellows", "name": "Brass Pressurized Bellows", "slot": "WEAPON", "weight": 1.6, "attackMod": 2, "damageDice": 2, "damageSides": 4, "weaponCategory": "BELLOWS" },
+        { "id": "arm_sapper_coat", "name": "Alchemist-Sapper Plate Coat", "slot": "ARMOR", "weight": 1.8, "protectionDice": 1, "protectionSides": 5 },
+        { "id": "pck_reagent_pack", "name": "Tri-Reagent Pressure Pack", "slot": "CLOAK", "weight": 1.2 },
+        { "id": "lnt_coal_censer", "name": "Pilot-Flame Censer", "slot": "LANTERN", "weight": 0.4, "lightRadius": 5, "lit": true }
+      ],
+      "startingMasteries": ["ALCHEMICAL_CATALYSIS"]
+    },
+    {
+      "id": "rime_court",
+      "legacyId": "azorius_frost_warden",
+      "name": "Seraphina, Chronos Architect",
+      "heroName": "Seraphina",
+      "title": "The Chronos Architect",
+      "gender": "FEMALE",
+      "archetype": "MAGE",
+      "archetypeLabel": "Stasis, Optics & Bullet-Time",
+      "difficulty": 4,
+      "difficultyLabel": "★★★★ Master",
+      "colors": ["W", "U"],
+      "description": "Geometric vector & time savant (28 HP · 0 Armor · 180 Deep Focus). Strikes and parries with her Chronos Spire Staff, bounces Arc Conduit off 90° Prisms and Ricochet Wards, and controls battlefields in 0.24× Deep Chronos slow-motion.",
+      "personalHook": "Her crystal observatory shattered the night Malakor dragged the Crown below; she seeks to mend the five Leylines.",
+      "stats": { "str": 1, "dex": 3, "con": 2, "arc": 7, "int": 7 },
+      "skills": { "melee": 3, "evasion": 5, "stealth": 2, "perception": 6, "arcana": 8 },
+      "equipment": [
+        { "id": "wpn_spire_spear", "name": "Chronos Spire Staff", "slot": "WEAPON", "weight": 0.9, "attackMod": 2, "damageDice": 2, "damageSides": 4, "weaponCategory": "POLEARM", "skillBonuses": { "arcana": 2 } },
+        { "id": "arm_warded_coat", "name": "Warded Observatory Vestment", "slot": "ARMOR", "weight": 0.6, "evasionMod": 2, "protectionDice": 1, "protectionSides": 3 },
+        { "id": "lnt_spire_lantern", "name": "Prism Chronometer Lamp", "slot": "LANTERN", "weight": 0.3, "lightRadius": 5, "lit": true }
+      ],
+      "startingMasteries": ["ARCANE_CONDUIT"]
+    }
+  ]
+}

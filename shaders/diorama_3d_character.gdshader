@@ -1,0 +1,405 @@
+shader_type spatial;
+render_mode cull_disabled, depth_draw_opaque, diffuse_burley, specular_schlick_ggx;
+
+// Kinetic Crucible v2.2 — Cinema-Grade BG3 / Diablo IV Dark-Fantasy Hero Character PBR Shader (Vulkan 1.3 Forward+ / AgX)
+// Alpha-clip capable variant synced 100% with diorama_3d_character_opaque.gdshader (ZERO SFU exp/pow in void light()!)
+//   0 = SKIN (Penner Curvature-Dependent Pre-Integrated RGB Subsurface Scattering + Dual-Lobe Dermal GGX Specular)
+//   1 = HAIR / BEARD (Lit Marschner / Kajiya-Kay Dual-Band Anisotropic Strand Specular + Hero Multi-Scatter Rescue!)
+//   2 = CLOTH / VELVET / FUR (Lit Energy-Conserving Charlie Micro-Fiber Sheen + Metallic Embroidery Seamlessly Supported!)
+//   3 = LEATHER (Full-Grain Satin GGX + Convex Curvature Edge Burnishing + Recessed Stitch Grime)
+//   4 = METAL (Forged Conductor GGX + Curvature Bright-Edge Wear + Forge Oil Cavity Grime + Cathedral HDRI Reflections)
+//   5 = EYE (Ultra-Sharp Wet Cornea Catchlight + HDRI Reflection)
+//   6 = GEM / ALCHEMICAL GLASS (Physical Fresnel Glass Rim + Restrained Alchemical Core)
+//   7 = UNIFIED ENEMY PBR ATLAS (Hammered Iron + Matte Cloth/Leather + Packed ORM AO + Emissive Eyes/Furnace)
+
+uniform int mat_class = 2; // 0:Skin, 1:Hair/Beard, 2:Cloth/Velvet/Fur, 3:Leather, 4:Metal, 5:Eye, 6:Gem/Glass, 7:Unified Enemy PBR Atlas
+uniform bool has_albedo_tex = false;
+uniform sampler2D albedo_tex : source_color, filter_linear_mipmap_anisotropic, repeat_enable;
+uniform vec4 albedo_color : source_color = vec4(1.0, 1.0, 1.0, 1.0);
+
+uniform bool has_normal_tex = false;
+uniform sampler2D normal_tex : hint_normal, filter_linear_mipmap_anisotropic, repeat_enable;
+uniform float normal_scale : hint_range(0.0, 2.5) = 1.0;
+
+uniform bool has_rough_tex = false;
+uniform sampler2D rough_tex : filter_linear_mipmap_anisotropic, repeat_enable;
+uniform vec4 rough_channel = vec4(0.0, 1.0, 0.0, 0.0);
+uniform float roughness_val : hint_range(0.02, 1.0) = 0.55;
+uniform bool has_ao_tex = false;
+
+uniform bool has_metal_tex = false;
+uniform sampler2D metal_tex : filter_linear_mipmap_anisotropic, repeat_enable;
+uniform vec4 metal_channel = vec4(0.0, 0.0, 1.0, 0.0);
+uniform float metallic_val : hint_range(0.0, 1.0) = 0.0;
+
+uniform bool has_emit_tex = false;
+uniform sampler2D emit_tex : source_color, filter_linear_mipmap_anisotropic, repeat_enable;
+
+uniform bool use_alpha_clip = false;
+uniform float alpha_thresh : hint_range(0.05, 0.95) = 0.28;
+
+uniform bool has_vertex_ao = true;
+uniform bool cloak_uv_flex = false;
+uniform float ao_strength : hint_range(0.0, 1.2) = 0.88;
+
+uniform vec3 emission_color : source_color = vec3(0.0, 0.0, 0.0);
+uniform float emission_energy : hint_range(0.0, 6.0) = 0.0;
+
+// Live World-Space Coupling & Real-Time Cloth/Hair Physics Uniforms
+uniform vec3 move_vel_local = vec3(0.0, 0.0, 0.0);
+uniform vec3 wind_vec_local = vec3(0.0, 0.0, 0.0);
+uniform float wet_level : hint_range(0.0, 1.0) = 0.0;
+uniform float fire_glow : hint_range(0.0, 1.0) = 0.0;
+uniform float soot_level : hint_range(0.0, 1.0) = 0.0;
+uniform float feet_world_y = 0.0;
+uniform float rim_boost : hint_range(0.0, 1.0) = 0.18;
+uniform bool is_hero_doll = false;
+uniform vec3 hero_rim_col : source_color = vec3(0.58, 0.78, 1.0);
+uniform vec3 hero_accent_col : source_color = vec3(0.0, 0.0, 0.0);
+uniform float hero_accent_amt : hint_range(0.0, 1.0) = 0.0;
+
+varying float v_ao;
+varying float v_flex;
+varying float v_curv;
+varying vec3 v_world_pos;
+varying vec3 v_world_nrm;
+varying vec3 v_strand_view;
+
+void vertex() {
+	float flex = cloak_uv_flex ? smoothstep(0.18, 0.96, UV.y) : (has_vertex_ao ? clamp(UV2.x, 0.0, 1.0) : 0.0);
+	float curv = has_vertex_ao ? clamp(UV2.y, 0.0, 1.0) : 0.5;
+	float ao = has_vertex_ao ? clamp(COLOR.g, 0.24, 1.0) : 1.0;
+
+	if (flex > 0.01) {
+		float speed_m = clamp(length(move_vel_local), 0.0, 3.0);
+		float wind_m = clamp(length(wind_vec_local), 0.0, 2.5);
+		float motion_amp = 1.0 + speed_m * 0.55 + wind_m * 0.65;
+		float freq = 3.0 + speed_m * 2.4 + wind_m * 3.2;
+		float w1 = sin(TIME * freq - VERTEX.y * 6.2 + VERTEX.x * 4.4);
+		float w2 = cos(TIME * (freq * 1.618) - VERTEX.y * 10.4 - VERTEX.z * 5.6 + VERTEX.x * 2.8);
+		float billow_y = abs(w1) * 0.0045 * motion_amp + abs(move_vel_local.z) * 0.016;
+		vec3 draft = vec3(
+			(w1 * 0.013 + w2 * 0.0065) * motion_amp,
+			billow_y,
+			(w2 * 0.015 + w1 * 0.0055 + 0.004) * motion_amp
+		);
+		vec3 drag = -move_vel_local * 0.058 + wind_vec_local * 0.11;
+		drag.x += -move_vel_local.x * 0.022 * (0.5 + 0.5 * w1);
+		vec3 disp = clamp((draft + drag) * flex, vec3(-0.14), vec3(0.14));
+		VERTEX += disp;
+	}
+
+	v_ao = ao;
+	v_flex = flex;
+	v_curv = curv;
+	v_world_pos = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz;
+	v_world_nrm = normalize((MODEL_MATRIX * vec4(NORMAL, 0.0)).xyz);
+	vec3 b_loc = length(BINORMAL) > 0.001 ? BINORMAL : vec3(0.0, -1.0, 0.0);
+	v_strand_view = normalize((MODELVIEW_MATRIX * vec4(b_loc, 0.0)).xyz);
+}
+
+// Physically Based GGX Microfacet Specular Helpers (Karis height-correlated visibility -> 1 div vs 3!)
+float ggx_d(float ndh, float a) {
+	float a2 = a * a;
+	float d = ndh * ndh * (a2 - 1.0) + 1.0;
+	return a2 / max(3.14159265 * d * d, 0.0001);
+}
+
+float ggx_vis_karis(float ndv, float ndl, float a) {
+	return 0.5 / max(mix(2.0 * ndl * ndv, ndl + ndv, a), 0.02);
+}
+
+vec3 fresnel_schlick(float cos_t, vec3 f0) {
+	float t = clamp(1.0 - cos_t, 0.0, 1.0);
+	float t2 = t * t;
+	return f0 + (1.0 - f0) * (t2 * t2 * t);
+}
+
+void fragment() {
+	vec4 tex_c = has_albedo_tex ? texture(albedo_tex, UV) : vec4(1.0);
+	if (use_alpha_clip && tex_c.a < alpha_thresh) {
+		discard;
+	}
+
+	vec3 alb = tex_c.rgb * albedo_color.rgb;
+	float rough = roughness_val;
+	float tex_ao = 1.0;
+	if (has_rough_tex) {
+		vec4 r_sample = texture(rough_tex, UV);
+		rough = clamp(roughness_val * dot(r_sample, rough_channel), 0.04, 0.98);
+		if (has_ao_tex) {
+			tex_ao = clamp(r_sample.r, 0.18, 1.0);
+		}
+	}
+	float metal = metallic_val;
+	if (has_metal_tex) {
+		metal = clamp(metallic_val * dot(texture(metal_tex, UV), metal_channel), 0.0, 1.0);
+	}
+
+	if (has_normal_tex) {
+		NORMAL_MAP = texture(normal_tex, UV).rgb;
+		NORMAL_MAP_DEPTH = normal_scale;
+	}
+
+	float ao = mix(1.0, v_ao, ao_strength);
+	float curv_pos = clamp((v_curv - 0.5) * 2.0, 0.0, 1.0); // convex ridge (nose/ear/armor bevel)
+	float curv_neg = clamp((0.5 - v_curv) * 2.0, 0.0, 1.0); // concave seam/pocket
+	vec3 emit = vec3(0.0);
+	float spec = 0.50;
+
+	if (mat_class == 0) {
+		// SKIN: Warm dermal hemoglobin crevice tint + regional pore roughness (ZERO fake unlit emission!)
+		vec3 sss_crevice = mix(vec3(0.60, 0.30, 0.23), vec3(1.0), ao);
+		alb *= sss_crevice;
+		rough = clamp(rough, 0.24, 0.82);
+		metal = 0.0;
+		spec = 0.26;
+	} else if (mat_class == 1) {
+		// HAIR / VIKING BEARD / LASHES / BROWS: Deep root/lock crevice AO + low IBL mirror wash so raven & chestnut stay dark!
+		alb *= mix(0.42, 1.0, ao);
+		rough = clamp(max(rough, 0.50), 0.48, 0.90);
+		metal = 0.0;
+		spec = 0.07;
+	} else if (mat_class == 2) {
+		// CLOTH / VELVET / EMBROIDERED BROCADE / WOLF FUR: Matte heavy wool/velvet (0.05 spec) + gleaming metallic gold thread!
+		float is_gold_thread = smoothstep(0.35, 0.70, metal);
+		alb *= mix(0.38, 1.0, ao);
+		rough = mix(clamp(max(rough, 0.76), 0.74, 0.96), clamp(rough, 0.18, 0.38), is_gold_thread);
+		spec = mix(0.05, 0.88, is_gold_thread);
+	} else if (mat_class == 3) {
+		// FULL-GRAIN LEATHER: Subtle warm rubbed convex edge-burnishing + darkened stitched crevices!
+		alb *= mix(0.38, 1.0, ao);
+		alb = mix(alb, alb * 1.15 + vec3(0.020, 0.014, 0.010), curv_pos * 0.40);
+		rough = clamp(rough - curv_pos * 0.06 + curv_neg * 0.14, 0.32, 0.86);
+		spec = 0.38;
+	} else if (mat_class == 4) {
+		// BATTLE-WORN FORGED METAL: Burnished bright convex edge-wear + forge oil/soot cavity grime!
+		float crevice = max(1.0 - ao, curv_neg * 0.75);
+		alb *= mix(0.38, 1.0, ao);
+		alb = mix(alb, alb * 1.24 + vec3(0.05), curv_pos * 0.55);
+		rough = clamp(rough - curv_pos * 0.10 + crevice * 0.28, 0.22, 0.78);
+		metal = clamp(max(metal, 0.78) - crevice * 0.18, 0.42, 0.96);
+		spec = 0.86;
+	} else if (mat_class == 5) {
+		// LIVING WET CORNEA EYE: Crisp moist off-white sclera + vivid iris + ultra-glossy HDRI cornea catchlight!
+		alb *= mix(0.76, 1.0, ao);
+		rough = 0.025;
+		metal = 0.0;
+		spec = 0.98;
+		CLEARCOAT = 1.0;
+		CLEARCOAT_ROUGHNESS = 0.02;
+		// Subtle natural wet ocular scatter keeps sclera & heterochromia irises alive inside brow-ridge PCF13 shadows!
+		emit = alb * 0.11;
+	} else if (mat_class == 7) {
+		// Unified Diablo IV Enemy PBR Atlas & Gear: hammered iron + matte cloth/leather + cool upper-hemisphere rim separation!
+		ao = mix(1.0, tex_ao, ao_strength);
+		float is_metal = smoothstep(0.32, 0.68, metal);
+		alb *= mix(0.46, 1.0, ao);
+		// Bounded metal roughness floor (>= 0.28) prevents white-orange specular shield blowout while keeping crisp steel glints!
+		rough = mix(clamp(rough * 1.04, 0.42, 0.95), clamp(rough * 0.90, 0.28, 0.72), is_metal);
+		metal = mix(metal * 0.35, clamp(metal * 1.05, 0.50, 0.90), is_metal);
+		spec = mix(0.28, 0.84, is_metal);
+		if (has_emit_tex) {
+			vec3 et = texture(emit_tex, UV).rgb;
+			emit = et * emission_color * min(emission_energy, 4.5);
+		} else if (emission_energy > 0.01) {
+			emit = emission_color * min(emission_energy, 2.2);
+		}
+		// Cool steel-slate upper-hemisphere silhouette rim so enemies separate cleanly from dark wet stone in shadow!
+		float f_e = 1.0 - clamp(dot(normalize(NORMAL), normalize(VIEW)), 0.0, 1.0);
+		float f_e2 = f_e * f_e;
+		float up_e = smoothstep(-0.10, 0.75, v_world_nrm.y);
+		emit += vec3(0.42, 0.56, 0.74) * (f_e2 * f_e) * up_e * (0.20 + 0.14 * metal) * (0.45 + 0.55 * ao);
+	} else {
+		// LUMINOUS ALCHEMICAL GLASS / GEM (restrained authentic glow, never blown-out neon!)
+		alb *= mix(0.60, 1.0, ao);
+		rough = 0.07;
+		spec = 0.92;
+		emit = emission_color * min(emission_energy, 2.2);
+	}
+
+	// LIVE ARENA ENVIRONMENTAL COUPLING (Grounds the hero directly into Water, Fire & Explosions!)
+	float h_above_feet = max(0.0, v_world_pos.y - feet_world_y);
+	if (wet_level > 0.01 && mat_class != 5 && mat_class != 6) {
+		// Knee-high wet darkening & slick glossy water film when wading through pools & waterfalls!
+		float wet_h = (1.0 - smoothstep(0.12, 0.58, h_above_feet)) * wet_level;
+		alb *= mix(1.0, 0.52, wet_h);
+		rough = mix(rough, 0.07, wet_h * 0.88);
+		spec = mix(spec, 0.94, wet_h * 0.80);
+	}
+	if (soot_level > 0.01 && mat_class != 5 && mat_class != 6) {
+		// Matte charcoal blast ash dusting armor & cloth after close-range detonations
+		float s_k = soot_level * 0.58;
+		alb = mix(alb, vec3(0.035, 0.035, 0.042), s_k);
+		rough = max(rough, mix(rough, 0.92, s_k));
+	}
+	if (fire_glow > 0.01 && mat_class != 5) {
+		// Restrained downward/grazing warm molten bounce from nearby ground blazes (NEVER turns faces orange!)
+		float ndv = clamp(dot(normalize(NORMAL), normalize(VIEW)), 0.0, 1.0);
+		float f1 = clamp(1.0 - ndv, 0.0, 1.0);
+		float f3 = f1 * f1 * f1;
+		float f4 = f3 * f1;
+		float down_w = 0.35 + 0.65 * clamp(-v_world_nrm.y * 0.65 + 0.35, 0.0, 1.0);
+		float flick = 0.88 + 0.12 * sin(TIME * 17.3 + v_world_pos.x * 3.1);
+		float fg_scale = (mat_class == 0) ? 0.065 : ((mat_class == 1) ? 0.08 : 0.18);
+		emit += vec3(1.0, 0.38, 0.06) * mix(f3, f4, 0.4) * down_w * fire_glow * fg_scale * flick;
+	}
+	if (is_hero_doll && mat_class != 5) {
+		float f_h = 1.0 - clamp(dot(normalize(NORMAL), normalize(VIEW)), 0.0, 1.0);
+		float f_h2 = f_h * f_h;
+		float f_h3 = f_h2 * f_h;
+		float f_rim = mix(f_h2, f_h3, 0.45);
+		float up_w = smoothstep(-0.15, 0.72, v_world_nrm.y) * smoothstep(0.22, 0.90, h_above_feet);
+		float fire_damp = 1.0 - fire_glow * 0.35;
+		emit += hero_rim_col * f_rim * (0.30 + 0.70 * up_w) * rim_boost * (0.36 + 0.24 * metal) * (0.45 + 0.55 * ao) * fire_damp;
+		if (hero_accent_amt > 0.01) {
+			emit += hero_accent_col * hero_accent_amt * (f_h3 * 0.28 + metal * curv_pos * 0.22) * (0.45 + 0.55 * up_w);
+		}
+	}
+
+	ALBEDO = alb;
+	ROUGHNESS = rough;
+	METALLIC = metal;
+	SPECULAR = spec;
+	AO = ao;
+	AO_LIGHT_AFFECT = 0.82;
+	EMISSION = emit;
+}
+
+void light() {
+	if (ATTENUATION >= 0.002) {
+		// NORMAL, VIEW, LIGHT are already unit-length in Godot 4 Forward+ void light() (-30 inversesqrt SFU/px across 10 lights!)
+		vec3 N = NORMAL;
+		vec3 V = VIEW;
+		vec3 L = LIGHT;
+		float raw_ndl = dot(N, L);
+		if (mat_class < 2 || mat_class == 5 || raw_ndl > (is_hero_doll ? -0.18 : -0.08)) {
+			vec3 H = normalize(V + L);
+
+			float ndl = max(raw_ndl, 0.0);
+			float ndv = max(dot(N, V), 0.001);
+			float ndh = max(dot(N, H), 0.0);
+			float vdh = max(dot(V, H), 0.0);
+
+			vec3 light_rad = LIGHT_COLOR * ATTENUATION;
+			float curv_pos = clamp((v_curv - 0.5) * 2.0, 0.0, 1.0);
+			float ao_d = mix(1.0, v_ao, 0.45);
+			float f1 = clamp(1.0 - ndv, 0.0, 1.0);
+			float f3 = f1 * f1 * f1;
+			float f4 = f3 * f1;
+
+			if (mat_class == 0) {
+				// === CLASS 0: PENNER PRE-INTEGRATED CURVATURE-DEPENDENT SKIN SSS + DUAL-LOBE GGX SPECULAR ===
+				float wrap_r = mix(0.24, 0.54, curv_pos);
+				float wrap_g = mix(0.11, 0.24, curv_pos);
+				float wrap_b = mix(0.05, 0.12, curv_pos);
+				float diff_r = clamp((raw_ndl + wrap_r) / (1.0 + wrap_r), 0.0, 1.0);
+				float diff_g = clamp((raw_ndl + wrap_g) / (1.0 + wrap_g), 0.0, 1.0);
+				float diff_b = clamp((raw_ndl + wrap_b) / (1.0 + wrap_b), 0.0, 1.0);
+				float td = (raw_ndl + 0.06) * 2.941;
+				float tb = max(0.0, 1.0 - td * td * 0.34);
+				float term_band = (tb * tb * tb) * (0.22 + 0.44 * curv_pos);
+				vec3 sss_diff = vec3(diff_r, diff_g, diff_b) + vec3(0.16, 0.038, 0.018) * term_band;
+				DIFFUSE_LIGHT += (ALBEDO * sss_diff * 0.31830989) * light_rad * ao_d;
+
+				float r1 = max(ROUGHNESS, 0.20);
+				float r2 = min(ROUGHNESS + 0.28, 0.92);
+				float a1 = r1 * r1;
+				float a2 = r2 * r2;
+				vec3 F = fresnel_schlick(vdh, vec3(0.028));
+				float spec1 = ggx_d(ndh, a1) * ggx_vis_karis(ndv, ndl, a1);
+				float spec2 = ggx_d(ndh, a2) * ggx_vis_karis(ndv, ndl, a2);
+				SPECULAR_LIGHT += F * (spec1 * 0.65 + spec2 * 0.35) * ndl * light_rad;
+
+			} else if (mat_class == 1) {
+				// === CLASS 1: LIT MARSCHNER / KAJIYA-KAY DUAL-BAND ANISOTROPIC HAIR & BEARD ===
+				float h_wrap = is_hero_doll ? 0.30 : 0.20;
+				float hair_diff = clamp((raw_ndl + h_wrap) / (1.0 + h_wrap), 0.0, 1.0);
+				DIFFUSE_LIGHT += (ALBEDO * hair_diff * 0.31830989) * light_rad * ao_d;
+				if (is_hero_doll) {
+					vec3 scatter_rad = LIGHT_COLOR * mix(0.26, 1.0, ATTENUATION);
+					DIFFUSE_LIGHT += (ALBEDO * 0.22 * (1.0 - hair_diff * 0.72)) * scatter_rad * ao_d;
+				}
+
+				float silk_w = 1.0 - smoothstep(0.68, 0.82, ROUGHNESS);
+				if (is_hero_doll) {
+					silk_w = max(silk_w, 0.36);
+				}
+				if (silk_w > 0.01) {
+					vec3 T_strand = normalize(v_strand_view);
+					vec3 T1 = normalize(T_strand + N * 0.14);
+					vec3 T2 = normalize(T_strand - N * 0.22);
+					float dot1 = dot(T1, H);
+					float dot2 = dot(T2, H);
+					float sin1_sq = max(0.0, 1.0 - dot1 * dot1);
+					float sin2_sq = max(0.0, 1.0 - dot2 * dot2);
+					float s2 = sin1_sq * sin1_sq;
+					float s4 = s2 * s2;
+					float s8 = s4 * s4;
+					float s16 = s8 * s8;
+					float s32 = s16 * s16;
+					float b2 = sin2_sq * sin2_sq;
+					float b4 = b2 * b2;
+					float b8 = b4 * b4;
+					float b12 = b8 * b4;
+					float light_vis = smoothstep(0.02, 0.42, raw_ndl);
+					float lum_h = dot(ALBEDO, vec3(0.299, 0.587, 0.114));
+					vec3 prim_col = mix(ALBEDO * 0.55 + vec3(0.032, 0.036, 0.048), vec3(0.76, 0.80, 0.86), smoothstep(0.32, 0.82, lum_h));
+					SPECULAR_LIGHT += (prim_col * (s32 * 0.055) + ALBEDO * (0.90 * b12 * 0.085)) * silk_w * light_vis * light_rad * ao_d;
+				}
+
+			} else if (mat_class == 2 && METALLIC < 0.45) {
+				// === CLASS 2: MATTE HEAVY WOOL / CRUSHED VELVET / WOLF FUR WITH GRAZING MICRO-FIBER SHEEN ===
+				DIFFUSE_LIGHT += (ALBEDO * ndl * 0.31830989) * light_rad * ao_d;
+				float graz = mix(f3, f4, 0.6) * smoothstep(0.0, 0.48, ndl);
+				vec3 sheen_tint = mix(ALBEDO * 1.25 + vec3(0.02), vec3(0.48, 0.54, 0.66), 0.14);
+				SPECULAR_LIGHT += sheen_tint * graz * 0.082 * light_rad * ao_d;
+
+			} else if (mat_class == 5) {
+				// === CLASS 5: LIVING WET CORNEA EYE (Soft Ocular Wrap + Razor-Crisp Corneal Catchlight!) ===
+				float eye_diff = clamp((raw_ndl + 0.34) * 0.74626866, 0.0, 1.0);
+				DIFFUSE_LIGHT += (ALBEDO * eye_diff * 0.31830989) * light_rad;
+				vec3 F = fresnel_schlick(vdh, vec3(0.048));
+				float a = 0.001024; // 0.032^2
+				SPECULAR_LIGHT += (ggx_d(ndh, a) * ggx_vis_karis(ndv, ndl, a) * F) * ndl * light_rad;
+
+			} else if (mat_class == 7) {
+				// Unified Enemy PBR void light(): Karis-GGX hammered iron + matte cloth/leather + crisp cathedral silhouette rim!
+				vec3 f0 = mix(vec3(0.08 * SPECULAR_AMOUNT), ALBEDO, METALLIC);
+				vec3 F = fresnel_schlick(vdh, f0);
+				vec3 kd = (vec3(1.0) - F) * (1.0 - METALLIC);
+				DIFFUSE_LIGHT += (kd * ALBEDO * (ndl * 0.31830989)) * light_rad * ao_d;
+
+				float r = max(ROUGHNESS, 0.20);
+				float a = r * r;
+				vec3 spec_t = (ggx_d(ndh, a) * ggx_vis_karis(ndv, ndl, a) * F) * ndl;
+				float sp_m = max(spec_t.r, max(spec_t.g, spec_t.b));
+				spec_t *= 1.0 / (1.0 + sp_m * 0.35);
+				float rim_graz = mix(f3, f4, 0.4) * smoothstep(-0.08, 0.55, raw_ndl);
+				vec3 rim_c = mix(ALBEDO * 0.85 + vec3(0.04, 0.05, 0.07), vec3(0.55, 0.64, 0.78), 0.35);
+				SPECULAR_LIGHT += (spec_t + rim_c * rim_graz * (0.06 + 0.08 * METALLIC)) * light_rad;
+
+			} else {
+				// === CLASSES 3/4/6 & GOLD BROCADE EMBROIDERY: FULL CONDUCTOR / DIELECTRIC KARIS-GGX PBR ===
+				vec3 f0 = mix(vec3(0.08 * SPECULAR_AMOUNT), ALBEDO, METALLIC);
+				vec3 F = fresnel_schlick(vdh, f0);
+				vec3 kd = (vec3(1.0) - F) * (1.0 - METALLIC);
+				DIFFUSE_LIGHT += (kd * ALBEDO * (ndl * 0.31830989)) * light_rad * ao_d;
+
+				float r = max(ROUGHNESS, 0.14);
+				float a = r * r;
+				vec3 spec_t = (ggx_d(ndh, a) * ggx_vis_karis(ndv, ndl, a) * F) * ndl;
+				float sp_m = max(spec_t.r, max(spec_t.g, spec_t.b));
+				spec_t *= 1.0 / (1.0 + sp_m * 0.35);
+				SPECULAR_LIGHT += spec_t * light_rad;
+			}
+
+			if (is_hero_doll && mat_class != 5 && mat_class != 7) {
+				float h_rim = f3 * smoothstep(-0.18, 0.52, raw_ndl);
+				float rim_k = (mat_class == 0) ? 0.06 : (0.11 + 0.14 * METALLIC);
+				vec3 h_rim_tint = mix(ALBEDO * 0.65 + hero_rim_col * 0.35, hero_rim_col, 0.45 + 0.35 * METALLIC);
+				SPECULAR_LIGHT += h_rim_tint * h_rim * rim_boost * rim_k * light_rad * ao_d;
+			}
+		}
+	}
+}

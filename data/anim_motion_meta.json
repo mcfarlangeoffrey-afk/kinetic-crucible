@@ -1,0 +1,406 @@
+{
+  "version": 1,
+  "ref_hips_height_m": 1.137,
+  "fps": 30.0,
+  "clips": {
+    "Idle_Calm": {
+      "source": "UAL1:Idle_Loop",
+      "duration": 2.5,
+      "loop": true,
+      "kind": "idle",
+      "upper_safe": false
+    },
+    "Idle_Sword": {
+      "source": "UAL1:Sword_Idle",
+      "duration": 1.667,
+      "loop": true,
+      "kind": "idle",
+      "upper_safe": false
+    },
+    "Idle_Mage": {
+      "source": "UAL1:Spell_Simple_Idle_Loop",
+      "duration": 2.067,
+      "loop": true,
+      "kind": "idle",
+      "upper_safe": false
+    },
+    "Idle_Crouch": {
+      "source": "UAL1:Crouch_Idle_Loop",
+      "duration": 2.933,
+      "loop": true,
+      "kind": "idle",
+      "upper_safe": false
+    },
+    "Idle_Ranged": {
+      "source": "UAL1:Pistol_Idle_Loop",
+      "duration": 1.667,
+      "loop": true,
+      "kind": "idle",
+      "upper_safe": false
+    },
+    "Walk_Human": {
+      "source": "UAL1:Walk_Loop",
+      "duration": 1.333,
+      "loop": true,
+      "kind": "loco",
+      "upper_safe": false,
+      "stride_m": 1.82
+    },
+    "Walk_Formal": {
+      "source": "UAL1:Walk_Formal_Loop",
+      "duration": 1.333,
+      "loop": true,
+      "kind": "loco",
+      "upper_safe": false,
+      "stride_m": 1.871
+    },
+    "Walk_Crouch": {
+      "source": "UAL1:Crouch_Fwd_Loop",
+      "duration": 2.0,
+      "loop": true,
+      "kind": "loco",
+      "upper_safe": false,
+      "stride_m": 2.052
+    },
+    "Jog_Combat": {
+      "source": "UAL1:Jog_Fwd_Loop",
+      "duration": 0.933,
+      "loop": true,
+      "kind": "loco",
+      "upper_safe": false,
+      "stride_m": 3.127
+    },
+    "Sprint_Human": {
+      "source": "UAL1:Sprint_Loop",
+      "duration": 0.667,
+      "loop": true,
+      "kind": "loco",
+      "upper_safe": false,
+      "stride_m": 2.846
+    },
+    "Attack_Sword_1": {
+      "source": "UAL1:Sword_Attack",
+      "duration": 1.5,
+      "loop": false,
+      "kind": "combat",
+      "upper_safe": false,
+      "impact_t": 0.42,
+      "cancel_t": 0.62
+    },
+    "Attack_Punch_1": {
+      "source": "UAL1:Punch_Jab",
+      "duration": 0.833,
+      "loop": false,
+      "kind": "combat",
+      "upper_safe": true,
+      "impact_t": 0.36,
+      "cancel_t": 0.56
+    },
+    "Attack_Punch_2": {
+      "source": "UAL1:Punch_Cross",
+      "duration": 1.0,
+      "loop": false,
+      "kind": "combat",
+      "upper_safe": true,
+      "impact_t": 0.4,
+      "cancel_t": 0.62
+    },
+    "Spell_Channel": {
+      "source": "UAL1:Spell_Simple_Enter",
+      "duration": 0.5,
+      "loop": false,
+      "kind": "windup",
+      "upper_safe": true,
+      "impact_t": 0.85,
+      "cancel_t": 0.9
+    },
+    "Spell_Cast": {
+      "source": "UAL1:Spell_Simple_Shoot",
+      "duration": 0.5,
+      "loop": false,
+      "kind": "combat",
+      "upper_safe": true,
+      "impact_t": 0.34,
+      "cancel_t": 0.58
+    },
+    "Ranged_Aim": {
+      "source": "UAL1:Pistol_Aim_Neutral",
+      "duration": 0.167,
+      "loop": true,
+      "kind": "windup",
+      "upper_safe": true
+    },
+    "Ranged_Shoot": {
+      "source": "UAL1:Pistol_Shoot",
+      "duration": 0.633,
+      "loop": false,
+      "kind": "combat",
+      "upper_safe": true,
+      "impact_t": 0.16,
+      "cancel_t": 0.52
+    },
+    "Dodge_Roll": {
+      "source": "UAL1:Roll",
+      "duration": 1.467,
+      "loop": false,
+      "kind": "dash",
+      "upper_safe": false,
+      "impact_t": 0.3,
+      "cancel_t": 0.72
+    },
+    "Jump_Start_Human": {
+      "source": "UAL1:Jump_Start",
+      "duration": 1.333,
+      "loop": false,
+      "kind": "jump",
+      "upper_safe": false
+    },
+    "Jump_Air_Human": {
+      "source": "UAL1:Jump_Loop",
+      "duration": 2.5,
+      "loop": true,
+      "kind": "jump",
+      "upper_safe": false
+    },
+    "Jump_Land_Human": {
+      "source": "UAL1:Jump_Land",
+      "duration": 1.267,
+      "loop": false,
+      "kind": "jump",
+      "upper_safe": false,
+      "cancel_t": 0.45
+    },
+    "Hit_Chest_Human": {
+      "source": "UAL1:Hit_Chest",
+      "duration": 0.333,
+      "loop": false,
+      "kind": "hit",
+      "upper_safe": true,
+      "cancel_t": 0.68
+    },
+    "Hit_Head_Human": {
+      "source": "UAL1:Hit_Head",
+      "duration": 0.4,
+      "loop": false,
+      "kind": "hit",
+      "upper_safe": true,
+      "cancel_t": 0.68
+    },
+    "Death_Human": {
+      "source": "UAL1:Death01",
+      "duration": 2.367,
+      "loop": false,
+      "kind": "death",
+      "upper_safe": false
+    },
+    "Interact_Human": {
+      "source": "UAL1:Interact",
+      "duration": 2.0,
+      "loop": false,
+      "kind": "interact",
+      "upper_safe": true,
+      "cancel_t": 0.55
+    },
+    "Push_Human": {
+      "source": "UAL1:Push_Loop",
+      "duration": 2.667,
+      "loop": true,
+      "kind": "loco",
+      "upper_safe": false,
+      "stride_m": 1.688
+    },
+    "Torvald_2H_Idle": {
+      "source": "BIOMECH_AUTHORED",
+      "duration": 2.6,
+      "loop": true,
+      "kind": "idle",
+      "upper_safe": false
+    },
+    "Nyx_Dual_Idle": {
+      "source": "BIOMECH_AUTHORED",
+      "duration": 2.5,
+      "loop": true,
+      "kind": "idle",
+      "upper_safe": false
+    },
+    "Torvald_2H_Cleave": {
+      "source": "BIOMECH_AUTHORED",
+      "duration": 0.867,
+      "loop": false,
+      "kind": "combat",
+      "upper_safe": false,
+      "impact_t": 0.42,
+      "cancel_t": 0.64
+    },
+    "Torvald_2H_Reverse": {
+      "source": "BIOMECH_AUTHORED",
+      "duration": 0.867,
+      "loop": false,
+      "kind": "combat",
+      "upper_safe": false,
+      "impact_t": 0.44,
+      "cancel_t": 0.66
+    },
+    "Torvald_2H_Slam": {
+      "source": "BIOMECH_AUTHORED",
+      "duration": 1.033,
+      "loop": false,
+      "kind": "combat",
+      "upper_safe": false,
+      "impact_t": 0.48,
+      "cancel_t": 0.7
+    },
+    "Torvald_2H_Punt": {
+      "source": "BIOMECH_AUTHORED",
+      "duration": 0.667,
+      "loop": false,
+      "kind": "kick",
+      "upper_safe": false,
+      "impact_t": 0.44,
+      "cancel_t": 0.66
+    },
+    "Torvald_Ram_Charge": {
+      "source": "BIOMECH_AUTHORED",
+      "duration": 0.533,
+      "loop": true,
+      "kind": "dash",
+      "upper_safe": false,
+      "stride_m": 2.65
+    },
+    "Nyx_Dual_Slash_L": {
+      "source": "BIOMECH_AUTHORED",
+      "duration": 0.567,
+      "loop": false,
+      "kind": "combat",
+      "upper_safe": true,
+      "impact_t": 0.42,
+      "cancel_t": 0.6
+    },
+    "Nyx_Dual_Slash_R": {
+      "source": "BIOMECH_AUTHORED",
+      "duration": 0.567,
+      "loop": false,
+      "kind": "combat",
+      "upper_safe": true,
+      "impact_t": 0.42,
+      "cancel_t": 0.6
+    },
+    "Nyx_Dual_XFinish": {
+      "source": "BIOMECH_AUTHORED",
+      "duration": 0.733,
+      "loop": false,
+      "kind": "combat",
+      "upper_safe": false,
+      "impact_t": 0.44,
+      "cancel_t": 0.66
+    },
+    "Nyx_Vault_Kick": {
+      "source": "BIOMECH_AUTHORED",
+      "duration": 0.667,
+      "loop": false,
+      "kind": "kick",
+      "upper_safe": false,
+      "impact_t": 0.44,
+      "cancel_t": 0.7
+    },
+    "Vesper_Flask_Throw": {
+      "source": "BIOMECH_AUTHORED",
+      "duration": 0.667,
+      "loop": false,
+      "kind": "throw",
+      "upper_safe": true,
+      "impact_t": 0.42,
+      "cancel_t": 0.62
+    },
+    "Vesper_Bellows_Blast": {
+      "source": "BIOMECH_AUTHORED",
+      "duration": 0.667,
+      "loop": false,
+      "kind": "combat",
+      "upper_safe": true,
+      "impact_t": 0.34,
+      "cancel_t": 0.64
+    },
+    "Seraphina_Staff_Lance": {
+      "source": "BIOMECH_AUTHORED",
+      "duration": 0.667,
+      "loop": false,
+      "kind": "combat",
+      "upper_safe": true,
+      "impact_t": 0.42,
+      "cancel_t": 0.64
+    },
+    "Seraphina_Stasis_Cast": {
+      "source": "BIOMECH_AUTHORED",
+      "duration": 0.8,
+      "loop": false,
+      "kind": "cast",
+      "upper_safe": true,
+      "impact_t": 0.48,
+      "cancel_t": 0.7
+    },
+    "Kick_Heavy": {
+      "source": "BIOMECH_AUTHORED",
+      "duration": 0.667,
+      "loop": false,
+      "kind": "kick",
+      "upper_safe": false,
+      "impact_t": 0.44,
+      "cancel_t": 0.68
+    },
+    "Walk_Backpedal": {
+      "source": "BIOMECH_AUTHORED",
+      "duration": 1.033,
+      "loop": true,
+      "kind": "loco",
+      "upper_safe": false,
+      "stride_m": 1.24
+    },
+    "Strafe_Left": {
+      "source": "BIOMECH_AUTHORED",
+      "duration": 0.833,
+      "loop": true,
+      "kind": "loco",
+      "upper_safe": false,
+      "stride_m": 1.38
+    },
+    "Strafe_Right": {
+      "source": "BIOMECH_AUTHORED",
+      "duration": 0.833,
+      "loop": true,
+      "kind": "loco",
+      "upper_safe": false,
+      "stride_m": 1.38
+    },
+    "Turn_Left_90": {
+      "source": "BIOMECH_AUTHORED",
+      "duration": 0.367,
+      "loop": false,
+      "kind": "turn",
+      "upper_safe": false,
+      "cancel_t": 0.72
+    },
+    "Turn_Right_90": {
+      "source": "BIOMECH_AUTHORED",
+      "duration": 0.367,
+      "loop": false,
+      "kind": "turn",
+      "upper_safe": false,
+      "cancel_t": 0.72
+    },
+    "Enemy_Windup_Heavy": {
+      "source": "BIOMECH_AUTHORED",
+      "duration": 0.733,
+      "loop": false,
+      "kind": "windup",
+      "upper_safe": false
+    },
+    "Enemy_Windup_Bash": {
+      "source": "BIOMECH_AUTHORED",
+      "duration": 0.633,
+      "loop": false,
+      "kind": "windup",
+      "upper_safe": false
+    }
+  }
+}

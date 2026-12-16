@@ -1,0 +1,1262 @@
+{
+	"abyss_glow": "#b84414",
+	"accident_challenges": [
+		{
+			"desc": "Crush a foe beneath an Obsidian Forge Drop-Hammer",
+			"done": false,
+			"id": "piston_crush",
+			"reward_slag": 60,
+			"title": "Forge Stamped"
+		},
+		{
+			"desc": "Drop a foe via Crumbling Slab or knock them into a Rail Saw",
+			"done": false,
+			"id": "saw_or_crumble",
+			"reward_slag": 60,
+			"title": "Plate Sheared"
+		}
+	],
+	"air_gases": [],
+	"author": "Crucible Architect",
+	"biome_depth": 13,
+	"chandeliers": [
+		{
+			"id": "fg_chan_1",
+			"max_diff": 3,
+			"min_diff": 1,
+			"pos": [
+				21,
+				11
+			],
+			"winch_pos": [
+				19,
+				8
+			]
+		}
+	],
+	"clerestory_spots": [
+		{
+			"color": "#f5bd8040",
+			"pos": [
+				4,
+				9
+			]
+		},
+		{
+			"color": "#bde0ff40",
+			"pos": [
+				16,
+				5
+			]
+		},
+		{
+			"color": "#ffbd7042",
+			"pos": [
+				18,
+				11
+			]
+		},
+		{
+			"color": "#ffdb8a47",
+			"pos": [
+				32,
+				10
+			]
+		}
+	],
+	"decor_props": [
+		{
+			"kind": "CRATE_STACK",
+			"offset": [
+				-6.0,
+				2.0
+			],
+			"pos": [
+				2,
+				3
+			]
+		},
+		{
+			"kind": "ORE_CART",
+			"offset": [
+				-6.0,
+				2.0
+			],
+			"pos": [
+				2,
+				19
+			]
+		},
+		{
+			"kind": "WEAPON_RACK",
+			"offset": [
+				-6.0,
+				2.0
+			],
+			"pos": [
+				9,
+				3
+			]
+		},
+		{
+			"kind": "WEAPON_RACK",
+			"offset": [
+				6.0,
+				2.0
+			],
+			"pos": [
+				33,
+				3
+			]
+		},
+		{
+			"kind": "SUPPLY_BARRELS",
+			"offset": [
+				-6.0,
+				4.0
+			],
+			"pos": [
+				28,
+				20
+			]
+		},
+		{
+			"kind": "CRATE_STACK",
+			"offset": [
+				6.0,
+				4.0
+			],
+			"pos": [
+				33,
+				20
+			]
+		}
+	],
+	"difficulty_conditions": {
+		"1": "CLEAR",
+		"2": "OIL_SEEP",
+		"3": "VOLATILE_AIR"
+	},
+	"doors": [
+		{
+			"barred": false,
+			"material": "WOOD",
+			"max_diff": 3,
+			"min_diff": 1,
+			"open": false,
+			"pos": [
+				8,
+				4
+			]
+		},
+		{
+			"barred": false,
+			"material": "IRON",
+			"max_diff": 3,
+			"min_diff": 1,
+			"open": false,
+			"pos": [
+				26,
+				4
+			]
+		},
+		{
+			"barred": false,
+			"material": "WOOD",
+			"max_diff": 3,
+			"min_diff": 1,
+			"open": false,
+			"pos": [
+				13,
+				7
+			]
+		},
+		{
+			"barred": false,
+			"material": "WOOD",
+			"max_diff": 3,
+			"min_diff": 1,
+			"open": false,
+			"pos": [
+				21,
+				7
+			]
+		},
+		{
+			"barred": false,
+			"material": "WOOD",
+			"max_diff": 3,
+			"min_diff": 1,
+			"open": false,
+			"pos": [
+				13,
+				14
+			]
+		},
+		{
+			"barred": false,
+			"material": "WOOD",
+			"max_diff": 3,
+			"min_diff": 1,
+			"open": false,
+			"pos": [
+				21,
+				14
+			]
+		},
+		{
+			"barred": false,
+			"material": "WOOD",
+			"max_diff": 3,
+			"min_diff": 1,
+			"open": false,
+			"pos": [
+				8,
+				15
+			]
+		},
+		{
+			"barred": false,
+			"material": "IRON",
+			"max_diff": 3,
+			"min_diff": 1,
+			"open": false,
+			"pos": [
+				26,
+				18
+			]
+		}
+	],
+	"elev_overrides": [],
+	"entry_pos": [
+		3,
+		5
+	],
+	"floor_scars": [
+		{
+			"kind": "RUBBLE",
+			"pos": [
+				18,
+				11
+			]
+		},
+		{
+			"kind": "SCORCH",
+			"pos": [
+				14,
+				16
+			]
+		},
+		{
+			"kind": "SCORCH",
+			"pos": [
+				21,
+				11
+			]
+		},
+		{
+			"kind": "SCORCH",
+			"pos": [
+				14,
+				4
+			]
+		},
+		{
+			"kind": "RUBBLE",
+			"pos": [
+				19,
+				15
+			]
+		}
+	],
+	"id": "foundry_gauntlet_01",
+	"industrial_purpose": "Obsidian Foundry Armor-Plate Stamping & Shearing Bay: basalt ore drops from the west loading overlook, sheets are sheared and quenched in the North Bench, breastplates are drop-stamped in the Central Nave, and blast-kiln slag vents exhaust through the South Gallery before shipment through the East Lockhouse.",
+	"map_h": 24,
+	"map_w": 36,
+	"monsters": [
+		{
+			"archetype": "SHIELD_WARDEN",
+			"armor": 3,
+			"atk": 5,
+			"hp": 26,
+			"id": "fg_overseer",
+			"is_overseer": true,
+			"max_diff": 3,
+			"min_diff": 1,
+			"name": "Foundry Warden-Foreman",
+			"patrol_pts": [
+				[
+					21,
+					11
+				],
+				[
+					19,
+					11
+				],
+				[
+					19,
+					10
+				],
+				[
+					22,
+					10
+				]
+			],
+			"pos": [
+				21,
+				11
+			]
+		},
+		{
+			"archetype": "GOBLIN",
+			"armor": 1,
+			"atk": 4,
+			"hp": 13,
+			"id": "fg_north_guard",
+			"is_overseer": false,
+			"max_diff": 1,
+			"min_diff": 1,
+			"name": "Shearing-Bench Sentry",
+			"patrol_pts": [
+				[
+					23,
+					5
+				],
+				[
+					12,
+					5
+				]
+			],
+			"pos": [
+				23,
+				5
+			]
+		},
+		{
+			"archetype": "SHIELD_WARDEN",
+			"armor": 3,
+			"atk": 5,
+			"hp": 22,
+			"id": "fg_north_warden_h",
+			"is_overseer": false,
+			"max_diff": 3,
+			"min_diff": 2,
+			"name": "Quench Shield-Warden",
+			"patrol_pts": [
+				[
+					23,
+					5
+				],
+				[
+					12,
+					5
+				]
+			],
+			"pos": [
+				23,
+				5
+			]
+		},
+		{
+			"archetype": "FOUNDRY_BRUTE",
+			"armor": 2,
+			"atk": 6,
+			"hp": 26,
+			"id": "fg_south_brute",
+			"is_overseer": false,
+			"max_diff": 3,
+			"min_diff": 1,
+			"name": "Kiln Slag-Crusher",
+			"patrol_pts": [
+				[
+					15,
+					16
+				],
+				[
+					22,
+					16
+				]
+			],
+			"pos": [
+				15,
+				16
+			]
+		},
+		{
+			"archetype": "POWDER_BEARER",
+			"armor": 0,
+			"atk": 4,
+			"hp": 13,
+			"id": "fg_south_sapper",
+			"is_overseer": false,
+			"max_diff": 3,
+			"min_diff": 1,
+			"name": "Slag Powder-Bearer",
+			"patrol_pts": [
+				[
+					15,
+					20
+				],
+				[
+					24,
+					20
+				],
+				[
+					24,
+					19
+				],
+				[
+					20,
+					19
+				]
+			],
+			"pos": [
+				15,
+				20
+			]
+		},
+		{
+			"archetype": "MARKSMAN",
+			"armor": 1,
+			"atk": 5,
+			"hp": 14,
+			"id": "fg_sanctum_marksman",
+			"is_overseer": false,
+			"max_diff": 3,
+			"min_diff": 1,
+			"name": "Lockhouse Marksman",
+			"patrol_pts": [
+				[
+					29,
+					6
+				],
+				[
+					32,
+					6
+				],
+				[
+					32,
+					16
+				],
+				[
+					29,
+					16
+				]
+			],
+			"pos": [
+				29,
+				6
+			]
+		},
+		{
+			"archetype": "ARC_ZEALOT",
+			"armor": 2,
+			"atk": 6,
+			"hp": 18,
+			"id": "fg_apex_zealot",
+			"is_overseer": true,
+			"max_diff": 3,
+			"min_diff": 3,
+			"name": "Apex Kiln Inquisitor",
+			"patrol_pts": [
+				[
+					25,
+					13
+				],
+				[
+					25,
+					8
+				]
+			],
+			"pos": [
+				25,
+				13
+			]
+		}
+	],
+	"notes": "Flagship Ch.V Obsidian Foundry wing: 3 structurally separated wings, 2 wing Seal Lock Valves, framed Lockdown Portcullis, fair Apex timing, 4-Hero parity & 3-tier escalation.",
+	"obstacles": [
+		{
+			"active_dur": 1.7,
+			"damage": 7,
+			"dir": [
+				1,
+				0
+			],
+			"id": "fg_saw_north",
+			"kind": "SAW_TRACK",
+			"length": 6,
+			"linked_switch_pos": [
+				-1,
+				-1
+			],
+			"max_diff": 3,
+			"min_diff": 1,
+			"period": 3.4,
+			"phase": 0.0,
+			"pos": [
+				11,
+				4
+			],
+			"start_open": false
+		},
+		{
+			"active_dur": 0.95,
+			"damage": 6,
+			"dir": [
+				0,
+				1
+			],
+			"id": "fg_shock_north",
+			"kind": "SHOCK_COIL",
+			"length": 3,
+			"linked_switch_pos": [
+				-1,
+				-1
+			],
+			"max_diff": 3,
+			"min_diff": 1,
+			"period": 3.8,
+			"phase": 0.8,
+			"pos": [
+				15,
+				3
+			],
+			"start_open": false
+		},
+		{
+			"active_dur": 0.88,
+			"damage": 0,
+			"dir": [
+				1,
+				0
+			],
+			"id": "fg_crumble_1",
+			"kind": "CRUMBLING_SLAB",
+			"length": 1,
+			"linked_switch_pos": [
+				-1,
+				-1
+			],
+			"max_diff": 3,
+			"min_diff": 1,
+			"period": 5.5,
+			"phase": 0.0,
+			"pos": [
+				15,
+				10
+			],
+			"start_open": false
+		},
+		{
+			"active_dur": 0.78,
+			"damage": 14,
+			"dir": [
+				0,
+				1
+			],
+			"id": "fg_piston_mid",
+			"kind": "FORGE_PISTON",
+			"length": 1,
+			"linked_switch_pos": [
+				-1,
+				-1
+			],
+			"max_diff": 3,
+			"min_diff": 1,
+			"period": 3.4,
+			"phase": 0.3,
+			"pos": [
+				18,
+				11
+			],
+			"start_open": false
+		},
+		{
+			"active_dur": 2.2,
+			"damage": 0,
+			"dir": [
+				1,
+				0
+			],
+			"id": "fg_drawbridge_s",
+			"kind": "DRAWBRIDGE",
+			"length": 1,
+			"linked_switch_pos": [
+				12,
+				13
+			],
+			"max_diff": 3,
+			"min_diff": 1,
+			"period": 4.4,
+			"phase": 0.0,
+			"pos": [
+				15,
+				13
+			],
+			"start_open": false
+		},
+		{
+			"active_dur": 0.95,
+			"damage": 0,
+			"dir": [
+				1,
+				0
+			],
+			"id": "fg_shuttle_pit",
+			"kind": "RAIL_SHUTTLE",
+			"length": 5,
+			"linked_switch_pos": [
+				-1,
+				-1
+			],
+			"max_diff": 3,
+			"min_diff": 1,
+			"period": 4.8,
+			"phase": 0.2,
+			"pos": [
+				14,
+				18
+			],
+			"start_open": false
+		},
+		{
+			"active_dur": 1.0,
+			"damage": 6,
+			"dir": [
+				1,
+				0
+			],
+			"id": "fg_flame_s1",
+			"kind": "FLAME_VENT",
+			"length": 3,
+			"linked_switch_pos": [
+				-1,
+				-1
+			],
+			"max_diff": 3,
+			"min_diff": 1,
+			"period": 3.2,
+			"phase": 0.0,
+			"pos": [
+				12,
+				16
+			],
+			"start_open": false
+		},
+		{
+			"active_dur": 2.5,
+			"damage": 0,
+			"dir": [
+				0,
+				1
+			],
+			"id": "fg_gate_exit_std",
+			"kind": "WINCH_GATE",
+			"length": 1,
+			"linked_switch_pos": [
+				24,
+				12
+			],
+			"max_diff": 1,
+			"min_diff": 1,
+			"period": 5.0,
+			"phase": 0.0,
+			"pos": [
+				26,
+				10
+			],
+			"start_open": true
+		},
+		{
+			"active_dur": 1.25,
+			"damage": 0,
+			"dir": [
+				1,
+				0
+			],
+			"id": "fg_seal_north",
+			"kind": "SEAL_LOCK",
+			"length": 1,
+			"linked_switch_pos": [
+				-1,
+				-1
+			],
+			"max_diff": 3,
+			"min_diff": 1,
+			"period": 1.25,
+			"phase": 0.0,
+			"pos": [
+				22,
+				4
+			],
+			"start_open": false
+		},
+		{
+			"active_dur": 1.25,
+			"damage": 0,
+			"dir": [
+				1,
+				0
+			],
+			"id": "fg_seal_south",
+			"kind": "SEAL_LOCK",
+			"length": 1,
+			"linked_switch_pos": [
+				-1,
+				-1
+			],
+			"max_diff": 3,
+			"min_diff": 1,
+			"period": 1.25,
+			"phase": 0.0,
+			"pos": [
+				23,
+				19
+			],
+			"start_open": false
+		},
+		{
+			"active_dur": 2.5,
+			"damage": 0,
+			"dir": [
+				0,
+				1
+			],
+			"id": "fg_gate_exit_hard",
+			"kind": "WINCH_GATE",
+			"length": 1,
+			"linked_switch_pos": [
+				24,
+				12
+			],
+			"max_diff": 3,
+			"min_diff": 2,
+			"period": 5.0,
+			"phase": 0.0,
+			"pos": [
+				26,
+				10
+			],
+			"start_open": false
+		},
+		{
+			"active_dur": 1.0,
+			"damage": 6,
+			"dir": [
+				-1,
+				0
+			],
+			"id": "fg_flame_s2",
+			"kind": "FLAME_VENT",
+			"length": 3,
+			"linked_switch_pos": [
+				-1,
+				-1
+			],
+			"max_diff": 3,
+			"min_diff": 2,
+			"period": 3.2,
+			"phase": 1.6,
+			"pos": [
+				22,
+				18
+			],
+			"start_open": false
+		},
+		{
+			"active_dur": 0.72,
+			"damage": 14,
+			"dir": [
+				0,
+				1
+			],
+			"id": "fg_piston_north",
+			"kind": "FORGE_PISTON",
+			"length": 1,
+			"linked_switch_pos": [
+				-1,
+				-1
+			],
+			"max_diff": 3,
+			"min_diff": 2,
+			"period": 3.0,
+			"phase": 1.4,
+			"pos": [
+				19,
+				4
+			],
+			"start_open": false
+		},
+		{
+			"active_dur": 1.4,
+			"damage": 8,
+			"dir": [
+				0,
+				1
+			],
+			"id": "fg_saw_apex",
+			"kind": "SAW_TRACK",
+			"length": 5,
+			"linked_switch_pos": [
+				-1,
+				-1
+			],
+			"max_diff": 3,
+			"min_diff": 3,
+			"period": 2.8,
+			"phase": 0.5,
+			"pos": [
+				23,
+				8
+			],
+			"start_open": false
+		}
+	],
+	"player_pos": [
+		4,
+		10
+	],
+	"props": [
+		{
+			"id": "fg_boulder_ramp",
+			"max_diff": 3,
+			"min_diff": 1,
+			"name": "Basalt Ore Counterweight",
+			"orientation": "NE",
+			"pos": [
+				6,
+				10
+			],
+			"prop_kind": "BOULDER"
+		},
+		{
+			"id": "fg_cask_west",
+			"max_diff": 2,
+			"min_diff": 1,
+			"name": "Pitch Oil Cask",
+			"orientation": "NE",
+			"pos": [
+				6,
+				8
+			],
+			"prop_kind": "OIL_CASK"
+		},
+		{
+			"id": "fg_braz_nw",
+			"max_diff": 3,
+			"min_diff": 1,
+			"name": "Overlook Brazier",
+			"orientation": "NE",
+			"pos": [
+				4,
+				5
+			],
+			"prop_kind": "BRAZIER"
+		},
+		{
+			"id": "fg_braz_entry",
+			"max_diff": 3,
+			"min_diff": 1,
+			"name": "Gatehouse Brazier",
+			"orientation": "NE",
+			"pos": [
+				3,
+				12
+			],
+			"prop_kind": "BRAZIER"
+		},
+		{
+			"id": "fg_boulder_sw",
+			"max_diff": 3,
+			"min_diff": 1,
+			"name": "Loading Alcove Boulder",
+			"orientation": "NE",
+			"pos": [
+				5,
+				18
+			],
+			"prop_kind": "BOULDER"
+		},
+		{
+			"id": "fg_boulder_south",
+			"max_diff": 3,
+			"min_diff": 1,
+			"name": "Gantry Counterweight",
+			"orientation": "NE",
+			"pos": [
+				10,
+				13
+			],
+			"prop_kind": "BOULDER"
+		},
+		{
+			"id": "fg_braz_mid",
+			"max_diff": 3,
+			"min_diff": 1,
+			"name": "Stamping Hearth",
+			"orientation": "NE",
+			"pos": [
+				22,
+				11
+			],
+			"prop_kind": "BRAZIER"
+		},
+		{
+			"id": "fg_anvil_north",
+			"max_diff": 3,
+			"min_diff": 1,
+			"name": "Quench-Bench Anvil",
+			"orientation": "NE",
+			"pos": [
+				14,
+				6
+			],
+			"prop_kind": "FORGE_ANVIL"
+		},
+		{
+			"id": "fg_prism_north",
+			"max_diff": 2,
+			"min_diff": 1,
+			"name": "90° Optical Prism",
+			"orientation": "NW",
+			"pos": [
+				20,
+				6
+			],
+			"prop_kind": "PRISM"
+		},
+		{
+			"id": "fg_pillar_1",
+			"max_diff": 3,
+			"min_diff": 1,
+			"name": "Slag Domino Pillar W",
+			"orientation": "NE",
+			"pos": [
+				16,
+				15
+			],
+			"prop_kind": "CRUMBLING_PILLAR"
+		},
+		{
+			"id": "fg_pillar_2",
+			"max_diff": 3,
+			"min_diff": 1,
+			"name": "Slag Domino Pillar E",
+			"orientation": "NE",
+			"pos": [
+				19,
+				15
+			],
+			"prop_kind": "CRUMBLING_PILLAR"
+		},
+		{
+			"id": "fg_shrine_s",
+			"max_diff": 3,
+			"min_diff": 1,
+			"name": "Foundry Leyline Shrine",
+			"orientation": "NE",
+			"pos": [
+				29,
+				17
+			],
+			"prop_kind": "SHRINE"
+		},
+		{
+			"id": "fg_braz_lock_se",
+			"max_diff": 3,
+			"min_diff": 1,
+			"name": "Lockhouse Brazier",
+			"orientation": "NE",
+			"pos": [
+				32,
+				18
+			],
+			"prop_kind": "BRAZIER"
+		}
+	],
+	"room_meta": [
+		{
+			"name": "West Ore-Loading Overlook",
+			"rect": [
+				2,
+				3,
+				6,
+				11
+			]
+		},
+		{
+			"name": "North Plate-Shearing & Quench Bench",
+			"rect": [
+				9,
+				3,
+				17,
+				4
+			]
+		},
+		{
+			"name": "Central Drop-Stamping Nave",
+			"rect": [
+				9,
+				8,
+				17,
+				6
+			]
+		},
+		{
+			"name": "South Blast-Exhaust & Slag Gallery",
+			"rect": [
+				9,
+				15,
+				17,
+				6
+			]
+		},
+		{
+			"name": "East Vaulted Lockhouse",
+			"rect": [
+				27,
+				3,
+				7,
+				18
+			]
+		}
+	],
+	"scenic_landmarks": [
+		{
+			"axis": "Z",
+			"color_kind": "GOLD",
+			"dir": [
+				0,
+				1
+			],
+			"kind": "BLAST_FURNACE",
+			"pos": [
+				18,
+				2
+			],
+			"scale": 1.0
+		},
+		{
+			"axis": "Z",
+			"color_kind": "GOLD",
+			"dir": [
+				1,
+				0
+			],
+			"kind": "BELLOWS_RIG",
+			"pos": [
+				16,
+				2
+			],
+			"scale": 1.0
+		},
+		{
+			"axis": "Z",
+			"color_kind": "GOLD",
+			"dir": [
+				0,
+				1
+			],
+			"kind": "CASTING_BED",
+			"pos": [
+				18,
+				3
+			],
+			"scale": 1.0
+		},
+		{
+			"axis": "Z",
+			"color_kind": "GOLD",
+			"dir": [
+				0,
+				1
+			],
+			"kind": "GANTRY_CRANE",
+			"pos": [
+				15,
+				11
+			],
+			"scale": 1.0
+		},
+		{
+			"axis": "Z",
+			"color_kind": "GOLD",
+			"dir": [
+				0,
+				1
+			],
+			"kind": "MOLTEN_CASCADE",
+			"pos": [
+				14,
+				8
+			],
+			"scale": 1.0
+		},
+		{
+			"axis": "Z",
+			"color_kind": "GOLD",
+			"dir": [
+				0,
+				1
+			],
+			"kind": "FOUNDRY_WHEEL",
+			"pos": [
+				15,
+				12
+			],
+			"scale": 0.92
+		},
+		{
+			"axis": "Z",
+			"color_kind": "GOLD",
+			"dir": [
+				0,
+				1
+			],
+			"kind": "CRUCIBLE_CAULDRON",
+			"pos": [
+				15,
+				9
+			],
+			"scale": 0.95
+		},
+		{
+			"axis": "Z",
+			"color_kind": "GOLD",
+			"dir": [
+				0,
+				1
+			],
+			"kind": "INGOT_STACK",
+			"pos": [
+				29,
+				4
+			],
+			"scale": 1.0
+		}
+	],
+	"stairs_pos": [
+		32,
+		10
+	],
+	"surfaces": [
+		{
+			"kind": "WET",
+			"pos": [
+				13,
+				6
+			],
+			"vol": 2
+		},
+		{
+			"kind": "WET",
+			"pos": [
+				14,
+				6
+			],
+			"vol": 2
+		},
+		{
+			"kind": "WET",
+			"pos": [
+				15,
+				6
+			],
+			"vol": 2
+		},
+		{
+			"kind": "OIL",
+			"pos": [
+				17,
+				20
+			],
+			"vol": 2
+		}
+	],
+	"terrain_rows": [
+		"####################################",
+		"####################################",
+		"####################################",
+		"##222222#.................#.......##",
+		"##222222...rrr...rrrrrr...........##",
+		"##222222#.................#.......##",
+		"##222222#...0000000.......#.......##",
+		"##222222#####.#######.#####.......##",
+		"##222222C.................#.......##",
+		"##222222#.....XXX.........#..rrr..##",
+		"##22222>......X.X............rrr..##",
+		"##222222#.....BBB.........#..rrr..##",
+		"##222222#.....XXX.........#.......##",
+		"##22W2v2#.....X.X.........#.......##",
+		"##......#####.#######.#####.......##",
+		"##........................#.......##",
+		"##......#...~~~...........#.......##",
+		"##......#.................#.......##",
+		"##......#.....0XXX0...............##",
+		"##......#.....00000.......#.......##",
+		"##......#.................#.......##",
+		"####################################",
+		"####################################",
+		"####################################"
+	],
+	"title": "Obsidian Stamping Floor",
+	"traps": [
+		{
+			"jet_dir": [
+				0,
+				-1
+			],
+			"jet_kind": "WALL_FLAME_JET",
+			"kind": "PRESSURE_PLATE",
+			"max_diff": 3,
+			"min_diff": 1,
+			"nozzle_pos": [
+				19,
+				21
+			],
+			"pos": [
+				19,
+				17
+			],
+			"revealed": true
+		}
+	],
+	"version": 1,
+	"wall_hazards": [
+		{
+			"flow_dir": [
+				0,
+				1
+			],
+			"kind": "WATER_GRATE",
+			"pos": [
+				12,
+				2
+			]
+		},
+		{
+			"flow_dir": [
+				0,
+				-1
+			],
+			"kind": "OIL_PIPE",
+			"pos": [
+				5,
+				21
+			]
+		},
+		{
+			"flow_dir": [
+				0,
+				-1
+			],
+			"kind": "OIL_PIPE",
+			"pos": [
+				17,
+				21
+			]
+		}
+	],
+	"waterfall_flumes": []
+}

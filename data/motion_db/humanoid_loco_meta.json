@@ -1,0 +1,66 @@
+{
+  "format": "KMDB v1",
+  "source": "100STYLE (Zenodo Record 8127870, CC-BY 4.0 \u2014 Ian Mason, Sebastian Starke, Taku Komura)",
+  "fps": 30.0,
+  "num_frames": 52162,
+  "num_clips": 134,
+  "num_chunks": 1636,
+  "num_subchunks": 6521,
+  "size_mb": 23.297,
+  "ref_hips_height_m": 1.13686,
+  "styles": {
+    "NEUTRAL": {
+      "style_id": 0,
+      "frames": 9360,
+      "chunks": 293,
+      "source_style": "Neutral"
+    },
+    "HEAVY": {
+      "style_id": 1,
+      "frames": 6120,
+      "chunks": 192,
+      "source_style": "Heavyset"
+    },
+    "SNEAKY": {
+      "style_id": 2,
+      "frames": 6120,
+      "chunks": 192,
+      "source_style": "Crouched"
+    },
+    "PROUD": {
+      "style_id": 3,
+      "frames": 6082,
+      "chunks": 191,
+      "source_style": "Proud"
+    },
+    "SWAGGER": {
+      "style_id": 4,
+      "frames": 6120,
+      "chunks": 192,
+      "source_style": "Strutting"
+    },
+    "INJURED": {
+      "style_id": 5,
+      "frames": 6120,
+      "chunks": 192,
+      "source_style": "LimpLeft"
+    },
+    "CAUTIOUS_ICE": {
+      "style_id": 6,
+      "frames": 6120,
+      "chunks": 192,
+      "source_style": "Balance"
+    },
+    "WADING": {
+      "style_id": 7,
+      "frames": 6120,
+      "chunks": 192,
+      "source_style": "HighKnees"
+    }
+  },
+  "contact_stats": {
+    "loco_left_stance_pct": 57.3,
+    "loco_right_stance_pct": 57.3,
+    "idle_left_stance_pct": 96.0
+  }
+}

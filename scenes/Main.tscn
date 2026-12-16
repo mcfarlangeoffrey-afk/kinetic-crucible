@@ -1,0 +1,66 @@
+[gd_scene load_steps=3 format=3]
+
+[ext_resource type="Script" path="res://scripts/Main.gd" id="1_main"]
+
+[sub_resource type="Environment" id="Environment_hd2d"]
+background_mode = 3
+tonemap_mode = 4
+tonemap_exposure = 1.04
+glow_enabled = true
+glow_levels/1 = 0.0
+glow_levels/2 = 0.28
+glow_levels/3 = 0.72
+glow_levels/4 = 0.88
+glow_levels/5 = 0.78
+glow_levels/6 = 0.44
+glow_levels/7 = 0.16
+glow_normalized = true
+glow_intensity = 0.54
+glow_strength = 0.80
+glow_bloom = 0.18
+glow_blend_mode = 1
+glow_hdr_threshold = 0.94
+glow_hdr_luminance_cap = 6.0
+adjustment_enabled = true
+adjustment_brightness = 1.02
+adjustment_contrast = 1.06
+adjustment_saturation = 1.04
+
+[node name="Main" type="Node2D"]
+script = ExtResource("1_main")
+
+[node name="WorldEnvironment" type="WorldEnvironment" parent="."]
+environment = SubResource("Environment_hd2d")
+
+[node name="AmbientDarkness" type="CanvasModulate" parent="."]
+color = Color(0.22, 0.26, 0.38, 1)
+
+[node name="WorldLayer" type="Node2D" parent="."]
+
+[node name="FloorLayer" type="Node2D" parent="WorldLayer"]
+z_index = -10
+
+[node name="SurfaceLayer" type="Node2D" parent="WorldLayer"]
+z_index = -5
+
+[node name="WallLayer" type="Node2D" parent="WorldLayer"]
+z_index = -1
+
+[node name="EntityLayer" type="Node2D" parent="WorldLayer"]
+y_sort_enabled = true
+
+[node name="FxLayer" type="Node2D" parent="WorldLayer"]
+z_index = 20
+
+[node name="Camera2D" type="Camera2D" parent="."]
+position_smoothing_enabled = true
+position_smoothing_speed = 9.0
+zoom = Vector2(1.45, 1.45)
+
+[node name="AudioListener2D" type="AudioListener2D" parent="Camera2D"]
+current = true
+
+[node name="VoicePlayer" type="AudioStreamPlayer" parent="."]
+volume_db = -12.0
+
+[node name="HUD" type="CanvasLayer" parent="."]

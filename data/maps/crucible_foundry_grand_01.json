@@ -1,0 +1,2924 @@
+{
+	"abyss_glow": "#b84414",
+	"accident_challenges": [
+		{
+			"desc": "Bowl a boulder or drop a foe from the z=4 Charging Parapet onto the z=2 Crucible Floor",
+			"done": false,
+			"id": "gravity_drop",
+			"reward_slag": 75,
+			"title": "Two-Floor Plunge"
+		},
+		{
+			"desc": "Crush a foe beneath an Obsidian Forge Drop-Hammer or Overhead Molten Ladle",
+			"done": false,
+			"id": "piston_crush",
+			"reward_slag": 75,
+			"title": "Forge Stamped"
+		},
+		{
+			"desc": "Ship an Oil Cask across the 5-tile Molten Abyss on the Ore-Shuttle or hurl a Ravine Lob to blast a foe",
+			"done": false,
+			"id": "express_delivery",
+			"reward_slag": 75,
+			"title": "Express Delivery"
+		},
+		{
+			"desc": "Trigger Quench Steam or Molten Flash on a live Casting Bed or Slag-Sluice channel",
+			"done": false,
+			"id": "thermal_shock",
+			"reward_slag": 75,
+			"title": "Thermal Shock"
+		}
+	],
+	"air_gases": [],
+	"author": "Crucible Architect",
+	"biome_depth": 13,
+	"chandeliers": [
+		{
+			"id": "chan_nave",
+			"max_diff": 3,
+			"min_diff": 1,
+			"pos": [
+				28,
+				14
+			],
+			"winch_pos": [
+				26,
+				10
+			]
+		},
+		{
+			"id": "chan_lockhouse",
+			"max_diff": 3,
+			"min_diff": 1,
+			"pos": [
+				42,
+				14
+			],
+			"winch_pos": [
+				39,
+				11
+			]
+		}
+	],
+	"clerestory_spots": [
+		{
+			"color": "#8fb8eb40",
+			"pos": [
+				6,
+				5
+			]
+		},
+		{
+			"color": "#8fb8eb3d",
+			"pos": [
+				14,
+				5
+			]
+		},
+		{
+			"color": "#a3e0ff47",
+			"pos": [
+				16,
+				4
+			]
+		},
+		{
+			"color": "#ff6b3347",
+			"pos": [
+				13,
+				13
+			]
+		},
+		{
+			"color": "#ff702e4d",
+			"pos": [
+				21,
+				14
+			]
+		},
+		{
+			"color": "#ff6b3347",
+			"pos": [
+				28,
+				13
+			]
+		},
+		{
+			"color": "#a3e0ff47",
+			"pos": [
+				16,
+				22
+			]
+		},
+		{
+			"color": "#a8e0ff42",
+			"pos": [
+				41,
+				10
+			]
+		},
+		{
+			"color": "#ffd17047",
+			"pos": [
+				45,
+				15
+			]
+		},
+		{
+			"color": "#ffcc7542",
+			"pos": [
+				44,
+				26
+			]
+		}
+	],
+	"decor_props": [
+		{
+			"kind": "CRATE_STACK",
+			"offset": [
+				-6.0,
+				2.0
+			],
+			"pos": [
+				4,
+				4
+			]
+		},
+		{
+			"kind": "SUPPLY_BARRELS",
+			"offset": [
+				-6.0,
+				2.0
+			],
+			"pos": [
+				3,
+				12
+			]
+		},
+		{
+			"kind": "WEAPON_RACK",
+			"offset": [
+				6.0,
+				2.0
+			],
+			"pos": [
+				32,
+				3
+			]
+		},
+		{
+			"kind": "WEAPON_RACK",
+			"offset": [
+				6.0,
+				2.0
+			],
+			"pos": [
+				46,
+				4
+			]
+		},
+		{
+			"kind": "CRATE_STACK",
+			"offset": [
+				6.0,
+				2.0
+			],
+			"pos": [
+				46,
+				12
+			]
+		},
+		{
+			"kind": "SUPPLY_BARRELS",
+			"offset": [
+				6.0,
+				2.0
+			],
+			"pos": [
+				46,
+				20
+			]
+		},
+		{
+			"kind": "CRATE_STACK",
+			"offset": [
+				-6.0,
+				4.0
+			],
+			"pos": [
+				9,
+				28
+			]
+		},
+		{
+			"kind": "SUPPLY_BARRELS",
+			"offset": [
+				6.0,
+				4.0
+			],
+			"pos": [
+				45,
+				27
+			]
+		}
+	],
+	"difficulty_conditions": {
+		"1": "CLEAR",
+		"2": "OIL_SEEP",
+		"3": "VOLATILE_AIR"
+	},
+	"doors": [
+		{
+			"barred": false,
+			"material": "IRON",
+			"max_diff": 3,
+			"min_diff": 1,
+			"open": false,
+			"pos": [
+				38,
+				5
+			]
+		},
+		{
+			"barred": false,
+			"material": "WOOD",
+			"max_diff": 3,
+			"min_diff": 1,
+			"open": false,
+			"pos": [
+				7,
+				22
+			]
+		},
+		{
+			"barred": false,
+			"material": "IRON",
+			"max_diff": 3,
+			"min_diff": 1,
+			"open": false,
+			"pos": [
+				37,
+				25
+			]
+		}
+	],
+	"elev_overrides": [
+		{
+			"elev": 4,
+			"pos": [
+				13,
+				5
+			]
+		},
+		{
+			"elev": 4,
+			"pos": [
+				14,
+				5
+			]
+		},
+		{
+			"elev": 4,
+			"pos": [
+				15,
+				5
+			]
+		},
+		{
+			"elev": 3,
+			"pos": [
+				16,
+				5
+			]
+		},
+		{
+			"elev": 4,
+			"pos": [
+				17,
+				5
+			]
+		},
+		{
+			"elev": 4,
+			"pos": [
+				18,
+				5
+			]
+		},
+		{
+			"elev": 3,
+			"pos": [
+				36,
+				5
+			]
+		},
+		{
+			"elev": 3,
+			"pos": [
+				38,
+				5
+			]
+		},
+		{
+			"elev": 4,
+			"pos": [
+				11,
+				8
+			]
+		},
+		{
+			"elev": 3,
+			"pos": [
+				34,
+				8
+			]
+		},
+		{
+			"elev": 3,
+			"pos": [
+				4,
+				9
+			]
+		},
+		{
+			"elev": 2,
+			"pos": [
+				5,
+				10
+			]
+		},
+		{
+			"elev": 2,
+			"pos": [
+				45,
+				10
+			]
+		},
+		{
+			"elev": 2,
+			"pos": [
+				42,
+				14
+			]
+		},
+		{
+			"elev": 2,
+			"pos": [
+				43,
+				14
+			]
+		},
+		{
+			"elev": 2,
+			"pos": [
+				44,
+				14
+			]
+		},
+		{
+			"elev": 2,
+			"pos": [
+				45,
+				14
+			]
+		},
+		{
+			"elev": 2,
+			"pos": [
+				25,
+				15
+			]
+		},
+		{
+			"elev": 2,
+			"pos": [
+				26,
+				15
+			]
+		},
+		{
+			"elev": 2,
+			"pos": [
+				27,
+				15
+			]
+		},
+		{
+			"elev": 2,
+			"pos": [
+				28,
+				15
+			]
+		},
+		{
+			"elev": 2,
+			"pos": [
+				29,
+				15
+			]
+		},
+		{
+			"elev": 2,
+			"pos": [
+				42,
+				15
+			]
+		},
+		{
+			"elev": 2,
+			"pos": [
+				43,
+				15
+			]
+		},
+		{
+			"elev": 2,
+			"pos": [
+				44,
+				15
+			]
+		},
+		{
+			"elev": 2,
+			"pos": [
+				45,
+				15
+			]
+		},
+		{
+			"elev": 2,
+			"pos": [
+				42,
+				16
+			]
+		},
+		{
+			"elev": 2,
+			"pos": [
+				43,
+				16
+			]
+		},
+		{
+			"elev": 2,
+			"pos": [
+				44,
+				16
+			]
+		},
+		{
+			"elev": 2,
+			"pos": [
+				45,
+				16
+			]
+		},
+		{
+			"elev": 2,
+			"pos": [
+				13,
+				18
+			]
+		},
+		{
+			"elev": 2,
+			"pos": [
+				14,
+				18
+			]
+		},
+		{
+			"elev": 2,
+			"pos": [
+				15,
+				18
+			]
+		},
+		{
+			"elev": 2,
+			"pos": [
+				19,
+				19
+			]
+		},
+		{
+			"elev": 2,
+			"pos": [
+				20,
+				19
+			]
+		},
+		{
+			"elev": 2,
+			"pos": [
+				21,
+				19
+			]
+		},
+		{
+			"elev": 2,
+			"pos": [
+				22,
+				19
+			]
+		},
+		{
+			"elev": 2,
+			"pos": [
+				23,
+				19
+			]
+		},
+		{
+			"elev": 0,
+			"pos": [
+				5,
+				22
+			]
+		},
+		{
+			"elev": 0,
+			"pos": [
+				7,
+				22
+			]
+		},
+		{
+			"elev": 0,
+			"pos": [
+				35,
+				25
+			]
+		},
+		{
+			"elev": 0,
+			"pos": [
+				16,
+				27
+			]
+		},
+		{
+			"elev": 0,
+			"pos": [
+				17,
+				27
+			]
+		},
+		{
+			"elev": 0,
+			"pos": [
+				18,
+				27
+			]
+		}
+	],
+	"entry_pos": [
+		5,
+		3
+	],
+	"floor_scars": [
+		{
+			"kind": "SCORCH",
+			"pos": [
+				14,
+				5
+			]
+		},
+		{
+			"kind": "RUBBLE",
+			"pos": [
+				22,
+				4
+			]
+		},
+		{
+			"kind": "SCORCH",
+			"pos": [
+				13,
+				12
+			]
+		},
+		{
+			"kind": "SCORCH",
+			"pos": [
+				28,
+				12
+			]
+		},
+		{
+			"kind": "RUBBLE",
+			"pos": [
+				34,
+				15
+			]
+		},
+		{
+			"kind": "RUBBLE",
+			"pos": [
+				36,
+				15
+			]
+		},
+		{
+			"kind": "SCORCH",
+			"pos": [
+				19,
+				26
+			]
+		},
+		{
+			"kind": "RUBBLE",
+			"pos": [
+				14,
+				24
+			]
+		},
+		{
+			"kind": "SCORCH",
+			"pos": [
+				42,
+				15
+			]
+		},
+		{
+			"kind": "SCORCH",
+			"pos": [
+				42,
+				13
+			]
+		}
+	],
+	"id": "crucible_foundry_grand_01",
+	"industrial_purpose": "5-Stage Obsidian War-Foundry: raw ore rides narrow-gauge rails across the open z=4 Charging Parapet into the upper blast-furnace hopper, pours from twin bellows-fed Blast Furnaces along recessed Slag Channels onto live z=2 Sand-Casting Beds flanking the 5-tile Molten Abyss, plunges via triple-tier Aqueduct Spillway into the z=0 Sunken Quench Vault & Cliffside Counterweight Hoist, and passes through the 3-Beat Drop-Forge Press Gallery into the Finishing & Dispatch Lockhouse.",
+	"map_h": 32,
+	"map_w": 50,
+	"monsters": [
+		{
+			"archetype": "GOBLIN",
+			"armor": 1,
+			"atk": 4,
+			"hp": 14,
+			"id": "summit_skirm",
+			"is_overseer": false,
+			"max_diff": 1,
+			"min_diff": 1,
+			"name": "Charging-Deck Skirmisher",
+			"patrol_pts": [
+				[
+					16,
+					4
+				],
+				[
+					20,
+					4
+				],
+				[
+					20,
+					6
+				],
+				[
+					16,
+					6
+				]
+			],
+			"pos": [
+				16,
+				4
+			]
+		},
+		{
+			"archetype": "SHIELD_WARDEN",
+			"armor": 3,
+			"atk": 5,
+			"hp": 22,
+			"id": "summit_warden_swap",
+			"is_overseer": false,
+			"max_diff": 3,
+			"min_diff": 2,
+			"name": "Charging-Deck Bulwark",
+			"patrol_pts": [
+				[
+					16,
+					4
+				],
+				[
+					20,
+					4
+				],
+				[
+					20,
+					6
+				],
+				[
+					16,
+					6
+				]
+			],
+			"pos": [
+				16,
+				4
+			]
+		},
+		{
+			"archetype": "SHIELD_WARDEN",
+			"armor": 2,
+			"atk": 5,
+			"hp": 20,
+			"id": "summit_valve_guard",
+			"is_overseer": false,
+			"max_diff": 3,
+			"min_diff": 1,
+			"name": "Upper Valve Warden",
+			"patrol_pts": [
+				[
+					31,
+					3
+				],
+				[
+					35,
+					3
+				],
+				[
+					35,
+					6
+				],
+				[
+					31,
+					6
+				]
+			],
+			"pos": [
+				31,
+				3
+			]
+		},
+		{
+			"archetype": "MARKSMAN",
+			"armor": 1,
+			"atk": 6,
+			"hp": 14,
+			"id": "summit_marksman_hard",
+			"is_overseer": false,
+			"max_diff": 3,
+			"min_diff": 2,
+			"name": "Gantry Arbalest",
+			"patrol_pts": [
+				[
+					24,
+					4
+				],
+				[
+					24,
+					6
+				]
+			],
+			"pos": [
+				24,
+				4
+			]
+		},
+		{
+			"archetype": "FOUNDRY_BRUTE",
+			"armor": 2,
+			"atk": 6,
+			"hp": 26,
+			"id": "nave_brute",
+			"is_overseer": false,
+			"max_diff": 3,
+			"min_diff": 1,
+			"name": "Pouring-Floor Brute",
+			"patrol_pts": [
+				[
+					7,
+					12
+				],
+				[
+					14,
+					12
+				],
+				[
+					14,
+					17
+				],
+				[
+					7,
+					17
+				]
+			],
+			"pos": [
+				7,
+				12
+			]
+		},
+		{
+			"archetype": "SHIELD_WARDEN",
+			"armor": 3,
+			"atk": 6,
+			"hp": 28,
+			"id": "overseer_vip",
+			"is_overseer": true,
+			"max_diff": 3,
+			"min_diff": 1,
+			"name": "Iron-Kiln Overseer Kael",
+			"patrol_pts": [
+				[
+					26,
+					13
+				],
+				[
+					31,
+					13
+				],
+				[
+					31,
+					16
+				],
+				[
+					26,
+					16
+				]
+			],
+			"pos": [
+				26,
+				13
+			]
+		},
+		{
+			"archetype": "ARC_ZEALOT",
+			"armor": 1,
+			"atk": 6,
+			"hp": 16,
+			"id": "nave_zealot_apex",
+			"is_overseer": false,
+			"max_diff": 3,
+			"min_diff": 3,
+			"name": "Crucible Arc-Zealot",
+			"patrol_pts": [
+				[
+					10,
+					18
+				],
+				[
+					15,
+					18
+				]
+			],
+			"pos": [
+				10,
+				18
+			]
+		},
+		{
+			"archetype": "SHIELD_WARDEN",
+			"armor": 2,
+			"atk": 5,
+			"hp": 20,
+			"id": "pit_warden",
+			"is_overseer": false,
+			"max_diff": 3,
+			"min_diff": 1,
+			"name": "Quench-Vault Warden",
+			"patrol_pts": [
+				[
+					10,
+					22
+				],
+				[
+					10,
+					25
+				],
+				[
+					13,
+					25
+				],
+				[
+					13,
+					22
+				]
+			],
+			"pos": [
+				10,
+				22
+			]
+		},
+		{
+			"archetype": "GOBLIN",
+			"armor": 1,
+			"atk": 4,
+			"hp": 14,
+			"id": "pit_skirm",
+			"is_overseer": false,
+			"max_diff": 3,
+			"min_diff": 1,
+			"name": "Slag-Trench Runner",
+			"patrol_pts": [
+				[
+					19,
+					25
+				],
+				[
+					21,
+					25
+				],
+				[
+					21,
+					27
+				],
+				[
+					19,
+					27
+				]
+			],
+			"pos": [
+				19,
+				25
+			]
+		},
+		{
+			"archetype": "ARC_ZEALOT",
+			"armor": 1,
+			"atk": 5,
+			"hp": 16,
+			"id": "pit_zealot",
+			"is_overseer": false,
+			"max_diff": 3,
+			"min_diff": 1,
+			"name": "Hoist-Pit Arc-Zealot",
+			"patrol_pts": [
+				[
+					27,
+					22
+				],
+				[
+					30,
+					22
+				],
+				[
+					30,
+					26
+				],
+				[
+					27,
+					26
+				]
+			],
+			"pos": [
+				27,
+				22
+			]
+		},
+		{
+			"archetype": "MARKSMAN",
+			"armor": 1,
+			"atk": 6,
+			"hp": 15,
+			"id": "gallery_marksman",
+			"is_overseer": false,
+			"max_diff": 3,
+			"min_diff": 1,
+			"name": "Catwalk Sniper",
+			"patrol_pts": [
+				[
+					40,
+					4
+				],
+				[
+					45,
+					4
+				],
+				[
+					45,
+					8
+				],
+				[
+					40,
+					8
+				]
+			],
+			"pos": [
+				40,
+				4
+			]
+		},
+		{
+			"archetype": "SHIELD_WARDEN",
+			"armor": 3,
+			"atk": 6,
+			"hp": 22,
+			"id": "lockhouse_warden",
+			"is_overseer": false,
+			"max_diff": 3,
+			"min_diff": 1,
+			"name": "Lockhouse Gate-Warden",
+			"patrol_pts": [
+				[
+					41,
+					14
+				],
+				[
+					44,
+					14
+				],
+				[
+					44,
+					17
+				],
+				[
+					41,
+					17
+				]
+			],
+			"pos": [
+				41,
+				14
+			]
+		},
+		{
+			"archetype": "POWDER_BEARER",
+			"armor": 1,
+			"atk": 5,
+			"hp": 15,
+			"id": "shrine_guard",
+			"is_overseer": false,
+			"max_diff": 3,
+			"min_diff": 1,
+			"name": "Tempering-Vault Sapper",
+			"patrol_pts": [
+				[
+					39,
+					24
+				],
+				[
+					44,
+					24
+				]
+			],
+			"pos": [
+				39,
+				24
+			]
+		},
+		{
+			"archetype": "MARKSMAN",
+			"armor": 1,
+			"atk": 7,
+			"hp": 16,
+			"id": "gallery_apex_marksman",
+			"is_overseer": false,
+			"max_diff": 3,
+			"min_diff": 3,
+			"name": "Citadel Deadeye",
+			"patrol_pts": [
+				[
+					41,
+					7
+				],
+				[
+					45,
+					7
+				]
+			],
+			"pos": [
+				41,
+				7
+			]
+		}
+	],
+	"notes": "Masterpiece 2.0 50x32 5-tier Ch.V Obsidian Foundry (z=0..4): Frame-1 open z=4 Charging Parapet Overlook, 4-tile Bowling Drop-Chute, Bellows Draft Damper, exclusive Upper Saw-Carriage Gap, Wide 5-Tile Central Molten Abyss w/ Switch-Braked Ore-Shuttle & Mid-Abyss Prism Pier + separate Southern Brute Timber Bridge, Slag-Sluice Diverter, Exposed Cliffside Forge Hoist, Wall-to-Wall 3-Beat Drop-Forge Press Gallery, Open z=3 Iron Sniper Catwalk & Contested Lockhouse Finale.",
+	"obstacles": [
+		{
+			"active_dur": 1.6,
+			"damage": 0,
+			"dir": [
+				1,
+				0
+			],
+			"id": "bellows_damper_upper",
+			"kind": "BELLOWS_DAMPER",
+			"length": 4,
+			"linked_switch_pos": [
+				-1,
+				-1
+			],
+			"max_diff": 3,
+			"min_diff": 1,
+			"period": 6.5,
+			"phase": 0.0,
+			"pos": [
+				20,
+				5
+			],
+			"start_open": false
+		},
+		{
+			"active_dur": 1.05,
+			"damage": 6,
+			"dir": [
+				0,
+				1
+			],
+			"id": "flame_summit",
+			"kind": "FLAME_VENT",
+			"length": 3,
+			"linked_switch_pos": [
+				-1,
+				-1
+			],
+			"max_diff": 3,
+			"min_diff": 1,
+			"period": 3.2,
+			"phase": 0.9,
+			"pos": [
+				22,
+				3
+			],
+			"start_open": false
+		},
+		{
+			"active_dur": 1.5,
+			"damage": 7,
+			"dir": [
+				1,
+				0
+			],
+			"id": "saw_chasm_ride",
+			"kind": "SAW_TRACK",
+			"length": 5,
+			"linked_switch_pos": [
+				-1,
+				-1
+			],
+			"max_diff": 3,
+			"min_diff": 1,
+			"period": 4.6,
+			"phase": 0.0,
+			"pos": [
+				26,
+				5
+			],
+			"start_open": false
+		},
+		{
+			"active_dur": 0.85,
+			"damage": 6,
+			"dir": [
+				0,
+				1
+			],
+			"id": "flame_chasm_cross",
+			"kind": "FLAME_VENT",
+			"length": 3,
+			"linked_switch_pos": [
+				-1,
+				-1
+			],
+			"max_diff": 3,
+			"min_diff": 1,
+			"period": 3.4,
+			"phase": 1.5,
+			"pos": [
+				28,
+				3
+			],
+			"start_open": false
+		},
+		{
+			"active_dur": 1.1,
+			"damage": 8,
+			"dir": [
+				-1,
+				0
+			],
+			"id": "saw_summit_apex",
+			"kind": "SAW_TRACK",
+			"length": 4,
+			"linked_switch_pos": [
+				-1,
+				-1
+			],
+			"max_diff": 3,
+			"min_diff": 3,
+			"period": 3.0,
+			"phase": 1.7,
+			"pos": [
+				17,
+				7
+			],
+			"start_open": false
+		},
+		{
+			"active_dur": 1.25,
+			"damage": 0,
+			"dir": [
+				0,
+				1
+			],
+			"id": "seal_summit",
+			"kind": "SEAL_LOCK",
+			"length": 1,
+			"linked_switch_pos": [
+				-1,
+				-1
+			],
+			"max_diff": 3,
+			"min_diff": 1,
+			"period": 1.25,
+			"phase": 0.0,
+			"pos": [
+				33,
+				4
+			],
+			"start_open": false
+		},
+		{
+			"active_dur": 0.95,
+			"damage": 0,
+			"dir": [
+				1,
+				0
+			],
+			"id": "shuttle_chasm",
+			"kind": "RAIL_SHUTTLE",
+			"length": 7,
+			"linked_switch_pos": [
+				17,
+				12
+			],
+			"max_diff": 3,
+			"min_diff": 1,
+			"period": 5.2,
+			"phase": 0.4,
+			"pos": [
+				18,
+				12
+			],
+			"start_open": false
+		},
+		{
+			"active_dur": 2.0,
+			"damage": 0,
+			"dir": [
+				1,
+				0
+			],
+			"id": "slag_vault_gate",
+			"kind": "SLAG_SEALED_GATE",
+			"length": 1,
+			"linked_switch_pos": [
+				-1,
+				-1
+			],
+			"max_diff": 3,
+			"min_diff": 1,
+			"period": 4.0,
+			"phase": 0.0,
+			"pos": [
+				38,
+				12
+			],
+			"start_open": false
+		},
+		{
+			"active_dur": 1.0,
+			"damage": 0,
+			"dir": [
+				1,
+				0
+			],
+			"id": "pulley_grotto_escape",
+			"kind": "SABOTEUR_PULLEY",
+			"length": 1,
+			"linked_switch_pos": [
+				25,
+				16
+			],
+			"max_diff": 3,
+			"min_diff": 1,
+			"period": 2.0,
+			"phase": 0.0,
+			"pos": [
+				22,
+				16
+			],
+			"start_open": false
+		},
+		{
+			"active_dur": 5.5,
+			"damage": 0,
+			"dir": [
+				0,
+				1
+			],
+			"id": "slag_sluice_main",
+			"kind": "SLAG_SLUICE",
+			"length": 5,
+			"linked_switch_pos": [
+				-1,
+				-1
+			],
+			"max_diff": 3,
+			"min_diff": 1,
+			"period": 5.5,
+			"phase": 0.0,
+			"pos": [
+				25,
+				17
+			],
+			"start_open": false
+		},
+		{
+			"active_dur": 0.95,
+			"damage": 6,
+			"dir": [
+				1,
+				0
+			],
+			"id": "flame_nave_hard",
+			"kind": "FLAME_VENT",
+			"length": 3,
+			"linked_switch_pos": [
+				-1,
+				-1
+			],
+			"max_diff": 3,
+			"min_diff": 2,
+			"period": 3.0,
+			"phase": 2.0,
+			"pos": [
+				6,
+				18
+			],
+			"start_open": false
+		},
+		{
+			"active_dur": 0.62,
+			"damage": 12,
+			"dir": [
+				0,
+				1
+			],
+			"id": "piston_nave",
+			"kind": "FORGE_PISTON",
+			"length": 1,
+			"linked_switch_pos": [
+				-1,
+				-1
+			],
+			"max_diff": 3,
+			"min_diff": 1,
+			"period": 3.3,
+			"phase": 0.0,
+			"pos": [
+				34,
+				15
+			],
+			"start_open": false
+		},
+		{
+			"active_dur": 0.62,
+			"damage": 12,
+			"dir": [
+				0,
+				1
+			],
+			"id": "piston_nave_2",
+			"kind": "FORGE_PISTON",
+			"length": 1,
+			"linked_switch_pos": [
+				-1,
+				-1
+			],
+			"max_diff": 3,
+			"min_diff": 1,
+			"period": 3.3,
+			"phase": 1.1,
+			"pos": [
+				36,
+				15
+			],
+			"start_open": false
+		},
+		{
+			"active_dur": 0.85,
+			"damage": 6,
+			"dir": [
+				0,
+				-1
+			],
+			"id": "flame_nave_wave",
+			"kind": "FLAME_VENT",
+			"length": 2,
+			"linked_switch_pos": [
+				-1,
+				-1
+			],
+			"max_diff": 3,
+			"min_diff": 2,
+			"period": 3.3,
+			"phase": 2.2,
+			"pos": [
+				35,
+				16
+			],
+			"start_open": false
+		},
+		{
+			"active_dur": 2.0,
+			"damage": 0,
+			"dir": [
+				0,
+				1
+			],
+			"id": "gate_lockhouse_std",
+			"kind": "WINCH_GATE",
+			"length": 1,
+			"linked_switch_pos": [
+				33,
+				16
+			],
+			"max_diff": 1,
+			"min_diff": 1,
+			"period": 4.0,
+			"phase": 0.0,
+			"pos": [
+				38,
+				15
+			],
+			"start_open": true
+		},
+		{
+			"active_dur": 2.0,
+			"damage": 0,
+			"dir": [
+				0,
+				1
+			],
+			"id": "gate_lockhouse_hard",
+			"kind": "WINCH_GATE",
+			"length": 1,
+			"linked_switch_pos": [
+				33,
+				16
+			],
+			"max_diff": 3,
+			"min_diff": 2,
+			"period": 4.0,
+			"phase": 0.0,
+			"pos": [
+				38,
+				15
+			],
+			"start_open": false
+		},
+		{
+			"active_dur": 1.0,
+			"damage": 6,
+			"dir": [
+				1,
+				0
+			],
+			"id": "shock_pit",
+			"kind": "SHOCK_COIL",
+			"length": 4,
+			"linked_switch_pos": [
+				-1,
+				-1
+			],
+			"max_diff": 3,
+			"min_diff": 1,
+			"period": 3.6,
+			"phase": 0.5,
+			"pos": [
+				15,
+				23
+			],
+			"start_open": false
+		},
+		{
+			"active_dur": 0.92,
+			"damage": 0,
+			"dir": [
+				1,
+				0
+			],
+			"id": "crumble_chasm",
+			"kind": "CRUMBLING_SLAB",
+			"length": 1,
+			"linked_switch_pos": [
+				-1,
+				-1
+			],
+			"max_diff": 3,
+			"min_diff": 1,
+			"period": 4.2,
+			"phase": 0.0,
+			"pos": [
+				24,
+				23
+			],
+			"start_open": false
+		},
+		{
+			"active_dur": 2.0,
+			"damage": 0,
+			"dir": [
+				1,
+				0
+			],
+			"id": "drawbridge_chasm",
+			"kind": "DRAWBRIDGE",
+			"length": 1,
+			"linked_switch_pos": [
+				21,
+				25
+			],
+			"max_diff": 3,
+			"min_diff": 1,
+			"period": 4.0,
+			"phase": 0.0,
+			"pos": [
+				24,
+				26
+			],
+			"start_open": false
+		},
+		{
+			"active_dur": 0.95,
+			"damage": 6,
+			"dir": [
+				0,
+				1
+			],
+			"id": "flame_pit_std",
+			"kind": "FLAME_VENT",
+			"length": 2,
+			"linked_switch_pos": [
+				-1,
+				-1
+			],
+			"max_diff": 3,
+			"min_diff": 1,
+			"period": 3.1,
+			"phase": 1.9,
+			"pos": [
+				24,
+				20
+			],
+			"start_open": false
+		},
+		{
+			"active_dur": 0.95,
+			"damage": 7,
+			"dir": [
+				1,
+				0
+			],
+			"id": "flame_pit_hard",
+			"kind": "FLAME_VENT",
+			"length": 3,
+			"linked_switch_pos": [
+				-1,
+				-1
+			],
+			"max_diff": 3,
+			"min_diff": 2,
+			"period": 2.9,
+			"phase": 2.6,
+			"pos": [
+				26,
+				27
+			],
+			"start_open": false
+		},
+		{
+			"active_dur": 1.0,
+			"damage": 0,
+			"dir": [
+				0,
+				-1
+			],
+			"id": "hoist_quench_mez",
+			"kind": "FORGE_HOIST",
+			"length": 2,
+			"linked_switch_pos": [
+				33,
+				22
+			],
+			"max_diff": 3,
+			"min_diff": 1,
+			"period": 5.0,
+			"phase": 0.2,
+			"pos": [
+				34,
+				22
+			],
+			"start_open": false
+		},
+		{
+			"active_dur": 1.25,
+			"damage": 0,
+			"dir": [
+				0,
+				-1
+			],
+			"id": "seal_pit",
+			"kind": "SEAL_LOCK",
+			"length": 1,
+			"linked_switch_pos": [
+				-1,
+				-1
+			],
+			"max_diff": 3,
+			"min_diff": 1,
+			"period": 1.25,
+			"phase": 0.0,
+			"pos": [
+				10,
+				27
+			],
+			"start_open": false
+		},
+		{
+			"active_dur": 0.68,
+			"damage": 12,
+			"dir": [
+				0,
+				1
+			],
+			"id": "piston_lock_std",
+			"kind": "FORGE_PISTON",
+			"length": 1,
+			"linked_switch_pos": [
+				-1,
+				-1
+			],
+			"max_diff": 3,
+			"min_diff": 1,
+			"period": 3.4,
+			"phase": 0.6,
+			"pos": [
+				42,
+				15
+			],
+			"start_open": false
+		},
+		{
+			"active_dur": 1.0,
+			"damage": 8,
+			"dir": [
+				1,
+				0
+			],
+			"id": "saw_lock_apex",
+			"kind": "SAW_TRACK",
+			"length": 4,
+			"linked_switch_pos": [
+				-1,
+				-1
+			],
+			"max_diff": 3,
+			"min_diff": 3,
+			"period": 2.8,
+			"phase": 2.1,
+			"pos": [
+				41,
+				19
+			],
+			"start_open": false
+		}
+	],
+	"player_pos": [
+		6,
+		5
+	],
+	"props": [
+		{
+			"id": "boulder_cliff",
+			"max_diff": 3,
+			"min_diff": 1,
+			"name": "Drop-Chute Ore Boulder",
+			"orientation": "NE",
+			"pos": [
+				11,
+				7
+			],
+			"prop_kind": "BOULDER"
+		},
+		{
+			"id": "braz_summit_w",
+			"max_diff": 3,
+			"min_diff": 1,
+			"name": "Parapet Hearth",
+			"orientation": "NE",
+			"pos": [
+				9,
+				4
+			],
+			"prop_kind": "BRAZIER"
+		},
+		{
+			"id": "pillar_summit",
+			"max_diff": 3,
+			"min_diff": 1,
+			"name": "Charging Column",
+			"orientation": "NE",
+			"pos": [
+				25,
+				7
+			],
+			"prop_kind": "CRUMBLING_PILLAR"
+		},
+		{
+			"id": "cask_summit",
+			"max_diff": 2,
+			"min_diff": 1,
+			"name": "Upper Pitch Cask",
+			"orientation": "NE",
+			"pos": [
+				24,
+				6
+			],
+			"prop_kind": "OIL_CASK"
+		},
+		{
+			"id": "braz_summit_e",
+			"max_diff": 3,
+			"min_diff": 1,
+			"name": "Valve Hearth",
+			"orientation": "NE",
+			"pos": [
+				32,
+				7
+			],
+			"prop_kind": "BRAZIER"
+		},
+		{
+			"id": "boulder_wmez",
+			"max_diff": 3,
+			"min_diff": 1,
+			"name": "Stamping Boulder",
+			"orientation": "NE",
+			"pos": [
+				6,
+				15
+			],
+			"prop_kind": "BOULDER"
+		},
+		{
+			"id": "cask_wmez",
+			"max_diff": 2,
+			"min_diff": 1,
+			"name": "Casting Pitch Cask",
+			"orientation": "NE",
+			"pos": [
+				15,
+				11
+			],
+			"prop_kind": "OIL_CASK"
+		},
+		{
+			"id": "cask_shuttle_dock",
+			"max_diff": 3,
+			"min_diff": 1,
+			"name": "Shuttle Cargo Cask",
+			"orientation": "NE",
+			"pos": [
+				17,
+				11
+			],
+			"prop_kind": "OIL_CASK"
+		},
+		{
+			"id": "braz_nave_w",
+			"max_diff": 3,
+			"min_diff": 1,
+			"name": "West Pouring Hearth",
+			"orientation": "NE",
+			"pos": [
+				6,
+				16
+			],
+			"prop_kind": "BRAZIER"
+		},
+		{
+			"id": "shrine_saboteur",
+			"max_diff": 3,
+			"min_diff": 1,
+			"name": "Saboteur's Secret Shrine",
+			"orientation": "NE",
+			"pos": [
+				21,
+				15
+			],
+			"prop_kind": "SHRINE"
+		},
+		{
+			"id": "cask_grotto",
+			"max_diff": 3,
+			"min_diff": 1,
+			"name": "Saboteur's Stolen Pitch Cask",
+			"orientation": "NE",
+			"pos": [
+				21,
+				16
+			],
+			"prop_kind": "OIL_CASK"
+		},
+		{
+			"id": "prism_abyss",
+			"max_diff": 3,
+			"min_diff": 1,
+			"name": "Grotto 90° Prism",
+			"orientation": "NE",
+			"pos": [
+				22,
+				15
+			],
+			"prop_kind": "PRISM"
+		},
+		{
+			"id": "cask_nave",
+			"max_diff": 3,
+			"min_diff": 1,
+			"name": "Foreman Pitch Cask",
+			"orientation": "NE",
+			"pos": [
+				31,
+				11
+			],
+			"prop_kind": "OIL_CASK"
+		},
+		{
+			"id": "pillar_nave_a",
+			"max_diff": 3,
+			"min_diff": 1,
+			"name": "Crucible Column A",
+			"orientation": "NE",
+			"pos": [
+				28,
+				17
+			],
+			"prop_kind": "CRUMBLING_PILLAR"
+		},
+		{
+			"id": "pillar_nave_b",
+			"max_diff": 3,
+			"min_diff": 1,
+			"name": "Crucible Column B",
+			"orientation": "NE",
+			"pos": [
+				31,
+				17
+			],
+			"prop_kind": "CRUMBLING_PILLAR"
+		},
+		{
+			"id": "braz_nave_e",
+			"max_diff": 3,
+			"min_diff": 1,
+			"name": "Foreman Hearth",
+			"orientation": "NE",
+			"pos": [
+				33,
+				13
+			],
+			"prop_kind": "BRAZIER"
+		},
+		{
+			"id": "anvil_pit",
+			"max_diff": 3,
+			"min_diff": 1,
+			"name": "Conductive Forge Anvil",
+			"orientation": "NE",
+			"pos": [
+				14,
+				24
+			],
+			"prop_kind": "FORGE_ANVIL"
+		},
+		{
+			"id": "prism_pit_a",
+			"max_diff": 3,
+			"min_diff": 1,
+			"name": "Quench Optical Prism W",
+			"orientation": "NE",
+			"pos": [
+				14,
+				26
+			],
+			"prop_kind": "PRISM"
+		},
+		{
+			"id": "prism_pit_b",
+			"max_diff": 3,
+			"min_diff": 1,
+			"name": "Quench Optical Prism E",
+			"orientation": "NW",
+			"pos": [
+				21,
+				26
+			],
+			"prop_kind": "PRISM"
+		},
+		{
+			"id": "braz_pit",
+			"max_diff": 3,
+			"min_diff": 1,
+			"name": "Quench Vault Brazier",
+			"orientation": "NE",
+			"pos": [
+				17,
+				26
+			],
+			"prop_kind": "BRAZIER"
+		},
+		{
+			"id": "pillar_pit_a",
+			"max_diff": 3,
+			"min_diff": 1,
+			"name": "Hoist Pit Support A",
+			"orientation": "NE",
+			"pos": [
+				28,
+				24
+			],
+			"prop_kind": "CRUMBLING_PILLAR"
+		},
+		{
+			"id": "pillar_pit_b",
+			"max_diff": 3,
+			"min_diff": 1,
+			"name": "Hoist Pit Support B",
+			"orientation": "NE",
+			"pos": [
+				31,
+				24
+			],
+			"prop_kind": "CRUMBLING_PILLAR"
+		},
+		{
+			"id": "boulder_hoist",
+			"max_diff": 3,
+			"min_diff": 1,
+			"name": "Hoist Counterweight Boulder",
+			"orientation": "NE",
+			"pos": [
+				32,
+				23
+			],
+			"prop_kind": "BOULDER"
+		},
+		{
+			"id": "pillar_gallery",
+			"max_diff": 3,
+			"min_diff": 1,
+			"name": "Catwalk Cover Column",
+			"orientation": "NE",
+			"pos": [
+				43,
+				6
+			],
+			"prop_kind": "CRUMBLING_PILLAR"
+		},
+		{
+			"id": "cask_lockhouse",
+			"max_diff": 3,
+			"min_diff": 1,
+			"name": "Lockhouse Pitch Cask",
+			"orientation": "NE",
+			"pos": [
+				44,
+				12
+			],
+			"prop_kind": "OIL_CASK"
+		},
+		{
+			"id": "braz_lockhouse",
+			"max_diff": 3,
+			"min_diff": 1,
+			"name": "Dispatch Hearth",
+			"orientation": "NE",
+			"pos": [
+				45,
+				18
+			],
+			"prop_kind": "BRAZIER"
+		},
+		{
+			"id": "cask_shrine",
+			"max_diff": 3,
+			"min_diff": 1,
+			"name": "Tempering Oil Cask",
+			"orientation": "NE",
+			"pos": [
+				41,
+				26
+			],
+			"prop_kind": "OIL_CASK"
+		},
+		{
+			"id": "shrine_se",
+			"max_diff": 3,
+			"min_diff": 1,
+			"name": "Crucible Leyline Shrine",
+			"orientation": "NE",
+			"pos": [
+				44,
+				26
+			],
+			"prop_kind": "SHRINE"
+		}
+	],
+	"room_meta": [
+		{
+			"name": "Open Ore-Charging Parapet (z=4)",
+			"rect": [
+				2,
+				3,
+				24,
+				6
+			]
+		},
+		{
+			"name": "Upper Smelter Gap & Valve Deck (z=4)",
+			"rect": [
+				27,
+				3,
+				10,
+				6
+			]
+		},
+		{
+			"name": "Central Crucible Pouring Heart (z=2)",
+			"rect": [
+				3,
+				10,
+				31,
+				10
+			]
+		},
+		{
+			"name": "Sunken Quench Vault & Cliffside Hoist (z=0)",
+			"rect": [
+				8,
+				20,
+				27,
+				9
+			]
+		},
+		{
+			"name": "Foreman's Iron Sniper Catwalk (z=3)",
+			"rect": [
+				39,
+				3,
+				9,
+				7
+			]
+		},
+		{
+			"name": "3-Beat Press & Dispatch Lockhouse (z=2)",
+			"rect": [
+				34,
+				11,
+				14,
+				10
+			]
+		},
+		{
+			"name": "SE Leyline Tempering Shrine (z=1)",
+			"rect": [
+				38,
+				22,
+				10,
+				6
+			]
+		}
+	],
+	"scenic_landmarks": [
+		{
+			"axis": "X",
+			"color_kind": "CART",
+			"dir": [
+				1,
+				0
+			],
+			"kind": "ORE_RAIL",
+			"pos": [
+				6,
+				3
+			],
+			"scale": 1.0
+		},
+		{
+			"axis": "X",
+			"color_kind": "GOLD",
+			"dir": [
+				1,
+				0
+			],
+			"kind": "ORE_RAIL",
+			"pos": [
+				8,
+				3
+			],
+			"scale": 1.0
+		},
+		{
+			"axis": "X",
+			"color_kind": "GOLD",
+			"dir": [
+				1,
+				0
+			],
+			"kind": "ORE_RAIL",
+			"pos": [
+				10,
+				3
+			],
+			"scale": 1.0
+		},
+		{
+			"axis": "X",
+			"color_kind": "GOLD",
+			"dir": [
+				1,
+				0
+			],
+			"kind": "ORE_RAIL",
+			"pos": [
+				12,
+				3
+			],
+			"scale": 1.0
+		},
+		{
+			"axis": "X",
+			"color_kind": "GOLD",
+			"dir": [
+				1,
+				0
+			],
+			"kind": "DERAILED_CART",
+			"pos": [
+				13,
+				3
+			],
+			"scale": 1.0
+		},
+		{
+			"axis": "Z",
+			"color_kind": "GOLD",
+			"dir": [
+				0,
+				1
+			],
+			"kind": "BLAST_FURNACE",
+			"pos": [
+				15,
+				2
+			],
+			"scale": 1.0
+		},
+		{
+			"axis": "Z",
+			"color_kind": "SAPPHIRE",
+			"dir": [
+				0,
+				1
+			],
+			"kind": "SPILLWAY_GUTTER",
+			"length": 6,
+			"pos": [
+				16,
+				3
+			],
+			"scale": 1.0
+		},
+		{
+			"axis": "Z",
+			"color_kind": "GOLD",
+			"dir": [
+				1,
+				0
+			],
+			"kind": "BELLOWS_RIG",
+			"pos": [
+				19,
+				2
+			],
+			"scale": 1.0
+		},
+		{
+			"axis": "Z",
+			"color_kind": "GOLD",
+			"dir": [
+				0,
+				1
+			],
+			"kind": "BLAST_FURNACE",
+			"pos": [
+				21,
+				2
+			],
+			"scale": 1.0
+		},
+		{
+			"axis": "Z",
+			"color_kind": "GOLD",
+			"dir": [
+				0,
+				1
+			],
+			"kind": "BLAST_FURNACE",
+			"pos": [
+				13,
+				9
+			],
+			"scale": 1.0
+		},
+		{
+			"axis": "Z",
+			"color_kind": "GOLD",
+			"dir": [
+				-1,
+				0
+			],
+			"kind": "BELLOWS_RIG",
+			"pos": [
+				15,
+				9
+			],
+			"scale": 1.0
+		},
+		{
+			"axis": "Z",
+			"color_kind": "GOLD",
+			"dir": [
+				0,
+				1
+			],
+			"kind": "SLAG_CHANNEL",
+			"length": 2,
+			"pos": [
+				13,
+				10
+			],
+			"scale": 1.0
+		},
+		{
+			"axis": "Z",
+			"color_kind": "GOLD",
+			"dir": [
+				0,
+				1
+			],
+			"kind": "CASTING_BED",
+			"pos": [
+				13,
+				11
+			],
+			"scale": 1.0
+		},
+		{
+			"axis": "Z",
+			"color_kind": "SAPPHIRE",
+			"dir": [
+				0,
+				1
+			],
+			"kind": "SPILLWAY_GUTTER",
+			"length": 11,
+			"pos": [
+				16,
+				9
+			],
+			"scale": 1.0
+		},
+		{
+			"axis": "X",
+			"color_kind": "SAPPHIRE",
+			"dir": [
+				1,
+				0
+			],
+			"kind": "SPILLWAY_GUTTER",
+			"length": 2,
+			"pos": [
+				16,
+				15
+			],
+			"scale": 1.0
+		},
+		{
+			"axis": "X",
+			"color_kind": "SAPPHIRE",
+			"dir": [
+				1,
+				0
+			],
+			"kind": "SCENIC_WATERFALL",
+			"pos": [
+				18,
+				15
+			],
+			"scale": 1.0
+		},
+		{
+			"axis": "X",
+			"color_kind": "SAPPHIRE",
+			"dir": [
+				1,
+				0
+			],
+			"kind": "SABOTEUR_WORKBENCH",
+			"pos": [
+				20,
+				16
+			],
+			"scale": 1.0
+		},
+		{
+			"axis": "Z",
+			"color_kind": "GOLD",
+			"dir": [
+				0,
+				1
+			],
+			"kind": "MOLTEN_CASCADE",
+			"pos": [
+				20,
+				9
+			],
+			"scale": 1.0
+		},
+		{
+			"axis": "Z",
+			"color_kind": "GOLD",
+			"dir": [
+				0,
+				1
+			],
+			"kind": "FOUNDRY_WHEEL",
+			"pos": [
+				21,
+				11
+			],
+			"scale": 1.05
+		},
+		{
+			"axis": "Z",
+			"color_kind": "GOLD",
+			"dir": [
+				0,
+				1
+			],
+			"kind": "CRUCIBLE_CAULDRON",
+			"pos": [
+				21,
+				18
+			],
+			"scale": 1.0
+		},
+		{
+			"axis": "Z",
+			"color_kind": "GOLD",
+			"dir": [
+				0,
+				1
+			],
+			"kind": "BLAST_FURNACE",
+			"pos": [
+				28,
+				9
+			],
+			"scale": 1.0
+		},
+		{
+			"axis": "Z",
+			"color_kind": "GOLD",
+			"dir": [
+				-1,
+				0
+			],
+			"kind": "BELLOWS_RIG",
+			"pos": [
+				30,
+				9
+			],
+			"scale": 1.0
+		},
+		{
+			"axis": "Z",
+			"color_kind": "GOLD",
+			"dir": [
+				0,
+				1
+			],
+			"kind": "SLAG_CHANNEL",
+			"length": 2,
+			"pos": [
+				28,
+				10
+			],
+			"scale": 1.0
+		},
+		{
+			"axis": "Z",
+			"color_kind": "GOLD",
+			"dir": [
+				0,
+				1
+			],
+			"kind": "COLOSSUS_MOLD",
+			"pos": [
+				28,
+				11
+			],
+			"scale": 1.0
+		},
+		{
+			"axis": "X",
+			"color_kind": "GOLD",
+			"dir": [
+				1,
+				0
+			],
+			"kind": "SLAG_CHANNEL",
+			"length": 9,
+			"pos": [
+				29,
+				12
+			],
+			"scale": 1.0
+		},
+		{
+			"axis": "X",
+			"color_kind": "GOLD",
+			"dir": [
+				1,
+				0
+			],
+			"kind": "SLAG_CHANNEL",
+			"length": 3,
+			"pos": [
+				39,
+				12
+			],
+			"scale": 1.0
+		},
+		{
+			"axis": "Z",
+			"color_kind": "GOLD",
+			"dir": [
+				0,
+				1
+			],
+			"kind": "GANTRY_CRANE",
+			"pos": [
+				28,
+				14
+			],
+			"scale": 1.0
+		},
+		{
+			"axis": "Z",
+			"color_kind": "GOLD",
+			"dir": [
+				0,
+				1
+			],
+			"kind": "SLAG_CHANNEL",
+			"length": 5,
+			"pos": [
+				25,
+				17
+			],
+			"scale": 1.0
+		},
+		{
+			"axis": "Z",
+			"color_kind": "SAPPHIRE",
+			"dir": [
+				0,
+				1
+			],
+			"kind": "SPILLWAY_GUTTER",
+			"length": 3,
+			"pos": [
+				16,
+				20
+			],
+			"scale": 1.0
+		},
+		{
+			"axis": "Z",
+			"color_kind": "GOLD",
+			"dir": [
+				0,
+				1
+			],
+			"kind": "CASTING_BED",
+			"pos": [
+				16,
+				22
+			],
+			"scale": 1.0
+		},
+		{
+			"axis": "Z",
+			"color_kind": "GOLD",
+			"dir": [
+				1,
+				0
+			],
+			"kind": "INGOT_STACK",
+			"pos": [
+				11,
+				28
+			],
+			"scale": 1.0
+		},
+		{
+			"axis": "Z",
+			"color_kind": "GOLD",
+			"dir": [
+				-1,
+				0
+			],
+			"kind": "INGOT_STACK",
+			"pos": [
+				30,
+				27
+			],
+			"scale": 1.0
+		},
+		{
+			"axis": "Z",
+			"color_kind": "SAPPHIRE",
+			"dir": [
+				0,
+				1
+			],
+			"kind": "SCENIC_WATERFALL",
+			"pos": [
+				41,
+				9
+			],
+			"scale": 1.0
+		},
+		{
+			"axis": "Z",
+			"color_kind": "GOLD",
+			"dir": [
+				0,
+				1
+			],
+			"kind": "CASTING_BED",
+			"pos": [
+				42,
+				12
+			],
+			"scale": 1.0
+		},
+		{
+			"axis": "X",
+			"color_kind": "GOLD",
+			"dir": [
+				1,
+				0
+			],
+			"kind": "GANTRY_CRANE",
+			"pos": [
+				42,
+				14
+			],
+			"scale": 1.0
+		},
+		{
+			"axis": "Z",
+			"color_kind": "GOLD",
+			"dir": [
+				0,
+				1
+			],
+			"kind": "WARPLATE_STAGING",
+			"pos": [
+				45,
+				12
+			],
+			"scale": 1.0
+		},
+		{
+			"axis": "Z",
+			"color_kind": "GOLD",
+			"dir": [
+				0,
+				-1
+			],
+			"kind": "WARPLATE_STAGING",
+			"pos": [
+				45,
+				18
+			],
+			"scale": 1.0
+		},
+		{
+			"axis": "Z",
+			"color_kind": "GOLD",
+			"dir": [
+				1,
+				0
+			],
+			"kind": "INGOT_STACK",
+			"pos": [
+				40,
+				19
+			],
+			"scale": 1.0
+		},
+		{
+			"axis": "Z",
+			"color_kind": "GOLD",
+			"dir": [
+				-1,
+				0
+			],
+			"kind": "INGOT_STACK",
+			"pos": [
+				46,
+				19
+			],
+			"scale": 1.0
+		}
+	],
+	"stairs_pos": [
+		45,
+		15
+	],
+	"surfaces": [
+		{
+			"kind": "WET",
+			"pos": [
+				10,
+				22
+			],
+			"vol": 2
+		},
+		{
+			"kind": "WET",
+			"pos": [
+				11,
+				22
+			],
+			"vol": 2
+		},
+		{
+			"kind": "WET",
+			"pos": [
+				12,
+				22
+			],
+			"vol": 2
+		},
+		{
+			"kind": "WET",
+			"pos": [
+				10,
+				23
+			],
+			"vol": 2
+		},
+		{
+			"kind": "WET",
+			"pos": [
+				11,
+				23
+			],
+			"vol": 3
+		},
+		{
+			"kind": "WET",
+			"pos": [
+				12,
+				23
+			],
+			"vol": 2
+		},
+		{
+			"kind": "WET",
+			"pos": [
+				10,
+				24
+			],
+			"vol": 2
+		},
+		{
+			"kind": "WET",
+			"pos": [
+				11,
+				24
+			],
+			"vol": 2
+		},
+		{
+			"kind": "WET",
+			"pos": [
+				12,
+				24
+			],
+			"vol": 2
+		},
+		{
+			"kind": "OIL",
+			"pos": [
+				19,
+				28
+			],
+			"vol": 2
+		},
+		{
+			"kind": "OIL",
+			"pos": [
+				20,
+				27
+			],
+			"vol": 2
+		},
+		{
+			"kind": "OIL",
+			"pos": [
+				20,
+				28
+			],
+			"vol": 2
+		}
+	],
+	"terrain_rows": [
+		"##################################################",
+		"##################################################",
+		"##################################################",
+		"#####4444444444434444444444XXX4444444##3333333####",
+		"###444444444444434444444444XXX4444444##333333333##",
+		"##44444444444rrrrrr44444444XXX444444>33333333333##",
+		"##44444444444444344444#4444XXX4444444##333333333##",
+		"##44444444444444344444C4444XXX4444444#2333333333##",
+		"##444444444W4444344444#4444XXX2222v2222333333333##",
+		"##22v22222222###.22###XX#######22222222333333333##",
+		"###23>2222222222.22XXXXX22222222222222#XXXXXXv22##",
+		"###2222222222222.22XXXXX22222222222222#222222222##",
+		"###2222222222222.22XXXXX222222222222222222222222##",
+		"###2222222222222.2XXXXXXX2222222222222#222222222##",
+		"###2222222222222.2XXXXXXX222222222#####222rrrr22##",
+		"###2222222222222.2XX000XXrrrrr222222222222rrrr22##",
+		"###2222222222222.2XX000XX222222222#2###222rrrr22##",
+		"###2222222222222.2XXXXXXX2222222222222#222222222##",
+		"###2222222222rrr.2XXXXXXX2222222222222#222222222##",
+		"####22v###222222.22BBBBB22222222222222C222222222##",
+		"#####..#0000000.0.0000000000000000#222#222222222##",
+		"#####..#0000000.0.00000000000000000222#####v######",
+		"#####>00000000000000000XXX000000000222#.........##",
+		"######.#000000000000000X.X00000000000##.........##",
+		"######.#000000000000000XXX00000000000##.........##",
+		"#######0000000000000000XXX000000000>~...........##",
+		"#######0000000000000000X.X0000000000##..........##",
+		"#######000000000~~~00000C0000000000###........####",
+		"#########000000000000000#00000000#################",
+		"##################################################",
+		"##################################################",
+		"##################################################"
+	],
+	"title": "The Terraced Crucible Works",
+	"traps": [
+		{
+			"jet_dir": [
+				0,
+				-1
+			],
+			"jet_kind": "WALL_FLAME_JET",
+			"kind": "PRESSURE_PLATE",
+			"max_diff": 3,
+			"min_diff": 1,
+			"nozzle_pos": [
+				19,
+				29
+			],
+			"pos": [
+				19,
+				27
+			],
+			"revealed": true
+		}
+	],
+	"version": 1,
+	"wall_hazards": [
+		{
+			"flow_dir": [
+				0,
+				1
+			],
+			"kind": "WATER_GRATE",
+			"pos": [
+				16,
+				2
+			]
+		},
+		{
+			"flow_dir": [
+				0,
+				-1
+			],
+			"kind": "OIL_PIPE",
+			"pos": [
+				20,
+				29
+			]
+		}
+	],
+	"waterfall_flumes": [
+		{
+			"entry_tiles": [
+				[
+					16,
+					3
+				],
+				[
+					16,
+					4
+				],
+				[
+					16,
+					5
+				],
+				[
+					16,
+					6
+				],
+				[
+					16,
+					7
+				],
+				[
+					16,
+					8
+				]
+			],
+			"id": "aqueduct_grotto_flume",
+			"landing_tile": [
+				16,
+				21
+			],
+			"secret_landing_tile": [
+				20,
+				15
+			],
+			"secret_prompt": "⚡ [E] CATCH GROTTO LEDGE!",
+			"secret_waypoints": [
+				[
+					18,
+					15
+				],
+				[
+					20,
+					15
+				]
+			],
+			"secret_window_u": [
+				0.34,
+				0.64
+			],
+			"side_entry_tiles": [
+				[
+					16,
+					15
+				],
+				[
+					17,
+					15
+				]
+			],
+			"source_hazard": [
+				16,
+				2
+			],
+			"waypoints": [
+				[
+					16,
+					8
+				],
+				[
+					16,
+					14
+				],
+				[
+					16,
+					19
+				],
+				[
+					16,
+					21
+				]
+			]
+		}
+	]
+}

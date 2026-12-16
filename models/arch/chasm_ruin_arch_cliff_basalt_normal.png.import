@@ -1,0 +1,44 @@
+[remap]
+
+importer="texture"
+type="CompressedTexture2D"
+uid="uid://c7s407u13tmfs"
+path.s3tc="res://.godot/imported/chasm_ruin_arch_cliff_basalt_normal.png-f9139b673c7e6980ce4b82b6597f955e.s3tc.ctex"
+metadata={
+"imported_formats": ["s3tc_bptc"],
+"vram_texture": true
+}
+generator_parameters={
+"md5": "936d8d69e7f202c0b9ba20ee6359f610"
+}
+
+[deps]
+
+source_file="res://models/arch/chasm_ruin_arch_cliff_basalt_normal.png"
+dest_files=["res://.godot/imported/chasm_ruin_arch_cliff_basalt_normal.png-f9139b673c7e6980ce4b82b6597f955e.s3tc.ctex"]
+
+[params]
+
+compress/mode=2
+compress/high_quality=false
+compress/lossy_quality=0.7
+compress/uastc_level=0
+compress/rdo_quality_loss=0.0
+compress/hdr_compression=1
+compress/normal_map=1
+compress/channel_pack=0
+mipmaps/generate=true
+mipmaps/limit=-1
+roughness/mode=1
+roughness/src_normal="res://models/arch/chasm_ruin_arch_cliff_basalt_normal.png"
+process/channel_remap/red=0
+process/channel_remap/green=1
+process/channel_remap/blue=2
+process/channel_remap/alpha=3
+process/fix_alpha_border=true
+process/premult_alpha=false
+process/normal_map_invert_y=false
+process/hdr_as_srgb=false
+process/hdr_clamp_exposure=false
+process/size_limit=0
+detect_3d/compress_to=0
