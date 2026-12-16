@@ -1,0 +1,40 @@
+name: Godot Headless Tests
+
+on:
+  push:
+    branches: [ main ]
+  pull_request:
+    branches: [ main ]
+  workflow_dispatch:
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Cache Godot 4.7.2
+        id: cache-godot
+        uses: actions/cache@v4
+        with:
+          path: /tmp/godot
+          key: godot-4.7.2-stable-linux-x86_64
+
+      - name: Download Godot 4.7.2
+        if: steps.cache-godot.outputs.cache-hit != 'true'
+        run: |
+          mkdir -p /tmp/godot
+          curl -sSL -o /tmp/godot/godot.zip https://github.com/godotengine/godot-builds/releases/download/4.7.2-stable/Godot_v4.7.2-stable_linux.x86_64.zip
+          unzip -q /tmp/godot/godot.zip -d /tmp/godot
+          mv /tmp/godot/Godot_v4.7.2-stable_linux.x86_64 /tmp/godot/godot
+          chmod +x /tmp/godot/godot
+
+      - name: Warm Godot project cache
+        run: /tmp/godot/godot --headless --path . --import --quit || true
+
+      - name: Run headless test suite
+        run: /tmp/godot/godot --headless --path . -s "res://tests/headless_suite.gd"
+
+      - name: Live scene boot check
+        run: /tmp/godot/godot --headless --path . --quit-after 5
