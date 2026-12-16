@@ -1185,8 +1185,6 @@ func collapse_pillar(pillar: Dictionary, collapse_dir: Vector2i = Vector2i(0, 1)
 				m.realtime.init_entity(b_col)
 				if topple_dir != Vector2i.ZERO:
 					m.realtime.apply_impulse(b_col, Vector2(topple_dir).normalized() * 310.0, 4)
-				if m.realtime.apex != null and m.realtime.apex.torvald != null and str(m.hero_profile.get("quirk_id", "")) == "EARTHBREAKER":
-					m.realtime.apex.torvald.mark_open_room_pitch(b_col, false)
 			break
 
 	m.queue_noise_alert(cp, 11.0)

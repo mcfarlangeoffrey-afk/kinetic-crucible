@@ -123,7 +123,7 @@ func execute_telegraphed_intents() -> bool:
 func _execute_marksman_shot(shooter: Dictionary, shot_dir: Vector2i) -> void:
 	var sp: Vector2i = shooter["pos"]
 	m._lunge_entity(shooter, shot_dir)
-	m.sfx.play("slash", -4.0)
+	m.sfx.play_at("crossbow_shot", m._grid_to_world(sp), -6.5)
 	var closed_d: Dictionary = m._get_closed_doors_dict()
 	var trace: Dictionary = SpellStack.trace_beam(sp, shot_dir, 8, m.walls, m.entities, closed_d, true, shooter)
 	var bpath: Array = trace["path"]
@@ -162,7 +162,7 @@ func _execute_marksman_shot(shooter: Dictionary, shot_dir: Vector2i) -> void:
 func _execute_brute_charge(brute: Dictionary, ch_dir: Vector2i, ch_dist: int) -> void:
 	var bp: Vector2i = brute["pos"]
 	m._spawn_popup(bp, "🐂 BULL CHARGE!", Color("#fb923c"))
-	m.sfx.play("roll", -8.5)
+	m.sfx.play_at("brute_horn", m._grid_to_world(bp), -6.0)
 	m.shake_strength = maxf(m.shake_strength, 4.5)
 	m._slide_entity(brute, ch_dir, ch_dist, 0, 4)
 
@@ -171,7 +171,7 @@ func _execute_shield_bash(warden: Dictionary, b_dir: Vector2i) -> void:
 	var tgt_p: Vector2i = wp + b_dir
 	warden["shield_dir"] = b_dir
 	m._lunge_entity(warden, b_dir)
-	m.sfx.play("forge", -9.0)
+	m.sfx.play_at("shield_block", m._grid_to_world(wp), -7.0)
 	var hit_e: Dictionary = m._get_entity_at(tgt_p)
 	if hit_e.is_empty():
 		m._spawn_popup(tgt_p, "🛡 BASH WHIFF!", Color("#94a3b8"))
@@ -192,7 +192,7 @@ func _execute_powder_toss(sapper: Dictionary, t_pos: Vector2i) -> void:
 	if m.walls.has(t_pos) or m.chasms.has(t_pos):
 		return
 	m._lunge_entity(sapper, Vector2i(signi(t_pos.x - sapper["pos"].x), signi(t_pos.y - sapper["pos"].y)))
-	m.sfx.play("oil", -9.5)
+	m.sfx.play_at("cask_shatter", m._grid_to_world(t_pos), -8.0)
 	m._spawn_popup(t_pos, "💣 OIL & GAS FLASK!", Color("#bef264"))
 	if str(m.surfaces.get(t_pos, "")) in ["", "OIL", "SMOKE", "STEAM"]:
 		m.surfaces[t_pos] = "OIL"
@@ -237,7 +237,7 @@ func resolve_enemy_stack_spell(entry: Dictionary) -> void:
 		var trace: Dictionary = SpellStack.trace_beam(origin, z_dir, 9, m.walls, m.entities, closed_d, true, caster)
 		var bpath: Array = trace["path"]
 		m._spawn_beam_vfx(bpath, Color("#38bdf8"))
-		m.sfx.play("prism", -3.0)
+		m.sfx.play_at("elec_arc", m._grid_to_world(origin), -6.5)
 		if bool(trace["bounced"]):
 			m.combo.register_link("STACK PRISM REFLECT")
 			m._spawn_popup(origin, "◇ SPELL REFLECTED!", Color("#38bdf8"))
@@ -270,7 +270,7 @@ func resolve_enemy_stack_spell(entry: Dictionary) -> void:
 	else:
 		# FIRE Pyre Bolt onto target_pos (can hit Oil/Gas/Ice/Player OR the Zealot itself if Phase-Swapped!)
 		m._spawn_beam_vfx([origin, z_tgt], Color("#fb923c"))
-		m.sfx.play("fire", -9.5)
+		m.sfx.play_at("fire", m._grid_to_world(z_tgt), -8.5)
 		m._apply_thermal_to_tile(z_tgt, 2, true)
 		var v: Dictionary = m._get_entity_at(z_tgt)
 		if not v.is_empty():

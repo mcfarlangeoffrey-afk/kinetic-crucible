@@ -14,7 +14,7 @@
       "difficulty": 2,
       "difficultyLabel": "★★ Standard",
       "colors": ["G", "R"],
-      "description": "Unstoppable human wrecking ball (48 HP · 4 Armor · Momentum Economy). Builds kinetic Momentum in motion to baseball-bat rolling Boulders and airborne foes with his Forge Maul, collapses crumbling pillars, and dominates close-quarters billiards.",
+      "description": "Unstoppable human wrecking ball (48 HP · 4 Armor · Momentum Economy). Wields his Earthbreaker Maul and STR-6 Titan Boot across 5 timed Pause & Jump-Apex Martial Combos, shatters shields & cracked walls, collapses crumbling pillars, and dominates close-quarters billiards.",
       "personalHook": "Descends to shatter the siege-foundry forged from his clan's stolen ore and reclaim the Crown from Malakor's grip.",
       "stats": { "str": 6, "dex": 1, "con": 6, "arc": 1, "int": 1 },
       "skills": { "melee": 7, "evasion": 2, "stealth": 1, "perception": 3, "arcana": 1 },

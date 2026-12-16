@@ -195,6 +195,10 @@ func _refresh_banners() -> void:
 						drill_title_lbl.text = "ACTIVE MASTERY DRILL  ·  %s" % str(dd.get("title", "")).to_upper()
 			if drill_inputs_lbl != null:
 				var inp_txt: String = str(dd.get("inputs", ""))
+				if not demo_on and bool(dd.get("is_combo_drill", false)) and m != null and m.realtime != null and m.realtime.get("martial_combos") != null:
+					var snap_b: Dictionary = m.realtime.martial_combos.get_hud_snapshot()
+					if bool(snap_b.get("active", false)):
+						inp_txt = "%s   |   LIVE: %s" % [inp_txt, str(snap_b.get("step_display", ""))]
 				drill_inputs_lbl.visible = (inp_txt != "")
 				if inp_txt != "":
 					drill_inputs_lbl.text = "[%s]" % inp_txt
@@ -726,13 +730,14 @@ func _rebuild_tab_body() -> void:
 				sp_grid.add_child(btn)
 
 		"DRILLS":
-			# 3 Compact Filter Pills: Active Hero | All Heroes (16) | Physics (10)
+			# 4 Compact Filter Pills: Active Hero | Combo Dojo | All Heroes (16) | Physics (10)
 			var filt_hb := HBoxContainer.new()
 			filt_hb.add_theme_constant_override("separation", 4)
 			tab_body.add_child(filt_hb)
 			for fdef in [
-				["HERO", "Active Hero"],
-				["ALL_HEROES", "All Heroes (%d)" % HeroDrills.HERO_DRILLS.size()],
+				["HERO", "Hero"],
+				["COMBOS", "Combos (%d)" % HeroDrills.get_combo_drills().size()],
+				["ALL_HEROES", "All (%d)" % HeroDrills.HERO_DRILLS.size()],
 				["PHYSICS", "Physics (%d)" % SandboxController.DRILLS.size()],
 			]:
 				var fid: String = str(fdef[0])
@@ -754,6 +759,8 @@ func _rebuild_tab_body() -> void:
 			if drill_filter == "HERO":
 				var cur_hid: String = str(m.hero_data.get("id", "crag_forge"))
 				drills_list = HeroDrills.get_drills_for_hero(cur_hid)
+			elif drill_filter == "COMBOS":
+				drills_list = HeroDrills.get_combo_drills()
 			elif drill_filter == "ALL_HEROES":
 				drills_list = HeroDrills.get_all_hero_drills()
 			else:
@@ -767,11 +774,15 @@ func _rebuild_tab_body() -> void:
 
 			if drill_filter == "HERO":
 				var h_lbl_nm: String = str(m.player_ent.get("name", m.hero_data.get("heroName", "Hero"))).to_upper()
-				_add_section_lbl("%s MASTERY LAB (%d / %d)" % [h_lbl_nm, done_in_view, drills_list.size()])
+				var has_martial_c: bool = (not drills_list.is_empty() and bool(drills_list[0].get("is_combo_drill", false)))
+				var lab_suffix: String = "MARTIAL COMBO DOJO" if has_martial_c else "MASTERY LAB"
+				_add_section_lbl("%s %s (%d / %d)" % [h_lbl_nm, lab_suffix, done_in_view, drills_list.size()])
+			elif drill_filter == "COMBOS":
+				_add_section_lbl("MARTIAL COMBO DOJO — TORVALD (%d / %d)" % [done_in_view, drills_list.size()])
 			elif drill_filter == "ALL_HEROES":
-				_add_section_lbl("ALL HERO MASTERY DRILLS (%d / %d)" % [done_in_view, drills_list.size()])
+				_add_section_lbl("ALL HERO DRILLS (%d / %d)" % [done_in_view, drills_list.size()])
 			else:
-				_add_section_lbl("PHYSICS COMBO DRILLS (%d / %d)" % [done_in_view, drills_list.size()])
+				_add_section_lbl("ARENA PHYSICS SANDBOX (%d / %d)" % [done_in_view, drills_list.size()])
 
 			var last_hero_hdr: String = ""
 			for d in drills_list:

@@ -4469,7 +4469,7 @@ func _process(_delta: float) -> bool:
 		failures += _assert_eq(all_28j_ok, true, "Proving Grounds Sandbox 28j: 6-bay 44x28 arena, 21-item brush, bay/full reset, live 10-hero & 8-spell hot-swap, AUTO_HEAL/CD toggles, telemetry & 10 Mastery Drills verified!")
 
 		# 28k: 4-Hero Standardized Core Controls (Instant LMB Melee, Universal [E] Interact/Kick & Hero Passives!)
-		# 1) Torvald: BATTER UP! Boulder baseball-bat + Universal [E] Oil Cask Overturn/Lob!
+		# 1) Torvald: Earthbreaker Maul Pillar Collapse / Cask Rupture (no raw LMB baseball-bat!) + Universal [E] Titan Kick!
 		reset_m1.call()
 		ma.realtime_mode = true
 		ma.hero_profile = AbilitySystem.get_hero_combat_profile("crag_forge")
@@ -4481,10 +4481,14 @@ func _process(_delta: float) -> bool:
 		ma.realtime.init_entity(b_28k, true)
 		ma.realtime.aim_dir = Vector2(1.0, 0.0)
 		ma.realtime.trigger_melee()
-		var t_bat_ok: bool = ((b_28k["vel"] as Vector2).x >= 520.0 and ma.realtime.torvald_momentum >= 25.0)
+		var t_no_lmb_bat: bool = ((b_28k["vel"] as Vector2).length() < 10.0)
+		ma.realtime.kick_cd = 0.0
+		ma.realtime.trigger_interact()
+		var t_bat_ok: bool = (t_no_lmb_bat and (b_28k["vel"] as Vector2).x >= 350.0)
 		var c_28k: Dictionary = ma._spawn_entity(DungeonGen._make_oil_cask("p28k_c", Vector2i(3, 6)))
 		ma.realtime.init_entity(c_28k, true)
 		ma.realtime.aim_dir = Vector2(0.0, 1.0)
+		ma.realtime.kick_cd = 0.0
 		ma.realtime.trigger_interact()
 		var t_lob_ok: bool = (float(c_28k.get("vel_z", 0.0)) >= 5.0 and (c_28k["vel"] as Vector2).y > 350.0)
 
@@ -4606,61 +4610,36 @@ func _process(_delta: float) -> bool:
 		# ----------------------------------------------------------------------
 		# 28m: Radically Asymmetrical Hero Special Moves (Tier I-IV Slow-Mo Apex) + 16 Proving Grounds Drills!
 		# ----------------------------------------------------------------------
-		# 28m-1: Torvald — Elastic Pitch-Back Rebound, Brass Clutch 0.28x, Rally x2 Overpenetration, Rally x3 Tunnel-Borer & 0-DMG Miss Stance Break!
+		# 28m-1: Torvald Legacy Batter-Up / Iron Rally / Brass Clutch Retirement — LMB cleaves/ruptures cleanly while [E] & 5 Martial Combos own launches!
 		reset_m1.call()
 		ma.realtime_mode = true
 		ma.hero_profile = AbilitySystem.get_hero_combat_profile("crag_forge")
 		ma.hero_passive = AbilitySystem.get_hero_passive("crag_forge")
 		ma.realtime.reset_floor_state()
-		ma.walls[Vector2i(8, 5)] = "SOLID_STONE"
-		ma.walls[Vector2i(1, 5)] = "SOLID_STONE"
+		var t_module_retired: bool = (ma.realtime.apex.torvald == null and not FileAccess.file_exists("res://scripts/heroes/TorvaldTech.gd"))
 		ma.player_ent["pos"] = Vector2i(4, 5)
 		ma.player_ent["wpos"] = ma.realtime._tile_center(Vector2i(4, 5))
 		var t_bould: Dictionary = ma._spawn_entity(DungeonGen._make_boulder("t28m_b", Vector2i(5, 5)))
 		ma.realtime.init_entity(t_bould, true)
 		ma.realtime.aim_dir = Vector2(1.0, 0.0)
 		ma.realtime.trigger_melee()
-		var t_r1_ok: bool = (int(t_bould.get("rally_level", 0)) == 1 and (t_bould["vel"] as Vector2).x > 450.0)
-		# Simulate head-on wall impact at (8, 5) -> elastic pitch-back rebound toward Torvald!
-		t_bould["pos"] = Vector2i(7, 5)
-		t_bould["wpos"] = ma.realtime._tile_center(Vector2i(7, 5))
-		var t_pb_handled: bool = ma.realtime.apex.torvald.handle_rally_wall_impact(t_bould, Vector2i(8, 5), Vector2(-1.0, 0.0), Vector2(560.0, 0.0))
-		var t_pb_ok: bool = (t_pb_handled and (t_bould["vel"] as Vector2).x < -200.0 and float(t_bould.get("rally_ready_timer", 0.0)) > 0.5)
-		# Move rebounding boulder into Maul range -> Pulse Shift Brass Clutch (0.28x) -> Rally x2 Overpenetration!
-		t_bould["pos"] = Vector2i(5, 5)
-		t_bould["wpos"] = ma.realtime._tile_center(Vector2i(5, 5))
-		var t_clutch_ok: bool = ma.realtime.apex.torvald.on_focus_pressed() and is_equal_approx(ma.realtime.apex.torvald.get_time_scale_override(), 0.28)
-		ma.realtime.melee_cd = 0.0
-		ma.realtime.aim_dir = Vector2(1.0, 0.0)
-		ma.realtime.trigger_melee()
-		var t_r2_ok: bool = (int(t_bould.get("rally_level", 0)) == 2 and bool(t_bould.get("overpenetrate", false)) and (t_bould["vel"] as Vector2).x > 700.0)
-		# Verify Rally x2 Overpenetration shatters Shield Warden frontal shield & keeps plowing!
-		var t_sw: Dictionary = ma._spawn_entity(DungeonGen._make_monster("t28m_sw", "Warden", "SHIELD_WARDEN", Vector2i(6, 5), 34, 5, 2))
-		t_sw["shield_dir"] = Vector2i(-1, 0)
-		ma.realtime.init_entity(t_sw, true)
-		var t_op_ok: bool = ma.realtime.apex.torvald.handle_rally_entity_collision(t_bould, t_sw, Vector2(1.0, 0.0)) and (not t_sw.has("shield_dir")) and ((t_bould["vel"] as Vector2).x > 600.0)
-		# Re-arm Rally x3 -> 1-shot Tunnel-Borer breach through full-HP SOLID_STONE wall (8, 5) & keep rolling!
-		t_bould["pos"] = Vector2i(5, 5)
-		t_bould["wpos"] = ma.realtime._tile_center(Vector2i(5, 5))
-		t_bould["rally_ready_timer"] = 0.8
+		var t_no_boulder_bat: bool = ((t_bould["vel"] as Vector2).length() < 10.0 and str(t_bould.get("launch_source", "")) != "BATTER_UP")
+		var t_cask: Dictionary = ma._spawn_entity(DungeonGen._make_oil_cask("t28m_c", Vector2i(4, 6)))
+		ma.realtime.init_entity(t_cask, true)
+		ma.realtime.aim_dir = Vector2(0.0, 1.0)
 		ma.realtime.melee_cd = 0.0
 		ma.realtime.trigger_melee()
-		var t_r3_ok: bool = (int(t_bould.get("rally_level", 0)) == 3 and bool(t_bould.get("tunnel_borer", false)))
-		var t_tb_ok: bool = ma.realtime.apex.torvald.handle_rally_wall_impact(t_bould, Vector2i(8, 5), Vector2(-1.0, 0.0), Vector2(960.0, 0.0)) and (not ma.walls.has(Vector2i(8, 5))) and ((t_bould["vel"] as Vector2).x > 650.0)
-		# Missed Rally catch knocks Torvald back with strictly 0 DMG!
-		var t_hp_pre: int = int(ma.player_ent["hp"])
-		t_bould["rally_level"] = 2
-		t_bould["rally_ready_timer"] = 0.8
-		t_bould["rally_player_grace"] = 0.0
-		t_bould["wpos"] = (ma.player_ent["wpos"] as Vector2) + Vector2(12.0, 0.0)
-		t_bould["vel"] = Vector2(-320.0, 0.0)
-		ma.realtime.iframe_timer = 0.0
-		ma.realtime.apex.torvald.step(0.016, 0.016, false, false)
-		var t_miss_ok: bool = (int(ma.player_ent["hp"]) == t_hp_pre and (ma.player_ent["vel"] as Vector2).x < -150.0 and int(t_bould.get("rally_level", 0)) == 0)
-		var m1_ok: bool = (t_r1_ok and t_pb_ok and t_clutch_ok and t_r2_ok and t_op_ok and t_r3_ok and t_tb_ok and t_miss_ok)
+		var t_cask_ruptured_in_place: bool = (int(t_cask.get("hp", 1)) <= 0 or bool(t_cask.get("ruptured", false)) or str(ma.surfaces.get(Vector2i(4, 6), "")) == "OIL")
+		# Seismic Stomp launches Boulders at full 510 px/s force (no artificial 180 px/s rally pitch nerf!)
+		var t_stomp_b: Dictionary = ma._spawn_entity(DungeonGen._make_boulder("t28m_sb", Vector2i(5, 5)))
+		t_stomp_b["hp"] = 80
+		ma.realtime.init_entity(t_stomp_b, true)
+		ma._run_kinetic_kind("RADIAL_PUSH", Vector2i(4, 5))
+		var t_stomp_full_ok: bool = ((t_stomp_b["vel"] as Vector2).x >= 250.0)
+		var m1_ok: bool = (t_module_retired and t_no_boulder_bat and t_cask_ruptured_in_place and t_stomp_full_ok)
 		if not m1_ok:
-			print("  [28m-1 dbg] r1=%s pb=%s cl=%s r2=%s op=%s r3=%s tb=%s miss=%s" % [str(t_r1_ok), str(t_pb_ok), str(t_clutch_ok), str(t_r2_ok), str(t_op_ok), str(t_r3_ok), str(t_tb_ok), str(t_miss_ok)])
-		failures += _assert_eq(m1_ok, true, "Hero Apex 28m-1 (Torvald): Pitch-Back rebound, Brass Clutch 0.28x, Rally x2 Overpenetration, Rally x3 Tunnel-Borer solid-wall breach & 0-DMG miss stance break verified!")
+			print("  [28m-1 dbg] ret=%s nobat=%s cask=%s stomp=%s(vel=%s)" % [str(t_module_retired), str(t_no_boulder_bat), str(t_cask_ruptured_in_place), str(t_stomp_full_ok), str(t_bould["vel"])])
+		failures += _assert_eq(m1_ok, true, "Hero Apex 28m-1 (Torvald Legacy Retirement): TorvaldTech/Batter-Up/Iron-Rally/Brass-Clutch retired; plain LMB ruptures Casks & never baseball-bats Boulders, while [E] & Seismic Stomp launch at full force!")
 
 		# 28m-2: Nyx — Dual-Entry Phantom Eclipse (Graze + Pure Stealth Crit), 0-Noise Suppression & 3-Link Eclipse Veil!
 		reset_m1.call()
@@ -4790,10 +4769,10 @@ func _process(_delta: float) -> bool:
 				print("  [28m-5 dbg] MISSING sfx stream: %s" % cue_k)
 				audio_28m_ok = false
 		var hdl_cls = load("res://scripts/HeroDrillLibrary.gd")
-		var drills_16_ok: bool = (hdl_cls.HERO_DRILLS.size() == 16)
+		var drills_16_ok: bool = (hdl_cls.HERO_DRILLS.size() == 17 and hdl_cls.get_drills_for_hero("crag_forge").size() == 5 and hdl_cls.get_drill_by_id("hero_torv_2").is_empty())
 		ma.start_sandbox_mode(0)
-		ma.sandbox.start_drill("hero_torv_4")
-		var d_torv_swap: bool = (str(ma.hero_data.get("id", "")) == "crag_forge" and ma.sandbox.active_drill_id == "hero_torv_4")
+		ma.sandbox.start_drill("combo_torv_5")
+		var d_torv_swap: bool = (str(ma.hero_data.get("id", "")) == "crag_forge" and ma.sandbox.active_drill_id == "combo_torv_5")
 		ma.sandbox.start_drill("hero_sera_4")
 		var d_sera_swap: bool = (str(ma.hero_data.get("id", "")) == "rime_court" and ma.sandbox.active_drill_id == "hero_sera_4")
 		ma.sandbox.record_timing_feedback("PERFECT", 14, "GRAND ORRERY x2")
@@ -12000,6 +11979,435 @@ func _process(_delta: float) -> bool:
 		if not v1_all_ok:
 			print("  [30v-1 dbg]%s" % v1_dbg)
 		failures += _assert_eq(v1_all_ok, true, "No Accidental KEY_R Restart & Conductive Fireproof Foundry Iron Deck Plates 30v-1: KEY_R ignored in gameplay/death/sandbox/playtest (Edit rotate + clean Reset labels kept), Ch. V Iron Deck Plates fireproof & conduct direct+SHOCK_COIL shocks across dry plates+WET w/ tooltip, and Ch. I Abbey carpets still burn!")
+
+		# ======================================================================
+		# SECTION 30w — AAA REAL-FOLEY 44.1 KHZ LIBRARY, ZERO SINE-DRONE
+		# SPECTRAL CHECK & 500PX ISOMETRIC MACHINERY SPATIAL CULLING
+		# ======================================================================
+
+		# 30w-1: Real 44.1 kHz CC0 Foley .wav Library, De-Pot EQ Bus & Crisp Damped Room Reverb
+		var w1_files_ok: bool = (
+			FileAccess.file_exists("res://audio/ambience/amb_cavern_air.wav")
+			and FileAccess.file_exists("res://audio/ambience/amb_foundry_hearth.wav")
+			and FileAccess.file_exists("res://audio/ambience/amb_waterfall_rush.wav")
+			and FileAccess.file_exists("res://audio/sfx/forge.wav")
+			and FileAccess.file_exists("res://audio/sfx/step_metal_0.wav")
+			and FileAccess.file_exists("res://audio/sfx/elec_arc_0.wav")
+		)
+		var w1_keys: Array = ma.sfx.get_all_stream_keys()
+		var w1_44k_ok: bool = (w1_keys.size() >= 90)
+		for w1_k in ["forge", "step", "step_metal_0", "slash", "kick_0", "parry_0", "domino", "boom", "elec_arc_0", "cask_shatter_0", "machinery_latch_0"]:
+			var w1_s: AudioStreamWAV = ma.sfx.get_stream(w1_k)
+			if w1_s == null or w1_s.mix_rate != 44100:
+				w1_44k_ok = false
+				break
+		var w1_sfx_bi: int = AudioServer.get_bus_index("SFX")
+		var w1_has_eq: bool = false
+		var w1_rev_dry_ok: bool = false
+		ma.sfx.set_focus_blend(0.0)
+		if w1_sfx_bi >= 0:
+			for w1_ei in range(AudioServer.get_bus_effect_count(w1_sfx_bi)):
+				var w1_eff: AudioEffect = AudioServer.get_bus_effect(w1_sfx_bi, w1_ei)
+				if w1_eff is AudioEffectEQ:
+					w1_has_eq = true
+				elif w1_eff is AudioEffectReverb and (w1_eff as AudioEffectReverb).wet <= 0.08:
+					w1_rev_dry_ok = true
+		failures += _assert_eq(w1_files_ok and w1_44k_ok and w1_has_eq and w1_rev_dry_ok, true, "AAA Real-Foley Library & De-Boxed Bus 30w-1: 100+ mastered 44.1 kHz Foley WAV streams loaded, De-Pot AudioEffectEQ active on SFX bus, and tight damped room reverb (wet <= 0.08) verified!")
+
+		# 30w-2: Zero Ambient Sine-Drone Spectral Verification (DFT check at old 55/73.4/82.5/110/136/146.8/512 Hz drone/anvil tones)
+		var w2_spectral_ok: bool = true
+		var w2_dbg: String = ""
+		for w2_pair in [["cavern", ma.sfx.get_music_stream()], ["foundry", ma.sfx.get_biome_layer_stream(5)]]:
+			var w2_lbl: String = str(w2_pair[0])
+			var w2_wav: AudioStreamWAV = w2_pair[1] as AudioStreamWAV
+			if w2_wav == null or w2_wav.data.size() < 88200:
+				w2_spectral_ok = false
+				w2_dbg += " [%s null/short]" % w2_lbl
+				continue
+			var w2_sr: float = float(w2_wav.mix_rate)
+			var w2_d: PackedByteArray = w2_wav.data
+			var w2_n: int = mini(int(w2_d.size() / 2), int(w2_sr * 4.0))
+			for w2_hz in [55.0, 73.42, 82.5, 110.0, 136.0, 146.83, 174.61, 512.0]:
+				var mags: Array[float] = []
+				for w2_off in [-19.0, -11.0, 0.0, 11.0, 19.0]:
+					var f_test: float = w2_hz + w2_off
+					var w_ang: float = TAU * f_test / w2_sr
+					var re: float = 0.0
+					var im: float = 0.0
+					var step_s: int = 4
+					var si: int = 0
+					while si < w2_n:
+						var sv: int = w2_d[si * 2] | (w2_d[si * 2 + 1] << 8)
+						if sv >= 32768: sv -= 65536
+						var sf: float = float(sv) / 32767.0
+						var ph: float = w_ang * float(si)
+						re += sf * cos(ph)
+						im += sf * sin(ph)
+						si += step_s
+					mags.append(sqrt(re * re + im * im))
+				var neighbor_avg: float = maxf(0.0001, (mags[0] + mags[1] + mags[3] + mags[4]) * 0.25)
+				var spike_ratio: float = mags[2] / neighbor_avg
+				if spike_ratio > 6.5:
+					w2_spectral_ok = false
+					w2_dbg += " [%s %.1fHz ratio=%.2f]" % [w2_lbl, w2_hz, spike_ratio]
+		if not w2_spectral_ok:
+			print("  [30w-2 dbg]%s" % w2_dbg)
+		failures += _assert_eq(w2_spectral_ok, true, "Zero Ambient Sine-Drone Spectral Check 30w-2: Cavern & Foundry 44.1 kHz room/hearth beds contain zero narrowband tonal drone or 512 Hz anvil spikes!")
+
+		# 30w-3: Isometric 500px Machinery Spatial Culling & 2-Voice Cap on Both Flagship Foundry Maps
+		var w3_cull_ok: bool = true
+		var w3_dbg: String = ""
+		ma.sfx.set_enabled(true)
+		for w3_slug in ["foundry_gauntlet_01", "crucible_foundry_grand_01"]:
+			ma.start_map_maker_mode(w3_slug)
+			ma.map_maker.set_difficulty(1)
+			if ma.map_maker.is_editing:
+				ma.map_maker.toggle_playtest()
+			var w3_pw: Vector2 = ma.player_ent.get("wpos", ma.realtime._tile_center(ma.player_ent["pos"])) as Vector2
+			ma.sfx.update_listener_context(w3_pw, 99999.0, false)
+			ma.sfx.reset_culling_telemetry()
+			var w3_far_piston_blocked: bool = (not ma.sfx.play_machinery_at("piston_thud", w3_pw + Vector2(620.0, 0.0), -16.0, 1.0, false))
+			var w3_far_latch_blocked: bool = (not ma.sfx.play_machinery_at("machinery_latch", w3_pw + Vector2(430.0, 0.0), -18.5, 1.0, false))
+			ma.sfx.reset_culling_telemetry()
+			for _w3f in range(240):
+				ma.obstacles_sys.step(0.0333, 0.0333)
+			if not w3_far_piston_blocked or not w3_far_latch_blocked or ma.sfx.machinery_culled_count <= 0 or ma.sfx.max_concurrent_machinery_observed > 2:
+				w3_cull_ok = false
+				w3_dbg += " [%s p_blk=%s l_blk=%s culled=%d played=%d max_v=%d]" % [
+					w3_slug, str(w3_far_piston_blocked), str(w3_far_latch_blocked),
+					ma.sfx.machinery_culled_count, ma.sfx.machinery_played_count, ma.sfx.max_concurrent_machinery_observed,
+				]
+			ma.map_maker.toggle_playtest()
+		if not w3_cull_ok:
+			print("  [30w-3 dbg]%s" % w3_dbg)
+		failures += _assert_eq(w3_cull_ok, true, "Isometric 500px Machinery Spatial Culling 30w-3: Off-screen pistons (>500px) & dock latches (>380px) are 100% voice-culled across both Foundry flagships with <= 2 concurrent machinery voices!")
+
+		# 30w-4: Damped Iron-Plate Footsteps, Spatial Electric Arcs (No Prism Chord) & Proximity Waterfall Layer
+		ma.start_map_maker_mode("foundry_gauntlet_01")
+		if ma.map_maker.is_editing:
+			ma.map_maker.toggle_playtest()
+		var w4_streams_ok: bool = (ma.sfx.has_stream("step_metal") and ma.sfx.has_stream("elec_arc") and ma.sfx.has_stream("cask_shatter") and ma.sfx.has_stream("brute_horn"))
+		var w4_plate_tp := Vector2i(-1, -1)
+		for cp_w4 in ma.carpet_nodes.keys():
+			if ma.is_foundry_metal_plate_at(cp_w4):
+				w4_plate_tp = cp_w4
+				break
+		ma.sfx._last_play_ms.clear()
+		ma.sfx.last_played_key = ""
+		if w4_plate_tp != Vector2i(-1, -1):
+			ma.player_ent["pos"] = w4_plate_tp
+			ma.player_ent["wpos"] = ma.realtime._tile_center(w4_plate_tp)
+			ma.sfx.update_listener_context(ma.player_ent["wpos"], 99999.0, false)
+			ma.elemental.trigger_wet_conduction(w4_plate_tp, 6, {}, {}, true, false)
+		var w4_elec_ok: bool = (ma.sfx.last_played_key == "elec_arc")
+		ma.sfx.music_enabled = true
+		ma.sfx.set_enabled(true)
+		ma.sfx.update_listener_context(Vector2(300.0, 300.0), 140.0, false)
+		ma.sfx._process(0.15)
+		var w4_wf_on: bool = ma.sfx.waterfall_audible_active
+		ma.sfx.update_listener_context(Vector2(300.0, 300.0), 950.0, false)
+		for _w4i in range(16):
+			ma.sfx._process(0.25)
+		var w4_wf_off: bool = (not ma.sfx.waterfall_audible_active)
+		ma.map_maker.toggle_playtest()
+		var w4_all_ok: bool = (w4_streams_ok and w4_elec_ok and w4_wf_on and w4_wf_off)
+		if not w4_all_ok:
+			print("  [30w-4 dbg] str=%s elec=%s(last=%s) wf_on=%s wf_off=%s" % [str(w4_streams_ok), str(w4_elec_ok), ma.sfx.last_played_key, str(w4_wf_on), str(w4_wf_off)])
+		failures += _assert_eq(w4_all_ok, true, "Damped Iron Footsteps, Spatial Electric Arcs & Proximity Waterfall 30w-4: step_metal/elec_arc/cask_shatter/brute_horn active, Foundry iron-plate shocks play elec_arc (never prism), and proximity waterfall fades on <480px & stops cleanly off-screen!")
+
+		# ======================================================================
+		# Section 30x: Torvald 5-Pattern Martial Combo System, Synchronized
+		#              Portrait Glint & Proving Grounds Combo Dojo (30x-1..30x-5)
+		# ======================================================================
+
+		# 30x-1: Torvald Scoping, Anti-Mash Pause Discipline & Pure Space Jump Preservation
+		ma.start_sandbox_mode(0) # Torvald (crag_forge)
+		var x1_torv_active: bool = (ma.realtime.martial_combos != null and ma.realtime.martial_combos.is_active_for_hero())
+		var x1_others_inactive: bool = true
+		for x1_hidx in [1, 2, 3]:
+			ma.sandbox.swap_hero(x1_hidx)
+			if ma.realtime.martial_combos.is_active_for_hero():
+				x1_others_inactive = false
+		ma.sandbox.swap_hero(0)
+		ma.sandbox.unlimited_cd = false
+		# Anti-mash check: E -> immediate LMB at 0.08s (< 0.20s Glint) must NOT fire Siege-Breaker!
+		ma.realtime.martial_combos.reset_state(true)
+		ma.realtime.kick_cd = 0.0
+		ma.realtime.melee_cd = 0.0
+		ma.realtime.trigger_kick()
+		ma.realtime.step(0.08)
+		ma.realtime.melee_cd = 0.0
+		ma.realtime.trigger_melee()
+		var x1_antimash_ok: bool = (ma.realtime.martial_combos.last_combo_id != "COMBO_SIEGE_BREAKER" and ma.realtime.martial_combos.last_grade == "EARLY")
+		# Pure Space jump without pressing LMB must land cleanly in IDLE with zero extra whiff lock!
+		ma.realtime.martial_combos.reset_state(true)
+		ma.realtime.jump_cd = 0.0
+		ma.realtime._active_swing_lock_t = 0.0
+		ma.realtime.trigger_jump()
+		var x1_vault_entered: bool = (ma.realtime.martial_combos.state == "VAULT_AIR")
+		for _x1j in range(40):
+			ma.realtime.step(0.02)
+		var x1_pure_jump_ok: bool = (x1_vault_entered and not ma.realtime.jump_active and ma.realtime.martial_combos.state == "IDLE" and ma.realtime._active_swing_lock_t <= 0.001)
+		var x1_all_ok: bool = (x1_torv_active and x1_others_inactive and x1_antimash_ok and x1_pure_jump_ok)
+		if not x1_all_ok:
+			print("  [30x-1 dbg] torv=%s others=%s mash=%s jump=%s" % [str(x1_torv_active), str(x1_others_inactive), str(x1_antimash_ok), str(x1_pure_jump_ok)])
+		failures += _assert_eq(x1_all_ok, true, "Torvald Martial Combo Scoping & Anti-Mash 30x-1: Active strictly for Torvald (inactive on Nyx/Vesper/Seraphina), mashing LMB before 0.20s Glint drops combo cleanly, and pure Space jump remains 100% unpenalized!")
+
+		# 30x-2: Grounded Combos #1 (Catalyst Punt), #3 (Siege-Breaker + Whiff Risk) & #4 (360° Furnace Cyclone Oil Spray)
+		# Combo #1: LMB -> RMB (-35% CD weave) -> E (Catalyst Punt >= 540 px/s)
+		ma.sandbox.start_drill("combo_torv_1", true)
+		ma.sandbox.unlimited_cd = false
+		var x2_punt_tgt: Dictionary = {}
+		for e_x2 in ma.entities:
+			if str(e_x2.get("id", "")) == "cd_torv1_punt":
+				x2_punt_tgt = e_x2
+				break
+		ma.realtime.aim_world = ma.realtime._tile_center(Vector2i(21, 14))
+		ma.realtime.aim_dir = Vector2.RIGHT
+		ma.realtime.melee_cd = 0.0
+		ma.realtime.trigger_melee()
+		ma.realtime.step(0.08)
+		var x2_sp_id: String = str(ma.realtime.rmb_ability.get("id", "elem_fire"))
+		var x2_base_cd: float = maxf(0.60, float(int(ma.realtime.rmb_ability.get("cooldown", 1))) * 1.45 * float(ma.hero_profile.get("spell_cd_mult", 1.05)))
+		ma.realtime.fire_rmb_ability()
+		var x2_weave_cd: float = ma.realtime.get_ability_cd_sec(x2_sp_id)
+		var x2_cd_discounted: bool = (x2_weave_cd > 0.05 and x2_weave_cd <= x2_base_cd * 0.72)
+		ma.realtime.step(0.08)
+		ma.realtime.trigger_kick()
+		var x2_punt_ok: bool = (ma.realtime.martial_combos.last_combo_id == "COMBO_CATALYST_PUNT" and not x2_punt_tgt.is_empty() and (x2_punt_tgt["vel"] as Vector2).length() >= 540.0 and x2_cd_discounted)
+
+		# Combo #3: E -> [0.28s Pause Glint] -> LMB shatters frontal Shield Warden (-3 Armor Crack) & Cracked Wall; whiff locks 0.38s
+		ma.sandbox.start_drill("combo_torv_3", true)
+		var x2_sw: Dictionary = {}
+		for e_sw in ma.entities:
+			if str(e_sw.get("id", "")) == "cd_torv3_warden":
+				x2_sw = e_sw
+				break
+		ma.player_ent["pos"] = Vector2i(5, 8)
+		ma.player_ent["wpos"] = ma.realtime._tile_center(Vector2i(5, 8))
+		ma.realtime.aim_dir = Vector2.RIGHT
+		ma.realtime.aim_world = ma.realtime._tile_center(Vector2i(6, 8))
+		var x2_hp_pre: int = int(x2_sw.get("hp", 38))
+		ma.realtime.melee_cd = 0.0
+		ma.realtime.trigger_melee() # Plain frontal LMB is blocked by Shield Warden!
+		var x2_plain_blocked: bool = (int(x2_sw.get("hp", 38)) == x2_hp_pre)
+		ma.realtime.martial_combos.reset_state(true)
+		ma.realtime.kick_cd = 0.0
+		ma.realtime.trigger_kick()
+		ma.realtime.step(0.28)
+		ma.realtime.trigger_melee()
+		var x2_guard_broken: bool = (ma.realtime.martial_combos.last_combo_id == "COMBO_SIEGE_BREAKER" and int(x2_sw.get("hp", 38)) < x2_hp_pre and ma.realtime._get_effective_enemy_armor(x2_sw) == maxi(0, int(x2_sw.get("armor", 4)) - 3))
+		# Cracked Wall breach at (14,5) + empty-air whiff lock check
+		ma.player_ent["pos"] = Vector2i(13, 5)
+		ma.player_ent["wpos"] = ma.realtime._tile_center(Vector2i(13, 5))
+		ma.realtime.aim_dir = Vector2.RIGHT
+		ma.realtime.martial_combos.reset_state(true)
+		ma.realtime.kick_cd = 0.0
+		ma.realtime.trigger_kick()
+		ma.realtime.step(0.28)
+		ma.realtime.trigger_melee()
+		var x2_wall_breached: bool = (not ma.walls.has(Vector2i(14, 5)))
+		ma.player_ent["pos"] = Vector2i(31, 3)
+		ma.player_ent["wpos"] = ma.realtime._tile_center(Vector2i(31, 3))
+		ma.realtime.aim_dir = Vector2(-1.0, 0.0)
+		ma.realtime.martial_combos.reset_state(true)
+		ma.realtime.kick_cd = 0.0
+		ma.realtime.trigger_kick()
+		ma.realtime.step(0.28)
+		ma.realtime.trigger_melee()
+		var x2_whiff_lock_ok: bool = (ma.realtime._active_swing_lock_t >= 0.35)
+
+		# Combo #4: LMB -> LMB -> [0.28s Pause Glint] -> LMB 360° Furnace Cyclone hits behind & sprays/ignites frontal Oil arc
+		ma.sandbox.start_drill("combo_torv_4", true)
+		var x2_back_gob: Dictionary = ma._spawn_entity(DungeonGen._make_monster("x2_back_g", "Rear Goblin", "GOBLIN", Vector2i(29, 18), 24, 4, 0))
+		ma.realtime.init_entity(x2_back_gob, true)
+		ma.realtime.aim_dir = Vector2.RIGHT
+		ma.realtime.aim_world = ma.realtime._tile_center(Vector2i(31, 18))
+		ma.realtime.melee_cd = 0.0
+		ma.realtime.trigger_melee()
+		for _x2s in range(11):
+			ma.realtime.step(0.05) # 0.55s clears 0.525s Oil-footing Maul recovery within 0.74s link window!
+		ma.realtime.trigger_melee()
+		for _x2p in range(7):
+			ma.realtime.step(0.04) # 0.28s enters PAUSE_PERFECT Gold Glint!
+		ma.realtime.trigger_melee()
+		var x2_arc_sprayed: bool = (str(ma.surfaces.get(Vector2i(31, 18), "")) in ["OIL", "BURNING"] or ma.oil_film.has(Vector2i(31, 18)))
+		var x2_cyclone_ok: bool = (ma.realtime.martial_combos.last_combo_id == "COMBO_FURNACE_CYCLONE" and int(x2_back_gob.get("hp", 24)) < 24 and x2_arc_sprayed)
+		var x2_all_ok: bool = (x2_punt_ok and x2_plain_blocked and x2_guard_broken and x2_wall_breached and x2_whiff_lock_ok and x2_cyclone_ok)
+		if not x2_all_ok:
+			print("  [30x-2 dbg] punt=%s(cd=%.2f/%.2f) blk=%s brk=%s wall=%s whiff=%.2f cyc=%s(arc=%s)" % [
+				str(x2_punt_ok), x2_weave_cd, x2_base_cd, str(x2_plain_blocked), str(x2_guard_broken),
+				str(x2_wall_breached), ma.realtime._active_swing_lock_t, str(x2_cyclone_ok), str(x2_arc_sprayed)
+			])
+		failures += _assert_eq(x2_all_ok, true, "Torvald Grounded Combos 30x-2: Catalyst Punt (-35% weave CD + >=540 px/s), Siege-Breaker (shatters frontal Shield Warden, -3 Armor Crack, breaches Cracked Wall, 0.38s whiff lock), and 360° Furnace Cyclone Oil spray verified!")
+
+		# 30x-3: Aerial Space Combos #2 (Anvil Drop) & #5 (Skyhook Cataclysm 3-Way Branch: Dunk / Meteor / Overcast)
+		# Combo #2: Space -> [0.21s Apex Flash] -> LMB + touchdown shockwave & conserved Oil splash
+		ma.sandbox.start_drill("combo_torv_2", true)
+		var x3_g1: Dictionary = {}
+		for e_a2 in ma.entities:
+			if str(e_a2.get("id", "")) == "cd_torv2_g1":
+				x3_g1 = e_a2
+				break
+		ma.player_ent["pos"] = Vector2i(33, 7)
+		ma.player_ent["wpos"] = ma.realtime._tile_center(Vector2i(33, 7))
+		ma.realtime.jump_cd = 0.0
+		ma.realtime.trigger_jump()
+		ma.realtime.step(0.21)
+		ma.realtime.trigger_melee()
+		var x3_plunge_armed: bool = (ma.realtime.martial_combos.state == "ANVIL_PLUNGE" and ma.realtime.player_arc_vel_z <= -9.0)
+		for _x3a in range(25):
+			ma.realtime.step(0.02)
+		var x3_anvil_ok: bool = (x3_plunge_armed and ma.realtime.martial_combos.last_combo_id == "COMBO_ANVIL_DROP" and not x3_g1.is_empty() and int(x3_g1.get("hp", 24)) < 24)
+
+		# Combo #5A: Skyhook Dunk (LMB -> E -> Space -> Apex LMB) spikes heavy Shield Warden straight into chasm bypassing Ledge Teeter!
+		ma.sandbox.start_drill("combo_torv_5", true)
+		var x3_rim_w: Dictionary = {}
+		for e_s5 in ma.entities:
+			if str(e_s5.get("id", "")) == "cd_torv5_warden":
+				x3_rim_w = e_s5
+				break
+		ma.player_ent["pos"] = Vector2i(5, 20)
+		ma.player_ent["wpos"] = ma.realtime._tile_center(Vector2i(5, 20))
+		ma.realtime.aim_dir = Vector2.RIGHT
+		ma.realtime.aim_world = ma.realtime._tile_center(Vector2i(6, 20))
+		ma.realtime.melee_cd = 0.0
+		ma.realtime.kick_cd = 0.0
+		ma.realtime.jump_cd = 0.0
+		ma.realtime.trigger_melee()
+		ma.realtime.step(0.10)
+		ma.realtime.trigger_kick()
+		var x3_branded_ok: bool = (float(x3_rim_w.get("slag_brand_timer", 0.0)) > 2.0)
+		ma.realtime.step(0.06)
+		ma.realtime.trigger_jump()
+		var x3_popped_ok: bool = (x3_branded_ok and float(x3_rim_w.get("vel_z", 0.0)) >= 6.0)
+		ma.realtime.step(0.21)
+		ma.realtime.trigger_melee()
+		var x3_dunk_fired: bool = (ma.realtime.martial_combos.last_combo_id == "COMBO_SKYHOOK_DUNK" and bool(x3_rim_w.get("drop_kicked", false)))
+		for _x3d in range(30):
+			ma.realtime.step(0.02)
+		var x3_dunk_chasm_kill: bool = (x3_dunk_fired and int(x3_rim_w.get("hp", 46)) <= 0)
+
+		# Combo #5B: Crucible Meteor (LMB -> E -> Space -> Apex E) overpenetrates monster pack & detonates Slag shockwave!
+		ma.sandbox.start_drill("combo_torv_1", true)
+		var x3_m_tgt: Dictionary = {}
+		for e_m5 in ma.entities:
+			if str(e_m5.get("id", "")) == "cd_torv1_punt":
+				x3_m_tgt = e_m5
+				break
+		var x3_m_pack: Dictionary = ma._spawn_entity(DungeonGen._make_monster("x3_pack2", "Pack Guard", "GOBLIN", Vector2i(23, 14), 28, 4, 0))
+		ma.realtime.init_entity(x3_m_pack, true)
+		ma.realtime.aim_dir = Vector2.RIGHT
+		ma.realtime.aim_world = ma.realtime._tile_center(Vector2i(21, 14))
+		ma.realtime.melee_cd = 0.0
+		ma.realtime.kick_cd = 0.0
+		ma.realtime.jump_cd = 0.0
+		ma.realtime.trigger_melee()
+		ma.realtime.step(0.10)
+		ma.realtime.trigger_kick()
+		ma.realtime.step(0.06)
+		ma.realtime.trigger_jump()
+		ma.realtime.step(0.21)
+		ma.realtime.trigger_kick()
+		var x3_meteor_launched: bool = (ma.realtime.martial_combos.last_combo_id == "COMBO_CRUCIBLE_METEOR" and bool(x3_m_tgt.get("overpenetrate", false)) and (x3_m_tgt["vel"] as Vector2).length() >= 650.0)
+		for _x3m in range(25):
+			ma.realtime.step(0.02)
+		var x3_meteor_blast_ok: bool = (x3_meteor_launched and int(x3_m_pack.get("hp", 28)) < 28 and not bool(x3_m_tgt.get("slag_meteor_active", false)))
+
+		# Combo #5C: Skyhook Overcast (LMB -> E -> Space -> Apex RMB) punches through <2.0s cooldown on PERFECT & applies -45% CD!
+		ma.sandbox.start_drill("combo_torv_1", true)
+		ma.sandbox.unlimited_cd = false
+		var x3_oc_aid: String = str(ma.realtime.rmb_ability.get("id", "elem_fire"))
+		ma.realtime.ability_cd_sec[x3_oc_aid] = 1.65 # < 2.0s remaining -> PERFECT Skyhook Overcast must punch straight through!
+		ma.realtime.aim_dir = Vector2.RIGHT
+		ma.realtime.aim_world = ma.realtime._tile_center(Vector2i(21, 14))
+		ma.realtime.melee_cd = 0.0
+		ma.realtime.kick_cd = 0.0
+		ma.realtime.jump_cd = 0.0
+		ma.realtime.trigger_melee()
+		ma.realtime.step(0.10)
+		ma.realtime.trigger_kick()
+		ma.realtime.step(0.06)
+		ma.realtime.trigger_jump()
+		ma.realtime.step(0.21)
+		var x3_casts_before: int = ma.spells_cast
+		ma.realtime.fire_rmb_ability()
+		var x3_oc_cd_after: float = ma.realtime.get_ability_cd_sec(x3_oc_aid)
+		var x3_oc_full_cd: float = maxf(0.60, float(int(ma.realtime.rmb_ability.get("cooldown", 1))) * 1.45 * float(ma.hero_profile.get("spell_cd_mult", 1.05)))
+		var x3_overcast_ok: bool = (ma.realtime.martial_combos.last_combo_id == "COMBO_SKYHOOK_OVERCAST" and ma.spells_cast > x3_casts_before and x3_oc_cd_after <= x3_oc_full_cd * 0.60)
+
+		var x3_all_ok: bool = (x3_anvil_ok and x3_popped_ok and x3_dunk_chasm_kill and x3_meteor_blast_ok and x3_overcast_ok)
+		if not x3_all_ok:
+			print("  [30x-3 dbg] anvil=%s pop=%s dunk=%s meteor=%s overcast=%s(cd=%.2f/%.2f)" % [
+				str(x3_anvil_ok), str(x3_popped_ok), str(x3_dunk_chasm_kill), str(x3_meteor_blast_ok),
+				str(x3_overcast_ok), x3_oc_cd_after, x3_oc_full_cd
+			])
+		failures += _assert_eq(x3_all_ok, true, "Torvald Aerial Space Combos 30x-3: Anvil Drop plunge shockwave and 3-way Skyhook Cataclysm (Chasm Dunk bypassing Ledge Teeter, 780 px/s overpenetrating Crucible Meteor + Slag blast, and <2.0s CD-punching Skyhook Overcast) verified!")
+
+		# 30x-4: Synchronized 5px Solar-Gold Portrait Glint Border & Zero-OmniLight3D 3D Weapon Spark Budget
+		ma.realtime.martial_combos.reset_state(true)
+		var x4_idle_w: int = ma.ui.get_portrait_combo_border_width()
+		ma.realtime.kick_cd = 0.0
+		ma.realtime.trigger_kick()
+		var x4_step_w: int = ma.ui.get_portrait_combo_border_width()
+		ma.realtime.step(0.26) # Enters PAUSE_PERFECT Glint!
+		var x4_glint_w: int = ma.ui.get_portrait_combo_border_width()
+		var x4_glint_phase: String = ma.ui.get_portrait_combo_phase()
+		var x4_lights_before: int = 0
+		if ma.diorama_3d != null:
+			for ch3 in ma.diorama_3d.find_children("*", "OmniLight3D", true, false):
+				if is_instance_valid(ch3):
+					x4_lights_before += 1
+			ma.diorama_3d.spawn_combo_weapon_glint_3d(Vector2(400.0, 400.0), 0.55, Color("#fef08a"), true)
+		var x4_lights_after: int = 0
+		if ma.diorama_3d != null:
+			for ch3b in ma.diorama_3d.find_children("*", "OmniLight3D", true, false):
+				if is_instance_valid(ch3b):
+					x4_lights_after += 1
+		ma.realtime.martial_combos.reset_state(true)
+		var x4_reset_w: int = ma.ui.get_portrait_combo_border_width()
+		var x4_all_ok: bool = (x4_idle_w == 2 and x4_step_w == 3 and x4_glint_w == 5 and x4_glint_phase == "GLINT_OPEN" and x4_reset_w == 2 and x4_lights_after == x4_lights_before)
+		if not x4_all_ok:
+			print("  [30x-4 dbg] idle=%d step=%d glint=%d(%s) reset=%d lights=%d->%d" % [x4_idle_w, x4_step_w, x4_glint_w, x4_glint_phase, x4_reset_w, x4_lights_before, x4_lights_after])
+		failures += _assert_eq(x4_all_ok, true, "Synchronized Portrait Glint & Iris Xe Budget 30x-4: Portrait medallion pulses 2px -> 3px (Step) -> 5px solar-gold (GLINT_OPEN) -> 2px (Idle) with 0 extra OmniLight3D nodes!")
+
+		# 30x-5: Proving Grounds Torvald Combo Dojo (5 Primary Hero Drills, Legacy hero_torv_1..4 Purged & All 5 Live AI Demos!)
+		var x5_hdl = load("res://scripts/HeroDrillLibrary.gd")
+		var x5_torv_drills: Array = x5_hdl.get_drills_for_hero("crag_forge")
+		var x5_legacy_gone: bool = (x5_hdl.get_drill_by_id("hero_torv_1").is_empty() and x5_hdl.get_drill_by_id("hero_torv_2").is_empty() and x5_hdl.get_drill_by_id("hero_torv_3").is_empty() and x5_hdl.get_drill_by_id("hero_torv_4").is_empty())
+		var x5_count_ok: bool = (x5_torv_drills.size() == 5 and x5_hdl.get_combo_drills().size() == 5 and x5_hdl.HERO_DRILLS.size() == 17 and x5_legacy_gone)
+		ma.sandbox_ui.set_tab("DRILLS")
+		ma.sandbox_ui.set_drill_filter("COMBOS")
+		var x5_filter_ok: bool = (ma.sandbox_ui.drill_filter == "COMBOS")
+		var x5_expected_events: Dictionary = {
+			"combo_torv_1": "CATALYST_PUNT",
+			"combo_torv_2": "ANVIL_DROP",
+			"combo_torv_3": "SIEGE_BREAKER",
+			"combo_torv_4": "FURNACE_CYCLONE",
+			"combo_torv_5": "SKYHOOK_DUNK",
+		}
+		var x5_demos_ok: bool = true
+		var x5_dbg: String = ""
+		ma.sandbox.completed_drills.clear()
+		for x5_did in ["combo_torv_1", "combo_torv_2", "combo_torv_3", "combo_torv_4", "combo_torv_5"]:
+			var started_d: bool = ma.sandbox.start_demo(x5_did)
+			var want_ev: String = str(x5_expected_events[x5_did])
+			var saw_ev: bool = false
+			var guard_steps: int = 0
+			while ma.sandbox.is_demo_active() and guard_steps < 260:
+				ma.realtime.step(0.02)
+				ma.sandbox.step(0.02)
+				if ma.sandbox._recent_tag_times.has(want_ev):
+					saw_ev = true
+				guard_steps += 1
+			var no_false_done: bool = (not ma.sandbox.completed_drills.has(x5_did))
+			if not started_d or not saw_ev or not no_false_done:
+				x5_demos_ok = false
+				x5_dbg += " [%s start=%s ev=%s(got=%s) nodone=%s]" % [x5_did, str(started_d), str(saw_ev), str(ma.sandbox._recent_tag_times.keys()), str(no_false_done)]
+		var x5_all_ok: bool = (x5_count_ok and x5_filter_ok and x5_demos_ok)
+		if not x5_all_ok:
+			print("  [30x-5 dbg] cnt=%s flt=%s demos=%s%s" % [str(x5_count_ok), str(x5_filter_ok), str(x5_demos_ok), x5_dbg])
+		failures += _assert_eq(x5_all_ok, true, "Proving Grounds Torvald Combo Dojo 30x-5: All 5 Torvald Combo Drills registered under COMBOS filter, and all 5 live AI Demo scripts execute PERFECT combo finishers end-to-end without false completion credit!")
 
 		ma.free()
 

@@ -102,7 +102,7 @@ static func get_hero_passive(hero_id: String) -> Dictionary:
 				"id": "TECTONIC_BILLIARDS",
 				"icon": "🪨",
 				"name": "Momentum Juggernaut",
-				"desc": "Builds Momentum (0-100%) via movement & impacts: Earthbreaker Maul baseball-bats Boulders/Casks/airborne foes (1.75× speed), collapses Crumbling Pillars, +3 Slam DMG & Ice-proof!",
+				"desc": "Builds Momentum (0-100%) via movement & Martial Combos: Earthbreaker Maul topples Crumbling Pillars, +3 Slam DMG, Ice-proof footing, and 5 timed Pause/Apex Martial Combos!",
 			}
 		"night_veil":
 			return {
@@ -141,11 +141,11 @@ static func get_hero_combat_profile(hero_id: String) -> Dictionary:
 				"jump_cd": 0.35,
 				"focus_max": 85.0, "focus_drain_rate": 30.0, "focus_time_scale": 0.38, "spell_cd_mult": 1.05,
 				"cleave_color": Color("#fb923c"), "dash_color": Color("#f59e0b"),
-				"quirk_id": "EARTHBREAKER", "quirk_name": "Earthbreaker Maul & Momentum",
-				"quirk_desc": "LMB bats Boulders/Casks/Airborne foes at 1.75× speed · [E] Titan Kick (STR 6 — hardest boot, scales hugely with running speed!) · Space Momentum Jump!",
+				"quirk_id": "EARTHBREAKER", "quirk_name": "Earthbreaker Maul & Martial Combos",
+				"quirk_desc": "LMB Earthbreaker Maul cleaves & chains 5 Martial Combos (Pause/Apex Portrait Glint!) · [E] Titan Kick (STR 6 — hardest boot, scales hugely with running speed!) · Space Momentum Jump!",
 				"resource_name": "MOMENTUM", "resource_color": Color("#f59e0b"),
-				"lmb_label": "Maul / Bat", "rmb_label": "Titan Kick", "space_label": "Jump", "q_label": "Lure",
-				"lmb_desc": "Heavy cleave pops foes airborne & baseball-bats moving Boulders/Casks (1.75× vel)",
+				"lmb_label": "Earthbreaker", "rmb_label": "Titan Kick", "space_label": "Jump", "q_label": "Lure",
+				"lmb_desc": "Heavy Maul cleave topples Crumbling Pillars, ruptures Oil Casks & initiates Torvald's 5 Martial Combos",
 				"rmb_desc": "Smart Interact & Titan Kick (STR 6 · 1.24×) — sprint into Boulders, Barrels, Braziers & foes for massive run-up force, or interact with Doors/Shrines/Valves",
 				"space_desc": "Jump straight up (standing) or leap with momentum (moving); clears floor hazards & 1-tile gaps",
 				"shift_desc": "Tactical Focus (0.38× time) — narrow window, built for raw inertia",

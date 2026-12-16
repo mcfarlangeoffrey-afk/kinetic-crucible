@@ -5969,8 +5969,6 @@ func _run_kinetic_kind(kkind: String, gp: Vector2i) -> void:
 					target_ent["grapple_whip_done"] = false
 					target_ent["launch_source"] = "GRAPPLE"
 					realtime.apply_impulse(target_ent, to_pl * 545.0, 4)
-					if realtime.apex != null and realtime.apex.torvald != null and str(hero_profile.get("quirk_id", "")) == "EARTHBREAKER":
-						realtime.apex.torvald.mark_open_room_pitch(target_ent, false)
 					sfx.play("wind", -6.0, 1.25)
 					_spawn_popup(gp, "⛓ YANKED!", Color("#38bdf8"))
 				else:
@@ -6661,11 +6659,7 @@ func _run_kinetic_kind(kkind: String, gp: Vector2i) -> void:
 								re.erase("shield_dir")
 								re["knockdown_timer"] = maxf(float(re.get("knockdown_timer", 0.0)), 0.65)
 								_spawn_popup(re["pos"], "💥 GUARD BROKEN!", Color("#fde047"))
-						if realtime.apex != null and realtime.apex.torvald != null and str(hero_profile.get("quirk_id", "")) == "EARTHBREAKER" and str(re.get("prop_kind", "")) == "BOULDER":
-							realtime.apex.torvald.mark_open_room_pitch(re, true)
-							realtime.apply_impulse(re, rdir_v * 180.0, 4)
-						else:
-							realtime.apply_impulse(re, rdir_v * 510.0, 5)
+						realtime.apply_impulse(re, rdir_v * 510.0, 5)
 			else:
 				for d in [Vector2i(1, 0), Vector2i(-1, 0), Vector2i(0, 1), Vector2i(0, -1)]:
 					var np: Vector2i = gp + d

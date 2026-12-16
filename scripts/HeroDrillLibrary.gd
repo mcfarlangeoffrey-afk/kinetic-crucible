@@ -7,67 +7,87 @@ class_name HeroDrillLibrary
 
 const HERO_DRILLS: Array[Dictionary] = [
 	# --------------------------------------------------------------------------
-	# TORVALD — The Siege Juggernaut ("crag_forge")
+	# TORVALD — The Siege Juggernaut ("crag_forge") — 5 Universal Martial Combos
 	# --------------------------------------------------------------------------
 	{
-		"id": "hero_torv_1",
+		"id": "combo_torv_1",
+		"is_combo_drill": true,
 		"hero_id": "crag_forge",
 		"hero_name": "Torvald",
 		"tier": 1,
-		"title": "Siege Pillar & Door Breach",
-		"bay_id": "bay_blast",
-		"inputs": "LMB (Maul) or [E] Kick",
-		"goal": "Collapse a crumbling pillar with Earthbreaker Maul (LMB) or smash through with Seismic Stomp (RMB).",
-		"spells": ["elem_air", "h_torv_2", "h_torv_3"],
-		"rmb_spell": "h_torv_2",
+		"title": "Combo I: Forge Shunt & Catalyst Punt",
+		"bay_id": "bay_hub",
+		"inputs": "LMB -> LMB -> [E]  (or LMB -> RMB -> [E])",
+		"goal": "Strike with Earthbreaker Maul (LMB), weave a spell (RMB) or 2nd swing (LMB), and punt with [E]!",
+		"spells": ["elem_fire", "elem_air", "h_torv_2"],
+		"rmb_spell": "elem_fire",
 		"ai_mode": "PASSIVE",
-		"req_any": ["DOOR_CRASH", "PILLAR_COLLAPSE"],
-		"setup_tag": "",
+		"req_any": ["CATALYST_PUNT", "FORGE_SHUNT"],
+		"setup_tag": "combo_torv_1",
 	},
 	{
-		"id": "hero_torv_2",
+		"id": "combo_torv_2",
+		"is_combo_drill": true,
 		"hero_id": "crag_forge",
 		"hero_name": "Torvald",
 		"tier": 2,
-		"title": "Ravine Kick Artillery",
-		"bay_id": "bay_ravine",
-		"inputs": "Run + [E] Momentum Kick",
-		"goal": "Sprint up to an Oil Cask and launch it over the chasm with a Momentum Kick ([E]) or Gale Thrust (RMB).",
-		"spells": ["elem_air", "h_torv_2", "h_torv_3"],
-		"rmb_spell": "elem_air",
+		"title": "Combo II: Anvil Drop (Apex Vault)",
+		"bay_id": "bay_blast",
+		"inputs": "SPACE -> [★ Gold Apex Flash] -> LMB",
+		"goal": "Jump with [SPACE], watch Torvald's Portrait flash solar-gold at Jump Apex, and slam [LMB] to plunge & ignite Oil!",
+		"spells": ["elem_fire", "h_torv_2", "elem_air"],
+		"rmb_spell": "h_torv_2",
 		"ai_mode": "PASSIVE",
-		"req_any": ["RAVINE_LOB", "CHASM_DROP", "DOMINO"],
-		"setup_tag": "",
+		"req_any": ["ANVIL_DROP"],
+		"setup_tag": "combo_torv_2",
 	},
 	{
-		"id": "hero_torv_3",
+		"id": "combo_torv_3",
+		"is_combo_drill": true,
+		"hero_id": "crag_forge",
+		"hero_name": "Torvald",
+		"tier": 2,
+		"title": "Combo III: Siege-Breaker",
+		"bay_id": "bay_bankshot",
+		"inputs": "[E] Kick -> [★ Gold Pause Flash] -> LMB",
+		"goal": "Kick ([E]), pause ~0.28s for the Portrait's solar-gold Glint, then cleave [LMB] to shatter frontal Shield Wardens & Cracked Walls!",
+		"spells": ["h_torv_2", "elem_air", "h_torv_3"],
+		"rmb_spell": "h_torv_2",
+		"ai_mode": "PASSIVE",
+		"req_any": ["SIEGE_BREAKER"],
+		"setup_tag": "combo_torv_3",
+	},
+	{
+		"id": "combo_torv_4",
+		"is_combo_drill": true,
 		"hero_id": "crag_forge",
 		"hero_name": "Torvald",
 		"tier": 3,
-		"title": "Batter-Up Bank-Shot",
-		"bay_id": "bay_bankshot",
-		"inputs": "[E] Kick -> LMB Maul Bat",
-		"goal": "Kick a Boulder ([E]) and Maul-bat it (LMB) at 45° off a stone wall for a Batter-Up Bank-Shot.",
-		"spells": ["elem_air", "h_torv_2", "h_torv_3"],
-		"rmb_spell": "h_torv_2",
+		"title": "Combo IV: Furnace Cyclone",
+		"bay_id": "bay_aqueduct",
+		"inputs": "LMB -> LMB -> [★ Gold Pause Flash] -> LMB",
+		"goal": "Stand in the Oil pool, land two Maul swings (LMB -> LMB), wait for the Gold Flash, and spin [LMB] to spray & ignite a 3-tile arc!",
+		"spells": ["elem_fire", "elem_elec", "h_torv_2"],
+		"rmb_spell": "elem_fire",
 		"ai_mode": "PASSIVE",
-		"req_all": ["BATTER_UP", "BANK_SHOT"],
-		"setup_tag": "",
+		"req_any": ["FURNACE_CYCLONE"],
+		"setup_tag": "combo_torv_4",
 	},
 	{
-		"id": "hero_torv_4",
+		"id": "combo_torv_5",
+		"is_combo_drill": true,
 		"hero_id": "crag_forge",
 		"hero_name": "Torvald",
 		"tier": 4,
-		"title": "Iron Rally: Tunnel-Borer",
-		"bay_id": "bay_bankshot",
-		"inputs": "Wall Rebound -> Shift + LMB (x3)",
-		"goal": "Rebound the Boulder off stone, tap Shift (Brass Clutch) + LMB 3× to unleash Iron Rally x3 & Tunnel-Borer.",
-		"spells": ["elem_air", "h_torv_2", "h_torv_3"],
-		"rmb_spell": "h_torv_2",
+		"title": "Combo V: Skyhook Cataclysm (3-Way Air)",
+		"bay_id": "bay_ravine",
+		"inputs": "LMB -> [E] Kick -> SPACE -> [★ Apex] -> LMB | E | RMB",
+		"goal": "Maul (LMB) -> Kick ([E]) -> Skyhook Chase (SPACE), then at Apex Flash choose: [LMB] Chasm Dunk, [E] Crucible Meteor, or [RMB] Overcast!",
+		"spells": ["elem_elec", "elem_fire", "h_torv_2"],
+		"rmb_spell": "elem_elec",
 		"ai_mode": "PASSIVE",
-		"req_any": ["IRON_RALLY_3", "TUNNEL_BORER"],
-		"setup_tag": "torv_rally",
+		"req_any": ["SKYHOOK_DUNK", "CRUCIBLE_METEOR", "SKYHOOK_OVERCAST"],
+		"setup_tag": "combo_torv_5",
 	},
 
 	# --------------------------------------------------------------------------
@@ -263,6 +283,13 @@ const HERO_DRILLS: Array[Dictionary] = [
 	},
 ]
 
+static func get_combo_drills(hero_id: String = "") -> Array[Dictionary]:
+	var out: Array[Dictionary] = []
+	for d in HERO_DRILLS:
+		if bool(d.get("is_combo_drill", false)) and (hero_id == "" or str(d.get("hero_id", "")) == hero_id):
+			out.append(d)
+	return out
+
 static func get_all_hero_drills() -> Array[Dictionary]:
 	var out: Array[Dictionary] = []
 	for d in HERO_DRILLS:
@@ -299,14 +326,6 @@ static func apply_drill_setup(m: Node2D, setup_tag: String) -> void:
 	if m == null or setup_tag == "":
 		return
 	match setup_tag:
-		"torv_rally":
-			# Bay 2 (Bank-Shot Alley, player at 4,8):
-			# Fresh Rally Boulder at (8,8) centered in the vertical rebound lane between buttress (8,6) & south pier (8,12),
-			# plus targets tucked cleanly behind Cracked Wall (14,5) and solid divider (14,4) for Tunnel-Borer payoff!
-			_spawn_drill_entity(m, DungeonGen._make_boulder("hd_torv_rally_b", Vector2i(8, 8)), "bay_bankshot")
-			_spawn_drill_entity(m, DungeonGen._make_monster("hd_torv_breach_1", "Cracked-Wall Dummy", "GOBLIN", Vector2i(16, 5), 24, 4, 0), "bay_pendulum", "UNWARY")
-			_spawn_drill_entity(m, DungeonGen._make_monster("hd_torv_breach_2", "Divider Dummy", "GOBLIN", Vector2i(16, 4), 24, 4, 0), "bay_pendulum", "UNWARY")
-
 		"nyx_eclipse":
 			# Bay 4 (Blast/Cover Range, player at 32,7):
 			# Extra unwary sentries for pure Stealth-Crit entry & 3-link chains, a reachable lit Brazier for Eclipse Veil snuff,
@@ -349,6 +368,39 @@ static func apply_drill_setup(m: Node2D, setup_tag: String) -> void:
 			_spawn_drill_entity(m, DungeonGen._make_oil_cask("hd_sera_cask", Vector2i(22, 16)), "bay_hub")
 			_spawn_drill_entity(m, DungeonGen._make_boulder("hd_sera_boulder", Vector2i(19, 18)), "bay_hub")
 			_spawn_drill_entity(m, DungeonGen._make_monster("hd_sera_target", "Paradox Dummy", "GOBLIN", Vector2i(22, 18), 32, 4, 0), "bay_hub", "UNWARY")
+
+		"combo_torv_1":
+			# Bay 1 (Central Hub, player at 20,14): Sturdy Punt Dummy at (21,14) over Oil -> downstream target at (24,14)!
+			_paint_drill_surface(m, Vector2i(21, 14), "OIL", 3)
+			_paint_drill_surface(m, Vector2i(22, 14), "OIL", 3)
+			_spawn_drill_entity(m, DungeonGen._make_monster("cd_torv1_punt", "Catalyst Dummy", "GOBLIN", Vector2i(21, 14), 42, 4, 0), "bay_hub", "UNWARY")
+			_spawn_drill_entity(m, DungeonGen._make_monster("cd_torv1_down", "Downstream Dummy", "GOBLIN", Vector2i(24, 14), 24, 4, 0), "bay_hub", "UNWARY")
+
+		"combo_torv_2":
+			# Bay 4 (Blast Range, player at 32,7): Conserved Oil landing pool at (33,7) flanked by 2 Goblins!
+			_paint_drill_surface(m, Vector2i(33, 7), "OIL", 5)
+			_spawn_drill_entity(m, DungeonGen._make_monster("cd_torv2_g1", "Anvil Flanker N", "GOBLIN", Vector2i(33, 6), 24, 4, 0), "bay_blast", "UNWARY")
+			_spawn_drill_entity(m, DungeonGen._make_monster("cd_torv2_g2", "Anvil Flanker S", "GOBLIN", Vector2i(33, 8), 24, 4, 0), "bay_blast", "UNWARY")
+
+		"combo_torv_3":
+			# Bay 2 (Bank-Shot Alley, player at 4,8): Frontal Shield Warden facing West at (6,8) + Cracked Wall at (14,5)!
+			var sw_c3: Dictionary = DungeonGen._make_monster("cd_torv3_warden", "Iron-Shield Warden", "SHIELD_WARDEN", Vector2i(6, 8), 38, 5, 4)
+			sw_c3["shield_dir"] = Vector2i(-1, 0)
+			_spawn_drill_entity(m, sw_c3, "bay_bankshot", "UNWARY")
+
+		"combo_torv_4":
+			# Bay 5 (Aqueduct Basin, player at 30,18): Conserved Oil pool under boots + 3 surrounding dummies!
+			_paint_drill_surface(m, Vector2i(30, 18), "OIL", 5)
+			_spawn_drill_entity(m, DungeonGen._make_monster("cd_torv4_front", "Cyclone Anchor", "FOUNDRY_BRUTE", Vector2i(31, 18), 52, 5, 1), "bay_aqueduct", "UNWARY")
+			_spawn_drill_entity(m, DungeonGen._make_monster("cd_torv4_n", "Swarm Goblin N", "GOBLIN", Vector2i(30, 17), 22, 4, 0), "bay_aqueduct", "UNWARY")
+			_spawn_drill_entity(m, DungeonGen._make_monster("cd_torv4_s", "Swarm Goblin S", "GOBLIN", Vector2i(30, 19), 22, 4, 0), "bay_aqueduct", "UNWARY")
+
+		"combo_torv_5":
+			# Bay 3 (Ravine Deck, player at 5,17; chasm at 7,20): Heavy Rim Warden at (6,20) ready for Skyhook Dunk/Meteor/Overcast!
+			var sw_c5: Dictionary = DungeonGen._make_monster("cd_torv5_warden", "Skyhook Rim Warden", "SHIELD_WARDEN", Vector2i(6, 20), 46, 5, 2)
+			sw_c5["shield_dir"] = Vector2i(0, 1)
+			_spawn_drill_entity(m, sw_c5, "bay_ravine", "UNWARY")
+			_spawn_drill_entity(m, DungeonGen._make_monster("cd_torv5_far", "Far Ravine Pack", "GOBLIN", Vector2i(10, 20), 22, 4, 0), "bay_ravine", "UNWARY")
 
 static func _spawn_drill_entity(m: Node2D, spec: Dictionary, bay_id: String, force_alert: String = "") -> Dictionary:
 	var p: Vector2i = spec.get("pos", Vector2i(-1, -1))

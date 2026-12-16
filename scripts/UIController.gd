@@ -18,6 +18,12 @@ var _intro_pan_tween: Tween = null
 var _hero_portrait_rect: TextureRect = null
 var live_portrait: LivePortrait3D = null
 var _hero_portrait_hid: String = ""
+var _portrait_frame_panel: PanelContainer = null
+var _portrait_frame_sb: StyleBoxFlat = null
+var _portrait_combo_lbl: Label = null
+var _combo_border_phase: String = ""
+var _combo_border_timer: float = 0.0
+var _combo_lbl_timer: float = 0.0
 var lbl_footing_status: Label = null
 var lbl_high_ground: Label = null
 var lbl_flume_flash: Label = null
@@ -519,6 +525,8 @@ func build_hud() -> void:
 	port_sb.content_margin_top = 3
 	port_sb.content_margin_bottom = 3
 	port_frame.add_theme_stylebox_override("panel", port_sb)
+	_portrait_frame_panel = port_frame
+	_portrait_frame_sb = port_sb
 	var port_stack := Control.new()
 	port_stack.custom_minimum_size = Vector2(124, 124)
 	port_stack.clip_contents = true
@@ -539,6 +547,18 @@ func build_hud() -> void:
 	var mounted_live: bool = live_portrait.set_hero(init_hid)
 	live_portrait.visible = mounted_live
 	_hero_portrait_rect.visible = not mounted_live
+
+	_portrait_combo_lbl = Label.new()
+	_portrait_combo_lbl.set_anchors_preset(Control.PRESET_BOTTOM_WIDE)
+	_portrait_combo_lbl.offset_top = -20
+	_portrait_combo_lbl.offset_bottom = -2
+	_portrait_combo_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_portrait_combo_lbl.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_portrait_combo_lbl.add_theme_font_size_override("font_size", 11)
+	_portrait_combo_lbl.add_theme_color_override("font_color", Color("#fef08a"))
+	m._style_outlined_label(_portrait_combo_lbl, 4)
+	_portrait_combo_lbl.visible = false
+	port_stack.add_child(_portrait_combo_lbl)
 
 	port_frame.add_child(port_stack)
 	_attach_filigree(port_frame, Color("#e2b458"), false, 10.0)
@@ -1093,8 +1113,13 @@ func sync_realtime_hud() -> void:
 		var q_hud: String = str(m.hero_profile.get("quirk_id", ""))
 		if q_hud == "EARTHBREAKER":
 			var mom_i: int = int(round(m.realtime.torvald_momentum))
-			m.lbl_dread.text = "MOMENTUM %d%%  ·  Earthbreaker Maul & Bats" % mom_i
-			m.lbl_dread.add_theme_color_override("font_color", Color("#fde047") if mom_i >= 40 else Color("#d6c7a8"))
+			var combo_txt: String = "Earthbreaker Maul & Combos"
+			if m.realtime.get("martial_combos") != null:
+				var snap_c: Dictionary = m.realtime.martial_combos.get_hud_snapshot()
+				if bool(snap_c.get("active", false)):
+					combo_txt = str(snap_c.get("step_display", combo_txt))
+			m.lbl_dread.text = "MOMENTUM %d%%  ·  %s" % [mom_i, combo_txt]
+			m.lbl_dread.add_theme_color_override("font_color", Color("#fef08a") if (combo_txt.contains("★") or mom_i >= 40) else Color("#d6c7a8"))
 		elif q_hud == "VEIL_STEP":
 			m.lbl_dread.text = "PHANTOM ECLIPSE  ·  Smoke Ambush & 3× Crits"
 			m.lbl_dread.add_theme_color_override("font_color", Color("#d8b4fe"))
@@ -1246,6 +1271,85 @@ func trigger_portrait_spell_flash(col: Color, dir_x: float = 0.0, intensity: flo
 func set_portrait_anticipation(charge_ratio: float) -> void:
 	if live_portrait != null and is_instance_valid(live_portrait) and live_portrait.has_method("set_anticipation"):
 		live_portrait.set_anticipation(charge_ratio)
+
+func _apply_portrait_border_style(col: Color, width_px: int, glow_alpha: float = 0.0, glow_size: int = 0) -> void:
+	if _portrait_frame_sb == null:
+		return
+	_portrait_frame_sb.border_color = col
+	_portrait_frame_sb.border_width_left = width_px
+	_portrait_frame_sb.border_width_right = width_px
+	_portrait_frame_sb.border_width_top = width_px
+	_portrait_frame_sb.border_width_bottom = width_px
+	if glow_alpha > 0.01 and glow_size > 0:
+		_portrait_frame_sb.shadow_color = Color(col.r, col.g, col.b, glow_alpha)
+		_portrait_frame_sb.shadow_size = glow_size
+	else:
+		_portrait_frame_sb.shadow_color = Color(0.0, 0.0, 0.0, 0.0)
+		_portrait_frame_sb.shadow_size = 0
+
+func clear_combo_glint_border() -> void:
+	_combo_border_phase = ""
+	_combo_border_timer = 0.0
+	_apply_portrait_border_style(Color("#d4a44a"), 2, 0.0, 0)
+	if _portrait_combo_lbl != null and is_instance_valid(_portrait_combo_lbl) and _combo_lbl_timer <= 0.0:
+		_portrait_combo_lbl.visible = false
+
+func get_portrait_combo_border_width() -> int:
+	return _portrait_frame_sb.border_width_left if _portrait_frame_sb != null else 2
+
+func get_portrait_combo_phase() -> String:
+	return _combo_border_phase
+
+func notify_combo_beat(phase: String, combo_name: String, grade: String, accent_col: Color, dir_v: Vector2 = Vector2.RIGHT) -> void:
+	## Synchronized Peripheral Vision Ring + Spectator/Replay 3D Portrait FACS Choreography!
+	## Zero edits to LivePortrait3D.gd — uses existing outer PanelContainer StyleBoxFlat + FACS hooks.
+	_combo_border_phase = phase
+	match phase:
+		"STEP":
+			_combo_border_timer = 0.52
+			_apply_portrait_border_style(Color("#e59838"), 3, 0.36, 5)
+			glance_portrait_toward(dir_v.x, dir_v.y, 0.34)
+			set_portrait_anticipation(0.55)
+		"GLINT_OPEN":
+			_combo_border_timer = 0.44
+			_apply_portrait_border_style(Color("#fef08a"), 5, 0.88, 11)
+			set_portrait_anticipation(1.0)
+			trigger_portrait_spell_flash(Color("#fde047"), dir_v.x, 1.22)
+			if _portrait_combo_lbl != null and is_instance_valid(_portrait_combo_lbl):
+				_portrait_combo_lbl.text = "★ GLINT!"
+				_portrait_combo_lbl.add_theme_color_override("font_color", Color("#fef08a"))
+				_portrait_combo_lbl.visible = true
+				_combo_lbl_timer = 0.38
+		"FINISHER":
+			_combo_border_timer = 0.72
+			_apply_portrait_border_style(accent_col, 5, 0.85, 10)
+			set_portrait_anticipation(0.0)
+			trigger_portrait_expression("APEX" if grade == "PERFECT" else "COMBO", 1.25, dir_v.x)
+			trigger_portrait_hair_gust(1.15, dir_v.x)
+			trigger_portrait_spell_flash(accent_col, dir_v.x, 1.35)
+			if _portrait_combo_lbl != null and is_instance_valid(_portrait_combo_lbl):
+				_portrait_combo_lbl.text = "★ PERFECT!" if grade == "PERFECT" else ("✦ %s" % combo_name.left(13))
+				_portrait_combo_lbl.add_theme_color_override("font_color", Color("#fef08a") if grade == "PERFECT" else accent_col.lightened(0.22))
+				_portrait_combo_lbl.visible = true
+				_combo_lbl_timer = 0.95
+		"DROP":
+			_combo_border_timer = 0.32
+			_apply_portrait_border_style(Color("#991b1b"), 2, 0.0, 0)
+			set_portrait_anticipation(0.0)
+			trigger_portrait_expression("FLINCH", 0.72, dir_v.x)
+			if _portrait_combo_lbl != null and is_instance_valid(_portrait_combo_lbl):
+				_portrait_combo_lbl.visible = false
+				_combo_lbl_timer = 0.0
+
+func tick_combo_portrait_chrome(real_dt: float) -> void:
+	if _combo_lbl_timer > 0.0:
+		_combo_lbl_timer = maxf(0.0, _combo_lbl_timer - real_dt)
+		if _combo_lbl_timer <= 0.0 and _portrait_combo_lbl != null and is_instance_valid(_portrait_combo_lbl):
+			_portrait_combo_lbl.visible = false
+	if _combo_border_timer > 0.0:
+		_combo_border_timer = maxf(0.0, _combo_border_timer - real_dt)
+		if _combo_border_timer <= 0.0 and _combo_border_phase != "GLINT_OPEN":
+			clear_combo_glint_border()
 
 func refresh_hud() -> void:
 	if m.player_ent.get("brace_ring") != null and is_instance_valid(m.player_ent["brace_ring"]):

@@ -518,7 +518,7 @@ func rupture_oil_cask_at(ent: Dictionary, cp: Vector2i, end_turn: bool = false) 
 			if old_node != null and is_instance_valid(old_node):
 				old_node.queue_free()
 			m._spawn_wood_splinters(cp)
-			m.sfx.play_at("oil", m._grid_to_world(cp), -8.5)
+			m.sfx.play_at("cask_shatter", m._grid_to_world(cp), -7.5)
 		, 0.08, shatter_world)
 	else:
 		if old_node != null and is_instance_valid(old_node):
@@ -561,7 +561,7 @@ func rupture_oil_cask_at(ent: Dictionary, cp: Vector2i, end_turn: bool = false) 
 		if not sp_ent.is_empty() and str(sp_ent.get("prop_kind", "")) == "OIL_CASK":
 			sync_cask_buoyancy(sp_ent)
 	if not defer_visual:
-		m.sfx.play_at("oil", m._grid_to_world(cp), -8.5)
+		m.sfx.play_at("cask_shatter", m._grid_to_world(cp), -7.5)
 	if was_burning_fuse or ignite_pt != Vector2i(-1, -1):
 		m.combo.register_link("RUPTURE IGNITION")
 		ignite_connected_oil(cp if ignite_pt == Vector2i(-1, -1) else ignite_pt, 14)
@@ -896,7 +896,7 @@ func apply_fire_wave_entries(entries: Array, sizzle_wet: Array, is_initial_ignit
 				break
 		if m.director != null:
 			m.director.enqueue(func():
-				m.sfx.play("fire", -11.5 if h > 0 else -9.5, hop_pitch)
+				m.sfx.play_at("fire", focus_w, -11.5 if h > 0 else -9.0, hop_pitch)
 				m.shake_strength = maxf(m.shake_strength, 3.8 if any_casc else 2.5)
 				for hi in hop_items:
 					var htp: Vector2i = hi["pos"]
@@ -905,10 +905,10 @@ func apply_fire_wave_entries(entries: Array, sizzle_wet: Array, is_initial_ignit
 					m._spawn_popup(first_p, "🔥 FIRE CASCADE!", Color("#fde047"))
 			, 0.075, focus_w)
 		else:
-			m.sfx.play("fire", -10.0, hop_pitch)
+			m.sfx.play_at("fire", focus_w, -9.5, hop_pitch)
 
 	if not sizzle_wet.is_empty():
-		m.sfx.play_steam(mini(3, sizzle_wet.size()))
+		m.sfx.play_steam(mini(3, sizzle_wet.size()), m._grid_to_world(sizzle_wet[0]))
 		for sw in sizzle_wet:
 			m._spawn_hit_sparks(sw, Color("#e2e8f0"), 5)
 
@@ -1235,7 +1235,7 @@ func trigger_anvil_discharge(anvil: Dictionary, shock_dmg: int = 8, conducted_we
 		discharged_anvils[aid] = true
 	var apos: Vector2i = anvil["pos"]
 	m.combo.register_link("IRON ANVIL ARC")
-	m.sfx.play("prism", -8.5)
+	m.sfx.play_at("elec_arc", m._grid_to_world(apos), -7.5)
 	m.shake_strength = maxf(m.shake_strength, 5.0)
 	m._spawn_popup(apos, "⚡ IRON ANVIL DISCHARGE!", Color("#38bdf8"))
 	var anv_w: Vector2 = m._grid_to_world(apos) + Vector2(0.0, m._elev_y_offset(m._get_elev(apos)) - 10.0)
@@ -1319,7 +1319,10 @@ func trigger_wet_conduction(origin: Vector2i, shock_dmg: int, already_conducted:
 		else:
 			m.combo.register_link("WET CONDUCTION")
 			m._spawn_popup(origin, "⚡ METAL-WATER ARC!" if has_metal_plate else "⚡ WET CONDUCTION!", Color("#38bdf8"))
-	m.sfx.play("prism", -3.0)
+	if from_env:
+		m.sfx.play_machinery_at("elec_arc", m._grid_to_world(origin), -17.0, 1.0)
+	else:
+		m.sfx.play_at("elec_arc", m._grid_to_world(origin), -7.0, 1.0)
 	if m.diorama_3d != null and m.diorama_3d.active and m.diorama_3d.has_method("pulse_water_electrified_3d"):
 		m.diorama_3d.pulse_water_electrified_3d(1.35, origin)
 	var shocked_ids: Dictionary = {}
@@ -1369,9 +1372,9 @@ func trigger_wet_conduction(origin: Vector2i, shock_dmg: int, already_conducted:
 		var wset_ref: Dictionary = wet_set
 		if m.director != null:
 			m.director.enqueue(func():
-				if not is_first_wave:
-					m.sfx.play("prism", -13.0, w_pitch)
-				else:
+				if not is_first_wave and not from_env:
+					m.sfx.play_at("elec_arc", wave_focus, -14.5, w_pitch)
+				elif is_first_wave:
 					m._electrify_waterfalls_for_tiles(wset_ref)
 				var wfl := PointLight2D.new()
 				wfl.position = wave_focus

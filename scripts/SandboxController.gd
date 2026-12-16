@@ -288,6 +288,8 @@ func step(delta: float) -> void:
 	_time_sec += delta
 	if demo != null and bool(demo.active):
 		demo.step(delta)
+	elif active_drill_id.begins_with("combo_") and m.sandbox_ui != null:
+		m.sandbox_ui.refresh_banners_only()
 
 	# Track current bay cleanly as hero walks between wings
 	if not m.player_ent.is_empty():
@@ -857,6 +859,8 @@ func start_drill(drill_id: String, reset_completion: bool = false, from_demo: bo
 	# Ensure a drill-relevant spell is cleanly bound to RMB & resources are topped off
 	if m.realtime != null:
 		m.realtime.focus_energy = m.realtime.focus_max
+		if m.realtime.get("martial_combos") != null:
+			m.realtime.martial_combos.reset_state(true)
 		var pref_rmb: String = str(d.get("rmb_spell", ""))
 		if pref_rmb == "" and not rec_spells.is_empty():
 			pref_rmb = str(rec_spells[0])
@@ -882,7 +886,8 @@ func record_physics_event(tag: String, value: float = 0.0, detail: String = "") 
 	if value >= 40.0 and norm_tag in [
 		"KICK", "DROP_KICK", "BANK_SHOT", "SLINGSHOT_WHIP", "STASIS_LAUNCH",
 		"BATTER_UP", "IRON_RALLY_2", "IRON_RALLY_3", "TUNNEL_BORER",
-		"BOLT_RAILGUN", "STASIS_RAILGUN", "BELLOWS_AIRBLAST", "VAULT_KICK", "VAULT_FLANK"
+		"BOLT_RAILGUN", "STASIS_RAILGUN", "BELLOWS_AIRBLAST", "VAULT_KICK", "VAULT_FLANK",
+		"FORGE_SHUNT", "CATALYST_PUNT", "SKYHOOK_DUNK", "CRUCIBLE_METEOR"
 	]:
 		telemetry["last_speed"] = value
 	var rec: Array = telemetry.get("recent_events", [])

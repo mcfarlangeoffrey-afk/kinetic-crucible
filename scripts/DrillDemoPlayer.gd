@@ -244,6 +244,14 @@ func step(real_dt: float) -> void:
 				rt.cast_ability_instant(ab, false)
 			done_step = true
 
+		"FIRE_RMB":
+			if st.has("ent_id") or st.has("tile") or st.has("dir"):
+				_set_aim_immediate(_resolve_step_target(st))
+			if not rt.rmb_ability.is_empty():
+				rt.ability_cd_sec.erase(str(rt.rmb_ability.get("id", "")))
+			rt.fire_rmb_ability()
+			done_step = true
+
 		"CAST_BELT":
 			if st.has("ent_id") or st.has("tile") or st.has("dir"):
 				_set_aim_immediate(_resolve_step_target(st))
@@ -383,46 +391,56 @@ func _find_spell_on_bar(sid: String) -> Dictionary:
 
 static func build_script_for_drill(did: String) -> Array[Dictionary]:
 	match did:
-		# ---------------- TORVALD (4 TIERS) ----------------
-		"hero_torv_1":
+		# ---------------- TORVALD (4 TIERS + 5 COMBO DOJO) ----------------
+		"combo_torv_1":
 			return [
-				{"op": "WALK_TO", "tile": Vector2i(37, 4), "caption": "Step right up to the Bay 4 wooden door."},
-				{"op": "AIM", "tile": Vector2i(38, 4), "dur": 0.25, "caption": "Aim straight at the closed door."},
-				{"op": "KICK", "dir": Vector2(1.0, 0.0), "caption": "[E] Universal Kick bashes straight through the door!"},
-				{"op": "WAIT", "dur": 0.65},
+				{"op": "AIM", "tile": Vector2i(21, 14), "dur": 0.16, "caption": "Square up to the Catalyst Dummy in front of an Oil lane."},
+				{"op": "MELEE", "tile": Vector2i(21, 14), "caption": "Step 1 [LMB]: Earthbreaker Maul hit opens the combo link..."},
+				{"op": "WAIT", "dur": 0.12},
+				{"op": "FIRE_RMB", "tile": Vector2i(21, 14), "caption": "Step 2 [RMB]: Mid-combo Spark Snap weave (-35% CD refund)!"},
+				{"op": "WAIT", "dur": 0.12},
+				{"op": "KICK", "dir": Vector2(1.0, 0.0), "caption": "Step 3 [E]: CATALYST PUNT! Blazing 1.45× launch bowls downstream!"},
+				{"op": "WAIT", "dur": 0.90},
 			]
-		"hero_torv_2":
+		"combo_torv_2":
 			return [
-				{"op": "WALK_TO", "tile": Vector2i(4, 15), "caption": "Line up behind the Oil Cask on the ravine lip."},
-				{"op": "AIM", "tile": Vector2i(11, 15), "dur": 0.22, "caption": "Aim across the chasm toward the far Brazier."},
-				{"op": "CAST_SPELL", "spell_id": "elem_air", "dir": Vector2(1.0, 0.0), "caption": "[RMB] Gale Thrust vaults the Oil Cask across the chasm!"},
-				{"op": "WAIT", "dur": 1.0},
+				{"op": "AIM", "tile": Vector2i(33, 7), "dur": 0.16, "caption": "Aim at the Oil pool flanked by two guards."},
+				{"op": "JUMP", "tile": Vector2i(33, 7), "caption": "Step 1 [SPACE]: Vault forward — watch Torvald's Portrait flash Gold at Apex!"},
+				{"op": "WAIT", "dur": 0.21},
+				{"op": "MELEE", "dir": Vector2(1.0, 0.0), "caption": "Step 2 [★ Apex LMB]: ANVIL DROP! Plunge Maul-first to splash & ignite Oil!"},
+				{"op": "WAIT", "dur": 0.85},
 			]
-		"hero_torv_3":
+		"combo_torv_3":
 			return [
-				{"op": "WALK_TO", "tile": Vector2i(4, 7), "caption": "Position southwest of the Bank-Shot Boulder."},
-				{"op": "AIM", "dir": Vector2(0.75, -0.66), "dur": 0.22, "caption": "Angle 45° NE toward the north masonry wall."},
-				{"op": "KICK", "dir": Vector2(0.75, -0.66), "caption": "[E] Kick Boulder into motion..."},
-				{"op": "WAIT", "dur": 0.06},
-				{"op": "MELEE", "dir": Vector2(0.75, -0.66), "caption": "[LMB] BATTER UP! Supersonic 45° wall Bank-Shot!"},
-				{"op": "WAIT", "dur": 1.1},
+				{"op": "WALK_TO", "tile": Vector2i(5, 8), "caption": "Step into range of the frontal-blocking Iron-Shield Warden."},
+				{"op": "AIM", "tile": Vector2i(6, 8), "dur": 0.14, "caption": "Aim straight into his raised shield."},
+				{"op": "KICK", "tile": Vector2i(6, 8), "caption": "Step 1 [E]: Kick his shield — wait ~0.28s for the Portrait's Gold Glint!"},
+				{"op": "WAIT", "dur": 0.28},
+				{"op": "MELEE", "tile": Vector2i(6, 8), "caption": "Step 2 [★ Pause LMB]: SIEGE-BREAKER! Guard shattered + -3 Armor Crack!"},
+				{"op": "WAIT", "dur": 0.85},
 			]
-		"hero_torv_4":
+		"combo_torv_4":
 			return [
-				{"op": "PLACE_AT", "tile": Vector2i(7, 8), "caption": "Align west of the Rally Boulder facing the solid stone divider."},
-				{"op": "AIM", "tile": Vector2i(14, 8), "dur": 0.25, "caption": "Aim straight East at the divider wall (14,8)."},
-				{"op": "MELEE", "dir": Vector2(1.0, 0.0), "caption": "[Tap LMB] Rally x1 — launch Boulder into wall for elastic Pitch-Back!"},
-				{"op": "WAIT_REBOUND", "ent_id": "hd_torv_rally_b", "timeout": 1.8, "caption": "Wait for the Boulder to rebound back into Maul range..."},
-				{"op": "FOCUS", "on": true, "caption": "PULSE [Shift] Brass Clutch (0.28x slow-mo) as the golden halo contracts!"},
-				{"op": "WAIT", "dur": 0.22},
-				{"op": "MELEE", "dir": Vector2(1.0, 0.0), "caption": "[Tap LMB] IRON RALLY x2 (Overpenetration)!"},
-				{"op": "FOCUS", "on": false},
-				{"op": "WAIT_REBOUND", "ent_id": "hd_torv_rally_b", "timeout": 1.6, "caption": "Catch the second faster Pitch-Back rebound..."},
-				{"op": "FOCUS", "on": true, "caption": "PULSE [Shift] Brass Clutch again for the Mach-2 finisher!"},
-				{"op": "WAIT", "dur": 0.20},
-				{"op": "MELEE", "dir": Vector2(1.0, 0.0), "caption": "[Tap LMB] RALLY x3: TUNNEL-BORER punches straight through solid stone!"},
-				{"op": "FOCUS", "on": false},
-				{"op": "WAIT", "dur": 1.1},
+				{"op": "AIM", "tile": Vector2i(31, 18), "dur": 0.14, "caption": "Stand in the Oil pool surrounded on 3 sides."},
+				{"op": "MELEE", "tile": Vector2i(31, 18), "caption": "Step 1 [LMB]: First Maul cleave..."},
+				{"op": "WAIT", "dur": 0.44},
+				{"op": "MELEE", "tile": Vector2i(31, 18), "caption": "Step 2 [LMB]: Second Maul cleave — hold for the Gold Pause Glint!"},
+				{"op": "WAIT", "dur": 0.28},
+				{"op": "MELEE", "tile": Vector2i(31, 18), "caption": "Step 3 [★ Pause LMB]: FURNACE CYCLONE! 360° sweep + ignited 3-tile Oil spray!"},
+				{"op": "WAIT", "dur": 0.90},
+			]
+		"combo_torv_5":
+			return [
+				{"op": "PLACE_AT", "tile": Vector2i(5, 20), "caption": "Square up against the heavy Shield Warden on the chasm rim."},
+				{"op": "AIM", "tile": Vector2i(6, 20), "dur": 0.14},
+				{"op": "MELEE", "tile": Vector2i(6, 20), "caption": "Step 1 [LMB]: Maul strike primes the Skyhook link..."},
+				{"op": "WAIT", "dur": 0.12},
+				{"op": "KICK", "tile": Vector2i(6, 20), "caption": "Step 2 [E]: SKYHOOK POP! Boots the heavy Warden straight into the air!"},
+				{"op": "WAIT", "dur": 0.08},
+				{"op": "JUMP", "caption": "Step 3 [SPACE]: Chase him up — watch the Portrait flash Gold at Apex!"},
+				{"op": "WAIT", "dur": 0.21},
+				{"op": "MELEE", "dir": Vector2(1.0, 0.0), "caption": "Step 4 [★ Apex LMB]: SKYHOOK DUNK! Spikes him into the chasm bypassing Ledge Teeter!"},
+				{"op": "WAIT", "dur": 0.95},
 			]
 
 		# ---------------- NYX (4 TIERS) ----------------

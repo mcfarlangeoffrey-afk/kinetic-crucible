@@ -3,6 +3,7 @@ class_name RealTimeController
 
 const HeroApexSystemScript = preload("res://scripts/HeroApexSystem.gd")
 const CombatFootsiesScript = preload("res://scripts/CombatFootsies.gd")
+const MartialComboSystemScript = preload("res://scripts/MartialComboSystem.gd")
 
 ## Kinetic Crucible v2.0 — 60 FPS Real-Time Action-Physics Engine
 ## Dark Messiah × Hitman × Noita × Max Payne:
@@ -136,6 +137,7 @@ var _last_stepped_player_vel: Vector2 = Vector2.ZERO
 var _has_stepped_player_move: bool = false
 var apex = null                          # Modular HeroApexSystem (TorvaldTech, NyxTech, VesperTech, SeraphinaTech)
 var footsies = null                      # Balanced SC2 + Street Fighter CombatFootsies module (exposed for inspection/tests)
+var martial_combos = null                # Universal 4-button / 5-pattern MartialComboSystem (enabled for Torvald first)
 var _active_swing_lock_t: float = 0.0    # Brief post-attack commitment window shaved on hit-confirm / SC2 move-cancel
 var _last_swing_verb: String = ""        # "MELEE" | "KICK" | ""
 var _draining_input_buffer: bool = false # Re-entrancy guard while draining 115ms input buffer
@@ -173,12 +175,16 @@ func _init(host: Node2D) -> void:
 	m = host
 	apex = HeroApexSystemScript.new(self, m)
 	footsies = CombatFootsiesScript.new()
+	martial_combos = MartialComboSystemScript.new(self, m)
 
 func cleanup() -> void:
 	_clear_tethers_and_wards()
 	if apex != null and apex.has_method("cleanup"):
 		apex.cleanup()
 	apex = null
+	if martial_combos != null and martial_combos.has_method("cleanup"):
+		martial_combos.cleanup()
+	martial_combos = null
 	if footsies != null and footsies.has_method("reset_floor_state"):
 		footsies.reset_floor_state()
 	footsies = null
@@ -234,6 +240,31 @@ func shave_cooldowns(sec: float) -> void:
 		else:
 			ability_cd_sec[k] = nr
 
+func shave_active_rmb_cooldown(sec: float) -> void:
+	if sec <= 0.0:
+		return
+	ensure_valid_rmb_binding(true)
+	if rmb_ability.is_empty() or rmb_is_belt:
+		return
+	var aid: String = str(rmb_ability.get("id", ""))
+	if aid == "" or not ability_cd_sec.has(aid):
+		return
+	var nr: float = float(ability_cd_sec[aid]) - sec
+	if nr <= 0.02:
+		ability_cd_sec.erase(aid)
+	else:
+		ability_cd_sec[aid] = nr
+
+func discount_spell_cooldown_fraction(spell_id: String, frac: float) -> void:
+	if spell_id == "" or frac <= 0.0 or not ability_cd_sec.has(spell_id):
+		return
+	var cur_cd: float = float(ability_cd_sec[spell_id])
+	var nr: float = cur_cd * clampf(1.0 - frac, 0.10, 1.0)
+	if nr <= 0.04:
+		ability_cd_sec.erase(spell_id)
+	else:
+		ability_cd_sec[spell_id] = nr
+
 func _pstat(key: String, fallback: Variant) -> Variant:
 	if m != null and not m.hero_profile.is_empty() and m.hero_profile.has(key):
 		return m.hero_profile[key]
@@ -265,7 +296,8 @@ func _emit_combat_callout_fx(world_pos: Vector2, kind: String, dir_2d: Vector2 =
 func _get_effective_enemy_armor(ent: Dictionary) -> int:
 	var base_arm: int = int(ent.get("armor", 0))
 	if float(ent.get("armor_crack_timer", 0.0)) > 0.0:
-		return maxi(0, base_arm - 1)
+		var shred: int = maxi(1, int(ent.get("temp_armor_shred", 1)))
+		return maxi(0, base_arm - shred)
 	return maxi(0, base_arm)
 
 func _apply_footsies_hit_state(attacker_verb: String, ent: Dictionary, hit_dir: Vector2) -> Dictionary:
@@ -443,6 +475,8 @@ func reset_floor_state() -> void:
 	aim_high_ground_label = ""
 	if apex != null:
 		apex.reset_floor_state()
+	if martial_combos != null:
+		martial_combos.reset_state(true)
 	if footsies == null:
 		footsies = CombatFootsiesScript.new()
 	footsies.reset_floor_state()
@@ -814,7 +848,9 @@ func step(real_dt: float) -> void:
 	if rmb_preview_timer > 0.0:
 		rmb_preview_timer = maxf(0.0, rmb_preview_timer - real_dt)
 	if m.ui != null and m.ui.has_method("set_portrait_anticipation"):
-		m.ui.set_portrait_anticipation(0.42 if not armed_ability.is_empty() else 0.0)
+		var combo_coiling: bool = (martial_combos != null and martial_combos.is_active_for_hero() and str(martial_combos.state) != "IDLE")
+		if not combo_coiling:
+			m.ui.set_portrait_anticipation(0.42 if not armed_ability.is_empty() else 0.0)
 
 	# 1) Crucible Focus (Hold Shift -> 0.2x Bullet-Time + Hitman Instinct room links + Underwater DSP!)
 	var demo_on: bool = (m.is_sandbox_mode and m.sandbox != null and m.sandbox.is_demo_active())
@@ -852,6 +888,7 @@ func step(real_dt: float) -> void:
 		m.vig_mat.set_shader_parameter("focus_pulse", focus_blend)
 	if m.sfx != null:
 		m.sfx.set_focus_blend(focus_blend)
+		_sync_audio_listener_context()
 
 	var sim_dt: float = clampf(real_dt * time_scale, 0.0, 0.05)
 	var step_quirk: String = str(_pstat("quirk_id", ""))
@@ -865,6 +902,8 @@ func step(real_dt: float) -> void:
 		player_dt = 0.0
 	if apex != null:
 		apex.step(real_dt, sim_dt, focus_active, prev_focus_active)
+	if martial_combos != null:
+		martial_combos.step(real_dt, sim_dt)
 	if footsies != null:
 		footsies.step_timers(real_dt, player_dt)
 	if _active_swing_lock_t > 0.0:
@@ -1058,6 +1097,26 @@ func _fire_bellows_overstoke(ob: Dictionary) -> bool:
 	if fired and m.has_method("check_thermal_shock_cataclysm"):
 		m.check_thermal_shock_cataclysm(ob.get("pos", Vector2i(-1, -1)))
 	return fired
+
+func _sync_audio_listener_context() -> void:
+	if m == null or m.sfx == null or m.player_ent.is_empty():
+		return
+	var pw_a: Vector2 = m.player_ent.get("wpos", _tile_center(m.player_ent.get("pos", Vector2i.ZERO))) as Vector2
+	var best_wf_d2: float = 999999999.0
+	if not m.waterfall_flumes.is_empty():
+		for fl_v in m.waterfall_flumes:
+			var fl: Dictionary = fl_v as Dictionary
+			var src_hp: Vector2i = fl.get("source_hazard", Vector2i(-1, -1))
+			if m.wall_hazards.has(src_hp):
+				var wh_f: Dictionary = m.wall_hazards[src_hp]
+				if not (bool(wh_f.get("continuous_flow", false)) or bool(wh_f.get("ruptured", false))):
+					continue
+			for wp_v in fl.get("waypoints", []):
+				var d2: float = pw_a.distance_squared_to(_tile_center(wp_v as Vector2i))
+				if d2 < best_wf_d2:
+					best_wf_d2 = d2
+	var wf_dist: float = sqrt(best_wf_d2) if best_wf_d2 < 99999999.0 else 99999.0
+	m.sfx.update_listener_context(pw_a, wf_dist, false)
 
 func _is_flume_side_entry(fl: Dictionary, tp: Vector2i) -> bool:
 	for st_v in fl.get("side_entry_tiles", []):
@@ -1592,6 +1651,8 @@ func _step_player_movement(player_dt: float, real_dt: float, sim_dt_in: float = 
 				m._spawn_footstep_dust(new_wpos + Vector2(0.0, 10.0 + float(p.get("visual_elev_y", 0.0))))
 			if m.sfx != null:
 				m.sfx.play("iron_land", -8.0, 1.0)
+			if martial_combos != null:
+				martial_combos.on_jump_touchdown()
 			if l_kind == "SAW_TRACK" and not bool(landed_on_plat.get("ride_popup_shown", false)):
 				landed_on_plat["ride_popup_shown"] = true
 				m._spawn_hit_sparks(new_tile, Color("#fde047"), 8)
@@ -1652,6 +1713,8 @@ func _step_player_movement(player_dt: float, real_dt: float, sim_dt_in: float = 
 						m._spawn_footstep_dust(new_wpos + Vector2(0.0, 10.0 + float(p.get("visual_elev_y", 0.0))))
 					var l_sfx: String = "step_ice" if land_surf == "ICE" else ("step_wood" if m.wooden_bridges.has(new_tile) else "step")
 					m.sfx.play(l_sfx, -9.5, 0.86)
+				if martial_combos != null:
+					martial_combos.on_jump_touchdown()
 				# Landing directly onto an active Endless Waterfall Flume entry launches the 3-tier waterfall plunge!
 				if flume_ride_cd <= 0.0 and not m.waterfall_flumes.is_empty():
 					var fl_land: Dictionary = _find_active_flume_for_tile(new_tile)
@@ -1785,9 +1848,9 @@ func _step_player_movement(player_dt: float, real_dt: float, sim_dt_in: float = 
 				var dust_every: int = 2 if hid_s == "crag_forge" else 3
 				var dust_now: bool = (step_dust_count % dust_every) == 0
 				var dust_k: float = 0.42 if hid_s == "crag_forge" else 0.32
-				var on_iron_plat: bool = (str(p.get("platform_id", "")) != "")
-				if on_iron_plat:
-					m.sfx.play("iron_land", -10.5 + v_step_boost * 0.7, p_step)
+				var on_iron_plat: bool = (str(p.get("platform_id", "")) != "" or m.is_foundry_metal_plate_at(new_tile))
+				if on_iron_plat and surf != "WET":
+					m.sfx.play("step_metal", -15.5 + v_step_boost * 0.5, p_step)
 				elif surf == "WET":
 					m._spawn_water_splash(foot_w_m, false, false)
 					m.sfx.play("splash", -10.0 + v_step_boost * 0.6, p_step)
@@ -1834,8 +1897,8 @@ func _step_player_movement(player_dt: float, real_dt: float, sim_dt_in: float = 
 		if step_sfx_accum >= step_int:
 			step_sfx_accum = 0.0
 			var foot_w: Vector2 = new_wpos if (m.diorama_3d != null and m.diorama_3d.active) else (new_wpos + Vector2(0.0, 12.0 + float(p.get("visual_elev_y", 0.0))))
-			if str(p.get("platform_id", "")) != "":
-				m.sfx.play("iron_land", -10.5)
+			if (str(p.get("platform_id", "")) != "" or m.is_foundry_metal_plate_at(new_tile)) and surf != "WET":
+				m.sfx.play("step_metal", -15.5)
 			elif surf == "WET":
 				m._spawn_water_splash(foot_w, false)
 				m.sfx.play("splash", -10.0)
@@ -2876,6 +2939,10 @@ func _step_kinetic_bodies(sim_dt: float) -> void:
 						m.sandbox.record_physics_event("RAVINE_LOB", 0.0, str(ent.get("name", "Prop")))
 				if m.diorama_3d != null and m.diorama_3d.active and m.diorama_3d.has_method("spawn_skid_dust_3d"):
 					m.diorama_3d.spawn_skid_dust_3d(ent["wpos"], 4)
+				if bool(ent.get("slag_meteor_active", false)):
+					_detonate_slag_meteor_impact(ent, cur_tile)
+					if int(ent.get("hp", 0)) <= 0:
+						continue
 				if is_cask and impact_vz >= 3.0:
 					var lsurf: String = str(m.surfaces.get(cur_tile, ""))
 					var lwv: int = int(m.liquid_volume.get(cur_tile, 0)) if lsurf == "WET" else 0
@@ -3311,8 +3378,10 @@ func _handle_kinetic_obstacle_impact(ent: Dictionary, hit_p: Vector2i, vel: Vect
 	var wall_n: Vector2 = _compute_wall_normal(ew, hit_p, vel)
 	var surf_ep: String = str(m.surfaces.get(ep, ""))
 
-	if apex != null and apex.torvald != null and apex.torvald.handle_rally_wall_impact(ent, hit_p, wall_n, vel):
-		return
+	if bool(ent.get("slag_meteor_active", false)):
+		_detonate_slag_meteor_impact(ent, ep)
+		if int(ent.get("hp", 0)) <= 0:
+			return
 
 	# Matador Foundry Brute Bull-Charge Impact: Breaches CRACKED_WALLs; slams into solid walls/cliffs/doors for 1.6s Stun + 5s Armor Crack!
 	if bool(ent.get("charge_active", false)):
@@ -3541,12 +3610,23 @@ func _check_kinetic_entity_collisions(ent: Dictionary, cur_force: int, is_boulde
 
 		if apex != null and apex.seraphina != null:
 			apex.seraphina.on_orrery_entity_collision(ent, other)
-		if apex != null and apex.torvald != null:
-			var n_rally: Vector2 = (ow - ew).normalized() if dist_sq > 1.0 else vel.normalized()
-			if apex.torvald.handle_rally_entity_collision(ent, other, n_rally):
-				vel = ent.get("vel", Vector2.ZERO)
-				spd = vel.length()
-				continue
+
+		# Crucible Meteor Overpenetration: human cannonball bowls through grouped foes & detonates Slag shockwave!
+		if bool(ent.get("overpenetrate", false)) and other.get("kind") == "MONSTER":
+			var n_met: Vector2 = (ow - ew).normalized() if dist_sq > 1.0 else vel.normalized()
+			var scatter_dir: Vector2 = (n_met * 0.72 + vel.normalized() * 0.28).normalized()
+			other["drop_kicked"] = true
+			other["knockdown_timer"] = maxf(float(other.get("knockdown_timer", 0.0)), 0.50)
+			m.combo.register_link("METEOR BOWL!")
+			m._damage_entity(other, 9, Color("#fb923c"), "☄ METEOR -9!", true)
+			if int(other.get("hp", 0)) > 0:
+				apply_impulse(other, scatter_dir * 380.0, maxi(5, cur_force))
+			if bool(ent.get("slag_meteor_active", false)):
+				_detonate_slag_meteor_impact(ent, other["pos"])
+			ent["vel"] = vel * 0.78
+			vel = ent["vel"]
+			spd = vel.length()
+			continue
 
 		var pk_h: String = str(other.get("prop_kind", ""))
 		# 0) Matador Foundry Brute Bull-Charge: topples Crumbling Pillars, shatters Oil Casks & steamrolls fellow Monsters without stopping!
@@ -4254,6 +4334,8 @@ func trigger_jump(move_in_override: Vector2 = Vector2.ZERO) -> void:
 
 	if is_instance_valid(p.get("rig3d")):
 		(p["rig3d"] as CharacterRig3D).play_jump(jump_face_i)
+	if martial_combos != null:
+		martial_combos.on_space_jump_launched()
 
 func trigger_melee() -> void:
 	if m.player_ent.is_empty() or int(m.player_ent.get("hp", 0)) <= 0:
@@ -4262,10 +4344,15 @@ func trigger_melee() -> void:
 	m.mark_player_acted(m.player_ent["pos"], 1)
 	var buf_win_m: float = float(CombatFootsiesScript.BALANCE["input_buffer_ttl"])
 	var in_hitstop_m: bool = (m.hitstop_timer > 0.0001)
+	if martial_combos != null and martial_combos.can_bypass_melee_cd_for_finisher():
+		if martial_combos.try_consume_melee_press():
+			return
 	if melee_cd > 0.0:
 		# NEVER allow MELEE -> MELEE hit-cancel spam; buffer cleanly within 115ms or active hitstop!
 		if not _draining_input_buffer and footsies != null and (melee_cd <= buf_win_m or in_hitstop_m):
 			footsies.queue_input("MELEE")
+		return
+	if martial_combos != null and martial_combos.try_consume_melee_press():
 		return
 	var hero_m_cd: float = float(_pstat("melee_cd", MELEE_COOLDOWN))
 	var hero_m_reach: float = float(_pstat("melee_reach", MELEE_REACH))
@@ -4317,7 +4404,7 @@ func trigger_melee() -> void:
 				proj["owner_kind"] = "PLAYER"
 				_sync_projectile_stasis_arrow(proj)
 				parried_any = true
-				m.sfx.play_at("stasis_hit", pr_w, -6.5, minf(1.5, 1.0 + float(sh_p) * 0.14), true)
+				m.sfx.play_at("stasis_tick", pr_w, -6.5, minf(1.30, 1.0 + float(sh_p) * 0.10), true)
 				m._spawn_hit_sparks(_world_to_tile(pr_w), Color("#fbbf24"), 12)
 				m._spawn_popup(_world_to_tile(pr_w), "RAILGUN ×%d!" % sh_p, Color("#fbbf24"))
 			continue
@@ -4416,6 +4503,8 @@ func trigger_melee() -> void:
 	var hit_any: bool = false
 	var clash_parried_any: bool = false
 	var mom_transfer_melee_used: bool = false
+	var first_hit_ent: Dictionary = {}
+	var best_hit_ent_score: float = -99999.0
 	var is_heavy_melee_swing: bool = (m_quirk == "EARTHBREAKER")
 	var melee_verb: String = "HEAVY_MELEE" if is_heavy_melee_swing else "MELEE"
 	for ent in m.entities.duplicate():
@@ -4474,6 +4563,10 @@ func trigger_melee() -> void:
 						apex.report_timing("PERFECT", int(clash_res.get("delta_ms", 0)), "PARRY")
 					continue
 			hit_any = true
+			var m_align_sc: float = (to_e.normalized().dot(aim_dir) if dist > 8.0 else 1.0) * 120.0 - dist + 40.0
+			if m_align_sc > best_hit_ent_score:
+				best_hit_ent_score = m_align_sc
+				first_hit_ent = ent
 			var is_unwary: bool = str(ent.get("alert", "HOSTILE")) in ["UNWARY", "INVESTIGATING"]
 			var is_routed: bool = (str(ent.get("alert", "")) == "ROUTED")
 			var base_dmg: int = 5 + int(p.get("str_bonus", 3)) + hero_m_dmg
@@ -4526,12 +4619,6 @@ func trigger_melee() -> void:
 			m.sfx.play("crit" if is_crit else "slash", -5.0)
 			var crit_lbl: String = "AIR EXECUTION -%d!" if is_air_prey else ("BACKSTAB -%d!" if is_unwary else ("FLANK CRIT -%d!" if is_flanked else "-%d"))
 			m._damage_entity(ent, dmg, Color("#fde047") if is_crit else Color("#f87171"), crit_lbl % dmg, is_crit or int(ent.get("brittle_turns", 0)) > 0)
-			# Torvald IRON RALLY / BATTER UP! on moving/airborne enemies & Momentum airborne pop!
-			if m_quirk == "EARTHBREAKER" and int(ent.get("hp", 0)) > 0:
-				var handled_torv_m: bool = (apex != null and apex.torvald != null and apex.torvald.try_rally_bat(ent, aim_dir))
-				if not handled_torv_m and torvald_momentum >= 40.0:
-					ent["vel_z"] = maxf(float(ent.get("vel_z", 0.0)), 4.2)
-					ent["height_z"] = maxf(float(ent.get("height_z", 0.0)), 0.18)
 			# Nyx Phantom Eclipse Stealth/Flow Hook on Crits!
 			if m_quirk == "VEIL_STEP":
 				var nyx_in_smoke: bool = (str(m.surfaces.get(p["pos"], "")) in ["SMOKE", "STEAM"] or str(m.surfaces.get(ent["pos"], "")) in ["SMOKE", "STEAM"])
@@ -4591,29 +4678,6 @@ func trigger_melee() -> void:
 				apply_impulse(ent, aim_dir * maxf(hero_m_kb * 1.65, 320.0), 5)
 				m._spawn_hit_sparks(ent["pos"], Color("#fbbf24"), 12)
 				continue
-			if m_quirk == "EARTHBREAKER" and pk in ["BOULDER", "OIL_CASK", "PRISM"]:
-				# Torvald IRON RALLY / BATTER UP! — Escalating Rally x1 -> x2 -> x3 Tunnel-Borer!
-				hit_any = true
-				if apex != null and apex.torvald != null and apex.torvald.try_rally_bat(ent, aim_dir):
-					continue
-				var cur_pspd: float = (ent.get("vel", Vector2.ZERO) as Vector2).length()
-				var bat_pspd: float = maxf(cur_pspd * 1.75, 620.0 if pk != "BOULDER" else 560.0)
-				ent["launch_source"] = "BATTER_UP"
-				ent["drop_kicked"] = true
-				ent["vel_z"] = maxf(float(ent.get("vel_z", 0.0)), 3.2 if pk == "BOULDER" else 5.8)
-				ent["height_z"] = maxf(float(ent.get("height_z", 0.0)), 0.16 if pk == "BOULDER" else 0.24)
-				apply_impulse(ent, aim_dir * bat_pspd, 6)
-				torvald_momentum = minf(100.0, torvald_momentum + 30.0)
-				m.combo.register_link("BATTER UP!")
-				m.trigger_hitstop(0.055)
-				m.sfx.play_at("domino", ew, -4.5, 1.12, true)
-				m._spawn_hit_sparks(ent["pos"], Color("#fde047"), 18)
-				m._spawn_popup(ent["pos"], "BATTER UP!", Color("#fde047"))
-				if m.diorama_3d != null and m.diorama_3d.active and m.diorama_3d.has_method("add_camera_punch_3d"):
-					m.diorama_3d.add_camera_punch_3d(aim_dir, 0.44)
-				if m.is_sandbox_mode and m.sandbox != null:
-					m.sandbox.record_physics_event("BATTER_UP", bat_pspd, "Maul batted %s" % pk)
-				continue
 			if pk == "CRUMBLING_PILLAR":
 				hit_any = true
 				if m_quirk == "EARTHBREAKER":
@@ -4635,6 +4699,11 @@ func trigger_melee() -> void:
 			elif pk == "BRAZIER":
 				hit_any = true
 				m._tip_brazier_from(ent["pos"], dir_i if dir_i != Vector2i.ZERO else Vector2i(1, 0))
+			elif pk == "BOULDER":
+				# Boulders are heavy physics tools — plain LMB sparks off granite without shattering them (use [E] Kick / Combos to launch)!
+				hit_any = true
+				m.sfx.play("forge", -6.5, 0.92)
+				m._spawn_hit_sparks(ent["pos"], Color("#cbd5e1"), 6)
 			elif m.destruct != null:
 				hit_any = true
 				var prop_m_dmg: int = 6 + int(p.get("str_bonus", 3)) + hero_m_dmg
@@ -4699,6 +4768,8 @@ func trigger_melee() -> void:
 		if is_instance_valid(p.get("rig3d")):
 			(p["rig3d"] as CharacterRig3D).trigger_impact_recoil(1.20 if m_quirk == "EARTHBREAKER" else 0.78)
 		m.alert_noise_grid(p["pos"], 5.5)
+	if martial_combos != null:
+		martial_combos.on_basic_melee_resolved(hit_any, false, first_hit_ent)
 
 func _get_player_effective_str() -> int:
 	var p: Dictionary = m.player_ent
@@ -4810,6 +4881,9 @@ func trigger_kick(dir_override: Vector2 = Vector2.ZERO) -> void:
 	m.mark_player_acted(m.player_ent["pos"], 2)
 	var buf_win_k: float = float(CombatFootsiesScript.BALANCE["input_buffer_ttl"])
 	var in_hitstop_k: bool = (m.hitstop_timer > 0.0001)
+	if dir_override == Vector2.ZERO and martial_combos != null and martial_combos.can_bypass_kick_cd_for_finisher():
+		if martial_combos.try_consume_kick_press():
+			return
 	if kick_cd > 0.0:
 		if footsies != null and footsies.can_hit_cancel_into("KICK") and kick_cd <= 0.22:
 			footsies.consume_hit_cancel()
@@ -4824,6 +4898,8 @@ func trigger_kick(dir_override: Vector2 = Vector2.ZERO) -> void:
 		footsies.consume_hit_cancel()
 		_active_swing_lock_t = 0.0
 		_last_swing_verb = ""
+	if dir_override == Vector2.ZERO and martial_combos != null and martial_combos.try_consume_kick_press():
+		return
 	var k_dir: Vector2 = dir_override.normalized() if dir_override.length_squared() > 0.001 else (aim_dir.normalized() if aim_dir.length_squared() > 0.001 else Vector2.RIGHT)
 	var p: Dictionary = m.player_ent
 	var pw: Vector2 = p.get("wpos", _tile_center(p["pos"]))
@@ -4854,6 +4930,7 @@ func trigger_kick(dir_override: Vector2 = Vector2.ZERO) -> void:
 
 	var kicked_any: bool = false
 	var kicked_heavy_prop: bool = false
+	var first_kicked_monster: Dictionary = {}
 	var mom_transfer_kick_used: bool = false
 	# Direct Door Kick-Bash (when trigger_kick() is invoked directly on a closed door or barred door)
 	var bashed_door_tp := Vector2i(-1, -1)
@@ -4957,6 +5034,8 @@ func trigger_kick(dir_override: Vector2 = Vector2.ZERO) -> void:
 				continue
 
 		kicked_any = true
+		if ent.get("kind") == "MONSTER" and first_kicked_monster.is_empty():
+			first_kicked_monster = ent
 		var pk: String = str(ent.get("prop_kind", ""))
 		if pk in ["BOULDER", "OIL_CASK", "BRAZIER"]:
 			kicked_heavy_prop = true
@@ -5031,8 +5110,6 @@ func trigger_kick(dir_override: Vector2 = Vector2.ZERO) -> void:
 		elif (mom_transfer_kick_used or spd_frac_k >= 0.75) and ent.get("kind") == "MONSTER" and get_entity_mass(ent) < 1.8:
 			ent["vel_z"] = maxf(float(ent.get("vel_z", 0.0)), 3.8 + spd_frac_k * 0.8)
 			ent["height_z"] = maxf(float(ent.get("height_z", 0.0)), 0.18)
-		if str(_pstat("quirk_id", "")) == "EARTHBREAKER" and pk == "BOULDER":
-			ent["torvald_rally_eligible"] = true
 		var kick_imp_v: Vector2 = k_dir * launch_spd
 		if float(ent.get("teeter_timer", 0.0)) > 0.0:
 			var tdir_k: Vector2 = ent.get("teeter_dir", k_dir)
@@ -5093,6 +5170,8 @@ func trigger_kick(dir_override: Vector2 = Vector2.ZERO) -> void:
 		_active_swing_lock_t = 0.14 * k_rec_mult
 		_last_swing_verb = "KICK"
 		m.sfx.play("wind", -10.0, 0.92)
+	if martial_combos != null:
+		martial_combos.on_basic_kick_resolved(kicked_any, first_kicked_monster)
 
 func trigger_lure() -> void:
 	# HITMAN SLAG COIN LURE (Q) — Toss a gleaming metallic coin to pull UNWARY patrols into traps!
@@ -5384,6 +5463,8 @@ func bind_rmb_ability(ab: Dictionary, is_belt: bool, allow_toggle_off: bool = fa
 func fire_rmb_ability() -> bool:
 	if m.player_ent.is_empty() or int(m.player_ent.get("hp", 0)) <= 0:
 		return false
+	if martial_combos != null and martial_combos.try_consume_rmb_press():
+		return true
 	if not rmb_ability.is_empty():
 		ensure_valid_rmb_binding(false)
 	if rmb_ability.is_empty():
@@ -5392,7 +5473,11 @@ func fire_rmb_ability() -> bool:
 		return false
 	var ab_cast: Dictionary = rmb_ability
 	var belt_cast: bool = rmb_is_belt
+	var cast_id: String = str(ab_cast.get("id", ""))
+	var prev_casts: int = m.spells_cast
 	cast_ability_instant(ab_cast, belt_cast)
+	if not belt_cast and m.spells_cast > prev_casts and martial_combos != null:
+		martial_combos.on_rmb_cast_resolved(cast_id)
 	var unlimited_b: bool = m.is_puzzle_mode or (m.is_sandbox_mode and m.sandbox != null and m.sandbox.unlimited_cd)
 	if belt_cast and not unlimited_b and int(ab_cast.get("charges", 0)) <= 0:
 		ensure_valid_rmb_binding(true)
@@ -7529,6 +7614,8 @@ func _begin_enemy_windup(e: Dictionary, wkind: String, dur: float, wdir: Vector2
 	var ew_u: Vector2 = e.get("wpos", _tile_center(e["pos"]))
 	if wkind == "MARKSMAN_SHOT":
 		m.sfx.play_at("crossbow_lock", ew_u, -8.5)
+	elif wkind == "BRUTE_CHARGE":
+		m.sfx.play_at("brute_horn", ew_u, -5.5, 0.96)
 	elif wkind in ["ZEALOT_ARC", "ZEALOT_PYRE"]:
 		m.sfx.play_at("cast", ew_u, -11.0, 0.95)
 
@@ -8923,3 +9010,556 @@ func _clear_projectiles() -> void:
 		if is_instance_valid(raw_n):
 			(raw_n as Node).queue_free()
 	projectiles.clear()
+
+# ==============================================================================
+# Torvald Martial Combo Finishers (Universal 4-Button, 5-Pattern Payoffs)
+# ==============================================================================
+
+func _record_combo_event(event_tag: String, val: float, detail: String) -> void:
+	if m != null and m.is_sandbox_mode and m.sandbox != null:
+		m.sandbox.record_physics_event(event_tag, val, detail)
+
+func _find_combo_target(pref_target: Dictionary, reach_px: float, min_dot: float = 0.15, allow_props: bool = true) -> Dictionary:
+	var p: Dictionary = m.player_ent
+	if p.is_empty():
+		return {}
+	var pw: Vector2 = p.get("wpos", _tile_center(p["pos"]))
+	var k_dir: Vector2 = aim_dir.normalized() if aim_dir.length_squared() > 0.001 else Vector2.RIGHT
+	if not pref_target.is_empty() and m.entities.has(pref_target) and int(pref_target.get("hp", 0)) > 0:
+		var pw_t: Vector2 = pref_target.get("wpos", _tile_center(pref_target["pos"]))
+		if pw.distance_to(pw_t) <= reach_px + 28.0:
+			return pref_target
+	var best: Dictionary = {}
+	var best_score: float = -99999.0
+	for ent in m.entities:
+		if ent == p or int(ent.get("hp", 0)) <= 0:
+			continue
+		if not allow_props and ent.get("kind") != "MONSTER":
+			continue
+		if ent.get("kind") == "PROP" and m._is_immovable(ent):
+			continue
+		var ew: Vector2 = ent.get("wpos", _tile_center(ent["pos"]))
+		var to_e: Vector2 = ew - pw
+		var dist: float = to_e.length()
+		if dist > reach_px + float(ent.get("radius", 14.0)):
+			continue
+		var d_val: float = to_e.normalized().dot(k_dir) if dist > 14.0 else 1.0
+		if d_val < min_dot:
+			continue
+		if absi(m._get_elev(p["pos"]) - m._get_elev(ent["pos"])) >= 2:
+			continue
+		if not _has_world_los(pw, ew):
+			continue
+		var sc: float = d_val * 120.0 - dist + (30.0 if ent.get("kind") == "MONSTER" else 0.0)
+		if sc > best_score:
+			best_score = sc
+			best = ent
+	return best
+
+func execute_combo_shunt_punt(is_spell_infused: bool, spell_id: String) -> void:
+	## Combo #1: FORGE SHUNT (LMB -> LMB -> E) / CATALYST PUNT (LMB -> RMB -> E)
+	var p: Dictionary = m.player_ent
+	if p.is_empty():
+		return
+	var pw: Vector2 = p.get("wpos", _tile_center(p["pos"]))
+	var k_dir: Vector2 = aim_dir.normalized() if aim_dir.length_squared() > 0.001 else Vector2.RIGHT
+	var dir_i := Vector2i(signi(int(round(k_dir.x))), signi(int(round(k_dir.y))))
+	kick_cd = float(_pstat("kick_cd", KICK_COOLDOWN))
+	if is_instance_valid(p.get("rig3d")):
+		(p["rig3d"] as CharacterRig3D).face_vector(k_dir)
+		(p["rig3d"] as CharacterRig3D).play_kick(dir_i)
+	var fx_col: Color = Color("#38bdf8") if is_spell_infused else Color("#fbbf24")
+	_spawn_kick_cone_fx(pw + Vector2(0.0, float(p.get("visual_elev_y", 0.0))), k_dir, 1.48, fx_col)
+	var tgt: Dictionary = _find_combo_target({}, 112.0, 0.18, true)
+	if tgt.is_empty():
+		_active_swing_lock_t = 0.16
+		m.sfx.play("wind", -9.0, 0.92)
+		return
+	var kin: Dictionary = compute_kick_kinematics(tgt, k_dir)
+	var punt_spd: float = minf(maxf(float(kin["launch_spd"]) * 1.45, 560.0), float(kin["spd_cap"]))
+	var punt_force: int = int(kin["force_lvl"]) + 1
+	var pk: String = str(tgt.get("prop_kind", ""))
+	tgt["launch_source"] = "CATALYST_PUNT" if is_spell_infused else "FORGE_SHUNT"
+	tgt["drop_kicked"] = true
+	if pk == "OIL_CASK" or tgt.get("kind") == "MONSTER":
+		tgt["vel_z"] = maxf(float(tgt.get("vel_z", 0.0)), 4.6)
+		tgt["height_z"] = maxf(float(tgt.get("height_z", 0.0)), 0.20)
+	if is_spell_infused and (spell_id.contains("fire") or str(m.surfaces.get(tgt["pos"], "")) in ["BURNING", "OIL"]):
+		tgt["kick_elem"] = "FIRE"
+	apply_impulse(tgt, k_dir * punt_spd, punt_force)
+	if tgt.get("kind") == "MONSTER":
+		m._damage_entity(tgt, 5 if is_spell_infused else 4, fx_col, ("⚡ CATALYST PUNT -%d!" if is_spell_infused else "🥾 FORGE SHUNT -%d!") % (5 if is_spell_infused else 4), true)
+	torvald_momentum = minf(100.0, torvald_momentum + 15.0)
+	shave_active_rmb_cooldown(0.65)
+	var ev_tag: String = "CATALYST_PUNT" if is_spell_infused else "FORGE_SHUNT"
+	m.combo.register_link("CATALYST PUNT!" if is_spell_infused else "FORGE SHUNT!")
+	_record_combo_event(ev_tag, punt_spd, str(tgt.get("name", "Target")))
+	m.sfx.play_at("kick", pw + k_dir * 28.0, -4.5, 0.86)
+	m.trigger_hitstop(0.042)
+	m.shake_strength = maxf(m.shake_strength, 5.4)
+	m._spawn_hit_sparks(tgt["pos"], fx_col, 18)
+	m._spawn_popup(tgt["pos"], "⚡ CATALYST PUNT!" if is_spell_infused else "💥 FORGE SHUNT!", fx_col)
+	if m.diorama_3d != null and m.diorama_3d.active and m.diorama_3d.has_method("add_camera_punch_3d"):
+		m.diorama_3d.add_camera_punch_3d(k_dir, 0.36)
+
+func arm_combo_anvil_drop_plunge(_grade: String) -> void:
+	## Combo #2 (Mid-Air Commit): Space -> [Apex Flash] -> LMB accelerates Torvald downward Maul-first!
+	var p: Dictionary = m.player_ent
+	if p.is_empty():
+		return
+	player_arc_vel_z = minf(player_arc_vel_z, -9.4)
+	melee_cd = float(_pstat("melee_cd", MELEE_COOLDOWN)) * 0.85
+	var dir_i := Vector2i(signi(int(round(aim_dir.x))), signi(int(round(aim_dir.y))))
+	if is_instance_valid(p.get("rig3d")):
+		(p["rig3d"] as CharacterRig3D).face_vector(aim_dir)
+		(p["rig3d"] as CharacterRig3D).play_attack(dir_i)
+	if m.sfx != null:
+		m.sfx.play("wind", -6.5, 0.78)
+
+func execute_combo_anvil_drop_touchdown(grade: String) -> void:
+	## Combo #2 (Touchdown Payoff): 1.65-tile seismic stagger ring + conserved liquid splash / ember spark!
+	var p: Dictionary = m.player_ent
+	if p.is_empty():
+		return
+	var pp: Vector2i = p["pos"]
+	var pw: Vector2 = p.get("wpos", _tile_center(pp))
+	var is_perf: bool = (grade == "PERFECT")
+	var rad_tiles: float = 1.80 if is_perf else 1.55
+	var max_px: float = rad_tiles * TILE_SIZE
+	var shock_dmg: int = 8 if is_perf else 6
+	var hit_cnt: int = 0
+	for ent in m.entities.duplicate():
+		if ent == p or int(ent.get("hp", 0)) <= 0:
+			continue
+		var ew: Vector2 = ent.get("wpos", _tile_center(ent["pos"]))
+		var dist: float = ew.distance_to(pw)
+		if dist > max_px:
+			continue
+		if _has_blast_cover_between(pp, ent["pos"]):
+			continue
+		var out_dir: Vector2 = (ew - pw).normalized() if dist > 4.0 else aim_dir
+		if ent.get("kind") == "MONSTER":
+			hit_cnt += 1
+			ent["knockdown_timer"] = maxf(float(ent.get("knockdown_timer", 0.0)), 0.52 if is_perf else 0.36)
+			var arm_a: int = _get_effective_enemy_armor(ent)
+			var d_fin: int = maxi(2, shock_dmg - int(arm_a / 2))
+			m._damage_entity(ent, d_fin, Color("#f59e0b"), "⚒ ANVIL DROP -%d!" % d_fin, is_perf)
+			if int(ent.get("hp", 0)) > 0:
+				apply_impulse(ent, out_dir * (310.0 if is_perf else 245.0), 4)
+		elif ent.get("kind") == "PROP" and not m._is_immovable(ent):
+			hit_cnt += 1
+			apply_impulse(ent, out_dir * 290.0, 4)
+	# Conserved center-tile liquid splash outward (1 unit per orthogonal neighbor while center retains >= 1)
+	var center_surf: String = str(m.surfaces.get(pp, ""))
+	if center_surf in ["WET", "OIL", "ACID"]:
+		var c_vol: int = int(m.liquid_volume.get(pp, 0))
+		for od in _NAV_DIRS_4:
+			if c_vol < 2:
+				break
+			var np: Vector2i = pp + od
+			if np.x <= 0 or np.y <= 0 or np.x >= m.map_w - 1 or np.y >= m.map_h - 1:
+				continue
+			if m.walls.has(np) or m.chasms.has(np) or (m.doors.has(np) and not bool(m.doors[np].get("open", false))):
+				continue
+			var n_surf: String = str(m.surfaces.get(np, ""))
+			if n_surf == "" or n_surf == center_surf:
+				c_vol -= 1
+				m.liquid_volume[pp] = c_vol
+				m.surfaces[np] = center_surf
+				m.liquid_volume[np] = int(m.liquid_volume.get(np, 0)) + 1
+				m._set_surface(pp, center_surf)
+				m._set_surface(np, center_surf)
+				m._refresh_surface_neighbors(np)
+	apply_blast_wave_3d(pp, rad_tiles, 240.0, {"player_wave_done": true}, false)
+	if is_perf:
+		# PERFECT Anvil Drop strikes Forge Sparks that ignite Oil or Explosive Gas at impact!
+		for dy_a in range(-1, 2):
+			for dx_a in range(-1, 2):
+				var sp_t: Vector2i = pp + Vector2i(dx_a, dy_a)
+				if m.air_gases.has(sp_t):
+					m._detonate_explosive_gas(sp_t, 12)
+				elif str(m.surfaces.get(sp_t, "")) == "OIL" or m.oil_slick.has(sp_t) or m.oil_film.has(sp_t):
+					m._ignite_connected_oil(sp_t, 12)
+	torvald_momentum = minf(100.0, torvald_momentum + 18.0)
+	if hit_cnt > 0:
+		shave_active_rmb_cooldown(0.55)
+	m.combo.register_link("ANVIL DROP!")
+	_record_combo_event("ANVIL_DROP", float(hit_cnt), grade)
+	m.sfx.play_at("boom", pw, -5.0, 0.88 if is_perf else 0.96)
+	m._spawn_shockwave(pp, 145.0, Color(0.98, 0.72, 0.22, 0.68), 0.018)
+	m._spawn_hit_sparks(pp, Color("#fde047") if is_perf else Color("#f59e0b"), 20 if is_perf else 12)
+	m._spawn_popup(pp, "⚒ ANVIL DROP! (★ PERFECT)" if is_perf else "⚒ ANVIL DROP!", Color("#fde047") if is_perf else Color("#f59e0b"))
+	m.shake_strength = maxf(m.shake_strength, 6.2 if is_perf else 4.8)
+	m.trigger_hitstop(0.048 if is_perf else 0.032)
+	m.alert_noise_grid(pp, 8.0)
+
+func execute_combo_siege_breaker(grade: String) -> void:
+	## Combo #3: SIEGE-BREAKER (E -> [Pause Flash] -> LMB) — Shatters Shield-Warden frontal guard, -3 Armor Crack, breaches Cracked Walls!
+	var p: Dictionary = m.player_ent
+	if p.is_empty():
+		return
+	var pp: Vector2i = p["pos"]
+	var pw: Vector2 = p.get("wpos", _tile_center(pp))
+	var is_perf: bool = (grade == "PERFECT")
+	var k_dir: Vector2 = aim_dir.normalized() if aim_dir.length_squared() > 0.001 else Vector2.RIGHT
+	var dir_i := Vector2i(signi(int(round(k_dir.x))), signi(int(round(k_dir.y))))
+	var reach_sb: float = float(_pstat("melee_reach", MELEE_REACH)) + 16.0
+	melee_cd = float(_pstat("melee_cd", MELEE_COOLDOWN))
+	if is_instance_valid(p.get("rig3d")):
+		(p["rig3d"] as CharacterRig3D).face_vector(k_dir)
+		(p["rig3d"] as CharacterRig3D).play_attack(dir_i)
+	_spawn_cleave_arc_fx(pw + Vector2(0.0, float(p.get("visual_elev_y", 0.0))), k_dir, Color("#f97316"), 1.45)
+	if m.diorama_3d != null and m.diorama_3d.active:
+		m.diorama_3d.spawn_melee_slash_3d(pw, k_dir, Color("#f97316"), 1.45)
+	var hit_any_sb: bool = false
+	var base_raw: int = 5 + int(p.get("str_bonus", 6)) + int(_pstat("melee_dmg_bonus", 4))
+	var mult_sb: float = 1.95 if is_perf else 1.60
+	for ent in m.entities.duplicate():
+		if ent == p or int(ent.get("hp", 0)) <= 0:
+			continue
+		var ew: Vector2 = ent.get("wpos", _tile_center(ent["pos"]))
+		var to_e: Vector2 = ew - pw
+		var dist: float = to_e.length()
+		if dist > reach_sb + float(ent.get("radius", 14.0)):
+			continue
+		if dist > 16.0 and to_e.normalized().dot(k_dir) < 0.24:
+			continue
+		if absi(m._get_elev(pp) - m._get_elev(ent["pos"])) >= 2 or not _has_world_los(pw, ew):
+			continue
+		if ent.get("kind") == "MONSTER":
+			hit_any_sb = true
+			var broke_guard: bool = ent.has("shield_dir")
+			# Apply 5.0s -3 Armor Crack BEFORE computing damage & bypass Shield-Warden frontal deflection!
+			ent["armor_crack_timer"] = maxf(float(ent.get("armor_crack_timer", 0.0)), 5.0)
+			ent["temp_armor_shred"] = 3
+			ent["windup_timer"] = 0.0
+			ent["combat_phase"] = "RECOVERY"
+			ent["recovery_timer"] = maxf(float(ent.get("recovery_timer", 0.0)), 1.15 if broke_guard else 0.75)
+			if is_instance_valid(ent.get("rig3d")):
+				(ent["rig3d"] as CharacterRig3D).stop_windup()
+			var eff_arm: int = _get_effective_enemy_armor(ent)
+			var sb_dmg: int = maxi(3, int(round(float(base_raw) * mult_sb)) - eff_arm)
+			var pop_lbl: String = ("🛡 GUARD SHATTER -%d! (-3 ARM)" if broke_guard else "🔨 SIEGE-BREAKER -%d! (-3 ARM)") % sb_dmg
+			m._damage_entity(ent, sb_dmg, Color("#fde047") if is_perf else Color("#f97316"), pop_lbl, true)
+			if int(ent.get("hp", 0)) > 0:
+				ent["knockdown_timer"] = maxf(float(ent.get("knockdown_timer", 0.0)), 0.55)
+				apply_impulse(ent, k_dir * (340.0 if is_perf else 275.0), 5)
+		elif ent.get("kind") == "PROP":
+			hit_any_sb = true
+			if str(ent.get("prop_kind", "")) == "CRUMBLING_PILLAR":
+				m._collapse_pillar(ent, dir_i if dir_i != Vector2i.ZERO else Vector2i(1, 0))
+			elif m.destruct != null:
+				m.destruct.damage_prop(ent, 28, "HEAVY_KINETIC", dir_i)
+	# Breach Cracked Walls or deal 60 heavy masonry damage to walls/barred doors in frontal cleave!
+	for d_chk in [38.0, 56.0]:
+		var w_tp: Vector2i = _world_to_tile(pw + k_dir * d_chk)
+		if m.walls.has(w_tp):
+			hit_any_sb = true
+			if str(m.walls.get(w_tp, "")) == "CRACKED_WALL":
+				m._breach_cracked_wall(w_tp)
+				m.combo.register_link("SIEGE BREACH!")
+			elif m.destruct != null:
+				m.destruct.damage_wall_at(w_tp, 60, "HEAVY_KINETIC", dir_i)
+			break
+		elif m.doors.has(w_tp) and not bool(m.doors[w_tp].get("open", false)):
+			hit_any_sb = true
+			m.doors[w_tp]["barred"] = false
+			m._toggle_door(w_tp, true)
+			break
+	if hit_any_sb:
+		torvald_momentum = minf(100.0, torvald_momentum + 20.0)
+		shave_active_rmb_cooldown(1.0)
+		m.combo.register_link("SIEGE-BREAKER!")
+		_record_combo_event("SIEGE_BREAKER", 1.0, grade)
+		m.sfx.play_at("boom", pw + k_dir * 34.0, -4.5, 0.84)
+		m._spawn_hit_sparks(_world_to_tile(pw + k_dir * 38.0), Color("#fde047"), 22)
+		m.shake_strength = maxf(m.shake_strength, 6.4)
+		m.trigger_hitstop(0.052)
+		m.alert_noise_grid(pp, 7.5)
+	else:
+		# Honest heavy whiff commitment (0.38s vulnerability window)
+		_active_swing_lock_t = 0.38
+		_last_swing_verb = "HEAVY_MELEE"
+		m.sfx.play("wind", -8.0, 0.78)
+
+func execute_combo_furnace_cyclone(grade: String) -> void:
+	## Combo #4: FURNACE CYCLONE (LMB -> LMB -> [Pause Flash] -> LMB) — 360° 92px cleave + 3-tile frontal boot-element spray!
+	var p: Dictionary = m.player_ent
+	if p.is_empty():
+		return
+	var pp: Vector2i = p["pos"]
+	var pw: Vector2 = p.get("wpos", _tile_center(pp))
+	var is_perf: bool = (grade == "PERFECT")
+	var k_dir: Vector2 = aim_dir.normalized() if aim_dir.length_squared() > 0.001 else Vector2.RIGHT
+	var dir_i := Vector2i(signi(int(round(k_dir.x))), signi(int(round(k_dir.y))))
+	melee_cd = float(_pstat("melee_cd", MELEE_COOLDOWN)) * 1.05
+	if is_instance_valid(p.get("rig3d")):
+		(p["rig3d"] as CharacterRig3D).face_vector(k_dir)
+		(p["rig3d"] as CharacterRig3D).play_attack(dir_i)
+	# Spawn 360° dual-arc cleave visual
+	_spawn_cleave_arc_fx(pw + Vector2(0.0, float(p.get("visual_elev_y", 0.0))), k_dir, Color("#fb923c"), 1.35)
+	_spawn_cleave_arc_fx(pw + Vector2(0.0, float(p.get("visual_elev_y", 0.0))), -k_dir, Color("#fbbf24"), 1.30)
+	if m.diorama_3d != null and m.diorama_3d.active:
+		m.diorama_3d.spawn_melee_slash_3d(pw, k_dir, Color("#fb923c"), 1.35)
+		m.diorama_3d.spawn_melee_slash_3d(pw, -k_dir, Color("#fbbf24"), 1.30)
+	var hit_cnt_c: int = 0
+	var cyc_rad: float = 96.0 if is_perf else 88.0
+	var base_c_dmg: int = 6 + int(p.get("str_bonus", 6)) + int(_pstat("melee_dmg_bonus", 4))
+	for ent in m.entities.duplicate():
+		if ent == p or int(ent.get("hp", 0)) <= 0:
+			continue
+		var ew: Vector2 = ent.get("wpos", _tile_center(ent["pos"]))
+		var dist: float = ew.distance_to(pw)
+		if dist > cyc_rad + float(ent.get("radius", 14.0)):
+			continue
+		if absi(m._get_elev(pp) - m._get_elev(ent["pos"])) >= 2 or not _has_world_los(pw, ew):
+			continue
+		var rad_dir: Vector2 = (ew - pw).normalized() if dist > 4.0 else k_dir
+		if ent.get("kind") == "MONSTER":
+			hit_cnt_c += 1
+			var c_arm: int = _get_effective_enemy_armor(ent)
+			var c_dmg: int = maxi(2, int(round(float(base_c_dmg) * (1.30 if is_perf else 1.10))) - c_arm)
+			m._damage_entity(ent, c_dmg, Color("#fb923c"), "🌪 CYCLONE -%d!" % c_dmg, is_perf)
+			if int(ent.get("hp", 0)) > 0:
+				apply_impulse(ent, rad_dir * (315.0 if is_perf else 255.0), 4)
+		elif ent.get("kind") == "PROP" and not m._is_immovable(ent):
+			hit_cnt_c += 1
+			apply_impulse(ent, rad_dir * 290.0, 4)
+	# Centrifugal 3-tile frontal spray of Torvald's boot surface (OIL / WET / ACID / BURNING) or PERFECT Forge Embers!
+	var boot_surf: String = str(m.surfaces.get(pp, ""))
+	var surf_src_tile: Vector2i = pp
+	if not (boot_surf in ["OIL", "WET", "ACID", "BURNING"]):
+		for nd in _NAV_DIRS_4:
+			var s_adj: String = str(m.surfaces.get(pp + nd, ""))
+			if s_adj in ["OIL", "WET", "ACID", "BURNING"]:
+				boot_surf = s_adj
+				surf_src_tile = pp + nd
+				break
+	var perp := Vector2(-k_dir.y, k_dir.x)
+	var arc_tiles: Array[Vector2i] = []
+	for off_v in [k_dir * 52.0, k_dir * 50.0 + perp * 44.0, k_dir * 50.0 - perp * 44.0]:
+		var atp: Vector2i = _world_to_tile(pw + off_v)
+		if atp != pp and not arc_tiles.has(atp) and atp.x > 0 and atp.y > 0 and atp.x < m.map_w - 1 and atp.y < m.map_h - 1:
+			if not m.walls.has(atp) and not m.chasms.has(atp) and not (m.doors.has(atp) and not bool(m.doors[atp].get("open", false))):
+				arc_tiles.append(atp)
+	var sprayed_any: bool = false
+	if boot_surf in ["OIL", "WET", "ACID"]:
+		for atp in arc_tiles:
+			var cur_s: String = str(m.surfaces.get(atp, ""))
+			if cur_s != "" and cur_s != boot_surf:
+				continue
+			var src_v: int = int(m.liquid_volume.get(surf_src_tile, 0))
+			if src_v >= 2:
+				m.liquid_volume[surf_src_tile] = src_v - 1
+				m.surfaces[atp] = boot_surf
+				m.liquid_volume[atp] = int(m.liquid_volume.get(atp, 0)) + 1
+				m._set_surface(surf_src_tile, boot_surf)
+				m._set_surface(atp, boot_surf)
+				m._refresh_surface_neighbors(atp)
+				sprayed_any = true
+			elif boot_surf == "OIL":
+				m.oil_film[atp] = maxi(int(m.oil_film.get(atp, 0)), 4)
+				sprayed_any = true
+			elif boot_surf == "WET":
+				m.wet_film[atp] = maxi(int(m.wet_film.get(atp, 0)), 4)
+				sprayed_any = true
+		if is_perf and boot_surf == "OIL" and not arc_tiles.is_empty():
+			m._ignite_connected_oil(arc_tiles[0], 12)
+	elif boot_surf == "BURNING":
+		for atp in arc_tiles:
+			if str(m.surfaces.get(atp, "")) != "WET":
+				m._set_surface(atp, "BURNING")
+				m.burn_fuel_timers[atp] = maxi(int(m.burn_fuel_timers.get(atp, 0)), 2)
+				sprayed_any = true
+	elif is_perf:
+		# Dry-ground PERFECT Cyclone scrapes Forge Sparks across the 3 frontal tiles to ignite Oil/Gas!
+		for atp in arc_tiles:
+			if m.air_gases.has(atp):
+				m._detonate_explosive_gas(atp, 12)
+				sprayed_any = true
+			elif str(m.surfaces.get(atp, "")) == "OIL" or m.oil_slick.has(atp) or m.oil_film.has(atp):
+				m._ignite_connected_oil(atp, 12)
+				sprayed_any = true
+	if hit_cnt_c > 0 or sprayed_any:
+		torvald_momentum = minf(100.0, torvald_momentum + 22.0)
+		shave_active_rmb_cooldown(0.75)
+		m.combo.register_link("FURNACE CYCLONE!")
+		_record_combo_event("FURNACE_CYCLONE", float(hit_cnt_c), boot_surf if boot_surf != "" else grade)
+		m.sfx.play_at("slash", pw, -4.5, 0.84)
+		m._spawn_shockwave(pp, 128.0, Color(0.98, 0.56, 0.22, 0.62), 0.016)
+		m._spawn_hit_sparks(pp, Color("#fb923c"), 18)
+		m.shake_strength = maxf(m.shake_strength, 5.2)
+		m.trigger_hitstop(0.044)
+	else:
+		_active_swing_lock_t = 0.34
+		_last_swing_verb = "HEAVY_MELEE"
+	m.alert_noise_grid(pp, 7.5)
+
+func execute_combo_skyhook_pop_kick(pref_target: Dictionary) -> Dictionary:
+	## Combo #5 Step 3 (LMB -> E -> SPACE): Skyhook Chase pops the Slag-Branded target airborne into Torvald's jump arc!
+	var p: Dictionary = m.player_ent
+	if p.is_empty():
+		return {}
+	var tgt: Dictionary = _find_combo_target(pref_target, 168.0, -0.15, false)
+	if tgt.is_empty():
+		return {}
+	var pw: Vector2 = p.get("wpos", _tile_center(p["pos"]))
+	var ew: Vector2 = tgt.get("wpos", _tile_center(tgt["pos"]))
+	var k_dir: Vector2 = (ew - pw).normalized() if ew.distance_to(pw) > 6.0 else aim_dir
+	# Pull/hoist target into close aerial juggle window in front of Torvald so Apex Dunk/Meteor/Overcast always connects!
+	if ew.distance_to(pw) > 68.0:
+		var hoist_w: Vector2 = pw + k_dir * 54.0
+		var hoist_tp: Vector2i = _world_to_tile(hoist_w)
+		if not m.walls.has(hoist_tp) and not m.chasms.has(hoist_tp):
+			tgt["wpos"] = hoist_w
+			tgt["pos"] = hoist_tp
+	tgt["teeter_timer"] = 0.0
+	tgt["vel"] = k_dir * 72.0
+	tgt["vel_z"] = 6.6
+	tgt["height_z"] = maxf(float(tgt.get("height_z", 0.0)), 0.32)
+	tgt["slag_brand_timer"] = 3.0
+	tgt["windup_timer"] = 0.0
+	if is_instance_valid(tgt.get("rig3d")):
+		(tgt["rig3d"] as CharacterRig3D).stop_windup()
+	torvald_momentum = minf(100.0, torvald_momentum + 12.0)
+	m.combo.register_link("SKYHOOK LAUNCH!")
+	m.sfx.play_at("wind", tgt.get("wpos", ew), -5.5, 1.18)
+	m._spawn_hit_sparks(tgt["pos"], Color("#fde047"), 14)
+	return tgt
+
+func execute_combo_skyhook_dunk(pref_target: Dictionary, grade: String) -> void:
+	## Combo #5 Branch A (Apex LMB): SKYHOOK DUNK — Spikes airborne foe into chasms/lower floors bypassing LEDGE TEETER!
+	var p: Dictionary = m.player_ent
+	if p.is_empty():
+		return
+	var pw: Vector2 = p.get("wpos", _tile_center(p["pos"]))
+	var is_perf: bool = (grade == "PERFECT")
+	var k_dir: Vector2 = aim_dir.normalized() if aim_dir.length_squared() > 0.001 else Vector2.RIGHT
+	var dir_i := Vector2i(signi(int(round(k_dir.x))), signi(int(round(k_dir.y))))
+	melee_cd = float(_pstat("melee_cd", MELEE_COOLDOWN))
+	if is_instance_valid(p.get("rig3d")):
+		(p["rig3d"] as CharacterRig3D).face_vector(k_dir)
+		(p["rig3d"] as CharacterRig3D).play_attack(dir_i)
+	var tgt: Dictionary = _find_combo_target(pref_target, 126.0, -0.10, true)
+	if tgt.is_empty():
+		m.sfx.play("wind", -8.0, 0.85)
+		return
+	tgt["drop_kicked"] = true
+	tgt["launch_source"] = "SKYHOOK_DUNK"
+	tgt["vel_z"] = -10.5
+	var dunk_spd: float = 540.0 if is_perf else 450.0
+	apply_impulse(tgt, k_dir * dunk_spd, 6)
+	if tgt.get("kind") == "MONSTER":
+		var base_d: int = 8 + int(p.get("str_bonus", 6)) - int(_get_effective_enemy_armor(tgt) / 2)
+		var dunk_dmg: int = maxi(4, int(round(float(base_d) * (1.40 if is_perf else 1.25))))
+		m._damage_entity(tgt, dunk_dmg, Color("#fde047"), "⬇ SKYHOOK DUNK -%d! (▲ HIGH GROUND)" % dunk_dmg, true)
+	torvald_momentum = minf(100.0, torvald_momentum + 25.0)
+	shave_active_rmb_cooldown(0.85)
+	m.combo.register_link("SKYHOOK DUNK!")
+	_record_combo_event("SKYHOOK_DUNK", dunk_spd, grade)
+	m.sfx.play_at("boom", tgt.get("wpos", pw), -4.5, 0.92)
+	m._spawn_hit_sparks(tgt["pos"], Color("#fde047"), 22)
+	m.trigger_hitstop(0.052)
+	m.shake_strength = maxf(m.shake_strength, 6.2)
+	if m.diorama_3d != null and m.diorama_3d.active and m.diorama_3d.has_method("add_camera_punch_3d"):
+		m.diorama_3d.add_camera_punch_3d(k_dir, 0.44)
+
+func execute_combo_skyhook_meteor(pref_target: Dictionary, grade: String) -> void:
+	## Combo #5 Branch B (Apex E): CRUCIBLE METEOR — 780 px/s overpenetrating Slag-Brand human cannonball!
+	var p: Dictionary = m.player_ent
+	if p.is_empty():
+		return
+	var pw: Vector2 = p.get("wpos", _tile_center(p["pos"]))
+	var is_perf: bool = (grade == "PERFECT")
+	var k_dir: Vector2 = aim_dir.normalized() if aim_dir.length_squared() > 0.001 else Vector2.RIGHT
+	var dir_i := Vector2i(signi(int(round(k_dir.x))), signi(int(round(k_dir.y))))
+	kick_cd = float(_pstat("kick_cd", KICK_COOLDOWN))
+	if is_instance_valid(p.get("rig3d")):
+		(p["rig3d"] as CharacterRig3D).face_vector(k_dir)
+		(p["rig3d"] as CharacterRig3D).play_kick(dir_i)
+	var tgt: Dictionary = _find_combo_target(pref_target, 126.0, -0.10, true)
+	if tgt.is_empty():
+		m.sfx.play("wind", -8.0, 0.85)
+		return
+	var met_spd: float = 780.0 if is_perf else 660.0
+	tgt["drop_kicked"] = true
+	tgt["overpenetrate"] = true
+	tgt["slag_meteor_active"] = true
+	tgt["launch_source"] = "CRUCIBLE_METEOR"
+	tgt["vel_z"] = maxf(float(tgt.get("vel_z", 0.0)), 2.2)
+	if is_perf:
+		tgt["kick_elem"] = "FIRE"
+	apply_impulse(tgt, k_dir * met_spd, 7)
+	if tgt.get("kind") == "MONSTER":
+		m._damage_entity(tgt, 6, Color("#f97316"), "☄ CRUCIBLE METEOR -6!", true)
+	torvald_momentum = minf(100.0, torvald_momentum + 30.0)
+	shave_active_rmb_cooldown(0.85)
+	m.combo.register_link("CRUCIBLE METEOR!")
+	_record_combo_event("CRUCIBLE_METEOR", met_spd, grade)
+	m.sfx.play_at("domino", tgt.get("wpos", pw), -4.2, 0.88)
+	m._spawn_hit_sparks(tgt["pos"], Color("#f97316"), 24)
+	m.trigger_hitstop(0.055)
+	m.shake_strength = maxf(m.shake_strength, 6.6)
+	if m.diorama_3d != null and m.diorama_3d.active and m.diorama_3d.has_method("add_camera_punch_3d"):
+		m.diorama_3d.add_camera_punch_3d(k_dir, 0.48)
+
+func _detonate_slag_meteor_impact(meteor_ent: Dictionary, impact_tile: Vector2i) -> void:
+	meteor_ent["slag_meteor_active"] = false
+	meteor_ent["overpenetrate"] = false
+	var imp_w: Vector2 = _tile_center(impact_tile)
+	var rad_px: float = 1.85 * TILE_SIZE
+	for other in m.entities.duplicate():
+		if other == m.player_ent or int(other.get("hp", 0)) <= 0:
+			continue
+		if other.get("kind") != "MONSTER":
+			continue
+		var ow: Vector2 = other.get("wpos", _tile_center(other["pos"]))
+		if ow.distance_to(imp_w) <= rad_px:
+			m._damage_entity(other, 7, Color("#fb923c"), "💥 SLAG BLAST -7!", true)
+	if m.air_gases.has(impact_tile):
+		m._detonate_explosive_gas(impact_tile, 12)
+	elif str(m.surfaces.get(impact_tile, "")) == "OIL" or m.oil_slick.has(impact_tile) or m.oil_film.has(impact_tile):
+		m._ignite_connected_oil(impact_tile, 12)
+	apply_blast_wave_3d(impact_tile, 1.85, 290.0, {"player_wave_done": true}, true)
+	m.combo.register_link("SLAG METEOR BLAST!")
+	_record_combo_event("SLAG_METEOR_BLAST", 1.85, str(impact_tile))
+	m.sfx.play_at("boom", imp_w, -4.5, 0.84)
+	m._spawn_shockwave(impact_tile, 150.0, Color(1.0, 0.52, 0.16, 0.72), 0.018)
+	m._spawn_hit_sparks(impact_tile, Color("#fde047"), 20)
+	m.shake_strength = maxf(m.shake_strength, 6.2)
+
+func execute_combo_skyhook_overcast(pref_target: Dictionary, grade: String) -> bool:
+	## Combo #5 Branch C (Apex RMB): SKYHOOK OVERCAST — Aerial High-Ground spell cast (-45% CD, PERFECT punches <2.0s CD)!
+	ensure_valid_rmb_binding(true)
+	if rmb_ability.is_empty():
+		return false
+	var ab: Dictionary = rmb_ability
+	var is_b: bool = rmb_is_belt
+	var aid: String = str(ab.get("id", ""))
+	var is_perf: bool = (grade == "PERFECT")
+	if not is_b and ability_cd_sec.has(aid):
+		var rem: float = float(ability_cd_sec[aid])
+		if is_perf and rem <= 2.05:
+			ability_cd_sec.erase(aid)
+		elif rem > 0.05:
+			return false
+	var tgt: Dictionary = _find_combo_target(pref_target, 160.0, -0.25, true)
+	if not tgt.is_empty():
+		aim_world = tgt.get("wpos", _tile_center(tgt["pos"]))
+		var pw: Vector2 = m.player_ent.get("wpos", _tile_center(m.player_ent["pos"]))
+		if aim_world.distance_to(pw) > 4.0:
+			aim_dir = (aim_world - pw).normalized()
+	var prev_casts: int = m.spells_cast
+	cast_ability_instant(ab, is_b)
+	if m.spells_cast <= prev_casts and not is_b:
+		return false
+	if not is_b:
+		discount_spell_cooldown_fraction(aid, 0.45)
+	if not tgt.is_empty() and tgt.get("kind") == "MONSTER" and int(tgt.get("hp", 0)) > 0:
+		var bonus_o: int = 6 if is_perf else 4
+		m._damage_entity(tgt, bonus_o, Color("#38bdf8"), "⚡ OVERCAST SURGE -%d! (▲ HIGH GROUND)" % bonus_o, true)
+	torvald_momentum = minf(100.0, torvald_momentum + 20.0)
+	m.combo.register_link("SKYHOOK OVERCAST!")
+	_record_combo_event("SKYHOOK_OVERCAST", 1.0, aid)
+	m._spawn_popup(m.player_ent["pos"], "⚡ SKYHOOK OVERCAST! (-45% CD)", Color("#38bdf8"))
+	return true

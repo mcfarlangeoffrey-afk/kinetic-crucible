@@ -595,7 +595,7 @@ func try_parry_saw(hero_wpos: Vector2, aim_dir: Vector2, reach: float) -> bool:
 		ob["saw_parry_cd"] = 0.42
 		var gp := Vector2i(int(floor(sw.x / TILE_SIZE)), int(floor(sw.y / TILE_SIZE)))
 		if m.sfx != null:
-			m.sfx.play("parry_0", -7.0, 1.32)
+			m.sfx.play_at("parry", sw, -6.5, 1.18)
 		m.shake_strength = maxf(m.shake_strength, 4.2)
 		m.hitstop_timer = maxf(m.hitstop_timer, 0.036)
 		if m.realtime != null:
@@ -918,7 +918,7 @@ func damage_obstacles_in_radius(center: Vector2i, radius_tiles: int, dmg: int, d
 				ob["destroyed"] = true
 				ob["state"] = "DESTROYED"
 				if m.sfx != null:
-					m.sfx.play("boom", -8.0, 1.25)
+					m.sfx.play_at("boom", _tile_center(op), -7.5, 1.15)
 				m._spawn_popup(op, "COIL SHATTERED!", Color("#7dd3fc"))
 				if m.diorama_3d != null and m.diorama_3d.active:
 					m.diorama_3d.spawn_debris_3d(op, "CRYSTAL", 12)
@@ -972,6 +972,10 @@ func step(sim_dt: float, real_dt: float) -> void:
 	_step_vis_sig = (1 if m.intro_pan_active else 0) | (2 if m.is_map_maker_mode else 0) | (m.explored_tiles.size() << 2)
 	_step_ticks_ms = float(Time.get_ticks_msec())
 	_step_d3_active = (m.diorama_3d != null and m.diorama_3d.active)
+	if m.sfx != null and not m.player_ent.is_empty():
+		var pw_l: Vector2 = m.player_ent.get("wpos", _tile_center(m.player_ent.get("pos", Vector2i.ZERO))) as Vector2
+		if not m.sfx._has_listener_wpos or m.sfx._listener_wpos.distance_squared_to(pw_l) > 4.0:
+			m.sfx.update_listener_context(pw_l, m.sfx._waterfall_dist_px, false)
 	_step_in_frame = true
 
 	for ob in m.obstacles:
@@ -1006,7 +1010,7 @@ func step(sim_dt: float, real_dt: float) -> void:
 			if sw_now != bool(ob["switch_pressed"]):
 				ob["switch_pressed"] = sw_now
 				if m.sfx != null:
-					m.sfx.play("ui_arm", -10.0, 1.15 if sw_now else 0.85)
+					m.sfx.play_machinery_at("ui_arm", _tile_center(swp), -14.0, 1.10 if sw_now else 0.88)
 				if sw_now and (kind_s == "FLAME_VENT" or kind_s == "SHOCK_COIL" or kind_s == "FORGE_PISTON"):
 					ob["suppress_timer"] = 2.6
 
@@ -1103,7 +1107,7 @@ func _step_flame_vent(ob: Dictionary, sim_dt: float) -> void:
 		if float(ob.get("quench_timer", 0.0)) <= 0.05:
 			m._spawn_popup(op, "VENT QUENCHED!", Color("#7dd3fc"))
 			if m.sfx != null:
-				m.sfx.play("steam_m", -9.0)
+				m.sfx.play_steam(2, _tile_center(op))
 		ob["quench_timer"] = 4.5
 	if float(ob.get("quench_timer", 0.0)) > 0.0:
 		ob["quench_timer"] = maxf(0.0, float(ob["quench_timer"]) - sim_dt)
@@ -1128,7 +1132,7 @@ func _step_flame_vent(ob: Dictionary, sim_dt: float) -> void:
 		ob["state"] = "ACTIVE"
 		if prev_st != "ACTIVE":
 			if m.sfx != null:
-				m.sfx.play("fire", -13.0, 1.12)
+				m.sfx.play_machinery_at("vent_flare", _tile_center(op), -18.0, 1.0)
 		var lane: Array[Vector2i] = get_obstacle_lane_tiles(ob)
 		_apply_lane_hazard(ob, lane, true)
 	elif clk >= period - tele_win:
@@ -1155,7 +1159,7 @@ func _step_shock_coil(ob: Dictionary, sim_dt: float) -> void:
 		var lane: Array[Vector2i] = get_obstacle_lane_tiles(ob)
 		if prev_st != "ACTIVE":
 			if m.sfx != null:
-				m.sfx.play("magnet_pulse", -12.0, 1.25)
+				m.sfx.play_machinery_at("coil_spark", _tile_center(ob["pos"]), -17.0, 1.0)
 			if m.diorama_3d != null and m.diorama_3d.active and lane.size() >= 1:
 				m.diorama_3d.spawn_beam_3d(lane, Color("#38bdf8"))
 		_apply_lane_hazard(ob, lane, false)
@@ -1285,7 +1289,7 @@ func _step_forge_piston(ob: Dictionary, sim_dt: float) -> void:
 		if not bool(ob.get("jammed", false)):
 			ob["jammed"] = true
 			if m.sfx != null:
-				m.sfx.play("shield_block", -6.0, 0.82)
+				m.sfx.play_at("shield_block", op_w, -6.5, 0.86)
 			m._spawn_popup(op, "PISTON JAMMED!", Color("#fde047"))
 		ob["state"] = "JAMMED"
 		return
@@ -1308,9 +1312,9 @@ func _step_forge_piston(ob: Dictionary, sim_dt: float) -> void:
 	if clk < act_d:
 		ob["state"] = "ACTIVE"
 		if prev_st != "ACTIVE":
-			# Heavy impact frame! (Distance-gate camera shake & punch so distant pistons never rattle the screen!)
+			# Heavy impact frame! (Distance-gate both audio & camera shake so distant pistons never rattle or clang!)
 			if m.sfx != null:
-				m.sfx.play("boom", -7.5, 0.72)
+				m.sfx.play_machinery_at("piston_thud", op_w, -16.0, 0.96)
 			var dist_to_player: float = 0.0
 			if not m.player_ent.is_empty():
 				var player_wpos: Vector2 = m.player_ent.get("wpos", _tile_center(m.player_ent.get("pos", op))) as Vector2
@@ -1364,7 +1368,7 @@ func _step_crumbling_slab(ob: Dictionary, sim_dt: float) -> void:
 					ob["state"] = "SHAKING"
 					ob["crumble_timer"] = maxf(0.22, float(ob.get("active_dur", 0.62)))
 					if m.sfx != null:
-						m.sfx.play("pillar_crumble", -8.0, 1.15)
+						m.sfx.play_at("pillar_crumble", op_w, -8.0, 1.08)
 					m._spawn_popup(op, "CRUMBLING!", Color("#fbbf24"))
 					break
 		else:
@@ -1381,7 +1385,7 @@ func _step_crumbling_slab(ob: Dictionary, sim_dt: float) -> void:
 					ob["state"] = "SHAKING"
 					ob["crumble_timer"] = maxf(0.22, float(ob.get("active_dur", 0.62)))
 					if m.sfx != null:
-						m.sfx.play("pillar_crumble", -8.0, 1.15)
+						m.sfx.play_at("pillar_crumble", op_w, -8.0, 1.08)
 					m._spawn_popup(op, "CRUMBLING!", Color("#fbbf24"))
 					break
 	elif st == "SHAKING":
@@ -1390,7 +1394,7 @@ func _step_crumbling_slab(ob: Dictionary, sim_dt: float) -> void:
 			ob["state"] = "COLLAPSED"
 			ob["respawn_timer"] = float(ob.get("period", 5.5))
 			if m.sfx != null:
-				m.sfx.play("boom", -9.0, 1.18)
+				m.sfx.play_at("boom", op_w, -9.0, 1.12)
 			if m.diorama_3d != null and m.diorama_3d.active:
 				m.diorama_3d.spawn_debris_3d(op, "STONE", 10)
 			if m.realtime != null:
@@ -1523,7 +1527,7 @@ func _step_saw_track(ob: Dictionary, sim_dt: float) -> void:
 		var push_d: Vector2 = (ew - saw_w).normalized() if ew.distance_squared_to(saw_w) > 1.0 else saw_dir2
 		e["vel"] = push_d * 290.0
 		if m.sfx != null:
-			m.sfx.play("slash", -8.0, 1.25)
+			m.sfx.play_at("slash", saw_w, -7.5, 1.16)
 		if ek == "PLAYER":
 			m._damage_player_hazard(dmg, Color("#f43f5e"), "FOUNDRY SAW -%d!")
 		elif ek == "MONSTER":
@@ -1535,12 +1539,12 @@ func _step_saw_track(ob: Dictionary, sim_dt: float) -> void:
 				m.complete_accident_challenge("saw_or_crumble")
 			if not p_eng_s: m.end_env_autonomous()
 
-func _play_dock_clack(wpos: Vector2, dock_end: int) -> void:
+func _play_dock_clack(wpos: Vector2, dock_end: int, ob_id: String = "") -> void:
 	if m == null or m.sfx == null:
 		return
-	var pitch_v: float = 0.96 if dock_end == 0 else 1.06
-	if not m.sfx.play_at("winch_clack", wpos, -11.5, pitch_v):
-		m.sfx.play_at("ui_arm", wpos, -13.0, 0.88 if dock_end == 0 else 1.02)
+	var pitch_v: float = 0.95 if dock_end == 0 else 1.04
+	var is_rider: bool = (ob_id != "" and not m.player_ent.is_empty() and str(m.player_ent.get("platform_id", "")) == ob_id)
+	m.sfx.play_machinery_at("machinery_latch", wpos, -18.5, pitch_v, is_rider)
 
 func _step_rail_shuttle(ob: Dictionary, sim_dt: float, has_sw: bool, sw_now: bool) -> void:
 	var lane: Array[Vector2i] = get_obstacle_lane_tiles(ob)
@@ -1619,7 +1623,7 @@ func _step_rail_shuttle(ob: Dictionary, sim_dt: float, has_sw: bool, sw_now: boo
 	ob["plat_wpos"] = new_w
 	ob["plat_delta_wpos"] = new_w - prev_w
 	if prev_dock == -1 and dock_now >= 0:
-		_play_dock_clack(new_w, dock_now)
+		_play_dock_clack(new_w, dock_now, str(ob.get("id", "")))
 
 func _step_forge_hoist(ob: Dictionary, sim_dt: float, has_sw: bool, sw_now: bool) -> void:
 	var op: Vector2i = ob["pos"]
@@ -1695,7 +1699,7 @@ func _step_forge_hoist(ob: Dictionary, sim_dt: float, has_sw: bool, sw_now: bool
 			ob["state"] = "IDLE"
 			ob["docked_end"] = 1 if to_t >= 0.5 else 0
 			ob["clock"] = (d_eff + travel) if to_t >= 0.5 else 0.0
-			_play_dock_clack(op_w, int(ob["docked_end"]))
+			_play_dock_clack(op_w, int(ob["docked_end"]), str(ob.get("id", "")))
 			if to_t <= 0.01:
 				# Snapped down to lower landing — crush grounded non-rider MONSTERs standing under the cage!
 				var oid_hs: String = str(ob.get("id", ""))
@@ -1731,7 +1735,7 @@ func _step_forge_hoist(ob: Dictionary, sim_dt: float, has_sw: bool, sw_now: bool
 			ob["docked_end"] = -1
 		ob["plat_base_y3"] = lerpf(lo_y, hi_y, float(ob["hoist_t"]))
 		if prev_dock == -1 and int(ob["docked_end"]) >= 0:
-			_play_dock_clack(op_w, int(ob["docked_end"]))
+			_play_dock_clack(op_w, int(ob["docked_end"]), str(ob.get("id", "")))
 		return
 
 	var clk: float = float(ob["clock"]) + sim_dt
@@ -1748,7 +1752,7 @@ func _step_forge_hoist(ob: Dictionary, sim_dt: float, has_sw: bool, sw_now: bool
 	ob["state"] = "ACTIVE" if cyc_h.z > 0.5 else "IDLE"
 	ob["plat_base_y3"] = lerpf(lo_y, hi_y, ht)
 	if prev_dock == -1 and dock_now >= 0:
-		_play_dock_clack(op_w, dock_now)
+		_play_dock_clack(op_w, dock_now, str(ob.get("id", "")))
 
 func _step_bellows_damper(ob: Dictionary, sim_dt: float) -> void:
 	if float(ob.get("overstoke_timer", 0.0)) > 0.0:
@@ -1892,7 +1896,7 @@ func _step_toggle_mechanism(ob: Dictionary, sim_dt: float, has_sw: bool, sw_now:
 		ob["is_open"] = want_open
 		ob["state"] = "OPEN" if want_open else "CLOSED"
 		if m.sfx != null:
-			m.sfx.play("brass_clutch" if want_open else "domino", -11.0, 0.88)
+			m.sfx.play_machinery_at("gate_slide", _tile_center(ob["pos"]), -16.5, 0.96 if want_open else 0.88)
 		if m.realtime != null:
 			m.realtime.mark_nav_dirty()
 		if str(ob.get("kind", "")) == "DRAWBRIDGE" and not want_open:

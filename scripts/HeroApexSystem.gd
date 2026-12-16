@@ -5,7 +5,6 @@ class_name HeroApexSystem
 ## Owns TorvaldTech, NyxTech, VesperTech, and SeraphinaTech, plus live timing telemetry
 ## and diegetic 3D Timing Halo / Convergence Reticle synchronization.
 
-const TorvaldTechScript = preload("res://scripts/heroes/TorvaldTech.gd")
 const NyxTechScript = preload("res://scripts/heroes/NyxTech.gd")
 const VesperTechScript = preload("res://scripts/heroes/VesperTech.gd")
 const SeraphinaTechScript = preload("res://scripts/heroes/SeraphinaTech.gd")
@@ -13,7 +12,7 @@ const SeraphinaTechScript = preload("res://scripts/heroes/SeraphinaTech.gd")
 var rt = null
 var m: Node2D = null
 
-var torvald = null
+var torvald = null # Retired in favor of universal MartialComboSystem
 var nyx = null
 var vesper = null
 var seraphina = null
@@ -27,7 +26,6 @@ var _indicators_buf: Array = []
 func _init(controller, host: Node2D) -> void:
 	rt = controller
 	m = host
-	torvald = TorvaldTechScript.new(rt, m, self)
 	nyx = NyxTechScript.new(rt, m, self)
 	vesper = VesperTechScript.new(rt, m, self)
 	seraphina = SeraphinaTechScript.new(rt, m, self)
@@ -93,6 +91,8 @@ func step(real_dt: float, sim_dt: float, focus_active: bool, was_focus_active: b
 		vesper.append_indicators(_indicators_buf)
 	if seraphina != null:
 		seraphina.append_indicators(_indicators_buf)
+	if rt != null and rt.get("martial_combos") != null:
+		rt.martial_combos.append_indicators(_indicators_buf)
 
 	if m.diorama_3d != null and m.diorama_3d.active and m.diorama_3d.has_method("sync_apex_indicators_3d"):
 		m.diorama_3d.sync_apex_indicators_3d(_indicators_buf)

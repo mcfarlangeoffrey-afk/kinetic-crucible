@@ -1505,7 +1505,7 @@ static func gen_chronos_paradox(dur: float = 0.60, amp: float = 0.56) -> AudioSt
 	return _make_wav(buf)
 
 static func gen_dark_dungeon_ambience() -> AudioStreamWAV:
-	# 16-second mathematically phase-locked subterranean cavern ambience at 11025 Hz
+	# 16-second seamless non-tonal subterranean cavern air bed at 11025 Hz (ZERO pitched sine drones or chimes!)
 	var dur: float = 16.0
 	var sr: float = float(AMBIENCE_RATE)
 	var inv_sr: float = 1.0 / sr
@@ -1513,10 +1513,6 @@ static func gen_dark_dungeon_ambience() -> AudioStreamWAV:
 	var buf := PackedByteArray()
 	buf.resize(n * 2)
 
-	var w_d2: float = TAU * (1175.0 / dur) * inv_sr
-	var w_a2: float = TAU * (1760.0 / dur) * inv_sr
-	var w_d3: float = TAU * (2350.0 / dur) * inv_sr
-	var w_f3: float = TAU * (2794.0 / dur) * inv_sr
 	var w_lfo1: float = TAU * (1.0 / dur) * inv_sr
 	var w_lfo2: float = TAU * (2.0 / dur) * inv_sr
 
@@ -1525,59 +1521,49 @@ static func gen_dark_dungeon_ambience() -> AudioStreamWAV:
 	var xfade_n: int = int(0.60 * sr)
 	var inv_xfade: float = 1.0 / float(xfade_n)
 	var air_raw := PackedFloat32Array()
+	var draft_raw := PackedFloat32Array()
 	air_raw.resize(n + xfade_n)
+	draft_raw.resize(n + xfade_n)
 	var lp1: float = 0.0
 	var lp2: float = 0.0
 	var lp3: float = 0.0
 	var hp_dc: float = 0.0
+	var dl1: float = 0.0
+	var dl2: float = 0.0
+	var dhp: float = 0.0
 	for i in range(n + xfade_n):
 		var r: float = rng.randf_range(-1.0, 1.0)
-		lp1 += (r - lp1) * 0.085
-		lp2 += (lp1 - lp2) * 0.085
-		lp3 += (lp2 - lp3) * 0.085
-		hp_dc += (lp3 - hp_dc) * 0.008
-		air_raw[i] = (lp3 - hp_dc) * 2.1
-
-	var note_starts: Array[float] = [1.4, 6.8, 11.9]
-	var note_freqs: Array[float] = [146.83, 110.0, 174.61]
+		lp1 += (r - lp1) * 0.055
+		lp2 += (lp1 - lp2) * 0.055
+		lp3 += (lp2 - lp3) * 0.055
+		hp_dc += (lp3 - hp_dc) * 0.009
+		air_raw[i] = (lp3 - hp_dc) * 2.25
+		var r2: float = rng.randf_range(-1.0, 1.0)
+		dl1 += (r2 - dl1) * 0.16
+		dl2 += (dl1 - dl2) * 0.16
+		dhp += (dl2 - dhp) * 0.055
+		draft_raw[i] = (dl2 - dhp) * 1.35
 
 	for i in range(n):
 		var fi: float = float(i)
-		var t: float = fi * inv_sr
 		var lfo1: float = 0.5 + 0.5 * sin(w_lfo1 * fi - PI * 0.5)
 		var lfo2: float = 0.5 + 0.5 * sin(w_lfo2 * fi + 1.1)
 
 		var air_s: float = air_raw[i]
+		var drf_s: float = draft_raw[i]
 		if i < xfade_n:
 			var ang: float = fi * inv_xfade * PI * 0.5
-			air_s = air_raw[n + i] * cos(ang) + air_raw[i] * sin(ang)
-		var cavern: float = air_s * (0.14 + 0.05 * lfo2)
-
-		var breath: float = 0.25 + 0.75 * lfo1
-		var drone: float = (
-			sin(w_d2 * fi) * (0.095 * breath) +
-			sin(w_a2 * fi) * (0.052 * (0.35 + 0.65 * lfo2)) +
-			sin(w_d3 * fi) * (0.026 * (1.0 - lfo1 * 0.65)) +
-			sin(w_f3 * fi) * (0.022 * lfo1 * lfo2)
-		)
-
-		var chime: float = 0.0
-		for ni in range(3):
-			var dt: float = t - note_starts[ni]
-			if dt >= 0.0 and dt < 2.6:
-				var nf: float = note_freqs[ni]
-				var n_att: float = sin(minf(1.0, dt / 0.12) * PI * 0.5)
-				var n_env: float = n_att * exp(-dt * 1.35) * clampf((2.6 - dt) / 0.22, 0.0, 1.0)
-				chime += (sin(TAU * nf * dt) * 0.82 + sin(TAU * nf * 2.0 * dt) * 0.12 * exp(-dt * 3.0)) * n_env * 0.062
-
-		var mix: float = clampf(cavern + drone + chime, -0.45, 0.45)
+			var ca: float = cos(ang)
+			var sa: float = sin(ang)
+			air_s = air_raw[n + i] * ca + air_raw[i] * sa
+			drf_s = draft_raw[n + i] * ca + draft_raw[i] * sa
+		var cavern: float = air_s * (0.145 + 0.045 * lfo1) + drf_s * (0.055 + 0.025 * lfo2)
+		var mix: float = clampf(cavern, -0.36, 0.36)
 		_push_sample(buf, i, mix)
 	return _make_wav(buf, AMBIENCE_RATE)
 
 static func gen_biome_layer(chapter: int) -> AudioStreamWAV:
-	# 8-second seamless chapter acoustic texture layer at 11025 Hz (lazily generated once per chapter!)
-	#   Ch 1/2: Warm hearth crackle & ember pops   | Ch 3: Echoing cistern water drips
-	#   Ch 4:   Crystalline mirror-catacomb air   | Ch 5/6: Heavy Iron Foundry (roar, bellows, distant anvils, steam quench)
+	# 8-second seamless non-tonal chapter room-air fallback at 11025 Hz (ZERO sine drones, ZERO repeating anvil clangs!)
 	var dur: float = 8.0
 	var sr: float = float(AMBIENCE_RATE)
 	var inv_sr: float = 1.0 / sr
@@ -1595,80 +1581,46 @@ static func gen_biome_layer(chapter: int) -> AudioStreamWAV:
 	var lp1: float = 0.0
 	var lp2: float = 0.0
 	var hp: float = 0.0
-	var lp_cut: float = 0.12 if chapter in [1, 2] else (0.06 if chapter >= 5 else 0.09)
+	var lp_cut: float = 0.11 if chapter in [1, 2] else (0.055 if chapter >= 5 else 0.085)
 	for i in range(n + xfade_n):
 		var r: float = rng.randf_range(-1.0, 1.0)
 		lp1 += (r - lp1) * lp_cut
 		lp2 += (lp1 - lp2) * lp_cut
-		hp += (lp2 - hp) * 0.018
-		noise_raw[i] = (lp2 - hp) * 1.9
+		hp += (lp2 - hp) * 0.016
+		noise_raw[i] = (lp2 - hp) * 1.95
 
-	# Dedicated seamless filtered noise textures for Chapter V-VI Heavy Iron Foundry only
 	var sub_raw := PackedFloat32Array()
-	var air_raw := PackedFloat32Array()
-	var steam_raw := PackedFloat32Array()
+	var crackle_raw := PackedFloat32Array()
 	if chapter >= 5:
 		var frng := RandomNumberGenerator.new()
 		frng.seed = 5821 + chapter * 53
 		sub_raw.resize(n + xfade_n)
-		air_raw.resize(n + xfade_n)
-		steam_raw.resize(n + xfade_n)
+		crackle_raw.resize(n + xfade_n)
 		var sl1: float = 0.0
 		var sl2: float = 0.0
 		var sl3: float = 0.0
 		var shp: float = 0.0
-		var al1: float = 0.0
-		var al2: float = 0.0
-		var ahp: float = 0.0
-		var hl1: float = 0.0
-		var hl2: float = 0.0
-		var hhp: float = 0.0
+		var cl1: float = 0.0
+		var chp: float = 0.0
 		for i in range(n + xfade_n):
 			var r1: float = frng.randf_range(-1.0, 1.0)
-			# Deep blast-furnace combustion roar (3-pole low-pass rumble bed)
-			sl1 += (r1 - sl1) * 0.036
-			sl2 += (sl1 - sl2) * 0.036
-			sl3 += (sl2 - sl3) * 0.036
+			sl1 += (r1 - sl1) * 0.034
+			sl2 += (sl1 - sl2) * 0.034
+			sl3 += (sl2 - sl3) * 0.034
 			shp += (sl3 - shp) * 0.008
-			sub_raw[i] = (sl3 - shp) * 3.1
-			# Mechanical bellows intake/blast pressurized airflow band-pass
+			sub_raw[i] = (sl3 - shp) * 2.85
 			var r2: float = frng.randf_range(-1.0, 1.0)
-			al1 += (r2 - al1) * 0.24
-			al2 += (al1 - al2) * 0.24
-			ahp += (al2 - ahp) * 0.072
-			air_raw[i] = (al2 - ahp) * 1.75
-			# Silky quench-tank steam hiss band-pass (warm, zero harsh white noise)
-			var r3: float = frng.randf_range(-1.0, 1.0)
-			hl1 += (r3 - hl1) * 0.42
-			hl2 += (hl1 - hl2) * 0.42
-			hhp += (hl2 - hhp) * 0.16
-			steam_raw[i] = (hl2 - hhp) * 1.65
+			cl1 += (r2 - cl1) * 0.30
+			chp += (cl1 - chp) * 0.14
+			var grain_gate: float = 1.0 if frng.randf() > 0.985 else 0.14
+			crackle_raw[i] = (cl1 - chp) * grain_gate * 0.95
 
 	var w_lfo: float = TAU * (1.0 / dur) * inv_sr
-	var w_c2: float = TAU * (3520.0 / 16.0) * inv_sr # 220.0 Hz
-	var w_c3: float = TAU * (4696.0 / 16.0) * inv_sr # ~293.5 Hz
-
-	# Exact integer-cycle foundry harmonics & draft flutter over n samples (zero loop phase jump!)
-	var w_f_hum1: float = TAU * 440.0 * inv_n   # 55.0 Hz blast-furnace flue fundamental
-	var w_f_hum2: float = TAU * 660.0 * inv_n   # 82.5 Hz warm cast-iron fifth resonance
-	var w_f_draw: float = TAU * 1088.0 * inv_n  # 136.0 Hz hollow oak bellows chamber intake tone
-	var w_f_flut1: float = TAU * 6.0 * inv_n    # 0.75 Hz combustion draft flutter
-	var w_f_flut2: float = TAU * 11.0 * inv_n   # 1.375 Hz secondary coal-bed turbulence
-
-	# Pre-place subtle chapter-specific accent events strictly away from loop edges (0.6s..7.2s)
-	var ev_t: Array[float] = [0.95, 2.35, 3.80, 5.15, 6.45]
-	var ev_f: Array[float] = [420.0, 560.0, 385.0, 615.0, 470.0]
-
-	# Chapter V-VI Heavy Iron Foundry interior accent timings (strictly clear of 0.0s & 8.0s loop edges!)
-	var anvil_t: Array[float] = [1.45, 4.25, 6.15]
-	var anvil_f: Array[float] = [512.0, 486.0, 534.0]
-	var stamp_t: Array[float] = [2.55, 5.55]
-	var steam_t: Array[float] = [3.10, 6.85]
-	var steam_d: Array[float] = [0.92, 0.82]
+	var w_f_flut1: float = TAU * 3.0 * inv_n
+	var w_f_flut2: float = TAU * 5.0 * inv_n
 
 	for i in range(n):
 		var fi: float = float(i)
-		var t: float = fi * inv_sr
 		var lfo: float = 0.5 + 0.5 * sin(w_lfo * fi - PI * 0.5)
 		var bed: float = noise_raw[i]
 		var xf_cos: float = 0.0
@@ -1681,115 +1633,19 @@ static func gen_biome_layer(chapter: int) -> AudioStreamWAV:
 
 		var sig: float = 0.0
 		if chapter == 3:
-			# Flooded Cisterns: damp cavern airflow + echoing subterranean water drops
-			sig = bed * (0.10 + 0.04 * lfo)
-			for ei in range(ev_t.size()):
-				var dt: float = t - ev_t[ei]
-				if dt >= 0.0 and dt < 0.045:
-					var df: float = ev_f[ei]
-					var de: float = sin((dt / 0.045) * PI) * exp(-dt * 34.0)
-					sig += sin(TAU * (df * dt + df * 9.0 * dt * dt)) * de * 0.16
-				var dt_echo: float = t - (ev_t[ei] + 0.18)
-				if dt_echo >= 0.0 and dt_echo < 0.045:
-					var df2: float = ev_f[ei] * 0.96
-					var de2: float = sin((dt_echo / 0.045) * PI) * exp(-dt_echo * 36.0)
-					sig += sin(TAU * (df2 * dt_echo + df2 * 8.0 * dt_echo * dt_echo)) * de2 * 0.075
+			sig = bed * (0.12 + 0.04 * lfo)
 		elif chapter == 4:
-			# Mirror Catacombs: ethereal crystalline breathing harmonic veil
-			sig = bed * 0.07 + (sin(w_c2 * fi) * 0.07 + sin(w_c3 * fi) * 0.055 * lfo) * (0.4 + 0.6 * lfo)
+			sig = bed * (0.10 + 0.04 * lfo)
 		elif chapter >= 5:
-			# Chapter V-VI Heavy Iron Foundry: seamless 8.0s metallurgical acoustic bed
 			var sub_s: float = sub_raw[i]
-			var air_s: float = air_raw[i]
-			var steam_s: float = steam_raw[i]
+			var crk_s: float = crackle_raw[i]
 			if i < xfade_n:
 				sub_s = sub_raw[n + i] * xf_cos + sub_raw[i] * xf_sin
-				air_s = air_raw[n + i] * xf_cos + air_raw[i] * xf_sin
-				steam_s = steam_raw[n + i] * xf_cos + steam_raw[i] * xf_sin
-
-			# 2) Rhythmic double-stroke mechanical Bellows intake/blast wheeze (2 exact cycles in 8.0s!)
-			var b_phase: float = fposmod(fi * 2.0 * inv_n, 1.0)
-			var intake_env: float = 0.0
-			var blast_env: float = 0.0
-			if b_phase > 0.05 and b_phase < 0.52:
-				var u_in: float = (b_phase - 0.05) / 0.47
-				intake_env = pow(sin(u_in * PI), 1.35)
-			elif b_phase > 0.56 and b_phase < 0.94:
-				var u_ex: float = (b_phase - 0.56) / 0.38
-				var ex_att: float = sin(minf(1.0, u_ex / 0.24) * PI * 0.5)
-				var ex_rel: float = pow(maxf(0.0, 1.0 - u_ex), 1.50) * clampf((1.0 - u_ex) / 0.12, 0.0, 1.0)
-				blast_env = ex_att * ex_rel
-			var bellows_wheeze: float = (
-				air_s * (0.058 * intake_env + 0.132 * blast_env) +
-				sin(w_f_draw * fi) * (0.016 * intake_env)
-			)
-
-			# 1) Deep blast-furnace combustion roar surging sympathetically with bellows blast
-			var draft_flut: float = 0.84 + 0.10 * sin(w_f_flut1 * fi) + 0.06 * cos(w_f_flut2 * fi + 0.7)
-			var roar_drive: float = draft_flut * (0.86 + 0.48 * blast_env)
-			var furnace_roar: float = (
-				sub_s * (0.175 * roar_drive) +
-				bed * (0.105 * roar_drive) +
-				sin(w_f_hum1 * fi) * (0.056 * (0.65 + 0.35 * blast_env)) +
-				sin(w_f_hum2 * fi) * (0.026 * (0.50 + 0.50 * blast_env))
-			)
-
-			# 3) Subtle distant reverberant anvil/hammer rings & muted drop-stamp thuds (strictly interior!)
-			var metal_work: float = 0.0
-			for ai in range(anvil_t.size()):
-				var adt: float = t - anvil_t[ai]
-				if adt >= 0.0 and adt < 0.72:
-					var af: float = anvil_f[ai]
-					var a_att: float = sin(minf(1.0, adt / 0.008) * PI * 0.5)
-					var a_end: float = clampf((0.72 - adt) / 0.08, 0.0, 1.0)
-					var a_ring: float = (
-						sin(TAU * af * adt) * 0.56 * exp(-adt * 5.2) +
-						sin(TAU * af * 1.47 * adt) * 0.28 * exp(-adt * 9.5) +
-						sin(TAU * af * 2.18 * adt) * 0.14 * exp(-adt * 15.0)
-					)
-					metal_work += a_ring * a_att * a_end * 0.088
-				# Distant stone-hall reverberant slapback echo (+0.17s)
-				var edt: float = t - (anvil_t[ai] + 0.17)
-				if edt >= 0.0 and edt < 0.62:
-					var ef: float = anvil_f[ai] * 0.992
-					var e_att: float = sin(minf(1.0, edt / 0.018) * PI * 0.5)
-					var e_end: float = clampf((0.62 - edt) / 0.10, 0.0, 1.0)
-					var e_ring: float = (
-						sin(TAU * ef * edt) * 0.68 * exp(-edt * 5.8) +
-						sin(TAU * ef * 1.47 * edt) * 0.22 * exp(-edt * 11.5)
-					)
-					metal_work += e_ring * e_att * e_end * 0.034
-
-			for si in range(stamp_t.size()):
-				var sdt: float = t - stamp_t[si]
-				if sdt >= 0.0 and sdt < 0.42:
-					var s_att: float = sin(minf(1.0, sdt / 0.012) * PI * 0.5)
-					var s_end: float = clampf((0.42 - sdt) / 0.07, 0.0, 1.0)
-					var thud_ph: float = TAU * (74.0 * sdt - 28.0 * sdt * sdt)
-					var thud_env: float = s_att * exp(-sdt * 7.8) * s_end
-					metal_work += (sin(thud_ph) * 0.62 + sub_s * 0.35) * thud_env * 0.118
-
-			# 4) Soft periodic quench-tank steam hiss (t = 3.10s, 6.85s — ends cleanly before 8.0s wrap!)
-			var quench_steam: float = 0.0
-			for qi in range(steam_t.size()):
-				var qdt: float = t - steam_t[qi]
-				var qdur: float = steam_d[qi]
-				if qdt >= 0.0 and qdt < qdur:
-					var qu: float = qdt / qdur
-					var q_att: float = sin(minf(1.0, qu / 0.11) * PI * 0.5)
-					var q_rel: float = pow(maxf(0.0, 1.0 - qu), 1.45) * clampf((1.0 - qu) / 0.14, 0.0, 1.0)
-					var q_gain: float = 1.0 if qi == 0 else 0.84
-					quench_steam += (steam_s * 0.132 + air_s * 0.040) * q_att * q_rel * q_gain
-
-			sig = furnace_roar + bellows_wheeze + metal_work + quench_steam
+				crk_s = crackle_raw[n + i] * xf_cos + crackle_raw[i] * xf_sin
+			var draft_flut: float = 0.88 + 0.08 * sin(w_f_flut1 * fi) + 0.04 * cos(w_f_flut2 * fi + 0.7)
+			sig = ((sub_s * 0.155 + bed * 0.095) * draft_flut + crk_s * 0.085) * 1.48
 		else:
-			# Sunken Undercroft / Ember Crypts: warm subterranean hearth draft + soft torch ember pops
-			sig = bed * (0.12 + 0.05 * lfo)
-			for ei in range(ev_t.size()):
-				var dt: float = t - ev_t[ei]
-				if dt >= 0.0 and dt < 0.025:
-					var pe: float = sin((dt / 0.025) * PI) * exp(-dt * 65.0)
-					sig += (sin(TAU * (280.0 + float(ei) * 45.0) * dt) * 0.10 + bed * 0.35) * pe
+			sig = bed * (0.13 + 0.04 * lfo)
 
-		_push_sample(buf, i, clampf(sig, -0.36, 0.36))
+		_push_sample(buf, i, clampf(sig, -0.34, 0.34))
 	return _make_wav(buf, AMBIENCE_RATE)

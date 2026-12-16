@@ -10316,3 +10316,22 @@ func spawn_atomizer_cone_3d(origin_w: Vector2, dir: Vector2, col: Color, length_
 		tw.tween_property(p_mi, "scale", Vector3(sc0 * 1.75, sc0 * 1.75, sc0 * 1.75), 0.36)
 
 	tw.chain().tween_callback(holder.queue_free)
+
+func spawn_combo_weapon_glint_3d(world_pos_2d: Vector2, height_z: float, col: Color, is_finisher: bool) -> void:
+	## Zero-OmniLight3D 3D weapon glint & finisher spark burst using pooled MultiMesh sparks + unshaded HDR callout ring.
+	if not active or vfx_root == null or not is_instance_valid(vfx_root):
+		return
+	var floor_y: float = sample_height_3d(world_pos_2d)
+	var pos3 := Vector3(world_pos_2d.x * SCALE_2D_TO_3D, floor_y + maxf(0.25, height_z), world_pos_2d.y * SCALE_2D_TO_3D)
+	if vfx_root.is_inside_tree():
+		_spawn_callout_ring_3d(pos3, 2.55 if is_finisher else 1.55, col, 0.28 if is_finisher else 0.22, 2.85 if is_finisher else 2.45)
+	_spawn_callout_sparks_3d(
+		pos3, floor_y,
+		16 if is_finisher else 8,
+		col, Color("#ffffff"),
+		true, Vector2.RIGHT, 0.0,
+		2.4, 5.2 if is_finisher else 3.8,
+		1.4, 3.4,
+		0.22, 0.38,
+		0.85, 1.15 if is_finisher else 0.95, 1.35, 2.85
+	)
