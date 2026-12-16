@@ -1,0 +1,676 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Kinetic Crucible — Real-Time Action-Physics Roguelike</title>
+  <meta name="description" content="A dark HD-2D real-time action-physics roguelike built in Godot 4.7.2. Slow time to 0.2x, weaponize the room, and orchestrate clockwork accidents." />
+  <style>
+    :root {
+      --bg-void: #0b0a0e;
+      --bg-basalt: #131118;
+      --bg-card: #1a1722;
+      --bg-card-hover: #211d2b;
+      --border-iron: #2d2738;
+      --border-brass: rgba(212, 155, 66, 0.35);
+      --text-primary: #ece6dc;
+      --text-muted: #a69dac;
+      --accent-ember: #e86a2c;
+      --accent-gold: #d49b42;
+      --accent-arcane: #9b6dff;
+      --accent-cyan: #57c7d4;
+      --accent-green: #58b970;
+      --shadow-forge: 0 18px 45px rgba(0, 0, 0, 0.55);
+      --radius-lg: 14px;
+      --radius-md: 10px;
+      --font-display: Georgia, "Times New Roman", serif;
+      --font-sans: system-ui, -apple-system, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+      --font-mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+    }
+
+    * {
+      box-sizing: border-box;
+      margin: 0;
+      padding: 0;
+    }
+
+    html {
+      scroll-behavior: smooth;
+    }
+
+    body {
+      background:
+        radial-gradient(ellipse 80% 45% at 50% 0%, rgba(155, 109, 255, 0.14), transparent 70%),
+        radial-gradient(ellipse 70% 40% at 85% 18%, rgba(232, 106, 44, 0.12), transparent 65%),
+        var(--bg-void);
+      color: var(--text-primary);
+      font-family: var(--font-sans);
+      line-height: 1.6;
+      -webkit-font-smoothing: antialiased;
+    }
+
+    a {
+      color: var(--accent-gold);
+      text-decoration: none;
+      transition: color 0.2s ease, border-color 0.2s ease;
+    }
+
+    a:hover {
+      color: #f3c474;
+    }
+
+    .container {
+      width: min(1120px, 92vw);
+      margin: 0 auto;
+    }
+
+    /* Navigation */
+    header {
+      position: sticky;
+      top: 0;
+      z-index: 20;
+      backdrop-filter: blur(10px);
+      background: rgba(11, 10, 14, 0.85);
+      border-bottom: 1px solid var(--border-iron);
+    }
+
+    .nav-inner {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 0.9rem 0;
+      gap: 1rem;
+    }
+
+    .brand {
+      font-family: var(--font-display);
+      font-size: 1.15rem;
+      font-weight: 700;
+      letter-spacing: 0.08em;
+      text-transform: uppercase;
+      color: var(--text-primary);
+      display: flex;
+      align-items: center;
+      gap: 0.55rem;
+    }
+
+    .brand-mark {
+      display: inline-block;
+      width: 10px;
+      height: 10px;
+      background: linear-gradient(135deg, var(--accent-ember), var(--accent-gold));
+      transform: rotate(45deg);
+      box-shadow: 0 0 12px rgba(232, 106, 44, 0.7);
+    }
+
+    nav {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 1.25rem;
+      font-size: 0.92rem;
+    }
+
+    nav a {
+      color: var(--text-muted);
+      font-weight: 500;
+    }
+
+    nav a:hover {
+      color: var(--text-primary);
+    }
+
+    /* Hero Section */
+    .hero {
+      padding: 5.5rem 0 4rem;
+      text-align: center;
+      position: relative;
+    }
+
+    .eyebrow {
+      display: inline-block;
+      padding: 0.3rem 0.85rem;
+      border-radius: 999px;
+      border: 1px solid var(--border-brass);
+      background: rgba(212, 155, 66, 0.08);
+      color: var(--accent-gold);
+      font-size: 0.78rem;
+      font-weight: 600;
+      letter-spacing: 0.12em;
+      text-transform: uppercase;
+      margin-bottom: 1.25rem;
+    }
+
+    h1 {
+      font-family: var(--font-display);
+      font-size: clamp(2.4rem, 5.5vw, 4.1rem);
+      line-height: 1.1;
+      letter-spacing: 0.03em;
+      margin-bottom: 1rem;
+      background: linear-gradient(180deg, #fff8ec 10%, #d4b88c 100%);
+      -webkit-background-clip: text;
+      -webkit-text-fill-color: transparent;
+    }
+
+    .tagline {
+      font-family: var(--font-display);
+      font-style: italic;
+      font-size: clamp(1.15rem, 2.2vw, 1.45rem);
+      color: var(--accent-ember);
+      margin-bottom: 1.25rem;
+    }
+
+    .hero-copy {
+      max-width: 720px;
+      margin: 0 auto 2.25rem;
+      color: var(--text-muted);
+      font-size: 1.05rem;
+    }
+
+    .cta-row {
+      display: flex;
+      flex-wrap: wrap;
+      justify-content: center;
+      gap: 0.9rem;
+    }
+
+    .btn {
+      display: inline-flex;
+      align-items: center;
+      gap: 0.5rem;
+      padding: 0.78rem 1.45rem;
+      border-radius: var(--radius-md);
+      font-weight: 600;
+      font-size: 0.95rem;
+      border: 1px solid transparent;
+      transition: transform 0.15s ease, box-shadow 0.2s ease, background 0.2s ease;
+    }
+
+    .btn:hover {
+      transform: translateY(-2px);
+    }
+
+    .btn-primary {
+      background: linear-gradient(135deg, var(--accent-ember), #c24b18);
+      color: #fff;
+      box-shadow: 0 8px 24px rgba(232, 106, 44, 0.35);
+    }
+
+    .btn-primary:hover {
+      color: #fff;
+      box-shadow: 0 10px 28px rgba(232, 106, 44, 0.5);
+    }
+
+    .btn-secondary {
+      background: var(--bg-card);
+      border-color: var(--border-brass);
+      color: var(--text-primary);
+    }
+
+    .btn-secondary:hover {
+      background: var(--bg-card-hover);
+      color: #fff;
+    }
+
+    /* Sections */
+    section {
+      padding: 3.5rem 0;
+      border-top: 1px solid var(--border-iron);
+    }
+
+    .section-head {
+      margin-bottom: 2rem;
+    }
+
+    .section-head h2 {
+      font-family: var(--font-display);
+      font-size: clamp(1.6rem, 3vw, 2.15rem);
+      color: var(--text-primary);
+      margin-bottom: 0.45rem;
+    }
+
+    .section-head p {
+      color: var(--text-muted);
+      max-width: 680px;
+    }
+
+    /* Grid & Cards */
+    .grid-2 {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(290px, 1fr));
+      gap: 1.25rem;
+    }
+
+    .grid-4 {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(240px, 1fr));
+      gap: 1.25rem;
+    }
+
+    .card {
+      background: linear-gradient(180deg, var(--bg-card) 0%, var(--bg-basalt) 100%);
+      border: 1px solid var(--border-iron);
+      border-radius: var(--radius-lg);
+      padding: 1.45rem;
+      box-shadow: var(--shadow-forge);
+      transition: border-color 0.2s ease, transform 0.2s ease;
+    }
+
+    .card:hover {
+      border-color: var(--border-brass);
+      transform: translateY(-2px);
+    }
+
+    .card-kicker {
+      font-family: var(--font-mono);
+      font-size: 0.74rem;
+      text-transform: uppercase;
+      letter-spacing: 0.09em;
+      color: var(--accent-gold);
+      margin-bottom: 0.45rem;
+    }
+
+    .card h3 {
+      font-family: var(--font-display);
+      font-size: 1.22rem;
+      margin-bottom: 0.55rem;
+      color: #f8f2e8;
+    }
+
+    .card p {
+      color: var(--text-muted);
+      font-size: 0.94rem;
+    }
+
+    /* Hero Roster Badges */
+    .meta-list {
+      list-style: none;
+      margin-top: 0.9rem;
+      padding-top: 0.85rem;
+      border-top: 1px solid var(--border-iron);
+      font-size: 0.86rem;
+      color: var(--text-muted);
+      display: grid;
+      gap: 0.35rem;
+    }
+
+    .meta-list strong {
+      color: var(--text-primary);
+    }
+
+    /* Controls Strip */
+    .controls-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(210px, 1fr));
+      gap: 0.85rem;
+    }
+
+    .control-item {
+      background: var(--bg-basalt);
+      border: 1px solid var(--border-iron);
+      border-radius: var(--radius-md);
+      padding: 0.85rem 1rem;
+    }
+
+    kbd {
+      display: inline-block;
+      font-family: var(--font-mono);
+      font-size: 0.78rem;
+      padding: 0.15rem 0.48rem;
+      border-radius: 5px;
+      background: #242030;
+      border: 1px solid #3c354f;
+      color: #f6e7cb;
+      margin-right: 0.35rem;
+    }
+
+    .control-item span {
+      display: block;
+      margin-top: 0.35rem;
+      font-size: 0.88rem;
+      color: var(--text-muted);
+    }
+
+    /* Roadmap */
+    .roadmap-list {
+      display: grid;
+      gap: 1rem;
+    }
+
+    .phase {
+      display: grid;
+      grid-template-columns: 150px 1fr;
+      gap: 1rem;
+      align-items: start;
+      background: var(--bg-card);
+      border: 1px solid var(--border-iron);
+      border-radius: var(--radius-md);
+      padding: 1.2rem 1.35rem;
+    }
+
+    .phase-badge {
+      font-family: var(--font-mono);
+      font-size: 0.78rem;
+      font-weight: 700;
+      text-transform: uppercase;
+      padding: 0.3rem 0.65rem;
+      border-radius: 6px;
+      text-align: center;
+      letter-spacing: 0.06em;
+    }
+
+    .phase-complete {
+      background: rgba(88, 185, 112, 0.14);
+      border: 1px solid rgba(88, 185, 112, 0.4);
+      color: var(--accent-green);
+    }
+
+    .phase-next {
+      background: rgba(232, 106, 44, 0.15);
+      border: 1px solid rgba(232, 106, 44, 0.45);
+      color: var(--accent-ember);
+    }
+
+    .phase-planned {
+      background: rgba(155, 109, 255, 0.12);
+      border: 1px solid rgba(155, 109, 255, 0.35);
+      color: var(--accent-arcane);
+    }
+
+    .phase h3 {
+      font-family: var(--font-display);
+      font-size: 1.08rem;
+      margin-bottom: 0.25rem;
+    }
+
+    .phase p {
+      font-size: 0.92rem;
+      color: var(--text-muted);
+    }
+
+    /* Docs Links */
+    .doc-links {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(230px, 1fr));
+      gap: 0.9rem;
+    }
+
+    .doc-link {
+      display: block;
+      background: var(--bg-basalt);
+      border: 1px solid var(--border-iron);
+      border-radius: var(--radius-md);
+      padding: 1rem 1.15rem;
+      color: var(--text-primary);
+    }
+
+    .doc-link:hover {
+      border-color: var(--accent-gold);
+      background: var(--bg-card);
+    }
+
+    .doc-link strong {
+      display: block;
+      font-family: var(--font-mono);
+      font-size: 0.85rem;
+      color: var(--accent-gold);
+      margin-bottom: 0.2rem;
+    }
+
+    .doc-link span {
+      font-size: 0.86rem;
+      color: var(--text-muted);
+    }
+
+    footer {
+      border-top: 1px solid var(--border-iron);
+      padding: 2.25rem 0 3rem;
+      text-align: center;
+      color: var(--text-muted);
+      font-size: 0.88rem;
+    }
+
+    @media (max-width: 680px) {
+      .phase {
+        grid-template-columns: 1fr;
+      }
+      .nav-inner {
+        flex-direction: column;
+        align-items: flex-start;
+      }
+    }
+  </style>
+</head>
+<body>
+  <header>
+    <div class="container nav-inner">
+      <div class="brand">
+        <span class="brand-mark" aria-hidden="true"></span>
+        Kinetic Crucible
+      </div>
+      <nav aria-label="Primary navigation">
+        <a href="#pillars">Pillars</a>
+        <a href="#heroes">Heroes</a>
+        <a href="#controls">Controls</a>
+        <a href="#roadmap">Roadmap</a>
+        <a href="#docs">Design Docs</a>
+      </nav>
+    </div>
+  </header>
+
+  <main>
+    <section class="hero" style="border-top: none;">
+      <div class="container">
+        <span class="eyebrow">Godot 4.7.2 &bull; GDScript &amp; GDShader &bull; Real-Time Action-Physics</span>
+        <h1>Kinetic Crucible</h1>
+        <p class="tagline">&ldquo;Your weapon isn&rsquo;t your sword &mdash; it&rsquo;s the room.&rdquo;</p>
+        <p class="hero-copy">
+          Descend into an 18-level subterranean foundry-citadel where every arena is a clockwork assassination diorama.
+          Hold <code>Shift</code> to drop into <strong>0.2&times; Crucible Focus</strong>, kick barrels and foes like billiard balls,
+          conduct lightning across flooded stone, and turn the fortress against its own garrison.
+        </p>
+        <div class="cta-row">
+          <a class="btn btn-primary" href="https://github.com/mcfarlangeoffrey-afk/kinetic-crucible" target="_blank" rel="noopener">View Repository on GitHub</a>
+          <a class="btn btn-secondary" href="https://github.com/mcfarlangeoffrey-afk/kinetic-crucible/blob/main/docs/GAME_VISION.md" target="_blank" rel="noopener">Read Game Vision</a>
+        </div>
+      </div>
+    </section>
+
+    <section id="pillars">
+      <div class="container">
+        <div class="section-head">
+          <h2>Core Gameplay &amp; Physics Pillars</h2>
+          <p>Every handcrafted arena blends real-time melee/kick physics with mass-conserving cellular elements and clockwork sabotage.</p>
+        </div>
+        <div class="grid-2">
+          <article class="card">
+            <div class="card-kicker">Pillar 01 &bull; Bullet-Time &amp; Momentum</div>
+            <h3>0.2&times; Crucible Focus &amp; Heavy Kick</h3>
+            <p>
+              Launch enemies, Oil Casks, Boulders, Braziers, and Prisms with continuous 2D velocity.
+              Hold <strong>Shift</strong> mid-flight to slow time to 20%, inspect patrol loops, vision cones,
+              and chandelier links, then chain mid-air sparks and parries.
+            </p>
+          </article>
+          <article class="card">
+            <div class="card-kicker">Pillar 02 &bull; Clockwork Sandbox</div>
+            <h3>Observe &rarr; Sabotage &rarr; Escalate</h3>
+            <p>
+              Every floor opens on a safe vantage with zero instant aggro. Toss a Slag Coin (<code>Q</code>),
+              rotate a 90&deg; Prism, or pool oil quietly before triggering an engineered accident on the
+              floor&rsquo;s Overseer VIP to unseal the exit stairs.
+            </p>
+          </article>
+          <article class="card">
+            <div class="card-kicker">Pillar 03 &bull; Cellular Elements</div>
+            <h3>Mass-Conserving Fluids &amp; Clouds</h3>
+            <p>
+              <code>FluidPhysics.gd</code> simulates 3 floor liquids (<code>WATER</code>, <code>OIL</code>, <code>ACID</code>),
+              2 air-layer clouds (<code>SMOKE / STEAM</code>, <code>EXPLOSIVE_GAS</code>), and 2 solid floor states
+              (<code>ICE</code>, <code>BURNING</code>) in real time.
+            </p>
+          </article>
+          <article class="card">
+            <div class="card-kicker">Pillar 04 &bull; Living Puzzle Pieces</div>
+            <h3>Weaponized Enemy Archetypes</h3>
+            <p>
+              Kick <strong>Powder-Bearers</strong> into squads as live bombs, flank <strong>Iron Shield-Wardens</strong>,
+              parry or bait <strong>Marksman</strong> bolts into chandeliers, dodge <strong>Foundry Brute</strong> charges
+              into pillars, and bounce <strong>Arc Zealot</strong> orbs off Prisms.
+            </p>
+          </article>
+        </div>
+      </div>
+    </section>
+
+    <section id="heroes">
+      <div class="container">
+        <div class="section-head">
+          <h2>Crucible Order Heroes</h2>
+          <p>Four asymmetric specialists implemented in <code>data/heroes.json</code>, each armed with a unique starter element, two signature force spells, and a Tactical Belt tool.</p>
+        </div>
+        <div class="grid-4">
+          <article class="card">
+            <div class="card-kicker">TANK &bull; crag_forge</div>
+            <h3>Torvald, the Iron-Breaker</h3>
+            <p>Mass &amp; billiards juggernaut wielding the Earthbreaker Maul and Titan Boot to shatter shields, walls, and crumbling pillars.</p>
+            <ul class="meta-list">
+              <li><strong>Element:</strong> Gale Thrust</li>
+              <li><strong>Signatures:</strong> Seismic Stomp, Lodestone Surge</li>
+              <li><strong>Belt [F]:</strong> Siege Stone &times;2</li>
+            </ul>
+          </article>
+          <article class="card">
+            <div class="card-kicker">STEALTH &bull; night_veil</div>
+            <h3>Nyx, Veil-Walker of Rime</h3>
+            <p>Zero-weight shadow acrobat weaving blinding smoke ambushes and 3&times; critical strikes on unwary, flanked, or airborne foes.</p>
+            <ul class="meta-list">
+              <li><strong>Element:</strong> Riptide Surge</li>
+              <li><strong>Signatures:</strong> Phase Swap, Kinetic Tether</li>
+              <li><strong>Belt [F]:</strong> Smoke Pellet &times;2</li>
+            </ul>
+          </article>
+          <article class="card">
+            <div class="card-kicker">ALCHEMIST &bull; cinder_pact</div>
+            <h3>Vesper, Crucible Alchemist</h3>
+            <p>Armored reagent demolitionist parrying bolts with Brass Bellows and igniting chained fluid and gas reactions.</p>
+            <ul class="meta-list">
+              <li><strong>Element:</strong> Spark Snap</li>
+              <li><strong>Signatures:</strong> Catalyst Boil, Vacuum Implosion</li>
+              <li><strong>Belt [F]:</strong> Fume Canister &times;2</li>
+            </ul>
+          </article>
+          <article class="card">
+            <div class="card-kicker">MAGE &bull; rime_court</div>
+            <h3>Seraphina, Chronos Architect</h3>
+            <p>Geometric vector savant bending Deep Chronos slow-motion, Stasis locks, and 90&deg; Prism ricochets.</p>
+            <ul class="meta-list">
+              <li><strong>Element:</strong> Arc Conduit</li>
+              <li><strong>Signatures:</strong> Glacial Runway, Ricochet Ward</li>
+              <li><strong>Belt [F]:</strong> Pocket Prism &times;2</li>
+            </ul>
+          </article>
+        </div>
+      </div>
+    </section>
+
+    <section id="controls">
+      <div class="container">
+        <div class="section-head">
+          <h2>Real-Time Controls</h2>
+          <p>60 FPS responsive movement, 360&deg; cursor aiming, and one-key tactical tools.</p>
+        </div>
+        <div class="controls-grid">
+          <div class="control-item"><kbd>WASD</kbd><span>Continuous movement, ramp &amp; fluid traversal</span></div>
+          <div class="control-item"><kbd>LMB</kbd><span>Quick cleave, backstab crit, parry bolts, crack pillars</span></div>
+          <div class="control-item"><kbd>RMB</kbd><span>Heavy kick launching foes, casks, boulders &amp; prisms</span></div>
+          <div class="control-item"><kbd>Space</kbd><span>High-speed dash / dodge-roll with i-frames</span></div>
+          <div class="control-item"><kbd>Hold Shift</kbd><span>0.2&times; Crucible Focus bullet-time &amp; instinct links</span></div>
+          <div class="control-item"><kbd>Q</kbd> / <kbd>MMB</kbd><span>Toss Slag Coin Lure to draw unwary patrols</span></div>
+          <div class="control-item"><kbd>1</kbd>&ndash;<kbd>8</kbd><span>Instant 360&deg; cursor-cast spells</span></div>
+          <div class="control-item"><kbd>F</kbd> / <kbd>C</kbd> / <kbd>E</kbd><span>Cast Belt tool, cycle Belt, context interact &amp; reclaim</span></div>
+        </div>
+      </div>
+    </section>
+
+    <section id="roadmap">
+      <div class="container">
+        <div class="section-head">
+          <h2>4-Phase Development Roadmap</h2>
+          <p>Tracked in <code>docs/GAME_VISION.md</code>.</p>
+        </div>
+        <div class="roadmap-list">
+          <div class="phase">
+            <span class="phase-badge phase-complete">Phase 1 &bull; Complete</span>
+            <div>
+              <h3>Real-Time Core Engine, Feel &amp; Redesigned HUD</h3>
+              <p>60 FPS movement &amp; mouse aim, dash i-frames, LMB cleave/parry, RMB kick &amp; billiard physics, <code>Q</code> coin lure, <code>E</code> interact, <code>Hold Shift</code> 0.2&times; Crucible Focus, real-time fluid/fire simulation, and forged-bronze HUD.</p>
+            </div>
+          </div>
+          <div class="phase">
+            <span class="phase-badge phase-next">Phase 2 &bull; Next</span>
+            <div>
+              <h3>Handcrafted 2D Diorama Engine &amp; Tier-2 Set-Pieces</h3>
+              <p>Multi-elevation arenas with safe opening vantages, directional vision cones &amp; acoustic tiers, Overseer VIP targets, destructible wooden bridges, hanging chandeliers, toppling domino pillars, Accident Challenges, and Crucible Conditions.</p>
+            </div>
+          </div>
+          <div class="phase">
+            <span class="phase-badge phase-planned">Phase 3 &bull; Planned</span>
+            <div>
+              <h3>Expanded Roster, Crucible Sparks &amp; Physics Relics</h3>
+              <p>4 Asymmetric Starters + 6 Mastery-Unlockable Specialists, per-floor 3 Crucible Sparks (lives), and physics-bending relics.</p>
+            </div>
+          </div>
+          <div class="phase">
+            <span class="phase-badge phase-planned">Phase 4 &bull; Planned</span>
+            <div>
+              <h3>3 Crucible Wings, Bosses &amp; Instant Replay</h3>
+              <p>12-encounter run arc across 3 wings, multi-phase real-time bosses, late-game toy mechanics, and Crucible Cam instant replay.</p>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section id="docs">
+      <div class="container">
+        <div class="section-head">
+          <h2>Repository &amp; Design Documentation</h2>
+          <p>Explore the canonical design bibles, headless test suite, and asset provenance directly on GitHub.</p>
+        </div>
+        <div class="doc-links">
+          <a class="doc-link" href="https://github.com/mcfarlangeoffrey-afk/kinetic-crucible/blob/main/docs/GAME_VISION.md" target="_blank" rel="noopener">
+            <strong>docs/GAME_VISION.md</strong>
+            <span>Locked Master North Star, action pillars, and roadmap.</span>
+          </a>
+          <a class="doc-link" href="https://github.com/mcfarlangeoffrey-afk/kinetic-crucible/blob/main/docs/LORE_BIBLE.md" target="_blank" rel="noopener">
+            <strong>docs/LORE_BIBLE.md</strong>
+            <span>World premise, six-strata descent, and specialist agendas.</span>
+          </a>
+          <a class="doc-link" href="https://github.com/mcfarlangeoffrey-afk/kinetic-crucible/blob/main/docs/SPELL_DESIGN_BIBLE.md" target="_blank" rel="noopener">
+            <strong>docs/SPELL_DESIGN_BIBLE.md</strong>
+            <span>7-Gate spell audit, Tactical Belt contract, and 12-spell roster.</span>
+          </a>
+          <a class="doc-link" href="https://github.com/mcfarlangeoffrey-afk/kinetic-crucible/blob/main/docs/COMBAT_BALANCE_SPEC.md" target="_blank" rel="noopener">
+            <strong>docs/COMBAT_BALANCE_SPEC.md</strong>
+            <span>Combat numbers, damage curves, and balance targets.</span>
+          </a>
+          <a class="doc-link" href="https://github.com/mcfarlangeoffrey-afk/kinetic-crucible/blob/main/docs/MAP_DESIGN_RUBRIC.md" target="_blank" rel="noopener">
+            <strong>docs/MAP_DESIGN_RUBRIC.md</strong>
+            <span>Handcrafted diorama layout and elevation rubric.</span>
+          </a>
+          <a class="doc-link" href="https://github.com/mcfarlangeoffrey-afk/kinetic-crucible/blob/main/CREDITS_LICENSES.md" target="_blank" rel="noopener">
+            <strong>CREDITS_LICENSES.md</strong>
+            <span>CC0 1.0, CC-BY 4.0, and MIT asset provenance.</span>
+          </a>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <footer>
+    <div class="container">
+      <p>Kinetic Crucible &bull; Built with Godot 4.7.2, GDScript &amp; GDShader &bull; <a href="https://github.com/mcfarlangeoffrey-afk/kinetic-crucible" target="_blank" rel="noopener">GitHub Repository</a></p>
+    </div>
+  </footer>
+</body>
+</html>
