@@ -8,9 +8,45 @@ class_name EnemyAIController
 const KineticPhys = preload("res://scripts/KineticPhysics.gd")
 
 var m: Node2D
+var _last_telegraph_turn: int = -1
+var _turn_telegraph_played: Dictionary = {}
 
 func _init(host: Node2D) -> void:
 	m = host
+
+func _get_hero_id() -> String:
+	if m == null:
+		return ""
+	if not m.hero_data.is_empty() and str(m.hero_data.get("id", "")) != "":
+		return str(m.hero_data["id"])
+	if not m.hero_profile.is_empty() and str(m.hero_profile.get("id", "")) != "":
+		return str(m.hero_profile["id"])
+	return ""
+
+func _elev_delta_from_player(tp: Vector2i) -> int:
+	if m == null or m.player_ent.is_empty():
+		return 0
+	return m._get_elev(tp) - m._get_elev(m.player_ent.get("pos", Vector2i.ZERO))
+
+func _claim_turn_telegraph(tag: String) -> bool:
+	if m == null or m.sfx == null:
+		return false
+	if m.turn_num != _last_telegraph_turn:
+		_last_telegraph_turn = m.turn_num
+		_turn_telegraph_played.clear()
+	if _turn_telegraph_played.has(tag):
+		return false
+	_turn_telegraph_played[tag] = true
+	return true
+
+func _damage_player_ai(raw_dmg: int, col: Color, label_fmt: String, is_fire: bool = false) -> void:
+	if m == null:
+		return
+	var hp_before: int = int(m.player_ent.get("hp", 0)) if not m.player_ent.is_empty() else 0
+	m._damage_player_hazard(raw_dmg, col, label_fmt, is_fire)
+	if not m.player_ent.is_empty() and int(m.player_ent.get("hp", 0)) < hp_before and m.sfx != null:
+		var pw_h: Vector2 = m.player_ent.get("wpos", m._grid_to_world(m.player_ent.get("pos", Vector2i.ZERO)))
+		m.sfx.play_effort(_get_hero_id(), "hurt", pw_h)
 
 func update_alert_badge(ent: Dictionary) -> void:
 	if ent.get("alert_lbl") == null or not is_instance_valid(ent["alert_lbl"]):
@@ -123,13 +159,16 @@ func execute_telegraphed_intents() -> bool:
 func _execute_marksman_shot(shooter: Dictionary, shot_dir: Vector2i) -> void:
 	var sp: Vector2i = shooter["pos"]
 	m._lunge_entity(shooter, shot_dir)
-	m.sfx.play_at("crossbow_shot", m._grid_to_world(sp), -6.5)
+	if m.sfx != null:
+		m.sfx.play_cue("crossbow_shot", m._grid_to_world(sp), {"spatial": true, "elev_delta": _elev_delta_from_player(sp)})
 	var closed_d: Dictionary = m._get_closed_doors_dict()
 	var trace: Dictionary = SpellStack.trace_beam(sp, shot_dir, 8, m.walls, m.entities, closed_d, true, shooter)
 	var bpath: Array = trace["path"]
 	m._spawn_beam_vfx(bpath, Color("#f87171"))
 	if bool(trace["bounced"]):
 		m.combo.register_link("PRISM DEFLECTED SHOT")
+		if m.sfx != null:
+			m.sfx.play_at("prism_bounce", m._grid_to_world(sp), -6.0, 1.08)
 		m._spawn_popup(sp, "◇ SHOT DEFLECTED!", Color("#38bdf8"))
 
 	var hit_wall_p: Vector2i = trace.get("hit_wall", Vector2i(-1, -1))
@@ -143,7 +182,7 @@ func _execute_marksman_shot(shooter: Dictionary, shot_dir: Vector2i) -> void:
 		var victim: Dictionary = hits[0]
 		var vpk: String = str(victim.get("prop_kind", ""))
 		if victim["kind"] == "PLAYER":
-			m._damage_player_hazard(5 if m.depth == 1 else 7, Color("#ef4444"), "🎯 BOLT -%d!")
+			_damage_player_ai(5 if m.depth == 1 else 7, Color("#ef4444"), "🎯 BOLT -%d!")
 		elif victim["kind"] == "MONSTER":
 			m.combo.register_link("FRIENDLY FIRE")
 			m._damage_entity(victim, 8, Color("#fde047"), "🎯 FRIENDLY FIRE -8!", true)
@@ -162,7 +201,10 @@ func _execute_marksman_shot(shooter: Dictionary, shot_dir: Vector2i) -> void:
 func _execute_brute_charge(brute: Dictionary, ch_dir: Vector2i, ch_dist: int) -> void:
 	var bp: Vector2i = brute["pos"]
 	m._spawn_popup(bp, "🐂 BULL CHARGE!", Color("#fb923c"))
-	m.sfx.play_at("brute_horn", m._grid_to_world(bp), -6.0)
+	if m.sfx != null:
+		var bp_w: Vector2 = m._grid_to_world(bp)
+		m.sfx.play_cue("brute_horn", bp_w, {"spatial": true, "elev_delta": _elev_delta_from_player(bp)})
+		m.sfx.play_enemy_bark("BRUTE", "charge", bp_w)
 	m.shake_strength = maxf(m.shake_strength, 4.5)
 	m._slide_entity(brute, ch_dir, ch_dist, 0, 4)
 
@@ -177,7 +219,7 @@ func _execute_shield_bash(warden: Dictionary, b_dir: Vector2i) -> void:
 		m._spawn_popup(tgt_p, "🛡 BASH WHIFF!", Color("#94a3b8"))
 		return
 	if hit_e["kind"] == "PLAYER":
-		m._damage_player_hazard(5 if m.depth == 1 else 6, Color("#f43f5e"), "🛡 SHIELD BASH -%d!")
+		_damage_player_ai(5 if m.depth == 1 else 6, Color("#f43f5e"), "🛡 SHIELD BASH -%d!")
 		if int(m.player_ent.get("hp", 0)) > 0:
 			m._slide_entity(m.player_ent, b_dir, 2, 0, 3)
 	elif hit_e["kind"] == "MONSTER":
@@ -237,9 +279,12 @@ func resolve_enemy_stack_spell(entry: Dictionary) -> void:
 		var trace: Dictionary = SpellStack.trace_beam(origin, z_dir, 9, m.walls, m.entities, closed_d, true, caster)
 		var bpath: Array = trace["path"]
 		m._spawn_beam_vfx(bpath, Color("#38bdf8"))
-		m.sfx.play_at("elec_arc", m._grid_to_world(origin), -6.5)
+		if m.sfx != null:
+			m.sfx.play_cue("elec_arc", m._grid_to_world(origin), {"spatial": true, "elev_delta": _elev_delta_from_player(origin)})
 		if bool(trace["bounced"]):
 			m.combo.register_link("STACK PRISM REFLECT")
+			if m.sfx != null:
+				m.sfx.play_at("prism_bounce", m._grid_to_world(origin), -6.0, 1.08)
 			m._spawn_popup(origin, "◇ SPELL REFLECTED!", Color("#38bdf8"))
 		var conducted: Dictionary = {}
 		var anvils: Dictionary = {}
@@ -254,7 +299,7 @@ func resolve_enemy_stack_spell(entry: Dictionary) -> void:
 			var hpk: String = str(he.get("prop_kind", ""))
 			if he["kind"] == "PLAYER":
 				m._play_electrocute_fx(m.player_ent, 1)
-				m._damage_player_hazard(5 if m.depth == 1 else 7, Color("#38bdf8"), "⚡ ZEALOT ARC -%d!")
+				_damage_player_ai(5 if m.depth == 1 else 7, Color("#38bdf8"), "⚡ ZEALOT ARC -%d!")
 			elif he["kind"] == "MONSTER":
 				m.combo.register_link("REFLECTED ARC HIT")
 				m._play_electrocute_fx(he, 1)
@@ -275,7 +320,7 @@ func resolve_enemy_stack_spell(entry: Dictionary) -> void:
 		var v: Dictionary = m._get_entity_at(z_tgt)
 		if not v.is_empty():
 			if v["kind"] == "PLAYER":
-				m._damage_player_hazard(5 if m.depth == 1 else 7, Color("#fb923c"), "🔥 PYRE BOLT -%d!", true)
+				_damage_player_ai(5 if m.depth == 1 else 7, Color("#fb923c"), "🔥 PYRE BOLT -%d!", true)
 			elif v["kind"] == "MONSTER":
 				m.combo.register_link("FRIENDLY PYRE BLAST")
 				m._damage_entity(v, 9, Color("#fb923c"), "🔥 PYRE -9")
@@ -374,6 +419,10 @@ func _run_monster_turns(pp: Vector2i, danger_lanes: Dictionary) -> void:
 			if m.visible_tiles.has(ep) and dist <= eff_detect:
 				e["alert"] = "HOSTILE"
 				update_alert_badge(e)
+				if _claim_turn_telegraph("alert_spotted"):
+					var ew_al: Vector2 = m._grid_to_world(ep)
+					m.sfx.play_cue("alert_spotted", ew_al, {"spatial": true, "elev_delta": _elev_delta_from_player(ep)})
+					m.sfx.play_enemy_bark(str(e.get("archetype", "GOBLIN")), "alert", ew_al)
 				m._spawn_popup(ep, "❗ SPOTTED!", Color("#f87171"))
 			continue
 
@@ -470,6 +519,8 @@ func _plan_marksman_turn(e: Dictionary, ep: Vector2i, pp: Vector2i, diff: Vector
 		if e.get("rig3d") != null and is_instance_valid(e["rig3d"]):
 			(e["rig3d"] as CharacterRig3D).face_direction(aim_dir)
 		m._spawn_popup(ep, "🎯 LOCKED AIM!", Color("#f87171"))
+		if _claim_turn_telegraph("crossbow_draw"):
+			m.sfx.play_cue("crossbow_draw", m._grid_to_world(ep), {"spatial": true, "elev_delta": _elev_delta_from_player(ep)})
 		return true
 	if already_acted:
 		return true
@@ -498,6 +549,8 @@ func _plan_marksman_turn(e: Dictionary, ep: Vector2i, pp: Vector2i, diff: Vector
 				if e.get("rig3d") != null and is_instance_valid(e["rig3d"]):
 					(e["rig3d"] as CharacterRig3D).face_direction(post_aim)
 				m._spawn_popup(e["pos"], "🎯 LOCKED AIM!", Color("#f87171"))
+				if _claim_turn_telegraph("crossbow_draw"):
+					m.sfx.play_cue("crossbow_draw", m._grid_to_world(e["pos"]), {"spatial": true, "elev_delta": _elev_delta_from_player(e["pos"])})
 	return true
 
 func _plan_brute_turn(e: Dictionary, ep: Vector2i, pp: Vector2i, diff: Vector2i, dist: int, already_acted: bool) -> bool:
@@ -507,6 +560,10 @@ func _plan_brute_turn(e: Dictionary, ep: Vector2i, pp: Vector2i, diff: Vector2i,
 		if e.get("rig3d") != null and is_instance_valid(e["rig3d"]):
 			(e["rig3d"] as CharacterRig3D).face_direction(charge_dir)
 		m._spawn_popup(ep, "🐂 REVIVING CHARGE!", Color("#fb923c"))
+		if _claim_turn_telegraph("brute_horn"):
+			var bw_t: Vector2 = m._grid_to_world(ep)
+			m.sfx.play_cue("brute_horn", bw_t, {"spatial": true, "elev_delta": _elev_delta_from_player(ep)})
+			m.sfx.play_enemy_bark("BRUTE", "charge", bw_t)
 		return true
 	if already_acted:
 		return true
@@ -527,6 +584,8 @@ func _plan_shield_warden_turn(e: Dictionary, ep: Vector2i, pp: Vector2i, diff: V
 	if dist == 1 and not already_acted and _can_melee_reach(ep, pp, e):
 		e["intent"] = {"kind": "SHIELD_BASH", "dir": Vector2i(signi(diff.x), signi(diff.y)), "label": "🛡 SHIELD BASH"}
 		m._spawn_popup(ep, "🛡 RAISING SHIELD!", Color("#fbbf24"))
+		if _claim_turn_telegraph("shield_raise"):
+			m.sfx.play_cue("shield_raise", m._grid_to_world(ep), {"spatial": true, "elev_delta": _elev_delta_from_player(ep)})
 		return true
 	if already_acted:
 		return true
@@ -580,6 +639,8 @@ func _plan_arc_zealot_turn(e: Dictionary, ep: Vector2i, pp: Vector2i, diff: Vect
 				if e.get("rig3d") != null and is_instance_valid(e["rig3d"]):
 					(e["rig3d"] as CharacterRig3D).face_direction(line_d)
 				m._spawn_popup(ep, "⚡ CHARGING ARC!", Color("#38bdf8"))
+				if _claim_turn_telegraph("mage_charge"):
+					m.sfx.play_cue("mage_charge", m._grid_to_world(ep), {"spatial": true, "elev_delta": _elev_delta_from_player(ep)})
 				return true
 		else:
 			if dist >= 2 and dist <= 6 and _has_clear_los(ep, pp):
@@ -587,6 +648,8 @@ func _plan_arc_zealot_turn(e: Dictionary, ep: Vector2i, pp: Vector2i, diff: Vect
 				if e.get("rig3d") != null and is_instance_valid(e["rig3d"]):
 					(e["rig3d"] as CharacterRig3D).face_direction(Vector2i(signi(diff.x), signi(diff.y)))
 				m._spawn_popup(ep, "🔥 CHARGING PYRE!", Color("#fb923c"))
+				if _claim_turn_telegraph("mage_charge"):
+					m.sfx.play_cue("mage_charge", m._grid_to_world(ep), {"spatial": true, "elev_delta": _elev_delta_from_player(ep)})
 				return true
 	if already_acted:
 		return true
@@ -720,6 +783,8 @@ func _try_dodge_danger_lane(e: Dictionary, ep: Vector2i, pp: Vector2i, danger_la
 
 func _resolve_monster_melee(e: Dictionary, ep: Vector2i, pp: Vector2i, diff: Vector2i) -> void:
 	m._lunge_entity(e, Vector2i(signi(diff.x), signi(diff.y)))
+	if _claim_turn_telegraph("melee_windup"):
+		m.sfx.play_cue("melee_windup", m._grid_to_world(ep), {"spatial": true, "elev_delta": _elev_delta_from_player(ep)})
 	var m_atk_elev: int = m._get_elev(ep) - m._get_elev(pp)
 	var p_ice_tract: bool = m._has_passive("TECTONIC_BILLIARDS")
 	var res: Dictionary = CombatSilQ.resolve_melee(
@@ -744,7 +809,9 @@ func _resolve_monster_melee(e: Dictionary, ep: Vector2i, pp: Vector2i, diff: Vec
 			m.player_ent["ward"] = ward - blocked
 			dmg -= blocked
 		if dmg > 0:
-			m.sfx.play("hurt", -7.0)
+			if m.sfx != null:
+				m.sfx.play("hurt", -7.0)
+				m.sfx.play_effort(_get_hero_id(), "hurt", m.player_ent.get("wpos", m._grid_to_world(pp)))
 			m._damage_entity(m.player_ent, dmg, Color("#f43f5e"), "-%d" % dmg)
 		else:
 			m._spawn_popup(pp, "🛡 WARDED!", Color("#38bdf8"))

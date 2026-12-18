@@ -24,6 +24,8 @@ var _press_archways_3d: Array = [] # Array of { "node": Node3D, "tiles": Array[V
 var _press_vis_sig: int = -1
 var _step_jam_ents: Array = []
 var _step_jam_wpos: PackedVector2Array = PackedVector2Array()
+var _step_saw_prop_ents: Array = []
+var _step_saw_prop_wpos: PackedVector2Array = PackedVector2Array()
 var _step_actor_ents: Array = []
 var _step_actor_wpos: PackedVector2Array = PackedVector2Array()
 var _step_gw_wpos: PackedVector2Array = PackedVector2Array()
@@ -33,6 +35,12 @@ var _step_vis_sig: int = -1
 var _step_ticks_ms: float = 0.0
 var _step_d3_active: bool = false
 var _step_in_frame: bool = false
+var _loop_sync_accum: float = 0.10
+var _loop_ww_active: bool = false
+var _loop_saw_active: bool = false
+var _loop_mol_active: bool = false
+var _loop_el_active: bool = false
+var _active_slag_waves: Array = [] # Array of { "tiles": Array[Vector2i], "elapsed": float, "duration": float, "hit_ids": Dictionary }
 
 func _init(host: Node2D) -> void:
 	m = host
@@ -44,6 +52,8 @@ func cleanup() -> void:
 	_press_archways_3d.clear()
 	_step_jam_ents.clear()
 	_step_jam_wpos.clear()
+	_step_saw_prop_ents.clear()
+	_step_saw_prop_wpos.clear()
 	_step_actor_ents.clear()
 	_step_actor_wpos.clear()
 	_step_gw_wpos.clear()
@@ -54,6 +64,9 @@ func cleanup() -> void:
 	_root_3d = null
 
 func clear() -> void:
+	_stop_foundry_loops(0.12)
+	_loop_sync_accum = 0.10
+	_active_slag_waves.clear()
 	if m != null:
 		for ob in m.obstacles:
 			# Revert any temporary slag-sluice molten tiles before clearing floor obstacles
@@ -73,6 +86,7 @@ func clear() -> void:
 			var sw3: Variant = ob.get("switch_node3d")
 			if is_instance_valid(sw3):
 				(sw3 as Node).queue_free()
+			_release_sluice_dup_mat(ob)
 		m.obstacles.clear()
 	_press_archways_3d.clear()
 	if _root_3d != null and is_instance_valid(_root_3d):
@@ -764,17 +778,19 @@ func trigger_bellows_overstoke(ob: Dictionary) -> bool:
 		if is_oil_g and m.elemental != null:
 			m.elemental.ignite_connected_oil(gtp2, 12)
 
-	# 3) Re-melt any quenched Casting Beds within 8 tiles back into active hot_casting_beds + sync 3D shader cool_t!
+	# 3) Re-melt any quenched Casting Beds within 10 tiles back into active hot_casting_beds + sync 3D shader cool_t!
 	var q_beds: Variant = m.get("quenched_casting_beds")
 	var h_beds: Variant = m.get("hot_casting_beds")
+	var remelted_cnt: int = 0
 	if q_beds is Dictionary and h_beds is Dictionary:
 		var remelted: Array[Vector2i] = []
 		for cbp_raw in (q_beds as Dictionary).keys().duplicate():
 			var cbp: Vector2i = cbp_raw
-			if maxi(absi(cbp.x - op.x), absi(cbp.y - op.y)) <= 8:
+			if maxi(absi(cbp.x - op.x), absi(cbp.y - op.y)) <= 10:
 				(q_beds as Dictionary).erase(cbp)
 				(h_beds as Dictionary)[cbp] = true
 				remelted.append(cbp)
+		remelted_cnt = remelted.size()
 		if not remelted.is_empty() and m.diorama_3d != null and is_instance_valid(m.diorama_3d):
 			var ld_raw: Variant = m.diorama_3d.get("_level_data")
 			if ld_raw is Dictionary:
@@ -789,8 +805,9 @@ func trigger_bellows_overstoke(ob: Dictionary) -> bool:
 						if is_instance_valid(hz_n):
 							(hz_n as Node3D).visible = true
 
-	# 4) Molten Taphole Blowout: auto-trigger any linked or nearby SLAG_SLUICE!
+	# 4) Molten Taphole Blowout: auto-trigger any linked or nearby SLAG_SLUICE within 16 tiles!
 	var swp_b: Vector2i = ob.get("linked_switch_pos", Vector2i(-1, -1))
+	var sluice_cnt: int = 0
 	for other_sl in m.obstacles:
 		if str(other_sl.get("kind", "")) != "SLAG_SLUICE" or bool(other_sl.get("destroyed", false)):
 			continue
@@ -799,24 +816,103 @@ func trigger_bellows_overstoke(ob: Dictionary) -> bool:
 		if not near_sl and swp_b != Vector2i(-1, -1):
 			near_sl = maxi(absi(slp.x - swp_b.x), absi(slp.y - swp_b.y)) <= 6
 		if near_sl:
-			trigger_slag_sluice(other_sl)
+			if trigger_slag_sluice(other_sl):
+				sluice_cnt += 1
 
 	# 5) Melt open every SLAG_SEALED_GATE on the floor!
-	melt_all_slag_gates(false)
+	var first_gate_pos := Vector2i(-1, -1)
+	var first_gate_d: float = 999999.0
+	for ob_mg in m.obstacles:
+		if str(ob_mg.get("kind", "")) == "SLAG_SEALED_GATE" and not bool(ob_mg.get("is_open", false)):
+			var mgp: Vector2i = ob_mg.get("pos", Vector2i(-1, -1))
+			var mgd: float = Vector2(mgp - op).length()
+			if mgd < first_gate_d:
+				first_gate_d = mgd
+				first_gate_pos = mgp
+	var melted_cnt: int = melt_all_slag_gates(false)
 
-	# 6) Trigger monumental 6m chimney flame plume + 3x bellows surge FX in Diorama3DRenderer!
+	# 5b) Launch traveling molten slag wave along connected SLAG_CHANNEL tiles!
+	var wave_tiles: Array[Vector2i] = _collect_overstoke_slag_wave_tiles(op)
+	if not wave_tiles.is_empty():
+		var dup_wave: bool = false
+		for ew_chk in _active_slag_waves:
+			var ew_ts: Array = (ew_chk as Dictionary).get("tiles", [])
+			if float((ew_chk as Dictionary).get("elapsed", 1.0)) < 0.10 and not ew_ts.is_empty() and ew_ts[0] == wave_tiles[0]:
+				dup_wave = true
+				break
+		if not dup_wave:
+			_active_slag_waves.append({"tiles": wave_tiles, "elapsed": 0.0, "duration": 1.5, "hit_ids": {}})
+			if m.diorama_3d != null and is_instance_valid(m.diorama_3d) and m.diorama_3d.has_method("trigger_slag_channel_wave_3d"):
+				m.diorama_3d.call("trigger_slag_channel_wave_3d", wave_tiles, 1.5)
+
+	# 6) Trigger monumental 6m chimney flame plume + 3x bellows surge FX + valve spin + ladle pendulum kick!
+	var op_w_os: Vector2 = _tile_center(op)
 	if m.diorama_3d != null and is_instance_valid(m.diorama_3d):
 		if m.diorama_3d.has_method("trigger_furnace_overstoke_fx_3d"):
-			m.diorama_3d.trigger_furnace_overstoke_fx_3d(_tile_center(op))
+			m.diorama_3d.trigger_furnace_overstoke_fx_3d(op_w_os)
+		if m.diorama_3d.has_method("spin_valve_wheel_3d"):
+			m.diorama_3d.call("spin_valve_wheel_3d", op)
+		if m.diorama_3d.has_method("kick_ladle_pendulum_3d"):
+			m.diorama_3d.call("kick_ladle_pendulum_3d", op_w_os, 1.4)
 		if m.diorama_3d.active:
 			m.diorama_3d.spawn_hit_sparks_3d(op, Color("#fb923c"), 18)
+	if m.has_method("play_entity_foundry_action") and not m.player_ent.is_empty():
+		var pw_os: Vector2 = m.player_ent.get("wpos", _tile_center(m.player_ent.get("pos", op))) as Vector2
+		if pw_os.distance_squared_to(op_w_os) <= (160.0 * 160.0):
+			m.play_entity_foundry_action(m.player_ent, "Wheel_Crank_Heavy", 0.08)
+
+	if m.sfx != null:
+		m.sfx.play_at("bellows_overstoke", _tile_center(op), -3.5, 1.0, true)
 
 	# 7) Notify Main for Thermal Shock Cataclysm synergy if Endless Aqueduct is also flowing!
+	var shock_fired: bool = false
 	if m.has_method("check_thermal_shock_cataclysm"):
-		m.check_thermal_shock_cataclysm(op)
+		shock_fired = bool(m.check_thermal_shock_cataclysm(op))
 
-	m._spawn_popup(op, "🔥 FURNACE OVER-STOKED!", Color("#fb923c"))
+	# 8) Brief camera peek toward the off-screen melted gate or COLOSSUS_MOLD (when Thermal Shock didn't already peek)!
+	if not shock_fired and m.has_method("request_brief_camera_peek_tile"):
+		var peeked_os: bool = false
+		if melted_cnt > 0 and first_gate_pos != Vector2i(-1, -1):
+			peeked_os = bool(m.request_brief_camera_peek_tile(first_gate_pos, 0.65, 7.0))
+		if not peeked_os:
+			var mold_pos := Vector2i(-1, -1)
+			var mold_d: float = 999999.0
+			for sl_m in m.scenic_landmarks:
+				if str((sl_m as Dictionary).get("kind", "")) == "COLOSSUS_MOLD":
+					var mp_os: Vector2i = (sl_m as Dictionary).get("pos", Vector2i(-1, -1))
+					var md_os: float = Vector2(mp_os - op).length()
+					if md_os < mold_d:
+						mold_d = md_os
+						mold_pos = mp_os
+			if mold_pos != Vector2i(-1, -1):
+				m.request_brief_camera_peek_tile(mold_pos, 0.65, 7.0)
+
+	var pop_os: String = "🔥 FURNACE OVER-STOKED!"
+	if melted_cnt > 0:
+		pop_os = "🔥 OVER-STOKE — SLAG GATE MELTED!"
+	elif shock_fired:
+		pop_os = "🔥 OVER-STOKE — THERMAL SHOCK!"
+	elif sluice_cnt > 0:
+		pop_os = "🔥 OVER-STOKE — SLAG SLUICE OPEN!"
+	elif remelted_cnt > 0:
+		pop_os = "🔥 OVER-STOKE — BEDS RE-MELTED!"
+	m._spawn_popup(op, pop_os, Color("#fb923c"))
+	if melted_cnt > 0 or sluice_cnt > 0 or remelted_cnt > 0:
+		var os_parts: Array[String] = []
+		if melted_cnt > 0:
+			os_parts.append("%d Slag Gate(s) melted" % melted_cnt)
+		if sluice_cnt > 0:
+			os_parts.append("%d Slag Sluice(s) fired" % sluice_cnt)
+		if remelted_cnt > 0:
+			os_parts.append("%d Casting Bed(s) re-melted" % remelted_cnt)
+		m._log("🔥 Over-Stoke: %s!" % ", ".join(os_parts))
 	_sync_single_visual(ob, 0.0)
+	var w_bo: Variant = m.get("wow")
+	if w_bo != null:
+		w_bo.on_bellows_overstoke(ob)
+	var lv_bo: Variant = m.get("living") if (is_instance_valid(m) and m is Node and "living" in m) else null
+	if lv_bo != null:
+		lv_bo.on_overstoke()
 	return true
 
 func melt_slag_gate(ob: Dictionary, via_cataclysm: bool = false) -> bool:
@@ -830,9 +926,12 @@ func melt_slag_gate(ob: Dictionary, via_cataclysm: bool = false) -> bool:
 		m._spawn_popup(op, "⚡ THERMAL SHOCK BREACH!", Color("#67e8f9"))
 	else:
 		m._spawn_popup(op, "🔥 SLAG VAULT MELTED OPEN!", Color("#fb923c"))
-	if m.diorama_3d != null and is_instance_valid(m.diorama_3d) and m.diorama_3d.active:
-		m.diorama_3d.spawn_hit_sparks_3d(op, Color("#fb923c"), 18)
-		m.diorama_3d.spawn_debris_3d(op, "STONE", 10)
+	if m.diorama_3d != null and is_instance_valid(m.diorama_3d):
+		if m.diorama_3d.has_method("trigger_slag_gate_melt_3d"):
+			m.diorama_3d.call("trigger_slag_gate_melt_3d", op)
+		if m.diorama_3d.active:
+			m.diorama_3d.spawn_hit_sparks_3d(op, Color("#fb923c"), 18)
+			m.diorama_3d.spawn_debris_3d(op, "STONE", 10)
 	if m.has_method("mark_nav_dirty"):
 		m.mark_nav_dirty()
 	elif m.realtime != null:
@@ -840,6 +939,9 @@ func melt_slag_gate(ob: Dictionary, via_cataclysm: bool = false) -> bool:
 	if m.has_method("_recompute_fov_and_minimap"):
 		m._recompute_fov_and_minimap()
 	_sync_single_visual(ob, 0.0)
+	var w_mg: Variant = m.get("wow")
+	if w_mg != null:
+		w_mg.on_thermal_shock(op)
 	return true
 
 func melt_all_slag_gates(via_cataclysm: bool = false) -> int:
@@ -876,11 +978,18 @@ func trigger_saboteur_pulley(ob: Dictionary) -> bool:
 	ob["used"] = true
 	ob["suppress_timer"] = 0.85
 	m._spawn_popup(dst, "⛓ GROTTO ESCAPE — AMBUSH!", Color("#38bdf8"))
+	if m.realtime != null and m.realtime.has_method("on_zipline_ride_started"):
+		m.realtime.call("on_zipline_ride_started", 0.45)
+	elif m.has_method("play_entity_foundry_action"):
+		m.play_entity_foundry_action(m.player_ent, "Zipline_Hang", 0.08, 0.45)
 	if m.diorama_3d != null and is_instance_valid(m.diorama_3d) and m.diorama_3d.active:
 		m.diorama_3d.spawn_hit_sparks_3d(dst, Color("#38bdf8"), 12)
 	if m.has_method("_recompute_fov_and_minimap"):
 		m._recompute_fov_and_minimap()
 	_sync_single_visual(ob, 0.0)
+	var w_sp: Variant = m.get("wow")
+	if w_sp != null:
+		w_sp.on_saboteur_pulley(ob)
 	return true
 
 func trigger_slag_sluice(ob: Dictionary) -> bool:
@@ -936,12 +1045,217 @@ func damage_obstacles_in_radius(center: Vector2i, radius_tiles: int, dmg: int, d
 # Real-Time 60 FPS Simulation Step (Runs on sim_dt for Bullet-Time synergy!)
 # ------------------------------------------------------------------------------
 
+func _collect_overstoke_slag_wave_tiles(damper_pos: Vector2i) -> Array[Vector2i]:
+	var out: Array[Vector2i] = []
+	if m == null:
+		return out
+	var landmarks_v: Variant = m.get("scenic_landmarks")
+	if not (landmarks_v is Array):
+		return out
+	var ch_set: Dictionary = {}
+	var bridge_set: Dictionary = {}
+	var molds: Array[Vector2i] = []
+	for sl_v in landmarks_v as Array:
+		if not (sl_v is Dictionary):
+			continue
+		var sl: Dictionary = sl_v as Dictionary
+		var lk: String = str(sl.get("kind", ""))
+		var sp_v: Variant = sl.get("pos", Vector2i(-1, -1))
+		var sp: Vector2i = sp_v if sp_v is Vector2i else Vector2i(-1, -1)
+		if sp.x < 0 or sp.y < 0 or sp.x >= m.map_w or sp.y >= m.map_h:
+			continue
+		if lk == "COLOSSUS_MOLD":
+			molds.append(sp)
+			bridge_set[sp] = true
+		elif lk == "SLAG_CHANNEL":
+			var sd_v: Variant = sl.get("dir", Vector2i(0, 1))
+			var sdir: Vector2i = sd_v if sd_v is Vector2i else Vector2i(0, 1)
+			if sdir == Vector2i.ZERO:
+				sdir = Vector2i(0, 1)
+			var slen: int = clampi(int(sl.get("length", 1)), 1, 16)
+			for i in range(slen):
+				var tp: Vector2i = sp + sdir * i
+				if tp.x < 0 or tp.y < 0 or tp.x >= m.map_w or tp.y >= m.map_h:
+					break
+				ch_set[tp] = true
+	if ch_set.is_empty():
+		return out
+	for ob_b in m.obstacles:
+		if str(ob_b.get("kind", "")) == "SLAG_SEALED_GATE" and not bool(ob_b.get("destroyed", false)):
+			var gp_b: Vector2i = ob_b.get("pos", Vector2i(-1, -1))
+			if gp_b.x >= 0 and gp_b.y >= 0:
+				bridge_set[gp_b] = true
+	var anchor_pos: Vector2i = damper_pos
+	var best_mold_d2: float = 24.0 * 24.0 + 0.01
+	for mp in molds:
+		var md2: float = Vector2(mp - damper_pos).length_squared()
+		if md2 < best_mold_d2:
+			best_mold_d2 = md2
+			anchor_pos = mp
+	var seed_comp := Vector2i(-1, -1)
+	var best_seed_d2: float = 16.01 if anchor_pos != damper_pos else (20.0 * 20.0 + 0.01)
+	for cp_v in ch_set.keys():
+		var cp: Vector2i = cp_v as Vector2i
+		var cd2: float = Vector2(cp - anchor_pos).length_squared()
+		if cd2 < best_seed_d2:
+			best_seed_d2 = cd2
+			seed_comp = cp
+	if seed_comp.x < 0 and anchor_pos != damper_pos:
+		anchor_pos = damper_pos
+		best_seed_d2 = 20.0 * 20.0 + 0.01
+		for cp_v2 in ch_set.keys():
+			var cp2: Vector2i = cp_v2 as Vector2i
+			var cd2_2: float = Vector2(cp2 - damper_pos).length_squared()
+			if cd2_2 < best_seed_d2:
+				best_seed_d2 = cd2_2
+				seed_comp = cp2
+	if seed_comp.x < 0:
+		return out
+	var dirs4: Array[Vector2i] = [Vector2i(1, 0), Vector2i(0, 1), Vector2i(-1, 0), Vector2i(0, -1)]
+	var comp_set: Dictionary = {seed_comp: true}
+	var q_c: Array[Vector2i] = [seed_comp]
+	var h_c: int = 0
+	while h_c < q_c.size():
+		var cur_c: Vector2i = q_c[h_c]
+		h_c += 1
+		for d_c in dirs4:
+			var np_c: Vector2i = cur_c + d_c
+			if comp_set.has(np_c):
+				continue
+			if ch_set.has(np_c) or bridge_set.has(np_c):
+				comp_set[np_c] = true
+				q_c.append(np_c)
+	# Trim any dangling bridge tile (not in ch_set) that doesn't link at least 2 tiles in comp_set
+	for bp_v in comp_set.keys().duplicate():
+		var bp: Vector2i = bp_v as Vector2i
+		if ch_set.has(bp):
+			continue
+		var adj_n: int = 0
+		for d_b in dirs4:
+			if comp_set.has(bp + d_b):
+				adj_n += 1
+		if adj_n < 2:
+			comp_set.erase(bp)
+	# Start at the channel tile in comp_set closest to damper_pos (tie-break: anchor_pos, then x/y)
+	var start_tp: Vector2i = seed_comp
+	var best_st_key := Vector3(1e9, 1e9, 1e9)
+	for tp_v in comp_set.keys():
+		var tp_s: Vector2i = tp_v as Vector2i
+		if not ch_set.has(tp_s):
+			continue
+		var sk := Vector3(Vector2(tp_s - damper_pos).length_squared(), Vector2(tp_s - anchor_pos).length_squared(), float(tp_s.y * 1000 + tp_s.x))
+		if sk.x < best_st_key.x or (sk.x == best_st_key.x and (sk.y < best_st_key.y or (sk.y == best_st_key.y and sk.z < best_st_key.z))):
+			best_st_key = sk
+			start_tp = tp_s
+	var vis_o: Dictionary = {start_tp: true}
+	var q_o: Array[Vector2i] = [start_tp]
+	var h_o: int = 0
+	while h_o < q_o.size():
+		var cur_o: Vector2i = q_o[h_o]
+		h_o += 1
+		out.append(cur_o)
+		for d_o in dirs4:
+			var np_o: Vector2i = cur_o + d_o
+			if not vis_o.has(np_o) and comp_set.has(np_o):
+				vis_o[np_o] = true
+				q_o.append(np_o)
+	return out
+
+func _step_active_slag_waves(sim_dt: float) -> void:
+	if m == null or _active_slag_waves.is_empty():
+		return
+	var hit_r2: float = (0.85 * TILE_SIZE) * (0.85 * TILE_SIZE)
+	var has_bt: bool = (m.get("burn_timers") is Dictionary)
+	var wi: int = _active_slag_waves.size() - 1
+	while wi >= 0:
+		var w: Dictionary = _active_slag_waves[wi] as Dictionary
+		var tiles: Array = w.get("tiles", []) as Array
+		var n: int = tiles.size()
+		if n <= 0:
+			_active_slag_waves.remove_at(wi)
+			wi -= 1
+			continue
+		var dur: float = maxf(0.1, float(w.get("duration", 1.5)))
+		var prev_el: float = float(w.get("elapsed", 0.0))
+		var cur_el: float = prev_el + maxf(0.0, sim_dt)
+		w["elapsed"] = cur_el
+		var u0: float = clampf(prev_el / dur, 0.0, 1.0)
+		var u1: float = clampf(cur_el / dur, 0.0, 1.0)
+		var samples: Array = []
+		if n == 1:
+			var t0: Vector2i = tiles[0] as Vector2i
+			samples.append([_tile_center(t0), m._get_elev(t0)])
+		else:
+			var f0: float = u0 * float(n - 1)
+			var f1: float = u1 * float(n - 1)
+			var i_start: int = int(ceil(f0))
+			var i_end: int = int(floor(f1))
+			var ia0: int = clampi(int(floor(f0)), 0, n - 2)
+			var ta0: Vector2i = tiles[ia0] as Vector2i
+			var tb0: Vector2i = tiles[ia0 + 1] as Vector2i
+			samples.append([_tile_center(ta0).lerp(_tile_center(tb0), f0 - float(ia0)), m._get_elev(ta0)])
+			for ii in range(maxi(0, i_start), mini(n - 1, i_end) + 1):
+				var tii: Vector2i = tiles[ii] as Vector2i
+				samples.append([_tile_center(tii), m._get_elev(tii)])
+			var ia1: int = clampi(int(floor(f1)), 0, n - 2)
+			var ta1: Vector2i = tiles[ia1] as Vector2i
+			var tb1: Vector2i = tiles[ia1 + 1] as Vector2i
+			samples.append([_tile_center(ta1).lerp(_tile_center(tb1), f1 - float(ia1)), m._get_elev(tb1)])
+		var hit_ids: Dictionary = w["hit_ids"] as Dictionary
+		for e in m.entities.duplicate():
+			if str(e.get("kind", "")) != "MONSTER" or int(e.get("hp", 0)) <= 0:
+				continue
+			if float(e.get("height_z", 0.0)) > 0.65:
+				continue
+			var eid: String = str(e.get("id", ""))
+			var hkey: Variant = eid if eid != "" else e
+			if hit_ids.has(hkey):
+				continue
+			var ep: Vector2i = e.get("pos", Vector2i(-99, -99))
+			var ew: Vector2 = e.get("wpos", _tile_center(ep)) as Vector2
+			var e_elev: int = m._get_elev(ep)
+			var hit_now: bool = false
+			for smp in samples:
+				var sw: Vector2 = smp[0] as Vector2
+				var se: int = int(smp[1])
+				if absi(e_elev - se) <= 1 and ew.distance_squared_to(sw) <= hit_r2:
+					hit_now = true
+					break
+			if not hit_now:
+				continue
+			hit_ids[hkey] = true
+			if not m.walls.has(ep) and not m.chasms.has(ep):
+				var cur_s_w: String = str(m.surfaces.get(ep, ""))
+				if cur_s_w == "OIL" and m.elemental != null:
+					m.elemental.ignite_connected_oil(ep, 10)
+				elif cur_s_w == "":
+					if m.has_method("_set_surface"):
+						m._set_surface(ep, "BURNING")
+					else:
+						m.surfaces[ep] = "BURNING"
+					if has_bt:
+						m.burn_timers[ep] = 2
+			if m.combo != null:
+				m.combo.register_link("CAST IN IRON")
+			if m.has_method("_spawn_hit_sparks"):
+				m._spawn_hit_sparks(ep, Color("#fb923c"), 14)
+			m._damage_entity(e, 12, Color("#fb923c"), "🔥 CAST IN IRON!")
+		if cur_el >= dur:
+			_active_slag_waves.remove_at(wi)
+		wi -= 1
+
 func step(sim_dt: float, real_dt: float) -> void:
-	if m == null or m.obstacles.is_empty():
+	if m == null:
+		return
+	if m.obstacles.is_empty():
+		if not _active_slag_waves.is_empty():
+			_step_active_slag_waves(sim_dt)
 		return
 	# Lean single-pass entity pre-filter (flat typed arrays, zero str()/floor()/inner-array allocations!)
 	_step_jam_ents.clear()
 	_step_jam_wpos.clear()
+	_step_saw_prop_ents.clear()
+	_step_saw_prop_wpos.clear()
 	_step_actor_ents.clear()
 	_step_actor_wpos.clear()
 	_step_gw_wpos.clear()
@@ -956,10 +1270,19 @@ func step(sim_dt: float, real_dt: float) -> void:
 			if pk_p == "BOULDER" or pk_p == "FORGE_ANVIL":
 				_step_jam_ents.append(e_pre)
 				_step_jam_wpos.append(ew_p)
+				_step_saw_prop_ents.append(e_pre)
+				_step_saw_prop_wpos.append(ew_p)
 				if float(e_pre.get("height_z", 0.0)) <= 0.14:
 					_step_gw_wpos.append(ew_p)
 					_step_gw_slab_trig.append(1 if pk_p == "BOULDER" else 0)
-			elif (pk_p == "OIL_CASK" or pk_p == "CRUMBLING_PILLAR") and float(e_pre.get("height_z", 0.0)) <= 0.14:
+			elif pk_p == "OIL_CASK":
+				if not bool(e_pre.get("ruptured", false)):
+					_step_saw_prop_ents.append(e_pre)
+					_step_saw_prop_wpos.append(ew_p)
+				if float(e_pre.get("height_z", 0.0)) <= 0.14:
+					_step_gw_wpos.append(ew_p)
+					_step_gw_slab_trig.append(0)
+			elif pk_p == "CRUMBLING_PILLAR" and float(e_pre.get("height_z", 0.0)) <= 0.14:
 				_step_gw_wpos.append(ew_p)
 				_step_gw_slab_trig.append(0)
 		else:
@@ -974,8 +1297,11 @@ func step(sim_dt: float, real_dt: float) -> void:
 	_step_d3_active = (m.diorama_3d != null and m.diorama_3d.active)
 	if m.sfx != null and not m.player_ent.is_empty():
 		var pw_l: Vector2 = m.player_ent.get("wpos", _tile_center(m.player_ent.get("pos", Vector2i.ZERO))) as Vector2
-		if not m.sfx._has_listener_wpos or m.sfx._listener_wpos.distance_squared_to(pw_l) > 4.0:
+		if not m.sfx._has_listener_wpos:
 			m.sfx.update_listener_context(pw_l, m.sfx._waterfall_dist_px, false)
+		elif m.sfx._listener_wpos.distance_squared_to(pw_l) > 4.0:
+			# Preserve RealTimeController combat/threat/waterfall_wpos context while keeping position fresh
+			m.sfx._listener_wpos = pw_l
 	_step_in_frame = true
 
 	for ob in m.obstacles:
@@ -1068,7 +1394,176 @@ func step(sim_dt: float, real_dt: float) -> void:
 			continue
 		_sync_single_visual(ob, real_dt)
 	_step_in_frame = false
+	if not _active_slag_waves.is_empty():
+		_step_active_slag_waves(sim_dt)
 	_sync_press_archways_visibility()
+	_update_foundry_loops(real_dt)
+
+func _stop_foundry_loops(fade_sec: float = 0.16) -> void:
+	if m != null and m.sfx != null:
+		if _loop_ww_active:
+			m.sfx.stop_loop("_waterwheel", fade_sec)
+		if _loop_saw_active:
+			m.sfx.stop_loop("_saw_track", fade_sec)
+		if _loop_mol_active:
+			m.sfx.stop_loop("_molten", fade_sec)
+		if _loop_el_active:
+			m.sfx.stop_loop("_elec_hum", fade_sec)
+	_loop_ww_active = false
+	_loop_saw_active = false
+	_loop_mol_active = false
+	_loop_el_active = false
+
+func _update_foundry_loops(real_dt: float) -> void:
+	if m == null or m.sfx == null:
+		return
+	if m.is_map_maker_mode and m.map_maker != null and m.map_maker.is_editing:
+		if _loop_ww_active or _loop_saw_active or _loop_mol_active or _loop_el_active:
+			_stop_foundry_loops(0.15)
+		return
+	_loop_sync_accum += real_dt
+	if _loop_sync_accum < 0.10:
+		return
+	_loop_sync_accum = 0.0
+	if m.player_ent.is_empty():
+		return
+	var pw: Vector2 = m.sfx._listener_wpos if m.sfx._has_listener_wpos else (m.player_ent.get("wpos", _tile_center(m.player_ent.get("pos", Vector2i.ZERO))) as Vector2)
+	var rider_id: String = str(m.player_ent.get("platform_id", ""))
+
+	var best_ww_dsq: float = 560.0 * 560.0
+	var best_ww_w := Vector2.ZERO
+	var has_ww: bool = false
+
+	var best_saw_dsq: float = 520.0 * 520.0
+	var best_saw_w := Vector2.ZERO
+	var best_saw_rider: bool = false
+	var has_saw: bool = false
+
+	var best_mol_dsq: float = 480.0 * 480.0
+	var best_mol_w := Vector2.ZERO
+	var has_mol: bool = false
+
+	var best_el_dsq: float = 360.0 * 360.0
+	var best_el_w := Vector2.ZERO
+	var best_el_active: bool = false
+	var has_el: bool = false
+
+	# 1) Scenic landmarks: FOUNDRY_WHEEL & furnaces/molten troughs/cascades/casting beds
+	var s_lands: Array = m.scenic_landmarks if "scenic_landmarks" in m else []
+	for lm_v in s_lands:
+		if not (lm_v is Dictionary):
+			continue
+		var lm: Dictionary = lm_v as Dictionary
+		var lk: String = str(lm.get("kind", ""))
+		if lk == "FOUNDRY_WHEEL" or lk == "WATERWHEEL":
+			var lw: Vector2 = _tile_center(lm.get("pos", Vector2i.ZERO))
+			var dsq: float = pw.distance_squared_to(lw)
+			if dsq <= best_ww_dsq:
+				best_ww_dsq = dsq
+				best_ww_w = lw
+				has_ww = true
+		elif lk == "MOLTEN_TROUGH" or lk == "MOLTEN_CASCADE" or lk == "KILN" or lk == "FURNACE" or lk == "BLAST_FURNACE" or lk == "CASTING_BED" or lk == "SLAG_CHANNEL":
+			var lp: Vector2i = lm.get("pos", Vector2i.ZERO)
+			if lk == "CASTING_BED" and m.quenched_casting_beds.has(lp):
+				continue
+			var mw: Vector2 = _tile_center(lp)
+			var mdsq: float = pw.distance_squared_to(mw)
+			if mdsq <= best_mol_dsq:
+				best_mol_dsq = mdsq
+				best_mol_w = mw
+				has_mol = true
+
+	# 2) Live hot casting beds (including re-melted / sluice-flooded molten tiles)
+	for hcp_v in m.hot_casting_beds.keys():
+		var hcp: Vector2i = hcp_v as Vector2i
+		var hcw: Vector2 = _tile_center(hcp)
+		var hdsq: float = pw.distance_squared_to(hcw)
+		if hdsq <= best_mol_dsq:
+			best_mol_dsq = hdsq
+			best_mol_w = hcw
+			has_mol = true
+
+	# 3) Live obstacles: SAW_TRACK / MOVING_SAW, SHOCK_COIL, SLAG_SLUICE, and any obstacle-based wheel/molten
+	for ob in m.obstacles:
+		if bool(ob.get("destroyed", false)):
+			continue
+		var ok: String = str(ob.get("kind", ""))
+		if ok == "SAW_TRACK" or ok == "MOVING_SAW":
+			var sw: Vector2 = ob.get("saw_wpos", ob.get("plat_wpos", _tile_center(ob.get("pos", Vector2i.ZERO)))) as Vector2
+			var is_r: bool = (rider_id != "" and str(ob.get("id", "")) == rider_id)
+			var sdsq: float = pw.distance_squared_to(sw)
+			if is_r or (not best_saw_rider and sdsq <= best_saw_dsq):
+				best_saw_dsq = sdsq
+				best_saw_w = sw
+				best_saw_rider = is_r
+				has_saw = true
+		elif ok == "SHOCK_COIL":
+			if float(ob.get("suppress_timer", 0.0)) > 0.0:
+				continue
+			var cst: String = str(ob.get("state", "IDLE"))
+			if cst == "ACTIVE" or cst == "TELEGRAPH":
+				var ew: Vector2 = _tile_center(ob.get("pos", Vector2i.ZERO))
+				var edsq: float = pw.distance_squared_to(ew)
+				if edsq <= best_el_dsq:
+					best_el_dsq = edsq
+					best_el_w = ew
+					best_el_active = (cst == "ACTIVE")
+					has_el = true
+		elif ok == "FOUNDRY_WHEEL" or ok == "WATERWHEEL":
+			var ww_o: Vector2 = _tile_center(ob.get("pos", Vector2i.ZERO))
+			var wdsq: float = pw.distance_squared_to(ww_o)
+			if wdsq <= best_ww_dsq:
+				best_ww_dsq = wdsq
+				best_ww_w = ww_o
+				has_ww = true
+		elif ok == "MOLTEN_TROUGH" or ok == "KILN" or ok == "FURNACE" or ok == "CASTING_BED":
+			var mo_w: Vector2 = _tile_center(ob.get("pos", Vector2i.ZERO))
+			var modsq: float = pw.distance_squared_to(mo_w)
+			if modsq <= best_mol_dsq:
+				best_mol_dsq = modsq
+				best_mol_w = mo_w
+				has_mol = true
+		elif ok == "SLAG_SLUICE":
+			var sl_act: Variant = ob.get("sluice_active_tiles")
+			if sl_act is Array and not (sl_act as Array).is_empty():
+				var sl_w: Vector2 = _tile_center(ob.get("pos", Vector2i.ZERO))
+				var sldsq: float = pw.distance_squared_to(sl_w)
+				if sldsq <= best_mol_dsq:
+					best_mol_dsq = sldsq
+					best_mol_w = sl_w
+					has_mol = true
+
+	if has_ww:
+		var ww_g: float = lerpf(-11.0, -25.0, clampf(sqrt(best_ww_dsq) / 560.0, 0.0, 1.0))
+		m.sfx.upsert_loop("_waterwheel", "loop_waterwheel", best_ww_w, ww_g, 1.0, true, "Machinery")
+		_loop_ww_active = true
+	elif _loop_ww_active:
+		m.sfx.stop_loop("_waterwheel", 0.22)
+		_loop_ww_active = false
+
+	if has_saw:
+		var saw_g: float = lerpf(-13.5, -26.0, clampf(sqrt(best_saw_dsq) / 520.0, 0.0, 1.0))
+		m.sfx.upsert_loop("_saw_track", "loop_saw_track", best_saw_w, saw_g + (4.5 if best_saw_rider else 0.0), 1.06 if best_saw_rider else 0.96, true, "Machinery")
+		_loop_saw_active = true
+	elif _loop_saw_active:
+		m.sfx.stop_loop("_saw_track", 0.18)
+		_loop_saw_active = false
+
+	if has_mol:
+		var mol_g: float = lerpf(-12.5, -26.0, clampf(sqrt(best_mol_dsq) / 480.0, 0.0, 1.0)) + (2.0 if bool(m.get("furnace_overstoked")) else 0.0)
+		m.sfx.upsert_loop("_molten", "loop_molten", best_mol_w, mol_g, 1.0, true, "Ambience")
+		_loop_mol_active = true
+	elif _loop_mol_active:
+		m.sfx.stop_loop("_molten", 0.25)
+		_loop_mol_active = false
+
+	if has_el:
+		var el_g: float = lerpf(-14.0, -27.0, clampf(sqrt(best_el_dsq) / 360.0, 0.0, 1.0))
+		m.sfx.upsert_loop("_elec_hum", "loop_elec_hum", best_el_w, el_g, 1.08 if best_el_active else 0.94, true, "Machinery")
+		_loop_el_active = true
+	elif _loop_el_active:
+		m.sfx.stop_loop("_elec_hum", 0.16)
+		_loop_el_active = false
 
 func _is_switch_weighted_w(sw_w: Vector2) -> bool:
 	var gw_n: int = _step_gw_wpos.size()
@@ -1237,7 +1732,7 @@ func _apply_lane_hazard(ob: Dictionary, lane: Array[Vector2i], is_fire: bool) ->
 			elif not is_fire and str(e.get("prop_kind", "")) == "FORGE_ANVIL" and int(ob.get("pulse_fired_id", -1)) != int(ob.get("cycle_count", 0)):
 				ob["pulse_fired_id"] = int(ob.get("cycle_count", 0))
 				if not p_prop_touched: m.begin_env_autonomous()
-				m._trigger_anvil_discharge(e, dmg + 2)
+				m._trigger_anvil_discharge(e, dmg + 2, {}, {}, true)
 				if not p_prop_touched: m.end_env_autonomous()
 			continue
 		# Honest Space Momentum Jump clearance (`air_above_deck_z > 0.14m` when on/leaping from a moving platform,
@@ -1267,6 +1762,13 @@ func _apply_lane_hazard(ob: Dictionary, lane: Array[Vector2i], is_fire: bool) ->
 func _step_forge_piston(ob: Dictionary, sim_dt: float) -> void:
 	var op: Vector2i = ob["pos"]
 	var op_w: Vector2 = _tile_center(op)
+	var sf_p: float = float(ob.get("_piston_slam_flash", 0.0))
+	if sf_p > 0.0:
+		ob["_piston_slam_flash"] = maxf(0.0, sf_p - sim_dt / 0.35)
+	var rt_p: float = float(ob.get("_piston_rebound_t", -1.0))
+	if rt_p >= 0.0:
+		rt_p += sim_dt
+		ob["_piston_rebound_t"] = -1.0 if rt_p >= 0.28 else rt_p
 	# Check Boulder / Forge Anvil jam!
 	var jammed_now: bool = false
 	if _step_in_frame:
@@ -1291,12 +1793,17 @@ func _step_forge_piston(ob: Dictionary, sim_dt: float) -> void:
 			if m.sfx != null:
 				m.sfx.play_at("shield_block", op_w, -6.5, 0.86)
 			m._spawn_popup(op, "PISTON JAMMED!", Color("#fde047"))
+			var w_pj: Variant = m.get("wow")
+			if w_pj != null:
+				w_pj.on_piston_jammed(ob)
 		ob["state"] = "JAMMED"
+		ob["_piston_warn_t"] = 0.0
 		return
 	ob["jammed"] = false
 
 	if float(ob.get("suppress_timer", 0.0)) > 0.0:
 		ob["state"] = "IDLE"
+		ob["_piston_warn_t"] = 0.0
 		return
 
 	var period: float = float(ob["period"])
@@ -1312,6 +1819,9 @@ func _step_forge_piston(ob: Dictionary, sim_dt: float) -> void:
 	if clk < act_d:
 		ob["state"] = "ACTIVE"
 		if prev_st != "ACTIVE":
+			ob["_piston_slam_flash"] = 1.0
+			ob["_piston_rebound_t"] = 0.0
+			ob["_piston_warn_t"] = 1.0
 			# Heavy impact frame! (Distance-gate both audio & camera shake so distant pistons never rattle or clang!)
 			if m.sfx != null:
 				m.sfx.play_machinery_at("piston_thud", op_w, -16.0, 0.96)
@@ -1324,8 +1834,30 @@ func _step_forge_piston(ob: Dictionary, sim_dt: float) -> void:
 				m.shake_strength = maxf(m.shake_strength, 6.2 * shake_f)
 				if m.diorama_3d != null and m.diorama_3d.active:
 					m.diorama_3d.add_camera_punch_3d(Vector2(0.0, 1.0), 0.35 * shake_f)
+			if dist_to_player < 650.0 and m.diorama_3d != null and is_instance_valid(m.diorama_3d) and m.diorama_3d.has_method("spawn_piston_slam_fx_3d"):
+				m.diorama_3d.call("spawn_piston_slam_fx_3d", op, false)
 			if m.diorama_3d != null and m.diorama_3d.active:
 				m.diorama_3d.spawn_debris_3d(op, "STONE", 8)
+			var w_ps: Variant = m.get("wow")
+			if w_ps != null:
+				var env_depth_v: Variant = m.get("_autonomous_env_depth")
+				var env_forced: bool = (env_depth_v != null and int(env_depth_v) > 0)
+				var from_env_p: bool = true
+				if not env_forced:
+					if m.player_altered_tiles.has(op) and (str(m.surfaces.get(op, "")) == "WET" or m.wet_film.has(op)):
+						from_env_p = false
+					else:
+						for ep_chk in m.entities:
+							if int(ep_chk.get("hp", 0)) <= 0 or str(ep_chk.get("kind", "")) != "PROP":
+								continue
+							var pk_chk: String = str(ep_chk.get("prop_kind", ""))
+							if (pk_chk == "OIL_CASK" or pk_chk == "PRISM") and float(ep_chk.get("player_touched_t", 0.0)) > 0.0:
+								var ep_t: Vector2i = ep_chk.get("pos", Vector2i(-99, -99))
+								var ew_chk: Vector2 = ep_chk.get("wpos", _tile_center(ep_t))
+								if ep_t == op or ew_chk.distance_squared_to(op_w) <= 32.0 * 32.0:
+									from_env_p = false
+									break
+				w_ps.on_piston_slam(ob, from_env_p)
 			var dmg: int = int(ob.get("damage", 14))
 			for e in m.entities.duplicate():
 				if int(e.get("hp", 0)) <= 0:
@@ -1345,15 +1877,27 @@ func _step_forge_piston(ob: Dictionary, sim_dt: float) -> void:
 					if was_alive and int(e.get("hp", 0)) <= 0 and p_eng_p:
 						m.complete_accident_challenge("piston_crush")
 					if not p_eng_p: m.end_env_autonomous()
-				elif ek == "PROP" and str(e.get("prop_kind", "")) == "OIL_CASK" and m.elemental != null:
+				elif ek == "PROP" and str(e.get("prop_kind", "")) == "OIL_CASK" and not bool(e.get("ruptured", false)) and m.elemental != null:
 					var p_pr_p: bool = float(e.get("player_touched_t", 0.0)) > 0.0
 					if not p_pr_p: m.begin_env_autonomous()
 					m.elemental.ignite_oil_cask_fuse(e)
 					if not p_pr_p: m.end_env_autonomous()
+		else:
+			var cur_rt_a: float = float(ob.get("_piston_rebound_t", -1.0))
+			ob["_piston_warn_t"] = 1.0 if (cur_rt_a >= 0.0 and cur_rt_a < 0.08) else 0.0
 	elif clk >= period - tele_win:
 		ob["state"] = "TELEGRAPH"
+		ob["_piston_warn_t"] = clampf((clk - (period - tele_win)) / maxf(0.05, tele_win), 0.0, 1.0)
+		if prev_st != "TELEGRAPH":
+			var near_wu: bool = true
+			if not m.player_ent.is_empty():
+				var pw_wu: Vector2 = m.player_ent.get("wpos", _tile_center(m.player_ent.get("pos", op))) as Vector2
+				near_wu = op_w.distance_squared_to(pw_wu) < (650.0 * 650.0)
+			if near_wu and m.diorama_3d != null and is_instance_valid(m.diorama_3d) and m.diorama_3d.has_method("spawn_piston_slam_fx_3d"):
+				m.diorama_3d.call("spawn_piston_slam_fx_3d", op, true)
 	else:
 		ob["state"] = "IDLE"
+		ob["_piston_warn_t"] = 0.0
 
 func _step_crumbling_slab(ob: Dictionary, sim_dt: float) -> void:
 	var op: Vector2i = ob["pos"]
@@ -1503,6 +2047,53 @@ func _step_saw_track(ob: Dictionary, sim_dt: float) -> void:
 			var ew: Vector2 = e.get("wpos", _tile_center(e.get("pos", Vector2i(-99, -99))))
 			if ew.distance_squared_to(saw_w) <= 25.0 * 25.0:
 				saw_hits.append([e, ek, eid, ew])
+	var w_saw: Variant = m.get("wow")
+	if w_saw != null:
+		var saw_dir2_p: Vector2 = (ob.get("_lane_dir2", Vector2.RIGHT) as Vector2) * float(ob["saw_dir_sign"])
+		var move_dir_i := Vector2i(int(round(saw_dir2_p.x)), int(round(saw_dir2_p.y)))
+		if move_dir_i == Vector2i.ZERO:
+			move_dir_i = Vector2i(1, 0)
+		var blade_tile := Vector2i(int(floor(saw_w.x / TILE_SIZE)), int(floor(saw_w.y / TILE_SIZE)))
+		var saw_props: Array = []
+		if _step_in_frame:
+			var pn_s: int = _step_saw_prop_ents.size()
+			for lpi in range(pn_s):
+				if _step_saw_prop_wpos[lpi].distance_squared_to(saw_w) <= 625.0:
+					saw_props.append(_step_saw_prop_ents[lpi])
+		else:
+			for ep_s in m.entities.duplicate():
+				if int(ep_s.get("hp", 0)) <= 0 or str(ep_s.get("kind", "")) != "PROP":
+					continue
+				var pk_s: String = str(ep_s.get("prop_kind", ""))
+				if pk_s == "OIL_CASK" or pk_s == "BOULDER" or pk_s == "FORGE_ANVIL":
+					var ew_sp: Vector2 = ep_s.get("wpos", _tile_center(ep_s.get("pos", Vector2i(-99, -99))))
+					if ew_sp.distance_squared_to(saw_w) <= 625.0:
+						saw_props.append(ep_s)
+		for p_raw in saw_props:
+			var p_s: Dictionary = p_raw as Dictionary
+			if int(p_s.get("hp", 0)) <= 0 or bool(p_s.get("ruptured", false)):
+				continue
+			if str(p_s.get("kind", "")) != "PROP":
+				continue
+			if str(p_s.get("platform_id", "")) == oid:
+				continue
+			if float(p_s.get("height_z", 0.0)) > 0.14:
+				continue
+			var p_tile: Vector2i = p_s.get("pos", blade_tile)
+			var p_y3: float = float(p_s.get("platform_base_y3", Builder.elev_to_y(m._get_elev(p_tile)))) if str(p_s.get("platform_id", "")) != "" else Builder.elev_to_y(m._get_elev(p_tile))
+			if absf(p_y3 - base_y3) > 1.35:
+				continue
+			var pid_s: String = str(p_s.get("id", ""))
+			var pcd_key: String = "_wsp_" + (pid_s if pid_s != "" else "%d_%d" % [p_tile.x, p_tile.y])
+			if hcds.has(pcd_key):
+				continue
+			var consumed: bool = bool(w_saw.on_saw_contact(ob, p_s, blade_tile, move_dir_i))
+			if consumed and str(p_s.get("prop_kind", "")) == "OIL_CASK":
+				p_s["ruptured"] = true
+				p_s["hp"] = 0
+				hcds[pcd_key] = 0.55
+			else:
+				hcds[pcd_key] = 0.45
 	if saw_hits.is_empty():
 		return
 	var saw_dir2: Vector2 = (ob.get("_lane_dir2", Vector2.RIGHT) as Vector2) * float(ob["saw_dir_sign"])
@@ -1860,18 +2451,35 @@ func release_seal_lock(ob: Dictionary) -> bool:
 			m.sfx.play("brass_clutch", -5.5, 1.06)
 		m.alert_noise_grid(op, 5.5)
 		var rem_locks: int = m.get_locked_seal_locks().size()
+		var broken_count: int = 0
+		for ob_slc in m.obstacles:
+			if str(ob_slc.get("kind", "")) == "SEAL_LOCK" and not bool(ob_slc.get("destroyed", false)) and bool(ob_slc.get("is_open", false)):
+				broken_count += 1
+		if m.diorama_3d != null and is_instance_valid(m.diorama_3d):
+			if m.diorama_3d.has_method("spin_valve_wheel_3d"):
+				m.diorama_3d.call("spin_valve_wheel_3d", op)
+			if m.diorama_3d.has_method("on_seal_broken_3d"):
+				m.diorama_3d.call("on_seal_broken_3d", broken_count)
+		if m.has_method("play_entity_foundry_action") and not m.player_ent.is_empty():
+			m.play_entity_foundry_action(m.player_ent, "Wheel_Crank_Heavy", 0.08)
 		if rem_locks <= 0:
 			m._spawn_popup(op, "🔓 ALL FACILITY LOCKS RELEASED!", Color("#4ade80"))
 			m._log("🔓 All Industrial Seal Locks released!")
 			if m.get_living_overseers().is_empty() and not m.exit_unsealed_announced:
 				m.exit_unsealed_announced = true
 				if m.sfx != null:
-					m.sfx.play("overseer_slain", -6.0, 1.05, true)
+					m.sfx.play_stinger("exit_unsealed")
 				m._spawn_popup(m.stairs_pos, "🔓 DESCENT HATCH UNSEALED!", Color("#4ade80"))
 		else:
 			m._spawn_popup(op, "🔓 SEAL VALVE RELEASED (%d LEFT)!" % rem_locks, Color("#2dd4bf"))
 			m._log("🔓 Seal Lock Valve released — %d remaining on this floor." % rem_locks)
 		m._refresh_hud()
+		var w_sl: Variant = m.get("wow")
+		if w_sl != null:
+			w_sl.on_seal_lock_released(ob, rem_locks)
+		var lv_sl: Variant = m.get("living") if (is_instance_valid(m) and m is Node and "living" in m) else null
+		if lv_sl != null:
+			lv_sl.on_seal_lock_released(ob, rem_locks)
 	_sync_single_visual(ob, 0.0)
 	return true
 
@@ -2103,6 +2711,85 @@ func _spawn_2d_visual(ob: Dictionary) -> void:
 # True 3D Diorama Visuals (Zero Extra Lights, Shared Meshes & Materials!)
 # ------------------------------------------------------------------------------
 
+func _release_sluice_dup_mat(ob: Dictionary) -> void:
+	if not ob.has("_sluice_dup_mat"):
+		return
+	var old_m: Variant = ob["_sluice_dup_mat"]
+	ob.erase("_sluice_dup_mat")
+	if m != null and m.diorama_3d != null and is_instance_valid(m.diorama_3d):
+		var fm_v: Variant = m.diorama_3d.get("_fov_shader_mats")
+		if fm_v is Array:
+			(fm_v as Array).erase(old_m)
+
+func _get_flame_vent_jet_mat() -> Material:
+	if _shared_mats_3d.has("flame_beam_jet"):
+		var cached: Variant = _shared_mats_3d["flame_beam_jet"]
+		if cached is ShaderMaterial:
+			return cached as ShaderMaterial
+	if m != null and m.diorama_3d != null and is_instance_valid(m.diorama_3d):
+		var dm_v: Variant = m.diorama_3d.get("_mats")
+		if dm_v is Dictionary:
+			var dm := dm_v as Dictionary
+			var base_v: Variant = dm.get("fire_oil", dm.get("fire"))
+			if base_v is ShaderMaterial:
+				var jet_m := (base_v as ShaderMaterial).duplicate() as ShaderMaterial
+				jet_m.render_priority = 5
+				jet_m.set_shader_parameter("billboard_y", 0.0)
+				jet_m.set_shader_parameter("speed", 2.6)
+				jet_m.set_shader_parameter("hdr_intensity", 0.86)
+				jet_m.set_shader_parameter("soft_depth", 0.22)
+				jet_m.set_shader_parameter("alpha_mult", 0.92)
+				jet_m.set_shader_parameter("multi_tongue", 1.0)
+				jet_m.set_shader_parameter("smoke_mode", 0.0)
+				jet_m.set_shader_parameter("tint_color", Color(1.0, 0.86, 0.70))
+				_shared_mats_3d["flame_beam_jet"] = jet_m
+				return jet_m
+	return _get_mat_3d("flame_beam", Color(0.95, 0.32, 0.05), 0.0, 0.35, Color(1.0, 0.38, 0.06), 1.45, 0.78)
+
+func _get_flame_vent_jet_mesh(lane_tiles: int) -> ArrayMesh:
+	var n_tiles: int = maxi(1, lane_tiles)
+	var mkey: String = "flame_jet_%d" % n_tiles
+	if _shared_meshes_3d.has(mkey):
+		return _shared_meshes_3d[mkey] as ArrayMesh
+	var z_end: float = maxf(1.2, float(n_tiles) * TILE_3D - 0.85)
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var add_ribbon := func(z0: float, z1: float, y_base: float, y_mid: float, y_tip: float, hw0: float, hw1: float, hw2: float, roll_rad: float) -> void:
+		var segs: int = 4
+		var cr: float = cos(roll_rad)
+		var sr: float = sin(roll_rad)
+		var prev_l := Vector3.ZERO
+		var prev_r := Vector3.ZERO
+		var prev_v: float = 1.0
+		var nrm := Vector3(-sr, cr, 0.0)
+		for si in range(segs + 1):
+			var t: float = float(si) / float(segs)
+			var zv: float = lerpf(z0, z1, t)
+			var yc: float = lerpf(lerpf(y_base, y_mid, t), lerpf(y_mid, y_tip, t), t)
+			var hw: float = lerpf(lerpf(hw0, hw1, t), lerpf(hw1, hw2, t), t)
+			var side := Vector3(cr * hw, sr * hw, 0.0)
+			var pl := Vector3(0.0, yc, zv) - side
+			var pr := Vector3(0.0, yc, zv) + side
+			var uv_y: float = 1.0 - t
+			if si > 0:
+				st.set_normal(nrm); st.set_color(Color.WHITE); st.set_uv(Vector2(0.0, prev_v)); st.add_vertex(prev_l)
+				st.set_normal(nrm); st.set_color(Color.WHITE); st.set_uv(Vector2(1.0, prev_v)); st.add_vertex(prev_r)
+				st.set_normal(nrm); st.set_color(Color.WHITE); st.set_uv(Vector2(1.0, uv_y)); st.add_vertex(pr)
+				st.set_normal(nrm); st.set_color(Color.WHITE); st.set_uv(Vector2(0.0, prev_v)); st.add_vertex(prev_l)
+				st.set_normal(nrm); st.set_color(Color.WHITE); st.set_uv(Vector2(1.0, uv_y)); st.add_vertex(pr)
+				st.set_normal(nrm); st.set_color(Color.WHITE); st.set_uv(Vector2(0.0, uv_y)); st.add_vertex(pl)
+			prev_l = pl
+			prev_r = pr
+			prev_v = uv_y
+	# 4 layered tapered ribbons (0 extra MIs): ground blanket + dual V-wings + central upright tongue fin
+	add_ribbon.call(-0.35, z_end + 0.25, 0.20, 0.26, 0.22, 0.58, 0.88, 0.62, 0.0)
+	add_ribbon.call(-0.30, z_end, 0.24, 0.30, 0.24, 0.46, 0.70, 0.44, deg_to_rad(32.0))
+	add_ribbon.call(-0.30, z_end, 0.24, 0.30, 0.24, 0.46, 0.70, 0.44, deg_to_rad(-32.0))
+	add_ribbon.call(-0.32, z_end + 0.10, 0.28, 0.34, 0.26, 0.26, 0.36, 0.22, PI * 0.5)
+	var mesh_out: ArrayMesh = st.commit()
+	_shared_meshes_3d[mkey] = mesh_out
+	return mesh_out
+
 func _get_mat_3d(key: String, col: Color, metallic: float = 0.55, rough: float = 0.42, emit: Color = Color.BLACK, emit_e: float = 0.0, alpha: float = 1.0) -> StandardMaterial3D:
 	if _shared_mats_3d.has(key):
 		return _shared_mats_3d[key] as StandardMaterial3D
@@ -2142,6 +2829,8 @@ func rebuild_3d_visuals(parent_3d: Node3D) -> void:
 		ob.erase("_last_mat_key")
 		ob.erase("_last_sw_on")
 		ob.erase("_last_sh_heat")
+		ob.erase("_last_piston_warn_t")
+		ob.erase("_last_piston_slam_flash")
 		ob.erase("_was_shaking")
 		ob.erase("_vis_sig")
 		ob.erase("_synced_vis_active")
@@ -2154,6 +2843,8 @@ func rebuild_3d_visuals(parent_3d: Node3D) -> void:
 		ob.erase("_synced_ht")
 		ob.erase("_synced_pw")
 		ob.erase("_fm_synced")
+		ob.erase("_sluice_mat_synced")
+		_release_sluice_dup_mat(ob)
 		ob.erase("_lerp_active")
 		ob.erase("_vis_settled")
 		ob.erase("_lane_fast_sig")
@@ -2325,16 +3016,16 @@ func _spawn_3d_visual(ob: Dictionary, static_buckets: Dictionary = {}) -> void:
 			core.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 			root.add_child(core)
 
-			# Low jump-clearable flame ribbon along the lane
+			# Low jump-clearable tapered layered flame-jet ribbons (1 MI, reuses diorama_3d_fire shader!)
 			var beam := MeshInstance3D.new()
 			beam.name = "ActiveBeam"
-			var l_len: float = maxf(1.2, float(lane.size()) * TILE_3D - 0.3)
 			var dir2: Vector2i = ob.get("dir", Vector2i(1, 0))
-			var beam_m := BoxMesh.new()
-			beam_m.size = Vector3(l_len if dir2.x != 0 else 0.78, 0.34, l_len if dir2.y != 0 else 0.78)
-			beam.mesh = beam_m
-			beam.position = Vector3(float(dir2.x) * (l_len * 0.5 - 0.5), 0.20, float(dir2.y) * (l_len * 0.5 - 0.5))
-			beam.material_override = _get_mat_3d("flame_beam", Color(1.0, 0.45, 0.08), 0.0, 0.2, Color(1.0, 0.48, 0.10), 4.2, 0.82)
+			if dir2 == Vector2i.ZERO:
+				dir2 = Vector2i(1, 0)
+			beam.mesh = _get_flame_vent_jet_mesh(lane.size())
+			beam.position = Vector3.ZERO
+			beam.rotation.y = atan2(float(dir2.x), float(dir2.y))
+			beam.material_override = _get_flame_vent_jet_mat()
 			beam.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 			beam.visible = false
 			root.add_child(beam)
@@ -2820,10 +3511,10 @@ func _spawn_3d_visual(ob: Dictionary, static_buckets: Dictionary = {}) -> void:
 			gss_m.size = Vector3(l_len_ss - 0.16 if dir_ss.x != 0 else 0.38, 0.032, l_len_ss - 0.16 if dir_ss.y != 0 else 0.38)
 			glow_strip.mesh = gss_m
 			glow_strip.position = Vector3(float(dir_ss.x) * (l_len_ss * 0.5 - 0.08), 0.0, float(dir_ss.y) * (l_len_ss * 0.5 - 0.08))
-			glow_strip.material_override = _get_mat_3d("sluice_molten", Color(1.0, 0.44, 0.08), 0.05, 0.22, Color(1.0, 0.48, 0.08), 3.6)
+			glow_strip.material_override = _get_mat_3d("sluice_molten_idle", Color(0.16, 0.10, 0.08), 0.15, 0.62, Color(0.78, 0.24, 0.04), 0.72)
 			glow_strip.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 			glow_piv.add_child(glow_strip)
-			glow_piv.visible = false
+			glow_piv.visible = true
 			root.add_child(glow_piv)
 
 		"SLAG_SEALED_GATE":
@@ -3007,17 +3698,32 @@ func _sync_single_visual(ob: Dictionary, dt: float) -> void:
 			elif kind == "CRUMBLING_SLAB":
 				need_tick = (st == "SHAKING" or (m != null and m.intro_pan_active) or not bool(ob.get("_fm_synced", false)))
 			elif kind == "FORGE_PISTON":
-				need_tick = (st == "TELEGRAPH" or bool(ob.get("_lerp_active", false)))
+				need_tick = (
+					st == "TELEGRAPH"
+					or bool(ob.get("_lerp_active", false))
+					or float(ob.get("_piston_slam_flash", 0.0)) > 0.0
+					or float(ob.get("_piston_rebound_t", -1.0)) >= 0.0
+					or absf(float(ob.get("_piston_warn_t", 0.0)) - float(ob.get("_last_piston_warn_t", 0.0))) > 0.002
+					or absf(float(ob.get("_last_piston_slam_flash", 0.0))) > 0.001
+				)
 			elif kind == "FLAME_VENT" or kind == "SHOCK_COIL":
 				need_tick = (st == "TELEGRAPH")
 			elif kind == "BELLOWS_DAMPER":
 				need_tick = (st == "ACTIVE" or bool(ob.get("_lerp_active", false)))
-			elif kind == "SLAG_SLUICE" or kind == "SABOTEUR_PULLEY":
+			elif kind == "SLAG_SLUICE":
+				need_tick = (st == "ACTIVE" or not bool(ob.get("_sluice_mat_synced", false)))
+			elif kind == "SABOTEUR_PULLEY":
 				need_tick = (st == "ACTIVE")
 			elif kind == "DRAWBRIDGE" or kind == "WINCH_GATE":
 				need_tick = (ob.get("_synced_ofr") != ob["open_frac"])
 			elif kind == "SEAL_LOCK":
 				need_tick = (ob.get("_synced_cf") != ob["crank_frac"])
+			elif kind == "SLAG_SEALED_GATE":
+				var vc_sg: Variant = ob.get("_vc3")
+				if vc_sg is Dictionary:
+					var cn_sg: Variant = (vc_sg as Dictionary).get("crust")
+					var cm_sg: Variant = (vc_sg as Dictionary).get("crust_mesh")
+					need_tick = (is_instance_valid(cn_sg) and bool((cn_sg as Node).get_meta("melting", false))) or (is_instance_valid(cm_sg) and bool((cm_sg as Node).get_meta("melting", false)))
 		if not need_tick and bool(ob["_synced_vis_active"]) == vis_active and bool(ob.get("_synced_sw_vis", false)) == vis and ob.get("_synced_st") == st and ob.get("_synced_open") == bool(ob["is_open"]) and ob.get("_synced_sw") == sw_chk:
 			ob["_vis_settled"] = (kind != "SAW_TRACK" and kind != "RAIL_SHUTTLE" and kind != "FORGE_HOIST")
 			return
@@ -3159,10 +3865,14 @@ func _sync_single_visual(ob: Dictionary, dt: float) -> void:
 					vc3["pipes"] = pps
 				"SLAG_SLUICE":
 					vc3["swheel"] = n3.get_node_or_null("SluiceWheel") as Node3D
-					vc3["gpiv"] = n3.get_node_or_null("SluiceGlowPivot") as Node3D
+					var gp_c := n3.get_node_or_null("SluiceGlowPivot") as Node3D
+					vc3["gpiv"] = gp_c
+					vc3["gstrip"] = gp_c.get_node_or_null("SluiceGlowStrip") as MeshInstance3D if gp_c != null else null
 				"SLAG_SEALED_GATE":
 					var ga_i := n3.get_node_or_null("SlagGateAlign") as Node3D
-					vc3["crust"] = ga_i.get_node_or_null("SlagCrust") as Node3D if ga_i != null else null
+					var cr_i: Node3D = ga_i.get_node_or_null("SlagCrust") as Node3D if ga_i != null else null
+					vc3["crust"] = cr_i
+					vc3["crust_mesh"] = cr_i.get_node_or_null("SlagCrustMesh") as Node3D if cr_i != null else null
 					vc3["door"] = ga_i.get_node_or_null("BulkheadDoor") as Node3D if ga_i != null else null
 				"SABOTEUR_PULLEY":
 					vc3["drum"] = n3.get_node_or_null("PulleyDrum") as Node3D
@@ -3192,24 +3902,63 @@ func _sync_single_visual(ob: Dictionary, dt: float) -> void:
 			"FORGE_PISTON":
 				var head: Node3D = vc3.get("head") as Node3D
 				var warn: Node3D = vc3.get("warn") as Node3D
-				if warn != null:
-					var want_w: bool = (st == "TELEGRAPH" or st == "ACTIVE")
+				var pad_raw: Variant = vc3.get("pad_node")
+				var pad_node: MeshInstance3D = (pad_raw as MeshInstance3D) if (is_instance_valid(pad_raw) and pad_raw is MeshInstance3D) else null
+				if pad_node == null and (not _step_in_frame or not bool(vc3.get("pad_checked_live", false))):
+					pad_node = n3.get_node_or_null("PistonPadMesh") as MeshInstance3D
+					if pad_node != null:
+						vc3["pad_node"] = pad_node
+					if _step_in_frame:
+						vc3["pad_checked_live"] = true
+				var pad_mat_v: Variant = vc3.get("piston_pad_mat")
+				var pad_mat: ShaderMaterial = (pad_mat_v as ShaderMaterial) if (pad_mat_v is ShaderMaterial) else null
+				if pad_mat == null and pad_node != null and pad_node.material_override is ShaderMaterial:
+					pad_mat = pad_node.material_override as ShaderMaterial
+					vc3["piston_pad_mat"] = pad_mat
+				if warn != null and is_instance_valid(warn):
+					var want_w: bool = (pad_node == null) and (st == "TELEGRAPH" or st == "ACTIVE")
 					if warn.visible != want_w:
 						warn.visible = want_w
-				if head != null:
-					var tgt_y: float = 2.65
-					if st == "ACTIVE":
-						tgt_y = 0.06
-					elif st == "TELEGRAPH":
-						var tk_p: float = _step_ticks_ms if _step_in_frame else float(Time.get_ticks_msec())
-						tgt_y = 2.15 + 0.12 * sin(tk_p * 0.03)
-					elif st == "JAMMED":
-						tgt_y = 1.32
-					if absf(head.position.y - tgt_y) > 0.002:
-						head.position.y = lerpf(head.position.y, tgt_y, minf(1.0, maxf(0.15, dt * 18.0)))
-						ob["_lerp_active"] = (absf(head.position.y - tgt_y) > 0.002)
+				if pad_mat != null:
+					var wt_p: float = float(ob.get("_piston_warn_t", 0.0))
+					var sf_pv: float = float(ob.get("_piston_slam_flash", 0.0))
+					if absf(wt_p - float(ob.get("_last_piston_warn_t", -1.0))) > 0.002:
+						pad_mat.set_shader_parameter("warn_t", wt_p)
+						ob["_last_piston_warn_t"] = wt_p
+					if absf(sf_pv - float(ob.get("_last_piston_slam_flash", -1.0))) > 0.002:
+						pad_mat.set_shader_parameter("slam_flash", sf_pv)
+						ob["_last_piston_slam_flash"] = sf_pv
+				if head != null and is_instance_valid(head):
+					var rt_v: float = float(ob.get("_piston_rebound_t", -1.0))
+					if st == "ACTIVE" and rt_v >= 0.0:
+						if rt_v < 0.04:
+							var u_c: float = sin((rt_v / 0.04) * PI * 0.5)
+							head.position.y = lerpf(head.position.y, 0.06, minf(1.0, maxf(0.65, dt * 42.0)))
+							head.scale = Vector3(1.0 + 0.045 * u_c, 1.0 - 0.08 * u_c, 1.0 + 0.045 * u_c)
+						else:
+							var u_r: float = clampf((rt_v - 0.04) / 0.24, 0.0, 1.0)
+							var env_r: float = exp(-u_r * 5.2)
+							var y_b: float = maxf(0.0, sin(u_r * PI * 2.0) * env_r * 0.085)
+							var sy_off: float = -cos(u_r * PI * 2.5) * env_r * 0.08
+							head.position.y = 0.06 + y_b
+							head.scale = Vector3(1.0 - sy_off * 0.5, 1.0 + sy_off, 1.0 - sy_off * 0.5)
+						ob["_lerp_active"] = true
 					else:
-						ob["_lerp_active"] = false
+						if head.scale != Vector3.ONE:
+							head.scale = Vector3.ONE
+						var tgt_y: float = 2.65
+						if st == "ACTIVE":
+							tgt_y = 0.06
+						elif st == "TELEGRAPH":
+							var tk_p: float = _step_ticks_ms if _step_in_frame else float(Time.get_ticks_msec())
+							tgt_y = 2.15 + 0.12 * sin(tk_p * 0.03)
+						elif st == "JAMMED":
+							tgt_y = 1.32
+						if absf(head.position.y - tgt_y) > 0.002:
+							head.position.y = lerpf(head.position.y, tgt_y, minf(1.0, maxf(0.15, dt * 18.0)))
+							ob["_lerp_active"] = (absf(head.position.y - tgt_y) > 0.002)
+						else:
+							ob["_lerp_active"] = false
 			"CRUMBLING_SLAB":
 				var slab: Node3D = vc3.get("slab") as Node3D
 				var fallen: bool = (st == "COLLAPSED")
@@ -3375,22 +4124,57 @@ func _sync_single_visual(ob: Dictionary, dt: float) -> void:
 				var gp_n: Node3D = vc3.get("gpiv") as Node3D
 				if gp_n != null:
 					var is_pouring: bool = (st == "ACTIVE")
-					if gp_n.visible != is_pouring:
-						gp_n.visible = is_pouring
+					if not gp_n.visible:
+						gp_n.visible = true
 					if is_pouring:
 						var lane_ss: Array[Vector2i] = get_obstacle_lane_tiles(ob)
 						var act_sz: int = maxi(1, (ob.get("sluice_active_tiles", []) as Array).size())
 						var frac_ss: float = clampf(float(act_sz) / maxf(1.0, float(lane_ss.size())), 0.12, 1.0)
 						var d_ss: Vector2i = ob.get("dir", Vector2i(0, 1))
 						gp_n.scale = Vector3(frac_ss if d_ss.x != 0 else 1.0, 1.0, frac_ss if d_ss.y != 0 else 1.0)
+					elif gp_n.scale != Vector3.ONE:
+						gp_n.scale = Vector3.ONE
+					var gs_n: MeshInstance3D = vc3.get("gstrip") as MeshInstance3D
+					if gs_n != null:
+						var cur_m: Material = gs_n.material_override
+						if cur_m is ShaderMaterial:
+							var dup_m: ShaderMaterial = ob.get("_sluice_dup_mat") as ShaderMaterial
+							var is_new_mat: bool = (dup_m == null or cur_m != dup_m)
+							if is_new_mat:
+								dup_m = (cur_m as ShaderMaterial).duplicate() as ShaderMaterial
+								gs_n.material_override = dup_m
+								ob["_sluice_dup_mat"] = dup_m
+								if m != null and m.diorama_3d != null and is_instance_valid(m.diorama_3d):
+									var fm_v: Variant = m.diorama_3d.get("_fov_shader_mats")
+									if fm_v is Array and not (fm_v as Array).has(dup_m):
+										(fm_v as Array).append(dup_m)
+							if is_new_mat or ob.get("_last_mat_key") != st:
+								ob["_last_mat_key"] = st
+								dup_m.set_shader_parameter("cool_blend", 0.02 if is_pouring else 0.42)
+								dup_m.set_shader_parameter("bellows_pulse", 1.25 if is_pouring else 0.22)
+							ob["_sluice_mat_synced"] = true
+						else:
+							if ob.get("_last_mat_key") != st:
+								ob["_last_mat_key"] = st
+								gs_n.material_override = _get_mat_3d("sluice_molten", Color(1.0, 0.44, 0.08), 0.05, 0.22, Color(1.0, 0.48, 0.08), 2.8) if is_pouring else _get_mat_3d("sluice_molten_idle", Color(0.16, 0.10, 0.08), 0.15, 0.62, Color(0.78, 0.24, 0.04), 0.72)
+							if _step_in_frame or m == null or m.diorama_3d == null:
+								ob["_sluice_mat_synced"] = true
 			"SLAG_SEALED_GATE":
 				var sg_open: bool = bool(ob.get("is_open", false))
-				var crust_n: Node3D = vc3.get("crust") as Node3D
-				if crust_n != null and crust_n.visible == sg_open:
-					crust_n.visible = not sg_open
-				var door_n: Node3D = vc3.get("door") as Node3D
-				if door_n != null and door_n.visible == sg_open:
-					door_n.visible = not sg_open
+				var crust_raw: Variant = vc3.get("crust")
+				if is_instance_valid(crust_raw) and crust_raw is Node3D:
+					var crust_n := crust_raw as Node3D
+					var cm_raw: Variant = vc3.get("crust_mesh")
+					if not is_instance_valid(cm_raw):
+						cm_raw = crust_n.get_node_or_null("SlagCrustMesh")
+						if cm_raw != null:
+							vc3["crust_mesh"] = cm_raw
+					var is_melting: bool = bool(crust_n.get_meta("melting", false)) or (is_instance_valid(cm_raw) and cm_raw is Node and bool((cm_raw as Node).get_meta("melting", false)))
+					if not is_melting and crust_n.visible == sg_open:
+						crust_n.visible = not sg_open
+				var door_raw: Variant = vc3.get("door")
+				if is_instance_valid(door_raw) and door_raw is Node3D and (door_raw as Node3D).visible == sg_open:
+					(door_raw as Node3D).visible = not sg_open
 			"SABOTEUR_PULLEY":
 				var dr_n: Node3D = vc3.get("drum") as Node3D
 				if dr_n != null and st == "ACTIVE":

@@ -20,6 +20,10 @@ uniform vec3 hi_tint : source_color = vec3(1.13, 1.00, 0.85);
 uniform float low_hp_pulse : hint_range(0.0, 1.0) = 0.0;
 uniform float focus_pulse : hint_range(0.0, 1.0) = 0.0;
 uniform float cas_sharpness : hint_range(0.0, 1.0) = 0.36;
+uniform float impact_flash : hint_range(0.0, 1.0) = 0.0;
+uniform float beat_phase : hint_range(0.0, 1.0) = -1.0;
+uniform float warp_pulse : hint_range(0.0, 1.0) = 0.0;
+uniform float anamorphic_streak : hint_range(0.0, 1.0) = 0.0;
 
 float hash12(vec2 p) {
 	vec3 p3 = fract(vec3(p.xyx) * 0.1031);
@@ -77,6 +81,19 @@ void fragment() {
 		}
 	}
 
+	// 1b) Optional time-warp 4-tap radial edge blur & cool desaturation (zero cost when warp_pulse == 0!)
+	if (warp_pulse > 0.001) {
+		float w_edge = smoothstep(0.32, 1.28, dist) * warp_pulse;
+		vec2 r_dir = centered * (0.009 * w_edge);
+		vec3 wb = texture(screen_tex, clamp(uv - r_dir * 0.5, vec2(0.001), vec2(0.999))).rgb * 0.30;
+		wb += texture(screen_tex, clamp(uv - r_dir * 1.0, vec2(0.001), vec2(0.999))).rgb * 0.25;
+		wb += texture(screen_tex, clamp(uv - r_dir * 1.6, vec2(0.001), vec2(0.999))).rgb * 0.25;
+		wb += texture(screen_tex, clamp(uv - r_dir * 2.2, vec2(0.001), vec2(0.999))).rgb * 0.20;
+		col = mix(col, wb, clamp(w_edge * 0.65, 0.0, 0.65));
+		float wl = dot(col, vec3(0.2126, 0.7152, 0.0722));
+		col = mix(col, vec3(wl * 0.84, wl * 0.94, wl * 1.12), clamp(w_edge * 0.48, 0.0, 0.48));
+	}
+
 	// 2) Unified dark-fantasy luminance-preserving filmic split-tone color grade (preserves rich gold & ember chroma!)
 	float luma = dot(col, vec3(0.2126, 0.7152, 0.0722));
 	vec3 split_grade = mix(shadow_tint * vec3(0.96, 0.98, 1.03), hi_tint * vec3(1.02, 0.99, 0.95), smoothstep(0.08, 0.68, luma));
@@ -89,6 +106,19 @@ void fragment() {
 	// Deep velvety Diablo IV obsidian shadow floor (zero milky-grey wash while preserving dark readability!)
 	col = max(col, vec3(0.004, 0.005, 0.009) * shadow_tint);
 
+	// 2b) Ultra-cheap 4-tap horizontal anamorphic highlight streak strictly when luma > 0.88 (0.0 in PERFORMANCE!)
+	if (anamorphic_streak > 0.001 && luma_g > 0.88) {
+		float sx = SCREEN_PIXEL_SIZE.x;
+		vec3 h1 = texture(screen_tex, clamp(uv + vec2(sx * 4.0, 0.0), vec2(0.001), vec2(0.999))).rgb;
+		vec3 h2 = texture(screen_tex, clamp(uv - vec2(sx * 4.0, 0.0), vec2(0.001), vec2(0.999))).rgb;
+		vec3 h3 = texture(screen_tex, clamp(uv + vec2(sx * 10.0, 0.0), vec2(0.001), vec2(0.999))).rgb;
+		vec3 h4 = texture(screen_tex, clamp(uv - vec2(sx * 10.0, 0.0), vec2(0.001), vec2(0.999))).rgb;
+		vec3 streak = (h1 + h2) * 0.34 + (h3 + h4) * 0.16;
+		float hi_w = smoothstep(0.88, 1.0, luma_g);
+		vec3 s_tint = mix(vec3(1.08, 0.88, 0.62), vec3(0.76, 0.96, 1.12), smoothstep(0.0, 0.25, col.b - col.r));
+		col += streak * s_tint * (hi_w * anamorphic_streak * 0.38);
+	}
+
 	// 3) Fine organic film grain (eliminates flat banding in dark dungeon shadows)
 	float grain = (hash12(FRAGCOORD.xy + fract(TIME * 37.0) * 100.0) - 0.5) * grain_amount;
 	col += vec3(grain);
@@ -97,9 +127,16 @@ void fragment() {
 	float vig = smoothstep(1.0 - softness, 1.48, dist) * strength;
 	col = mix(col, vec3(0.008, 0.011, 0.026), vig * (1.0 - smoothstep(0.66, 1.0, luma) * 0.40));
 
-	// 5) Low-HP crimson heartbeat pulse along screen perimeter when Hero HP <= 30%
+	// 5) Low-HP crimson heartbeat pulse along screen perimeter when Hero HP <= 30% (beat-synced when beat_phase >= 0.0!)
 	if (low_hp_pulse > 0.005) {
-		float hb = max(0.0, sin(TIME * 4.2));
+		float hb;
+		if (beat_phase >= 0.0) {
+			float lub = 1.0 - smoothstep(0.0, 0.14, abs(beat_phase - 0.08));
+			float dub = 1.0 - smoothstep(0.0, 0.12, abs(beat_phase - 0.28));
+			hb = max(lub, dub * 0.72);
+		} else {
+			hb = max(0.0, sin(TIME * 4.2));
+		}
 		float beat = 0.55 + 0.45 * hb * hb;
 		float edge_rim = smoothstep(0.62, 1.38, dist) * low_hp_pulse * beat;
 		col = mix(col, vec3(0.55, 0.03, 0.05), clamp(edge_rim * 0.62, 0.0, 0.62));
@@ -111,6 +148,14 @@ void fragment() {
 		vec3 cool_grade = mix(col, vec3(f_luma * 0.88, f_luma * 0.98, f_luma * 1.15), 0.34 * focus_pulse);
 		float f_rim = smoothstep(0.52, 1.36, dist) * focus_pulse;
 		col = mix(cool_grade, vec3(0.08, 0.32, 0.58), clamp(f_rim * 0.42, 0.0, 0.42));
+	}
+
+	// 7) Stylized 33 ms amber-and-ink chiaroscuro impact flash on mega-impacts & finishers
+	if (impact_flash > 0.001) {
+		float fl = dot(col, vec3(0.2126, 0.7152, 0.0722));
+		float ink_hi = smoothstep(0.24, 0.58, fl);
+		vec3 chiaroscuro = mix(vec3(0.03, 0.02, 0.035), vec3(0.984, 0.749, 0.141) * 1.18, ink_hi);
+		col = mix(col, chiaroscuro, clamp(impact_flash * 0.72, 0.0, 0.72));
 	}
 
 	COLOR = vec4(clamp(col, 0.0, 1.0), 1.0);

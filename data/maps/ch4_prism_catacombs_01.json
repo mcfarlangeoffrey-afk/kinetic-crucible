@@ -1,0 +1,2144 @@
+{
+	"abyss_glow": "#4c1d95",
+	"accident_challenges": [
+		{
+			"desc": "Reflect a beam around the 4-prism sapphire chain to detonate the relay cask or strike a guard",
+			"done": false,
+			"id": "prism_shock",
+			"reward_slag": 75,
+			"title": "Four-Corner Refraction"
+		},
+		{
+			"desc": "Bowl a basalt boulder across the southern ice mirror lane into a patrolling guard",
+			"done": false,
+			"id": "ice_bowl",
+			"reward_slag": 65,
+			"title": "Mirror Slide"
+		},
+		{
+			"desc": "Drop the sanctum chandelier onto Cantor-Warden Lyra",
+			"done": false,
+			"id": "chandelier_kill",
+			"reward_slag": 70,
+			"title": "Shattered Crystal"
+		}
+	],
+	"air_gases": [],
+	"author": "Crucible Architect",
+	"biome_depth": 10,
+	"campaign_chapter": 4,
+	"chandeliers": [
+		{
+			"id": "ch4_chan_lock",
+			"max_diff": 3,
+			"min_diff": 1,
+			"pos": [
+				35,
+				14
+			],
+			"winch_pos": [
+				39,
+				16
+			]
+		},
+		{
+			"id": "ch4_chan_nave",
+			"max_diff": 3,
+			"min_diff": 1,
+			"pos": [
+				18,
+				13
+			],
+			"winch_pos": [
+				15,
+				10
+			]
+		}
+	],
+	"clerestory_spots": [
+		{
+			"color": "#ad8fff47",
+			"pos": [
+				4,
+				13
+			]
+		},
+		{
+			"color": "#addbff42",
+			"pos": [
+				18,
+				13
+			]
+		},
+		{
+			"color": "#94bdf03d",
+			"pos": [
+				18,
+				5
+			]
+		},
+		{
+			"color": "#ad8fff47",
+			"pos": [
+				25,
+				13
+			]
+		},
+		{
+			"color": "#ffc77047",
+			"pos": [
+				25,
+				22
+			]
+		},
+		{
+			"color": "#ffc77047",
+			"pos": [
+				39,
+				9
+			]
+		},
+		{
+			"color": "#ad8fff47",
+			"pos": [
+				39,
+				23
+			]
+		}
+	],
+	"decor_props": [
+		{
+			"kind": "CRATE_STACK",
+			"offset": [
+				-6.0,
+				2.0
+			],
+			"pos": [
+				2,
+				2
+			]
+		},
+		{
+			"kind": "SUPPLY_BARRELS",
+			"offset": [
+				-6.0,
+				4.0
+			],
+			"pos": [
+				2,
+				25
+			]
+		},
+		{
+			"kind": "WEAPON_RACK",
+			"offset": [
+				-6.0,
+				2.0
+			],
+			"pos": [
+				11,
+				2
+			]
+		},
+		{
+			"kind": "CRATE_STACK",
+			"offset": [
+				6.0,
+				2.0
+			],
+			"pos": [
+				41,
+				2
+			]
+		},
+		{
+			"kind": "WEAPON_RACK",
+			"offset": [
+				6.0,
+				2.0
+			],
+			"pos": [
+				41,
+				14
+			]
+		},
+		{
+			"kind": "SUPPLY_BARRELS",
+			"offset": [
+				6.0,
+				4.0
+			],
+			"pos": [
+				41,
+				25
+			]
+		}
+	],
+	"difficulty_conditions": {
+		"1": "CLEAR",
+		"2": "RIME_DRAFT",
+		"3": "PRESSURIZED"
+	},
+	"doors": [
+		{
+			"barred": false,
+			"material": "WOOD",
+			"max_diff": 3,
+			"min_diff": 1,
+			"open": false,
+			"pos": [
+				10,
+				5
+			]
+		},
+		{
+			"barred": false,
+			"material": "WOOD",
+			"max_diff": 3,
+			"min_diff": 1,
+			"open": false,
+			"pos": [
+				10,
+				22
+			]
+		},
+		{
+			"barred": false,
+			"material": "IRON",
+			"max_diff": 3,
+			"min_diff": 1,
+			"open": false,
+			"pos": [
+				33,
+				5
+			]
+		},
+		{
+			"barred": false,
+			"material": "IRON",
+			"max_diff": 3,
+			"min_diff": 1,
+			"open": false,
+			"pos": [
+				33,
+				22
+			]
+		}
+	],
+	"elev_overrides": [
+		{
+			"elev": 0,
+			"pos": [
+				15,
+				5
+			]
+		},
+		{
+			"elev": 0,
+			"pos": [
+				16,
+				5
+			]
+		},
+		{
+			"elev": 0,
+			"pos": [
+				17,
+				5
+			]
+		},
+		{
+			"elev": 0,
+			"pos": [
+				18,
+				5
+			]
+		},
+		{
+			"elev": 0,
+			"pos": [
+				19,
+				5
+			]
+		},
+		{
+			"elev": 0,
+			"pos": [
+				20,
+				5
+			]
+		},
+		{
+			"elev": 0,
+			"pos": [
+				21,
+				5
+			]
+		},
+		{
+			"elev": 2,
+			"pos": [
+				7,
+				11
+			]
+		},
+		{
+			"elev": 2,
+			"pos": [
+				7,
+				15
+			]
+		},
+		{
+			"elev": 0,
+			"pos": [
+				20,
+				20
+			]
+		}
+	],
+	"entry_pos": [
+		2,
+		11
+	],
+	"floor_scars": [
+		{
+			"kind": "RUBBLE",
+			"pos": [
+				15,
+				12
+			]
+		},
+		{
+			"kind": "SCORCH",
+			"pos": [
+				20,
+				14
+			]
+		},
+		{
+			"kind": "RUBBLE",
+			"pos": [
+				16,
+				7
+			]
+		},
+		{
+			"kind": "RUBBLE",
+			"pos": [
+				22,
+				20
+			]
+		},
+		{
+			"kind": "SCORCH",
+			"pos": [
+				26,
+				22
+			]
+		},
+		{
+			"kind": "SCORCH",
+			"pos": [
+				35,
+				13
+			]
+		},
+		{
+			"kind": "BONES",
+			"pos": [
+				30,
+				23
+			]
+		}
+	],
+	"id": "ch4_prism_catacombs_01",
+	"industrial_purpose": "Astral leyline prism-ward catacombs channeling volcanic charge through 90-degree sapphire mirror chains and arc capacitors to sustain the anti-extraction barrier blocking Gideon's surface rift.",
+	"map_h": 28,
+	"map_w": 44,
+	"monsters": [
+		{
+			"archetype": "ARC_ZEALOT",
+			"armor": 2,
+			"atk": 6,
+			"caster_elem": "LIGHTNING",
+			"hp": 27,
+			"id": "ch4_ov",
+			"is_overseer": true,
+			"max_diff": 3,
+			"min_diff": 1,
+			"name": "Cantor-Warden Lyra",
+			"patrol_pts": [
+				[
+					35,
+					13
+				],
+				[
+					35,
+					10
+				],
+				[
+					36,
+					10
+				],
+				[
+					36,
+					15
+				],
+				[
+					35,
+					15
+				]
+			],
+			"pos": [
+				35,
+				13
+			]
+		},
+		{
+			"archetype": "ARC_ZEALOT",
+			"armor": 1,
+			"atk": 5,
+			"caster_elem": "LIGHTNING",
+			"hp": 15,
+			"id": "ch4_m_n1",
+			"is_overseer": false,
+			"max_diff": 3,
+			"min_diff": 1,
+			"name": "Relay Zealot",
+			"patrol_pts": [
+				[
+					13,
+					3
+				],
+				[
+					24,
+					3
+				]
+			],
+			"pos": [
+				13,
+				3
+			]
+		},
+		{
+			"archetype": "SHIELD_WARDEN",
+			"armor": 3,
+			"atk": 5,
+			"hp": 22,
+			"id": "ch4_m_n2",
+			"is_overseer": false,
+			"max_diff": 3,
+			"min_diff": 1,
+			"name": "Mirror Shield-Bearer",
+			"patrol_pts": [
+				[
+					25,
+					5
+				],
+				[
+					27,
+					5
+				],
+				[
+					27,
+					6
+				]
+			],
+			"pos": [
+				25,
+				5
+			]
+		},
+		{
+			"archetype": "FOUNDRY_BRUTE",
+			"armor": 2,
+			"atk": 6,
+			"hp": 28,
+			"id": "ch4_m_c1",
+			"is_overseer": false,
+			"max_diff": 3,
+			"min_diff": 1,
+			"name": "Prism Nave Brute",
+			"patrol_pts": [
+				[
+					16,
+					13
+				],
+				[
+					20,
+					13
+				],
+				[
+					20,
+					16
+				]
+			],
+			"pos": [
+				16,
+				13
+			]
+		},
+		{
+			"archetype": "MARKSMAN",
+			"armor": 1,
+			"atk": 5,
+			"hp": 13,
+			"id": "ch4_m_c2",
+			"is_overseer": false,
+			"max_diff": 3,
+			"min_diff": 1,
+			"name": "Nave Marksman",
+			"patrol_pts": [
+				[
+					15,
+					17
+				],
+				[
+					20,
+					17
+				]
+			],
+			"pos": [
+				15,
+				17
+			]
+		},
+		{
+			"archetype": "POWDER_BEARER",
+			"armor": 0,
+			"atk": 4,
+			"hp": 12,
+			"id": "ch4_m_s1",
+			"is_overseer": false,
+			"max_diff": 3,
+			"min_diff": 1,
+			"name": "Frost-Bridge Sapper",
+			"patrol_pts": [
+				[
+					16,
+					22
+				],
+				[
+					18,
+					22
+				],
+				[
+					16,
+					24
+				]
+			],
+			"pos": [
+				16,
+				22
+			]
+		},
+		{
+			"archetype": "GOBLIN",
+			"armor": 1,
+			"atk": 4,
+			"hp": 12,
+			"id": "ch4_m_s2",
+			"is_overseer": false,
+			"max_diff": 3,
+			"min_diff": 1,
+			"name": "South Vault Skirmisher",
+			"patrol_pts": [
+				[
+					24,
+					21
+				],
+				[
+					29,
+					21
+				],
+				[
+					29,
+					24
+				]
+			],
+			"pos": [
+				24,
+				21
+			]
+		},
+		{
+			"archetype": "ARC_ZEALOT",
+			"armor": 1,
+			"atk": 5,
+			"caster_elem": "LIGHTNING",
+			"hp": 15,
+			"id": "ch4_m_choir",
+			"is_overseer": false,
+			"max_diff": 3,
+			"min_diff": 1,
+			"name": "Choir Loft Sniper",
+			"patrol_pts": [
+				[
+					37,
+					22
+				],
+				[
+					40,
+					22
+				]
+			],
+			"pos": [
+				37,
+				22
+			]
+		},
+		{
+			"archetype": "SHIELD_WARDEN",
+			"armor": 3,
+			"atk": 5,
+			"hp": 22,
+			"id": "ch4_m_ne",
+			"is_overseer": false,
+			"max_diff": 3,
+			"min_diff": 1,
+			"name": "Sanctum Warden",
+			"patrol_pts": [
+				[
+					35,
+					5
+				],
+				[
+					39,
+					5
+				]
+			],
+			"pos": [
+				35,
+				5
+			]
+		},
+		{
+			"archetype": "SHIELD_WARDEN",
+			"armor": 3,
+			"atk": 5,
+			"hp": 22,
+			"id": "ch4_m_h",
+			"is_overseer": false,
+			"max_diff": 3,
+			"min_diff": 2,
+			"name": "Rime-Guard Warden",
+			"patrol_pts": [
+				[
+					29,
+					15
+				],
+				[
+					31,
+					15
+				]
+			],
+			"pos": [
+				29,
+				15
+			]
+		},
+		{
+			"archetype": "ARC_ZEALOT",
+			"armor": 1,
+			"atk": 5,
+			"caster_elem": "FIRE",
+			"hp": 15,
+			"id": "ch4_m_a",
+			"is_overseer": false,
+			"max_diff": 3,
+			"min_diff": 3,
+			"name": "Apex Solar-Cantor",
+			"patrol_pts": [
+				[
+					35,
+					18
+				],
+				[
+					39,
+					18
+				]
+			],
+			"pos": [
+				35,
+				18
+			]
+		},
+		{
+			"archetype": "GOBLIN",
+			"armor": 1,
+			"atk": 4,
+			"hp": 12,
+			"id": "sec_m_426",
+			"is_overseer": false,
+			"max_diff": 3,
+			"min_diff": 1,
+			"name": "Sector Watch",
+			"patrol_pts": [
+				[
+					40,
+					8
+				],
+				[
+					38,
+					8
+				]
+			],
+			"pos": [
+				40,
+				8
+			]
+		},
+		{
+			"archetype": "SHIELD_WARDEN",
+			"armor": 3,
+			"atk": 5,
+			"hp": 22,
+			"id": "sec_m_427",
+			"is_overseer": false,
+			"max_diff": 3,
+			"min_diff": 1,
+			"name": "Sector Watch",
+			"patrol_pts": [
+				[
+					2,
+					23
+				],
+				[
+					4,
+					23
+				]
+			],
+			"pos": [
+				2,
+				23
+			]
+		},
+		{
+			"archetype": "POWDER_BEARER",
+			"armor": 0,
+			"atk": 4,
+			"hp": 12,
+			"id": "sec_m_428",
+			"is_overseer": false,
+			"max_diff": 3,
+			"min_diff": 1,
+			"name": "Sector Watch",
+			"patrol_pts": [
+				[
+					2,
+					24
+				],
+				[
+					4,
+					24
+				]
+			],
+			"pos": [
+				2,
+				24
+			]
+		},
+		{
+			"archetype": "GOBLIN",
+			"armor": 1,
+			"atk": 4,
+			"hp": 12,
+			"id": "sec_m_429",
+			"is_overseer": false,
+			"max_diff": 3,
+			"min_diff": 1,
+			"name": "Sector Watch",
+			"patrol_pts": [
+				[
+					8,
+					24
+				],
+				[
+					6,
+					24
+				]
+			],
+			"pos": [
+				8,
+				24
+			]
+		},
+		{
+			"archetype": "SHIELD_WARDEN",
+			"armor": 3,
+			"atk": 5,
+			"hp": 22,
+			"id": "sec_m_430",
+			"is_overseer": false,
+			"max_diff": 3,
+			"min_diff": 1,
+			"name": "Sector Watch",
+			"patrol_pts": [
+				[
+					32,
+					24
+				],
+				[
+					30,
+					24
+				]
+			],
+			"pos": [
+				32,
+				24
+			]
+		}
+	],
+	"notes": "Phase M6 flagship Ch. IV map: 4-prism NE/SE/SW/NW optical relay rectangle, frozen mirror-ice skating lanes, counter-diagonal chasm cascade, and SE elevated Cantor Choir.",
+	"obstacles": [
+		{
+			"active_dur": 2.6,
+			"damage": 0,
+			"dir": [
+				1,
+				0
+			],
+			"id": "ch4_db_n",
+			"kind": "DRAWBRIDGE",
+			"length": 1,
+			"linked_switch_pos": [
+				27,
+				4
+			],
+			"max_diff": 3,
+			"min_diff": 1,
+			"period": 4.8,
+			"phase": 0.0,
+			"pos": [
+				29,
+				5
+			],
+			"start_open": false
+		},
+		{
+			"active_dur": 0.94,
+			"damage": 0,
+			"dir": [
+				1,
+				0
+			],
+			"id": "ch4_crm_n",
+			"kind": "CRUMBLING_SLAB",
+			"length": 1,
+			"linked_switch_pos": [
+				-1,
+				-1
+			],
+			"max_diff": 3,
+			"min_diff": 1,
+			"period": 5.5,
+			"phase": 0.8,
+			"pos": [
+				31,
+				5
+			],
+			"start_open": false
+		},
+		{
+			"active_dur": 1.05,
+			"damage": 0,
+			"dir": [
+				1,
+				0
+			],
+			"id": "ch4_shuttle_c",
+			"kind": "RAIL_SHUTTLE",
+			"length": 5,
+			"linked_switch_pos": [
+				22,
+				14
+			],
+			"max_diff": 3,
+			"min_diff": 1,
+			"period": 5.2,
+			"phase": 0.4,
+			"pos": [
+				23,
+				13
+			],
+			"start_open": false
+		},
+		{
+			"active_dur": 0.95,
+			"damage": 6,
+			"dir": [
+				0,
+				1
+			],
+			"id": "ch4_sc_n",
+			"kind": "SHOCK_COIL",
+			"length": 3,
+			"linked_switch_pos": [
+				-1,
+				-1
+			],
+			"max_diff": 3,
+			"min_diff": 1,
+			"period": 3.6,
+			"phase": 0.0,
+			"pos": [
+				18,
+				3
+			],
+			"start_open": false
+		},
+		{
+			"active_dur": 0.95,
+			"damage": 6,
+			"dir": [
+				0,
+				1
+			],
+			"id": "ch4_sc_c1",
+			"kind": "SHOCK_COIL",
+			"length": 4,
+			"linked_switch_pos": [
+				-1,
+				-1
+			],
+			"max_diff": 3,
+			"min_diff": 1,
+			"period": 3.6,
+			"phase": 1.2,
+			"pos": [
+				14,
+				11
+			],
+			"start_open": false
+		},
+		{
+			"active_dur": 0.95,
+			"damage": 6,
+			"dir": [
+				0,
+				1
+			],
+			"id": "ch4_sc_c2",
+			"kind": "SHOCK_COIL",
+			"length": 4,
+			"linked_switch_pos": [
+				-1,
+				-1
+			],
+			"max_diff": 3,
+			"min_diff": 1,
+			"period": 3.6,
+			"phase": 2.4,
+			"pos": [
+				21,
+				11
+			],
+			"start_open": false
+		},
+		{
+			"active_dur": 0.95,
+			"damage": 6,
+			"dir": [
+				0,
+				1
+			],
+			"id": "ch4_sc_clx",
+			"kind": "SHOCK_COIL",
+			"length": 3,
+			"linked_switch_pos": [
+				-1,
+				-1
+			],
+			"max_diff": 3,
+			"min_diff": 1,
+			"period": 3.4,
+			"phase": 1.6,
+			"pos": [
+				36,
+				12
+			],
+			"start_open": false
+		},
+		{
+			"active_dur": 2.5,
+			"damage": 0,
+			"dir": [
+				0,
+				1
+			],
+			"id": "ch4_gate_std",
+			"kind": "WINCH_GATE",
+			"length": 1,
+			"linked_switch_pos": [
+				31,
+				14
+			],
+			"max_diff": 1,
+			"min_diff": 1,
+			"period": 5.0,
+			"phase": 0.0,
+			"pos": [
+				33,
+				13
+			],
+			"start_open": true
+		},
+		{
+			"active_dur": 2.5,
+			"damage": 0,
+			"dir": [
+				0,
+				1
+			],
+			"id": "ch4_gate_hard",
+			"kind": "WINCH_GATE",
+			"length": 1,
+			"linked_switch_pos": [
+				31,
+				14
+			],
+			"max_diff": 3,
+			"min_diff": 2,
+			"period": 5.0,
+			"phase": 0.0,
+			"pos": [
+				33,
+				13
+			],
+			"start_open": false
+		},
+		{
+			"active_dur": 1.05,
+			"damage": 0,
+			"dir": [
+				0,
+				1
+			],
+			"id": "ch4_hoist_se",
+			"kind": "FORGE_HOIST",
+			"length": 2,
+			"linked_switch_pos": [
+				37,
+				20
+			],
+			"max_diff": 3,
+			"min_diff": 1,
+			"period": 5.2,
+			"phase": 0.3,
+			"pos": [
+				38,
+				20
+			],
+			"start_open": false
+		},
+		{
+			"active_dur": 1.25,
+			"damage": 0,
+			"dir": [
+				0,
+				1
+			],
+			"id": "ch4_seal_n",
+			"kind": "SEAL_LOCK",
+			"length": 1,
+			"linked_switch_pos": [
+				-1,
+				-1
+			],
+			"max_diff": 3,
+			"min_diff": 1,
+			"period": 1.25,
+			"phase": 0.0,
+			"pos": [
+				26,
+				3
+			],
+			"start_open": false
+		},
+		{
+			"active_dur": 1.25,
+			"damage": 0,
+			"dir": [
+				0,
+				-1
+			],
+			"id": "ch4_seal_s",
+			"kind": "SEAL_LOCK",
+			"length": 1,
+			"linked_switch_pos": [
+				-1,
+				-1
+			],
+			"max_diff": 3,
+			"min_diff": 1,
+			"period": 1.25,
+			"phase": 0.0,
+			"pos": [
+				30,
+				24
+			],
+			"start_open": false
+		},
+		{
+			"active_dur": 0.95,
+			"damage": 7,
+			"dir": [
+				1,
+				0
+			],
+			"id": "ch4_sc_h",
+			"kind": "SHOCK_COIL",
+			"length": 3,
+			"linked_switch_pos": [
+				-1,
+				-1
+			],
+			"max_diff": 3,
+			"min_diff": 2,
+			"period": 3.2,
+			"phase": 2.0,
+			"pos": [
+				29,
+				10
+			],
+			"start_open": false
+		},
+		{
+			"active_dur": 0.95,
+			"damage": 8,
+			"dir": [
+				1,
+				0
+			],
+			"id": "ch4_sc_a",
+			"kind": "SHOCK_COIL",
+			"length": 3,
+			"linked_switch_pos": [
+				-1,
+				-1
+			],
+			"max_diff": 3,
+			"min_diff": 3,
+			"period": 3.1,
+			"phase": 2.6,
+			"pos": [
+				35,
+				17
+			],
+			"start_open": false
+		}
+	],
+	"player_pos": [
+		4,
+		13
+	],
+	"props": [
+		{
+			"id": "p_400",
+			"max_diff": 3,
+			"min_diff": 1,
+			"name": "Sapphire Prism NW",
+			"orientation": "SE",
+			"pos": [
+				13,
+				10
+			],
+			"prop_kind": "PRISM"
+		},
+		{
+			"id": "p_401",
+			"max_diff": 3,
+			"min_diff": 1,
+			"name": "Sapphire Prism NE",
+			"orientation": "SW",
+			"pos": [
+				22,
+				10
+			],
+			"prop_kind": "PRISM"
+		},
+		{
+			"id": "p_402",
+			"max_diff": 3,
+			"min_diff": 1,
+			"name": "Sapphire Prism SE",
+			"orientation": "NW",
+			"pos": [
+				22,
+				16
+			],
+			"prop_kind": "PRISM"
+		},
+		{
+			"id": "p_403",
+			"max_diff": 3,
+			"min_diff": 1,
+			"name": "Sapphire Prism SW",
+			"orientation": "NE",
+			"pos": [
+				13,
+				16
+			],
+			"prop_kind": "PRISM"
+		},
+		{
+			"id": "p_404",
+			"max_diff": 3,
+			"min_diff": 1,
+			"name": "Transept Relay Prism",
+			"orientation": "SW",
+			"pos": [
+				23,
+				5
+			],
+			"prop_kind": "PRISM"
+		},
+		{
+			"id": "p_405",
+			"max_diff": 3,
+			"min_diff": 1,
+			"name": "Apse Brazier",
+			"orientation": "NE",
+			"pos": [
+				3,
+				15
+			],
+			"prop_kind": "BRAZIER"
+		},
+		{
+			"id": "p_406",
+			"max_diff": 3,
+			"min_diff": 1,
+			"name": "Mirror Brazier",
+			"orientation": "NE",
+			"pos": [
+				13,
+				12
+			],
+			"prop_kind": "BRAZIER"
+		},
+		{
+			"id": "p_407",
+			"max_diff": 3,
+			"min_diff": 1,
+			"name": "South Crypt Brazier",
+			"orientation": "NE",
+			"pos": [
+				23,
+				23
+			],
+			"prop_kind": "BRAZIER"
+		},
+		{
+			"id": "p_408",
+			"max_diff": 3,
+			"min_diff": 1,
+			"name": "Sanctum Brazier",
+			"orientation": "NE",
+			"pos": [
+				36,
+				16
+			],
+			"prop_kind": "BRAZIER"
+		},
+		{
+			"id": "p_409",
+			"max_diff": 3,
+			"min_diff": 1,
+			"name": "Altar Brazier",
+			"orientation": "NE",
+			"pos": [
+				40,
+				7
+			],
+			"prop_kind": "BRAZIER"
+		},
+		{
+			"id": "p_410",
+			"max_diff": 3,
+			"min_diff": 1,
+			"name": "Relay Cask",
+			"orientation": "NE",
+			"pos": [
+				17,
+				10
+			],
+			"prop_kind": "OIL_CASK"
+		},
+		{
+			"id": "p_411",
+			"max_diff": 3,
+			"min_diff": 1,
+			"name": "South Oil Cask",
+			"orientation": "NE",
+			"pos": [
+				25,
+				23
+			],
+			"prop_kind": "OIL_CASK"
+		},
+		{
+			"id": "p_412",
+			"max_diff": 3,
+			"min_diff": 1,
+			"name": "Sanctum Cask",
+			"orientation": "NE",
+			"pos": [
+				37,
+				16
+			],
+			"prop_kind": "OIL_CASK"
+		},
+		{
+			"id": "p_413",
+			"max_diff": 1,
+			"min_diff": 1,
+			"name": "Spare Cask",
+			"orientation": "NE",
+			"pos": [
+				6,
+				10
+			],
+			"prop_kind": "OIL_CASK"
+		},
+		{
+			"id": "p_414",
+			"max_diff": 2,
+			"min_diff": 1,
+			"name": "Transept Cask",
+			"orientation": "NE",
+			"pos": [
+				14,
+				5
+			],
+			"prop_kind": "OIL_CASK"
+		},
+		{
+			"id": "p_415",
+			"max_diff": 3,
+			"min_diff": 1,
+			"name": "Ice-Slide Boulder",
+			"orientation": "NE",
+			"pos": [
+				13,
+				22
+			],
+			"prop_kind": "BOULDER"
+		},
+		{
+			"id": "p_416",
+			"max_diff": 3,
+			"min_diff": 1,
+			"name": "Gate-Weight Boulder",
+			"orientation": "NE",
+			"pos": [
+				31,
+				15
+			],
+			"prop_kind": "BOULDER"
+		},
+		{
+			"id": "p_417",
+			"max_diff": 3,
+			"min_diff": 1,
+			"name": "Crystal-Veined Pillar",
+			"orientation": "NE",
+			"pos": [
+				14,
+				24
+			],
+			"prop_kind": "CRUMBLING_PILLAR"
+		},
+		{
+			"id": "p_418",
+			"max_diff": 3,
+			"min_diff": 1,
+			"name": "Crystal-Veined Pillar",
+			"orientation": "NE",
+			"pos": [
+				17,
+				24
+			],
+			"prop_kind": "CRUMBLING_PILLAR"
+		},
+		{
+			"id": "p_419",
+			"max_diff": 3,
+			"min_diff": 1,
+			"name": "Sanctum Cover Pillar",
+			"orientation": "NE",
+			"pos": [
+				36,
+				10
+			],
+			"prop_kind": "CRUMBLING_PILLAR"
+		},
+		{
+			"id": "p_420",
+			"max_diff": 3,
+			"min_diff": 1,
+			"name": "Choir Cover Pillar",
+			"orientation": "NE",
+			"pos": [
+				38,
+				19
+			],
+			"prop_kind": "CRUMBLING_PILLAR"
+		},
+		{
+			"id": "p_421",
+			"max_diff": 3,
+			"min_diff": 1,
+			"name": "Nave Cover Pillar",
+			"orientation": "NE",
+			"pos": [
+				12,
+				17
+			],
+			"prop_kind": "CRUMBLING_PILLAR"
+		},
+		{
+			"id": "p_422",
+			"max_diff": 3,
+			"min_diff": 1,
+			"name": "Conductive Mirror Anvil",
+			"orientation": "NE",
+			"pos": [
+				19,
+				13
+			],
+			"prop_kind": "FORGE_ANVIL"
+		},
+		{
+			"id": "p_423",
+			"max_diff": 3,
+			"min_diff": 1,
+			"name": "North Capacitor Anvil",
+			"orientation": "NE",
+			"pos": [
+				20,
+				5
+			],
+			"prop_kind": "FORGE_ANVIL"
+		},
+		{
+			"id": "p_424",
+			"max_diff": 3,
+			"min_diff": 1,
+			"name": "NW Astral Shrine",
+			"orientation": "NE",
+			"pos": [
+				3,
+				3
+			],
+			"prop_kind": "SHRINE"
+		},
+		{
+			"id": "p_425",
+			"max_diff": 3,
+			"min_diff": 1,
+			"name": "NE Choir Shrine",
+			"orientation": "NE",
+			"pos": [
+				40,
+				3
+			],
+			"prop_kind": "SHRINE"
+		}
+	],
+	"room_meta": [
+		{
+			"name": "West Reliquary Apse (z=3)",
+			"rect": [
+				2,
+				9,
+				7,
+				9
+			]
+		},
+		{
+			"name": "North Reflecting Transept",
+			"rect": [
+				11,
+				2,
+				17,
+				6
+			]
+		},
+		{
+			"name": "Central Prism-Relay Nave",
+			"rect": [
+				11,
+				9,
+				13,
+				10
+			]
+		},
+		{
+			"name": "South Frost-Mirror Transept",
+			"rect": [
+				11,
+				20,
+				21,
+				6
+			]
+		},
+		{
+			"name": "High-Cantor's Sanctum",
+			"rect": [
+				34,
+				2,
+				8,
+				24
+			]
+		}
+	],
+	"scenic_landmarks": [
+		{
+			"axis": "Z",
+			"color_kind": "SAPPHIRE",
+			"dir": [
+				0,
+				1
+			],
+			"kind": "ROSE_WINDOW",
+			"pos": [
+				13,
+				1
+			],
+			"scale": 1.1
+		},
+		{
+			"axis": "Z",
+			"color_kind": "SAPPHIRE",
+			"dir": [
+				0,
+				1
+			],
+			"kind": "ROSE_WINDOW",
+			"pos": [
+				24,
+				1
+			],
+			"scale": 1.1
+		},
+		{
+			"axis": "Z",
+			"color_kind": "SAPPHIRE",
+			"dir": [
+				0,
+				1
+			],
+			"kind": "ROSE_WINDOW",
+			"pos": [
+				37,
+				1
+			],
+			"scale": 1.1
+		},
+		{
+			"axis": "Z",
+			"color_kind": "SAPPHIRE",
+			"dir": [
+				0,
+				1
+			],
+			"kind": "SCENIC_WATERFALL",
+			"pos": [
+				25,
+				9
+			],
+			"scale": 1.0
+		},
+		{
+			"axis": "Z",
+			"color_kind": "SAPPHIRE",
+			"dir": [
+				0,
+				1
+			],
+			"kind": "SCENIC_WATERFALL",
+			"pos": [
+				30,
+				2
+			],
+			"scale": 1.0
+		},
+		{
+			"axis": "X",
+			"color_kind": "SAPPHIRE",
+			"dir": [
+				1,
+				0
+			],
+			"kind": "WARRIOR_STATUE",
+			"pos": [
+				3,
+				10
+			],
+			"scale": 1.0
+		},
+		{
+			"axis": "X",
+			"color_kind": "SAPPHIRE",
+			"dir": [
+				1,
+				0
+			],
+			"kind": "WARRIOR_STATUE",
+			"pos": [
+				34,
+				12
+			],
+			"scale": 1.0
+		}
+	],
+	"stairs_pos": [
+		39,
+		9
+	],
+	"surfaces": [
+		{
+			"kind": "WET",
+			"pos": [
+				16,
+				12
+			],
+			"vol": 2
+		},
+		{
+			"kind": "WET",
+			"pos": [
+				17,
+				12
+			],
+			"vol": 2
+		},
+		{
+			"kind": "WET",
+			"pos": [
+				18,
+				12
+			],
+			"vol": 2
+		},
+		{
+			"kind": "WET",
+			"pos": [
+				19,
+				12
+			],
+			"vol": 2
+		},
+		{
+			"kind": "WET",
+			"pos": [
+				16,
+				13
+			],
+			"vol": 2
+		},
+		{
+			"kind": "WET",
+			"pos": [
+				17,
+				13
+			],
+			"vol": 2
+		},
+		{
+			"kind": "WET",
+			"pos": [
+				18,
+				13
+			],
+			"vol": 2
+		},
+		{
+			"kind": "WET",
+			"pos": [
+				19,
+				13
+			],
+			"vol": 2
+		},
+		{
+			"kind": "WET",
+			"pos": [
+				16,
+				14
+			],
+			"vol": 2
+		},
+		{
+			"kind": "WET",
+			"pos": [
+				17,
+				14
+			],
+			"vol": 2
+		},
+		{
+			"kind": "WET",
+			"pos": [
+				18,
+				14
+			],
+			"vol": 2
+		},
+		{
+			"kind": "WET",
+			"pos": [
+				19,
+				14
+			],
+			"vol": 2
+		},
+		{
+			"kind": "ICE",
+			"pos": [
+				15,
+				11
+			],
+			"vol": 2
+		},
+		{
+			"kind": "ICE",
+			"pos": [
+				16,
+				11
+			],
+			"vol": 2
+		},
+		{
+			"kind": "ICE",
+			"pos": [
+				17,
+				11
+			],
+			"vol": 2
+		},
+		{
+			"kind": "ICE",
+			"pos": [
+				18,
+				11
+			],
+			"vol": 2
+		},
+		{
+			"kind": "ICE",
+			"pos": [
+				19,
+				11
+			],
+			"vol": 2
+		},
+		{
+			"kind": "ICE",
+			"pos": [
+				20,
+				11
+			],
+			"vol": 2
+		},
+		{
+			"kind": "ICE",
+			"pos": [
+				15,
+				15
+			],
+			"vol": 2
+		},
+		{
+			"kind": "ICE",
+			"pos": [
+				16,
+				15
+			],
+			"vol": 2
+		},
+		{
+			"kind": "ICE",
+			"pos": [
+				17,
+				15
+			],
+			"vol": 2
+		},
+		{
+			"kind": "ICE",
+			"pos": [
+				18,
+				15
+			],
+			"vol": 2
+		},
+		{
+			"kind": "ICE",
+			"pos": [
+				19,
+				15
+			],
+			"vol": 2
+		},
+		{
+			"kind": "ICE",
+			"pos": [
+				20,
+				15
+			],
+			"vol": 2
+		},
+		{
+			"kind": "ICE",
+			"pos": [
+				13,
+				13
+			],
+			"vol": 2
+		},
+		{
+			"kind": "ICE",
+			"pos": [
+				14,
+				13
+			],
+			"vol": 2
+		},
+		{
+			"kind": "ICE",
+			"pos": [
+				21,
+				13
+			],
+			"vol": 2
+		},
+		{
+			"kind": "ICE",
+			"pos": [
+				22,
+				13
+			],
+			"vol": 2
+		},
+		{
+			"kind": "WET",
+			"pos": [
+				16,
+				4
+			],
+			"vol": 2
+		},
+		{
+			"kind": "WET",
+			"pos": [
+				17,
+				4
+			],
+			"vol": 2
+		},
+		{
+			"kind": "WET",
+			"pos": [
+				18,
+				4
+			],
+			"vol": 2
+		},
+		{
+			"kind": "WET",
+			"pos": [
+				19,
+				4
+			],
+			"vol": 2
+		},
+		{
+			"kind": "WET",
+			"pos": [
+				20,
+				4
+			],
+			"vol": 2
+		},
+		{
+			"kind": "WET",
+			"pos": [
+				16,
+				5
+			],
+			"vol": 2
+		},
+		{
+			"kind": "WET",
+			"pos": [
+				17,
+				5
+			],
+			"vol": 2
+		},
+		{
+			"kind": "WET",
+			"pos": [
+				18,
+				5
+			],
+			"vol": 2
+		},
+		{
+			"kind": "WET",
+			"pos": [
+				19,
+				5
+			],
+			"vol": 2
+		},
+		{
+			"kind": "WET",
+			"pos": [
+				20,
+				5
+			],
+			"vol": 2
+		},
+		{
+			"kind": "WET",
+			"pos": [
+				16,
+				6
+			],
+			"vol": 2
+		},
+		{
+			"kind": "WET",
+			"pos": [
+				17,
+				6
+			],
+			"vol": 2
+		},
+		{
+			"kind": "WET",
+			"pos": [
+				18,
+				6
+			],
+			"vol": 2
+		},
+		{
+			"kind": "WET",
+			"pos": [
+				19,
+				6
+			],
+			"vol": 2
+		},
+		{
+			"kind": "WET",
+			"pos": [
+				20,
+				6
+			],
+			"vol": 2
+		},
+		{
+			"kind": "ICE",
+			"pos": [
+				12,
+				22
+			],
+			"vol": 2
+		},
+		{
+			"kind": "ICE",
+			"pos": [
+				13,
+				22
+			],
+			"vol": 2
+		},
+		{
+			"kind": "ICE",
+			"pos": [
+				14,
+				22
+			],
+			"vol": 2
+		},
+		{
+			"kind": "ICE",
+			"pos": [
+				15,
+				22
+			],
+			"vol": 2
+		},
+		{
+			"kind": "ICE",
+			"pos": [
+				16,
+				22
+			],
+			"vol": 2
+		},
+		{
+			"kind": "ICE",
+			"pos": [
+				17,
+				22
+			],
+			"vol": 2
+		},
+		{
+			"kind": "OIL",
+			"pos": [
+				24,
+				22
+			],
+			"vol": 2
+		},
+		{
+			"kind": "OIL",
+			"pos": [
+				25,
+				22
+			],
+			"vol": 2
+		},
+		{
+			"kind": "OIL",
+			"pos": [
+				26,
+				22
+			],
+			"vol": 2
+		},
+		{
+			"kind": "OIL",
+			"pos": [
+				27,
+				22
+			],
+			"vol": 2
+		},
+		{
+			"kind": "OIL",
+			"pos": [
+				24,
+				23
+			],
+			"vol": 2
+		},
+		{
+			"kind": "OIL",
+			"pos": [
+				25,
+				23
+			],
+			"vol": 2
+		},
+		{
+			"kind": "OIL",
+			"pos": [
+				26,
+				23
+			],
+			"vol": 2
+		},
+		{
+			"kind": "OIL",
+			"pos": [
+				27,
+				23
+			],
+			"vol": 2
+		}
+	],
+	"tags": [
+		"chapter4",
+		"mirror_catacombs",
+		"flagship",
+		"prism_chain",
+		"ice_shock"
+	],
+	"terrain_rows": [
+		"############################################",
+		"############################################",
+		"##........#..................XXX.#........##",
+		"##........#.....~.~.~.~.~.~..XXX.#........##",
+		"##........#....0000000.......XXX.#........##",
+		"##.........rrrrrrrrrrrr......0.0..........##",
+		"##........#....0000000.......XXX.#........##",
+		"##........#..................XXX.#...22222##",
+		"##........######C############....#...22222##",
+		"##3333322...............XXX......#rrr<2222##",
+		"##3333322...............XXX......#...22222##",
+		"##33333>>......000000...XXX......#...22222##",
+		"##3333322......000000...XXX......#........##",
+		"##333332W..rrrr000000...XXX.......rrrrr...##",
+		"##3333322......000000...XXX......#........##",
+		"##33333>>......000000...XXX......#........##",
+		"##3333322...............XXX......#........##",
+		"##3333322...............XXX......#........##",
+		"##......................XXX......#........##",
+		"##........############C######....#........##",
+		"##........#.....~.~XXX~.~.~......#........##",
+		"##........#........XXX.000000....#..333333##",
+		"##.................BBB.000000.......333333##",
+		"##........#........XXX.000000....#..333333##",
+		"##........#........XXX.000000....#..333333##",
+		"##........#........XXX...........#..333333##",
+		"############################################",
+		"############################################"
+	],
+	"title": "Orlov's Mirror Catacombs",
+	"traps": [
+		{
+			"jet_dir": [
+				0,
+				-1
+			],
+			"jet_kind": "WALL_GALE_VENT",
+			"kind": "PRESSURE_PLATE",
+			"max_diff": 3,
+			"min_diff": 1,
+			"nozzle_pos": [
+				27,
+				26
+			],
+			"pos": [
+				27,
+				24
+			],
+			"revealed": true
+		}
+	],
+	"version": 1,
+	"wall_hazards": [
+		{
+			"flow_dir": [
+				0,
+				1
+			],
+			"kind": "WATER_GRATE",
+			"pos": [
+				18,
+				1
+			]
+		},
+		{
+			"flow_dir": [
+				0,
+				-1
+			],
+			"kind": "OIL_PIPE",
+			"pos": [
+				26,
+				26
+			]
+		}
+	],
+	"waterfall_flumes": []
+}

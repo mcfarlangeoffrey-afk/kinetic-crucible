@@ -8,6 +8,7 @@ class_name PropRig3D
 static var _pbr_cache: Dictionary = {} # Static shared procedural PBR albedo + normal textures (generated once!)
 static var _prop_glb_cache: Dictionary = {} # Static shared Blender sculpted PBR .glb PackedScenes!
 static var _shared_prop_env: Environment = null
+static var _shared_brazier_coal_shader: Shader = null
 
 static func _load_prop_glb(glb_name: String) -> Node3D:
 	var path: String = "res://models/props/%s.glb" % glb_name
@@ -46,6 +47,161 @@ static func _collect_unique_materials(root: Node) -> Array[StandardMaterial3D]:
 		for ch in cur.get_children():
 			stack.append(ch)
 	return out
+
+static func _collect_unique_shader_materials(root: Node) -> Array[ShaderMaterial]:
+	var out: Array[ShaderMaterial] = []
+	if root == null:
+		return out
+	var stack: Array[Node] = [root]
+	while not stack.is_empty():
+		var cur: Node = stack.pop_back()
+		if cur is MeshInstance3D:
+			var mi := cur as MeshInstance3D
+			var mat: Material = mi.material_override
+			if mat == null and mi.mesh != null and mi.mesh.get_surface_count() > 0:
+				mat = mi.get_active_material(0)
+			if mat is ShaderMaterial:
+				var sm := mat as ShaderMaterial
+				if not out.has(sm):
+					out.append(sm)
+		for ch in cur.get_children():
+			stack.append(ch)
+	return out
+
+static func _get_brazier_coal_shader() -> Shader:
+	if _shared_brazier_coal_shader != null:
+		return _shared_brazier_coal_shader
+	var sh := Shader.new()
+	sh.code = """shader_type spatial;
+render_mode blend_mix, depth_draw_opaque, cull_back, diffuse_burley, specular_schlick_ggx;
+
+uniform sampler2D coal_albedo_tex : source_color, filter_linear_mipmap, repeat_enable;
+uniform float lit_amount : hint_range(0.0, 1.0) = 1.0;
+uniform float pulse_speed : hint_range(0.2, 6.0) = 1.85;
+uniform float height_min = -0.17;
+uniform float height_max = 0.20;
+uniform float chunk_scale = 6.2;
+
+varying vec3 v_local_pos;
+varying vec3 v_local_norm;
+varying float v_world_seed;
+
+vec3 _hash33(vec3 p3) {
+	p3 = fract(p3 * vec3(0.1031, 0.1030, 0.0973));
+	p3 += dot(p3, p3.yxz + 33.33);
+	return fract((p3.xxy + p3.yxx) * p3.zyx);
+}
+
+float _voronoi_edge3(vec3 x) {
+	vec3 n = floor(x);
+	vec3 f = fract(x);
+	float md1 = 8.0;
+	float md2 = 8.0;
+	for (int k = -1; k <= 1; k++) {
+		for (int j = -1; j <= 1; j++) {
+			for (int i = -1; i <= 1; i++) {
+				vec3 g = vec3(float(i), float(j), float(k));
+				vec3 o = _hash33(n + g);
+				vec3 r = g + o - f;
+				float d = dot(r, r);
+				if (d < md1) {
+					md2 = md1;
+					md1 = d;
+				} else if (d < md2) {
+					md2 = d;
+				}
+			}
+		}
+	}
+	return sqrt(md2) - sqrt(md1);
+}
+
+void vertex() {
+	v_local_pos = VERTEX;
+	v_local_norm = normalize(NORMAL);
+	vec3 wp = MODEL_MATRIX[3].xyz;
+	v_world_seed = fract(sin(dot(wp.xz, vec2(12.9898, 78.233))) * 43758.5453) * 6.28318;
+}
+
+void fragment() {
+	vec3 q = v_local_pos * chunk_scale;
+	q += 0.24 * sin(q.yzx * 1.9 + vec3(1.1, 2.7, 4.3));
+	float edge = _voronoi_edge3(q);
+
+	vec3 tex_c = texture(coal_albedo_tex, v_local_pos.xz * 2.4 + vec2(0.5)).rgb;
+	float tex_fiss = clamp((tex_c.r - tex_c.b) * 1.35, 0.0, 1.0);
+
+	float crack_deep = 1.0 - smoothstep(0.035, 0.25, edge);
+	float crack_core = 1.0 - smoothstep(0.012, 0.11, edge);
+
+	float up_n = clamp(normalize(v_local_norm).y, 0.0, 1.0);
+	float slope_crev = 1.0 - smoothstep(0.28, 0.86, up_n);
+	float h_u = clamp((v_local_pos.y - height_min) / max(0.05, height_max - height_min), 0.0, 1.0);
+	float low_bed = 1.0 - smoothstep(0.22, 0.80, h_u);
+	float rad_u = clamp(length(v_local_pos.xz) / 0.42, 0.0, 1.0);
+	float center_heat = 1.0 - smoothstep(0.50, 0.98, rad_u);
+
+	float geo_crev = clamp(slope_crev * 0.58 + low_bed * 0.62, 0.0, 1.0);
+	float raw_crev = clamp(
+		crack_deep * (0.64 + 0.56 * geo_crev)
+		+ tex_fiss * (0.24 + 0.34 * geo_crev)
+		+ geo_crev * low_bed * 0.30,
+		0.0, 1.0
+	);
+	float chunk_cap = smoothstep(0.18, 0.44, edge) * smoothstep(0.46, 0.88, up_n) * smoothstep(0.32, 0.74, h_u);
+	float ember_base = clamp(raw_crev * (0.68 + 0.42 * center_heat) * (1.0 - chunk_cap * 0.94), 0.0, 1.0);
+
+	float lit = clamp(lit_amount, 0.0, 1.0);
+	float wave1 = sin(TIME * pulse_speed + v_world_seed + v_local_pos.x * 5.2 - v_local_pos.z * 4.1);
+	float wave2 = sin(TIME * (pulse_speed * 1.73) - v_world_seed * 1.7 + v_local_pos.z * 8.4 + v_local_pos.x * 6.3);
+	float breath = 0.78 + 0.16 * wave1 + 0.09 * wave2;
+	float heat = clamp(ember_base * breath * lit, 0.0, 1.0);
+	float core_heat = clamp((crack_core * 0.86 + ember_base * ember_base * 0.52) * breath * (0.66 + 0.34 * center_heat) * lit, 0.0, 1.0);
+
+	vec3 soot_col = vec3(0.03, 0.025, 0.025);
+	vec3 ash_col = vec3(0.088, 0.082, 0.080);
+	float ash_mask = clamp(chunk_cap * (0.34 + 0.44 * rad_u) * (0.50 + 0.50 * (1.0 - tex_fiss)), 0.0, 0.52);
+	vec3 char_alb = mix(soot_col, ash_col, ash_mask * mix(0.68, 0.30, lit));
+
+	vec3 c_cherry = vec3(0.86, 0.07, 0.008);
+	vec3 c_orange = vec3(2.25, 0.56, 0.035);
+	vec3 c_gold = vec3(3.05, 1.68, 0.30);
+	vec3 ember_col = mix(vec3(0.0), c_cherry, smoothstep(0.14, 0.42, heat));
+	ember_col = mix(ember_col, c_orange, smoothstep(0.42, 0.76, heat));
+	ember_col = mix(ember_col, c_gold, smoothstep(0.58, 0.96, core_heat) * 0.80);
+
+	float ember_blend = smoothstep(0.18, 0.76, heat);
+	ALBEDO = mix(char_alb, vec3(0.24, 0.055, 0.014), ember_blend);
+	EMISSION = ember_col * lit;
+	ROUGHNESS = mix(0.90, 0.35, ember_blend);
+	METALLIC = 0.04;
+	SPECULAR = mix(0.26, 0.52, ember_blend);
+}
+"""
+	_shared_brazier_coal_shader = sh
+	return sh
+
+static func _make_brazier_coal_material(h_min: float = -0.17, h_max: float = 0.20) -> ShaderMaterial:
+	var coal_pbr: Dictionary = _get_pbr_pair("coals")
+	var smat := ShaderMaterial.new()
+	smat.shader = _get_brazier_coal_shader()
+	if coal_pbr.has("albedo") and coal_pbr["albedo"] is Texture2D:
+		smat.set_shader_parameter("coal_albedo_tex", coal_pbr["albedo"])
+	smat.set_shader_parameter("lit_amount", 1.0)
+	smat.set_shader_parameter("height_min", h_min)
+	smat.set_shader_parameter("height_max", h_max)
+	return smat
+
+static func _apply_material_override_recursive(root: Node, mat: Material) -> void:
+	if root == null:
+		return
+	var stack: Array[Node] = [root]
+	while not stack.is_empty():
+		var cur: Node = stack.pop_back()
+		if cur is MeshInstance3D:
+			(cur as MeshInstance3D).material_override = mat
+		for ch in cur.get_children():
+			stack.append(ch)
 
 static func _get_shared_prop_env() -> Environment:
 	if _shared_prop_env != null:
@@ -597,14 +753,11 @@ func _build_3d_brazier() -> void:
 		prop_root.add_child(body_glb)
 		crystal_mesh = Node3D.new()
 		crystal_mesh.position = Vector3(0.0, 0.14, 0.0)
-		crystal_mesh.scale = Vector3(0.62, 0.36, 0.62)
+		crystal_mesh.scale = Vector3(0.66, 0.62, 0.66)
 		prop_root.add_child(crystal_mesh)
 		crystal_mesh.add_child(coal_glb)
-		for cmat in _collect_unique_materials(coal_glb):
-			cmat.albedo_color = Color("#b84b18")
-			cmat.emission_enabled = true
-			cmat.emission = Color("#ea580c")
-			cmat.emission_energy_multiplier = 1.15
+		var coal_smat: ShaderMaterial = _make_brazier_coal_material(-0.17, 0.20)
+		_apply_material_override_recursive(coal_glb, coal_smat)
 		return
 	if body_glb != null:
 		body_glb.free()
@@ -612,7 +765,6 @@ func _build_3d_brazier() -> void:
 		coal_glb.free()
 	# Forged dark-iron tripod cauldron bowl with hammered PBR steel & fractured glowing charcoal coals!
 	var iron_pbr: Dictionary = _get_pbr_pair("hammered_iron")
-	var coal_pbr: Dictionary = _get_pbr_pair("coals")
 	var iron_mat := StandardMaterial3D.new()
 	iron_mat.albedo_texture = iron_pbr["albedo"]
 	iron_mat.normal_enabled = true
@@ -627,15 +779,7 @@ func _build_3d_brazier() -> void:
 	rim_mat.roughness = 0.28
 	rim_mat.metallic = 0.82
 
-	var coal_mat := StandardMaterial3D.new()
-	coal_mat.albedo_texture = coal_pbr["albedo"]
-	coal_mat.normal_enabled = true
-	coal_mat.normal_texture = coal_pbr["normal"]
-	coal_mat.albedo_color = Color("#ff8a3d")
-	coal_mat.emission_enabled = true
-	coal_mat.emission_texture = coal_pbr["albedo"]
-	coal_mat.emission = Color("#ff7b1c")
-	coal_mat.emission_energy_multiplier = 1.85
+	var coal_mat: ShaderMaterial = _make_brazier_coal_material(-0.13, 0.13)
 
 	# 3 forged-iron splayed tripod legs
 	for li in range(3):
@@ -690,6 +834,8 @@ func _build_3d_brazier() -> void:
 
 func set_snuffed() -> void:
 	if crystal_mesh != null:
+		for smat in _collect_unique_shader_materials(crystal_mesh):
+			smat.set_shader_parameter("lit_amount", 0.0)
 		for mat in _collect_unique_materials(crystal_mesh):
 			mat.albedo_color = Color("#242a34")
 			mat.emission_enabled = false
@@ -699,6 +845,8 @@ func set_snuffed() -> void:
 
 func set_lit() -> void:
 	if crystal_mesh != null:
+		for smat in _collect_unique_shader_materials(crystal_mesh):
+			smat.set_shader_parameter("lit_amount", 1.0)
 		for mat in _collect_unique_materials(crystal_mesh):
 			mat.albedo_color = Color.WHITE if mat.albedo_texture != null else Color("#ea580c")
 			mat.emission_enabled = true

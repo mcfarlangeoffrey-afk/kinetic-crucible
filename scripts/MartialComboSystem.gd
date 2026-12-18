@@ -48,6 +48,8 @@ var glint_perfect: bool = false
 var primed_target: Dictionary = {}
 var last_rmb_spell_id: String = ""
 var pending_anvil_grade: String = ""
+var _coil_loop_active: bool = false
+var _plunge_loop_active: bool = false
 
 # Telemetry & HUD / Dojo snapshot scalars
 var last_combo_id: String = ""
@@ -61,7 +63,17 @@ func _init(controller, host: Node2D) -> void:
 	rt = controller
 	m = host
 
+func _stop_combo_loops(fade_sec: float = 0.08) -> void:
+	if m != null and m.sfx != null:
+		if _coil_loop_active:
+			m.sfx.stop_loop("_combo_coil", fade_sec)
+		if _plunge_loop_active:
+			m.sfx.stop_loop("_anvil_plunge", fade_sec)
+	_coil_loop_active = false
+	_plunge_loop_active = false
+
 func cleanup() -> void:
+	_stop_combo_loops(0.08)
 	rt = null
 	m = null
 	primed_target = {}
@@ -73,6 +85,7 @@ func is_active_for_hero() -> bool:
 
 func reset_state(silent: bool = true) -> void:
 	var had_pause_coil: bool = (state in [STATE_E1_COIL, STATE_L2_COIL, STATE_SKYHOOK_AIR] and glint_emitted)
+	_stop_combo_loops(0.08)
 	state = STATE_IDLE
 	state_t = 0.0
 	glint_emitted = false
@@ -133,6 +146,10 @@ func step(real_dt: float, sim_dt: float) -> void:
 					_emit_glint_cue("SIEGE-BREAKER", false)
 			elif state_t < PAUSE_GLINT_START:
 				step_display = "[E ✓] ▸ [Wait for Gold Flash...]"
+				if not glint_emitted and m.sfx != null:
+					var pw_e1: Vector2 = m.player_ent.get("wpos", rt._tile_center(m.player_ent["pos"]))
+					m.sfx.upsert_loop("_combo_coil", "loop_combo_coil", pw_e1, -18.0, lerpf(0.88, 1.24, clampf(state_t / PAUSE_GLINT_START, 0.0, 1.0)), false, "Hero_Combat")
+					_coil_loop_active = true
 			else:
 				_report_timing("LATE", int(round((state_t - PAUSE_PERFECT_END) * 1000.0)), "SIEGE_BREAKER")
 				reset_state(false)
@@ -145,6 +162,10 @@ func step(real_dt: float, sim_dt: float) -> void:
 					_emit_glint_cue("FURNACE CYCLONE", false)
 			elif state_t < PAUSE_GLINT_START:
 				step_display = "[LMB ✓] ▸ [LMB ✓] ▸ [E Shunt | Wait Flash -> LMB]"
+				if not glint_emitted and m.sfx != null:
+					var pw_l2: Vector2 = m.player_ent.get("wpos", rt._tile_center(m.player_ent["pos"]))
+					m.sfx.upsert_loop("_combo_coil", "loop_combo_coil", pw_l2, -18.0, lerpf(0.88, 1.24, clampf(state_t / PAUSE_GLINT_START, 0.0, 1.0)), false, "Hero_Combat")
+					_coil_loop_active = true
 			else:
 				_report_timing("LATE", int(round((state_t - PAUSE_PERFECT_END) * 1000.0)), "FURNACE_CYCLONE")
 				reset_state(false)
@@ -172,6 +193,10 @@ func step(real_dt: float, sim_dt: float) -> void:
 				pending_anvil_grade = ""
 				reset_state(true)
 				rt.execute_combo_anvil_drop_touchdown(g_p)
+			elif m.sfx != null:
+				var pw_ap: Vector2 = m.player_ent.get("wpos", rt._tile_center(m.player_ent["pos"]))
+				m.sfx.upsert_loop("_anvil_plunge", "loop_anvil_plunge", pw_ap, -11.0, clampf(1.0 + state_t * 0.45, 0.95, 1.35), false, "Hero_Combat")
+				_plunge_loop_active = true
 		STATE_SKYHOOK_AIR:
 			if not bool(rt.jump_active):
 				reset_state(false)
@@ -212,7 +237,10 @@ func _emit_glint_cue(combo_label: String, is_air: bool) -> void:
 	var hz: float = float(m.player_ent.get("height_z", 0.0))
 	var maul_w: Vector2 = pw + rt.aim_dir * 20.0
 	if m.sfx != null:
-		m.sfx.play("ui_arm", -8.5, 1.16 if is_air else 1.06, true)
+		if _coil_loop_active:
+			m.sfx.stop_loop("_combo_coil", 0.08)
+			_coil_loop_active = false
+		m.sfx.play_combo_glint(is_air)
 	if m.diorama_3d != null and m.diorama_3d.active and m.diorama_3d.has_method("spawn_combo_weapon_glint_3d"):
 		m.diorama_3d.spawn_combo_weapon_glint_3d(maul_w, hz + 0.55, Color("#fef08a"), false)
 	_notify_portrait("GLINT_OPEN", combo_label, "", Color("#fef08a"))
@@ -224,6 +252,8 @@ func _notify_portrait(phase: String, combo_name: String, grade: String, col: Col
 func _report_timing(grade: String, delta_ms: int, move_tag: String) -> void:
 	last_grade = grade
 	last_delta_ms = delta_ms
+	if grade == "EARLY" and m != null and m.sfx != null:
+		m.sfx.play_combo_early_miss()
 	if rt != null and rt.apex != null:
 		rt.apex.report_timing(grade, delta_ms, move_tag)
 
@@ -240,7 +270,8 @@ func _eval_air_grade() -> Dictionary:
 	var is_perf: bool = glint_perfect or absf(vz) <= 1.75 or (state_t >= AIR_PERFECT_START_SEC and state_t <= AIR_PERFECT_END_SEC)
 	return {"grade": "PERFECT" if is_perf else "GOOD", "delta_ms": d_ms}
 
-func _complete_finisher(cid: String, title: String, grade: String, delta_ms: int, col: Color) -> void:
+func _complete_finisher(cid: String, title: String, grade: String, delta_ms: int, col: Color, spell_id: String = "") -> void:
+	_stop_combo_loops(0.08)
 	last_combo_id = cid
 	last_combo_title = title
 	last_grade = grade
@@ -252,6 +283,12 @@ func _complete_finisher(cid: String, title: String, grade: String, delta_ms: int
 	if m != null and not m.player_ent.is_empty():
 		var pw: Vector2 = m.player_ent.get("wpos", rt._tile_center(m.player_ent["pos"]))
 		var hz: float = float(m.player_ent.get("height_z", 0.0))
+		if m.sfx != null and not (cid in ["COMBO_ANVIL_DROP", "COMBO_FORGE_SHUNT", "COMBO_CATALYST_PUNT", "COMBO_SHUNT_PUNT"]):
+			var audio_cid: String = "COMBO_SKYHOOK_METEOR" if cid == "COMBO_CRUCIBLE_METEOR" else cid
+			m.sfx.play_combo_finisher(audio_cid, grade, pw, spell_id)
+		if m.sfx != null and grade == "PERFECT":
+			var hid_c: String = rt._get_active_hero_id() if rt != null else str(m.hero_data.get("id", "crag_forge"))
+			m.sfx.play_voice_emblem(hid_c, pw)
 		if m.diorama_3d != null and m.diorama_3d.active and m.diorama_3d.has_method("spawn_combo_weapon_glint_3d"):
 			m.diorama_3d.spawn_combo_weapon_glint_3d(pw + rt.aim_dir * 22.0, hz + 0.45, col, true)
 	state = STATE_IDLE

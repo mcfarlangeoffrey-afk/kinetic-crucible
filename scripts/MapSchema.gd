@@ -8,9 +8,15 @@ class_name MapSchema
 
 const DungeonGenScript = preload("res://scripts/DungeonGen.gd")
 const DioramaLibScript = preload("res://scripts/DioramaLibrary.gd")
+const RubricV5Script = preload("res://scripts/MapRubricV5.gd")
 
 const SCHEMA_VERSION := 1
+const RUBRIC_VERSION := "6.0"
 const MAPS_DIR := "res://data/maps"
+const USER_MAPS_DIR := "user://maps"
+const USER_STAMPS_DIR := "user://stamps"
+const SHARE_CODE_PREFIX := "KC1:"
+const SHARE_CODE_MAX_BYTES := 524288
 
 const MIN_MAP_W := 18
 const MAX_MAP_W := 72
@@ -442,6 +448,8 @@ static func create_blank_map(w: int = 36, h: int = 24, title: String = "Untitled
 	ramps[Vector2i(6, mid_y)] = Vector2i(1, 0)
 	elevation[Vector2i(6, mid_y)] = 1
 
+	var empty_vdiffs: Array[int] = []
+	var empty_tags: Array[String] = []
 	return {
 		"version": SCHEMA_VERSION,
 		"id": sanitize_slug(title),
@@ -487,6 +495,11 @@ static func create_blank_map(w: int = 36, h: int = 24, title: String = "Untitled
 		"room_meta": [],
 		"accident_challenges": [],
 		"difficulty_conditions": {"1": "CLEAR", "2": "CLEAR", "3": "OIL_SEEP"},
+		"verified_diffs": empty_vdiffs,
+		"verified_hash": "",
+		"sim_verified_hash": "",
+		"campaign_chapter": 0,
+		"tags": empty_tags,
 	}
 
 static func resize_map(doc: Dictionary, new_w: int, new_h: int) -> Dictionary:
@@ -569,6 +582,8 @@ static func from_diorama_dict(raw: Dictionary, slug: String = "", biome_depth: i
 		auto_purpose = "Upper supply & slag-smelting gallery moving ore carts, fuel conduits, and molten runoff down toward the deep foundry shafts."
 	elif did == "crucible_spillway":
 		auto_purpose = "Sunken cathedral-dam & twin abyssal spillway locks built to bottle up invading royal regiments before The Crucible Warden's furnace gate."
+	var empty_vdiffs_d: Array[int] = []
+	var empty_tags_d: Array[String] = []
 	var doc: Dictionary = {
 		"version": SCHEMA_VERSION,
 		"id": sanitize_slug(slug if slug != "" else str(raw.get("diorama_id", title))),
@@ -608,6 +623,11 @@ static func from_diorama_dict(raw: Dictionary, slug: String = "", biome_depth: i
 		"room_meta": (raw.get("room_meta", []) as Array).duplicate(true),
 		"accident_challenges": (raw.get("accident_challenges", []) as Array).duplicate(true),
 		"difficulty_conditions": {"1": "CLEAR", "2": "OIL_SEEP", "3": "VOLATILE_AIR"},
+		"verified_diffs": empty_vdiffs_d,
+		"verified_hash": "",
+		"sim_verified_hash": "",
+		"campaign_chapter": 0,
+		"tags": empty_tags_d,
 	}
 
 	for bp in (raw.get("wooden_bridges", {}) as Dictionary).keys():
@@ -626,6 +646,7 @@ static func from_diorama_dict(raw: Dictionary, slug: String = "", biome_depth: i
 		doc["wall_hazards"][whp] = {
 			"kind": str(wh0.get("kind", "WATER_GRATE")),
 			"flow_dir": wh0.get("flow_dir", Vector2i(0, 1)),
+			"continuous_flow": bool(wh0.get("continuous_flow", false)),
 		}
 	for ch0 in raw.get("chandeliers", []):
 		doc["chandeliers"].append({
@@ -664,7 +685,7 @@ static func from_diorama_dict(raw: Dictionary, slug: String = "", biome_depth: i
 		var pts: Array = []
 		for wp in mon0.get("patrol_pts", []):
 			pts.append(wp as Vector2i)
-		doc["monsters"].append({
+		var md_imp: Dictionary = {
 			"id": str(mon0.get("id", "mon_%d" % doc["monsters"].size())),
 			"name": str(mon0.get("name", "Guard")),
 			"archetype": str(mon0.get("archetype", "GOBLIN")),
@@ -676,7 +697,11 @@ static func from_diorama_dict(raw: Dictionary, slug: String = "", biome_depth: i
 			"patrol_pts": pts,
 			"min_diff": int(mon0.get("min_diff", 1)),
 			"max_diff": int(mon0.get("max_diff", 3)),
-		})
+		}
+		var celem_imp: String = str(mon0.get("caster_elem", "")).strip_edges().to_upper()
+		if celem_imp != "":
+			md_imp["caster_elem"] = celem_imp
+		doc["monsters"].append(md_imp)
 	return doc
 
 # ------------------------------------------------------------------------------
@@ -772,6 +797,7 @@ static func compile_to_floor_gen(doc: Dictionary, difficulty: int = 1, rng: Rand
 			"kind": wkind,
 			"ruptured": false,
 			"flow_dir": wh0.get("flow_dir", Vector2i(0, 1)),
+			"continuous_flow": bool(wh0.get("continuous_flow", false)),
 		}
 
 	var chandeliers: Array = []
@@ -868,6 +894,9 @@ static func compile_to_floor_gen(doc: Dictionary, difficulty: int = 1, rng: Rand
 		if bool(mon0.get("is_overseer", false)):
 			md["is_overseer"] = true
 			overseer_ids.append(mid)
+		var celem_c: String = str(mon0.get("caster_elem", "")).strip_edges().to_upper()
+		if celem_c != "":
+			md["caster_elem"] = celem_c
 		var ppts: Array = []
 		for wp in mon0.get("patrol_pts", []):
 			ppts.append(wp as Vector2i)
@@ -1005,11 +1034,14 @@ static func serialize_to_json_dict(doc: Dictionary) -> Dictionary:
 	var wh_arr: Array = []
 	for whp in (doc.get("wall_hazards", {}) as Dictionary).keys():
 		var wh0: Dictionary = doc["wall_hazards"][whp]
-		wh_arr.append({
+		var wh_out: Dictionary = {
 			"pos": _vec2i_to_arr(whp),
 			"kind": str(wh0.get("kind", "WATER_GRATE")),
 			"flow_dir": _vec2i_to_arr(wh0.get("flow_dir", Vector2i(0, 1))),
-		})
+		}
+		if bool(wh0.get("continuous_flow", false)):
+			wh_out["continuous_flow"] = true
+		wh_arr.append(wh_out)
 
 	var surf_arr: Array = []
 	var lv: Dictionary = doc.get("liquid_volume", {})
@@ -1084,7 +1116,7 @@ static func serialize_to_json_dict(doc: Dictionary) -> Dictionary:
 		var pts_j: Array = []
 		for wp in mon0.get("patrol_pts", []):
 			pts_j.append(_vec2i_to_arr(wp))
-		mons_arr.append({
+		var md_j: Dictionary = {
 			"id": str(mon0.get("id", "mon")),
 			"name": str(mon0.get("name", "Guard")),
 			"archetype": str(mon0.get("archetype", "GOBLIN")),
@@ -1096,7 +1128,11 @@ static func serialize_to_json_dict(doc: Dictionary) -> Dictionary:
 			"patrol_pts": pts_j,
 			"min_diff": int(mon0.get("min_diff", 1)),
 			"max_diff": int(mon0.get("max_diff", 3)),
-		})
+		}
+		var celem_j: String = str(mon0.get("caster_elem", "")).strip_edges().to_upper()
+		if celem_j != "":
+			md_j["caster_elem"] = celem_j
+		mons_arr.append(md_j)
 
 	var clere_arr: Array = []
 	for cl0 in doc.get("clerestory_spots", []):
@@ -1180,7 +1216,7 @@ static func serialize_to_json_dict(doc: Dictionary) -> Dictionary:
 			fl_out["side_entry_tiles"] = se_j
 		flumes_arr.append(fl_out)
 
-	return {
+	var out_j: Dictionary = {
 		"version": SCHEMA_VERSION,
 		"id": str(doc.get("id", "untitled_map")),
 		"title": str(doc.get("title", "Untitled Crucible")),
@@ -1214,6 +1250,35 @@ static func serialize_to_json_dict(doc: Dictionary) -> Dictionary:
 		"accident_challenges": doc.get("accident_challenges", []),
 		"difficulty_conditions": doc.get("difficulty_conditions", {"1": "CLEAR", "2": "CLEAR", "3": "OIL_SEEP"}),
 	}
+	var vdiffs_j: Array[int] = []
+	var raw_vd_j: Variant = doc.get("verified_diffs", [])
+	if raw_vd_j is Array:
+		for vd in (raw_vd_j as Array):
+			var vdi: int = int(vd)
+			if vdi >= 1 and vdi <= 3 and not vdiffs_j.has(vdi):
+				vdiffs_j.append(vdi)
+		vdiffs_j.sort()
+	if not vdiffs_j.is_empty():
+		out_j["verified_diffs"] = vdiffs_j
+	var vhash_j: String = str(doc.get("verified_hash", "")).strip_edges()
+	if vhash_j != "":
+		out_j["verified_hash"] = vhash_j
+	var svhash_j: String = str(doc.get("sim_verified_hash", "")).strip_edges()
+	if svhash_j != "":
+		out_j["sim_verified_hash"] = svhash_j
+	var cchap_j: int = clampi(int(doc.get("campaign_chapter", 0)), 0, 6)
+	if cchap_j > 0:
+		out_j["campaign_chapter"] = cchap_j
+	var tags_j: Array[String] = []
+	var raw_tg_j: Variant = doc.get("tags", [])
+	if raw_tg_j is Array:
+		for tg in (raw_tg_j as Array):
+			var tgs: String = str(tg).strip_edges()
+			if tgs != "" and not tags_j.has(tgs):
+				tags_j.append(tgs)
+	if not tags_j.is_empty():
+		out_j["tags"] = tags_j
+	return out_j
 
 static func deserialize_from_json_dict(j: Dictionary) -> Dictionary:
 	var rows: Array = j.get("terrain_rows", [])
@@ -1281,6 +1346,7 @@ static func deserialize_from_json_dict(j: Dictionary) -> Dictionary:
 		wall_hazards[wp] = {
 			"kind": wk,
 			"flow_dir": _arr_to_vec2i(wh0.get("flow_dir", [0, 1]), Vector2i(0, 1)),
+			"continuous_flow": bool(wh0.get("continuous_flow", false)),
 		}
 
 	var surfaces: Dictionary = {}
@@ -1356,7 +1422,7 @@ static func deserialize_from_json_dict(j: Dictionary) -> Dictionary:
 		var ppts: Array = []
 		for wp in mon0.get("patrol_pts", []):
 			ppts.append(_arr_to_vec2i(wp))
-		mons.append({
+		var md_d: Dictionary = {
 			"id": str(mon0.get("id", "mon_%d" % mons.size())),
 			"name": str(mon0.get("name", "Guard")),
 			"archetype": str(mon0.get("archetype", "GOBLIN")),
@@ -1368,7 +1434,11 @@ static func deserialize_from_json_dict(j: Dictionary) -> Dictionary:
 			"patrol_pts": ppts,
 			"min_diff": int(mon0.get("min_diff", 1)),
 			"max_diff": int(mon0.get("max_diff", 3)),
-		})
+		}
+		var celem_d: String = str(mon0.get("caster_elem", "")).strip_edges().to_upper()
+		if celem_d != "":
+			md_d["caster_elem"] = celem_d
+		mons.append(md_d)
 
 	var clere: Array = []
 	for cl0 in j.get("clerestory_spots", []):
@@ -1447,6 +1517,22 @@ static func deserialize_from_json_dict(j: Dictionary) -> Dictionary:
 			rv = Rect2i(int((ra as Array)[0]), int((ra as Array)[1]), int((ra as Array)[2]), int((ra as Array)[3]))
 		rmeta_d.append({"name": str(rm0.get("name", "Room")), "rect": rv})
 
+	var vdiffs_d: Array[int] = []
+	var raw_vd_d: Variant = j.get("verified_diffs", [])
+	if raw_vd_d is Array:
+		for vd in (raw_vd_d as Array):
+			var vdi: int = int(vd)
+			if vdi >= 1 and vdi <= 3 and not vdiffs_d.has(vdi):
+				vdiffs_d.append(vdi)
+		vdiffs_d.sort()
+	var tags_d: Array[String] = []
+	var raw_tg_d: Variant = j.get("tags", [])
+	if raw_tg_d is Array:
+		for tg in (raw_tg_d as Array):
+			var tgs: String = str(tg).strip_edges()
+			if tgs != "" and not tags_d.has(tgs):
+				tags_d.append(tgs)
+
 	return {
 		"version": int(j.get("version", SCHEMA_VERSION)),
 		"id": str(j.get("id", "untitled_map")),
@@ -1487,33 +1573,125 @@ static func deserialize_from_json_dict(j: Dictionary) -> Dictionary:
 		"room_meta": rmeta_d,
 		"accident_challenges": j.get("accident_challenges", []),
 		"difficulty_conditions": j.get("difficulty_conditions", {"1": "CLEAR", "2": "CLEAR", "3": "OIL_SEEP"}),
+		"verified_diffs": vdiffs_d,
+		"verified_hash": str(j.get("verified_hash", "")).strip_edges(),
+		"sim_verified_hash": str(j.get("sim_verified_hash", "")).strip_edges(),
+		"campaign_chapter": clampi(int(j.get("campaign_chapter", 0)), 0, 6),
+		"tags": tags_d,
 	}
 
-static func save_map_json(doc: Dictionary, slug: String = "") -> Dictionary:
+static func compute_blueprint_hash(doc: Dictionary) -> String:
+	var ser: Dictionary = serialize_to_json_dict(doc)
+	for strip_k in ["title", "author", "notes", "room_meta", "floor_scars", "decor_props", "verified_diffs", "verified_hash", "sim_verified_hash", "tags", "campaign_chapter"]:
+		ser.erase(strip_k)
+	var ctx := HashingContext.new()
+	ctx.start(HashingContext.HASH_SHA256)
+	ctx.update(JSON.stringify(ser, "", true).to_utf8_buffer())
+	return ctx.finish().hex_encode().substr(0, 16)
+
+static func is_clear_verified_valid(doc: Dictionary) -> bool:
+	var raw_vd: Variant = doc.get("verified_diffs", [])
+	if not (raw_vd is Array) or (raw_vd as Array).is_empty():
+		return false
+	var vhash: String = str(doc.get("verified_hash", "")).strip_edges()
+	if vhash == "":
+		return false
+	return vhash == compute_blueprint_hash(doc)
+
+static func is_sim_verified_valid(doc: Dictionary) -> bool:
+	var svhash: String = str(doc.get("sim_verified_hash", "")).strip_edges()
+	if svhash == "":
+		return false
+	return svhash == compute_blueprint_hash(doc)
+
+static func _is_res_maps_writable() -> bool:
+	var abs_dir: String = ProjectSettings.globalize_path(MAPS_DIR)
+	if abs_dir == "" or abs_dir.begins_with("res://"):
+		return false
+	if OS.has_feature("template") and not DirAccess.dir_exists_absolute(abs_dir):
+		return false
+	if not DirAccess.dir_exists_absolute(abs_dir):
+		if DirAccess.make_dir_recursive_absolute(abs_dir) != OK:
+			return false
+	var probe_path: String = abs_dir.path_join(".kc_write_probe_%d_%d.tmp" % [OS.get_process_id(), Time.get_ticks_usec()])
+	var fa := FileAccess.open(probe_path, FileAccess.WRITE)
+	if fa == null:
+		return false
+	fa.close()
+	DirAccess.remove_absolute(probe_path)
+	return true
+
+static func _resolve_existing_map_path(uri_or_path: String) -> String:
+	if uri_or_path == "":
+		return ""
+	var abs_p: String = ProjectSettings.globalize_path(uri_or_path) if (uri_or_path.begins_with("res://") or uri_or_path.begins_with("user://")) else uri_or_path
+	if FileAccess.file_exists(abs_p):
+		return abs_p
+	if FileAccess.file_exists(uri_or_path):
+		return uri_or_path
+	return ""
+
+static func save_map_json(doc: Dictionary, slug: String = "", scope: String = "auto") -> Dictionary:
 	var use_slug: String = sanitize_slug(slug if slug != "" else str(doc.get("id", doc.get("title", "untitled_map"))))
 	doc["id"] = use_slug
-	var abs_dir: String = ProjectSettings.globalize_path(MAPS_DIR)
+	var use_user: bool = false
+	match scope:
+		"user":
+			use_user = true
+		"builtin":
+			use_user = false
+		_:
+			use_user = not _is_res_maps_writable()
+	var base_uri: String = USER_MAPS_DIR if use_user else MAPS_DIR
+	var source_tag: String = "user" if use_user else "builtin"
+	var abs_dir: String = ProjectSettings.globalize_path(base_uri)
 	DirAccess.make_dir_recursive_absolute(abs_dir)
 	var abs_path: String = abs_dir.path_join("%s.json" % use_slug)
 	var payload: Dictionary = serialize_to_json_dict(doc)
 	var txt: String = JSON.stringify(payload, "\t")
 	var fa := FileAccess.open(abs_path, FileAccess.WRITE)
+	if fa == null and scope == "auto" and not use_user:
+		use_user = true
+		base_uri = USER_MAPS_DIR
+		source_tag = "user"
+		abs_dir = ProjectSettings.globalize_path(base_uri)
+		DirAccess.make_dir_recursive_absolute(abs_dir)
+		abs_path = abs_dir.path_join("%s.json" % use_slug)
+		fa = FileAccess.open(abs_path, FileAccess.WRITE)
 	if fa == null:
-		return {"ok": false, "path": abs_path, "error": "Failed to open file for writing: %s" % abs_path}
+		return {
+			"ok": false,
+			"path": abs_path,
+			"res_path": "%s/%s.json" % [base_uri, use_slug],
+			"slug": use_slug,
+			"source": source_tag,
+			"error": "Failed to open file for writing: %s" % abs_path,
+		}
 	fa.store_string(txt)
 	fa.close()
-	return {"ok": true, "path": abs_path, "res_path": "%s/%s.json" % [MAPS_DIR, use_slug], "slug": use_slug}
+	return {
+		"ok": true,
+		"path": abs_path,
+		"res_path": "%s/%s.json" % [base_uri, use_slug],
+		"slug": use_slug,
+		"source": source_tag,
+	}
 
 static func load_map_json(path_or_slug: String) -> Dictionary:
-	var target: String = path_or_slug
-	if not target.ends_with(".json"):
-		target = "%s/%s.json" % [MAPS_DIR, sanitize_slug(target)]
-	var abs_p: String = ProjectSettings.globalize_path(target) if target.begins_with("res://") else target
-	if not FileAccess.file_exists(abs_p) and FileAccess.file_exists(target):
-		abs_p = target
-	if not FileAccess.file_exists(abs_p):
+	var raw_arg: String = path_or_slug.strip_edges()
+	if raw_arg == "":
 		return {}
-	var fa := FileAccess.open(abs_p, FileAccess.READ)
+	var resolved: String = ""
+	if raw_arg.ends_with(".json"):
+		resolved = _resolve_existing_map_path(raw_arg)
+	else:
+		var sl: String = sanitize_slug(raw_arg)
+		resolved = _resolve_existing_map_path("%s/%s.json" % [USER_MAPS_DIR, sl])
+		if resolved == "":
+			resolved = _resolve_existing_map_path("%s/%s.json" % [MAPS_DIR, sl])
+	if resolved == "":
+		return {}
+	var fa := FileAccess.open(resolved, FileAccess.READ)
 	if fa == null:
 		return {}
 	var raw_txt: String = fa.get_as_text()
@@ -1523,43 +1701,163 @@ static func load_map_json(path_or_slug: String) -> Dictionary:
 		return {}
 	return deserialize_from_json_dict(parsed as Dictionary)
 
-static func list_saved_maps() -> Array[Dictionary]:
-	var out: Array[Dictionary] = []
-	var abs_dir: String = ProjectSettings.globalize_path(MAPS_DIR)
+static func _scan_maps_dir(base_uri: String, source_tag: String, by_slug: Dictionary) -> void:
+	var abs_dir: String = ProjectSettings.globalize_path(base_uri)
 	var da := DirAccess.open(abs_dir)
+	var use_abs: bool = (da != null)
 	if da == null:
-		return out
+		da = DirAccess.open(base_uri)
+	if da == null:
+		return
 	da.list_dir_begin()
 	var fn: String = da.get_next()
 	while fn != "":
 		if not da.current_is_dir() and fn.ends_with(".json"):
-			var full_p: String = abs_dir.path_join(fn)
+			var full_p: String = abs_dir.path_join(fn) if use_abs else ("%s/%s" % [base_uri, fn])
 			var fa := FileAccess.open(full_p, FileAccess.READ)
-			var title_s: String = fn.get_basename()
+			var slug_s: String = fn.get_basename()
+			var title_s: String = slug_s
+			var mw_i: int = 0
+			var mh_i: int = 0
 			var sz_s: String = "?"
 			var obs_n: int = 0
 			var mon_n: int = 0
+			var bdepth: int = 1
+			var vdiffs: Array[int] = []
+			var vhash: String = ""
+			var svhash: String = ""
+			var cchap: int = 0
 			if fa != null:
 				var p: Variant = JSON.parse_string(fa.get_as_text())
 				fa.close()
 				if p is Dictionary:
 					var pd: Dictionary = p as Dictionary
 					title_s = str(pd.get("title", title_s))
-					sz_s = "%dx%d" % [int(pd.get("map_w", 0)), int(pd.get("map_h", 0))]
-					obs_n = (pd.get("obstacles", []) as Array).size()
-					mon_n = (pd.get("monsters", []) as Array).size()
-			out.append({
-				"slug": fn.get_basename(),
+					mw_i = int(pd.get("map_w", 0))
+					mh_i = int(pd.get("map_h", 0))
+					sz_s = "%dx%d" % [mw_i, mh_i]
+					var raw_obs: Variant = pd.get("obstacles", [])
+					if raw_obs is Array:
+						obs_n = (raw_obs as Array).size()
+					var raw_mon: Variant = pd.get("monsters", [])
+					if raw_mon is Array:
+						mon_n = (raw_mon as Array).size()
+					bdepth = clampi(int(pd.get("biome_depth", 1)), 1, 18)
+					var raw_vd: Variant = pd.get("verified_diffs", [])
+					if raw_vd is Array:
+						for vd in (raw_vd as Array):
+							var vdi: int = int(vd)
+							if vdi >= 1 and vdi <= 3 and not vdiffs.has(vdi):
+								vdiffs.append(vdi)
+						vdiffs.sort()
+					vhash = str(pd.get("verified_hash", "")).strip_edges()
+					svhash = str(pd.get("sim_verified_hash", "")).strip_edges()
+					cchap = clampi(int(pd.get("campaign_chapter", 0)), 0, 6)
+			by_slug[slug_s] = {
+				"slug": slug_s,
 				"title": title_s,
 				"size": sz_s,
+				"map_w": mw_i,
+				"map_h": mh_i,
 				"obstacles": obs_n,
 				"monsters": mon_n,
-				"path": "%s/%s" % [MAPS_DIR, fn],
-			})
+				"path": "%s/%s" % [base_uri, fn],
+				"source": source_tag,
+				"biome_depth": bdepth,
+				"chapter": get_chapter_for_depth(bdepth),
+				"verified_diffs": vdiffs,
+				"verified_hash": vhash,
+				"sim_verified_hash": svhash,
+				"campaign_chapter": cchap,
+			}
 		fn = da.get_next()
 	da.list_dir_end()
+
+static func list_saved_maps() -> Array[Dictionary]:
+	var by_slug: Dictionary = {}
+	_scan_maps_dir(MAPS_DIR, "builtin", by_slug)
+	_scan_maps_dir(USER_MAPS_DIR, "user", by_slug)
+	var out: Array[Dictionary] = []
+	for k in by_slug.keys():
+		out.append(by_slug[k] as Dictionary)
 	out.sort_custom(func(a: Dictionary, b: Dictionary) -> bool: return str(a["slug"]) < str(b["slug"]))
 	return out
+
+static func delete_user_map(slug: String) -> bool:
+	var raw_s: String = slug.strip_edges()
+	if raw_s == "" or raw_s.begins_with("res://") or raw_s.contains("..") or raw_s.contains("/") or raw_s.contains("\\"):
+		return false
+	var base_s: String = raw_s.get_basename() if raw_s.ends_with(".json") else raw_s
+	var sl: String = sanitize_slug(base_s)
+	var abs_dir: String = ProjectSettings.globalize_path(USER_MAPS_DIR)
+	var abs_path: String = abs_dir.path_join("%s.json" % sl)
+	if not abs_path.begins_with(abs_dir):
+		return false
+	if not FileAccess.file_exists(abs_path):
+		return false
+	return DirAccess.remove_absolute(abs_path) == OK
+
+static func duplicate_map(src_slug: String, new_slug: String, new_title: String = "", scope: String = "auto") -> Dictionary:
+	var src_doc: Dictionary = load_map_json(src_slug)
+	if src_doc.is_empty():
+		return {"ok": false, "error": "Source map not found: %s" % src_slug}
+	var dst_slug: String = sanitize_slug(new_slug if new_slug.strip_edges() != "" else (str(src_doc.get("id", "map")) + "_copy"))
+	var dup_doc: Dictionary = src_doc.duplicate(true)
+	dup_doc["id"] = dst_slug
+	var clean_title: String = new_title.strip_edges()
+	dup_doc["title"] = clean_title if clean_title != "" else ("%s (Copy)" % str(src_doc.get("title", "Untitled Crucible")))
+	var empty_vd: Array[int] = []
+	dup_doc["verified_diffs"] = empty_vd
+	dup_doc["verified_hash"] = ""
+	dup_doc["sim_verified_hash"] = ""
+	return save_map_json(dup_doc, dst_slug, scope)
+
+static func encode_share_code(doc: Dictionary) -> String:
+	var raw_json: PackedByteArray = JSON.stringify(serialize_to_json_dict(doc)).to_utf8_buffer()
+	var comp: PackedByteArray = raw_json.compress(FileAccess.COMPRESSION_DEFLATE)
+	if comp.is_empty():
+		return ""
+	return SHARE_CODE_PREFIX + Marshalls.raw_to_base64(comp)
+
+static func decode_share_code(raw: String) -> Dictionary:
+	var cleaned: String = raw.strip_edges().replace(" ", "").replace("\t", "").replace("\r", "").replace("\n", "")
+	if not cleaned.begins_with(SHARE_CODE_PREFIX):
+		return {}
+	var b64: String = cleaned.substr(SHARE_CODE_PREFIX.length())
+	if b64.is_empty() or b64.length() > SHARE_CODE_MAX_BYTES * 2:
+		return {}
+	var comp: PackedByteArray = Marshalls.base64_to_raw(b64)
+	if comp.is_empty():
+		return {}
+	var decomp: PackedByteArray = comp.decompress_dynamic(SHARE_CODE_MAX_BYTES, FileAccess.COMPRESSION_DEFLATE)
+	if decomp.is_empty() or decomp.size() > SHARE_CODE_MAX_BYTES:
+		return {}
+	var txt: String = decomp.get_string_from_utf8()
+	if txt.is_empty():
+		return {}
+	var parsed: Variant = JSON.parse_string(txt)
+	if not (parsed is Dictionary):
+		return {}
+	var d: Dictionary = (parsed as Dictionary).duplicate(false)
+	var raw_rows: Variant = d.get("terrain_rows", [])
+	if not (raw_rows is Array):
+		return {}
+	var rows_arr: Array = raw_rows as Array
+	var mh: int = rows_arr.size() if not rows_arr.is_empty() else int(d.get("map_h", 0))
+	var mw: int = str(rows_arr[0]).length() if not rows_arr.is_empty() else int(d.get("map_w", 0))
+	if mw < MIN_MAP_W or mw > MAX_MAP_W or mh < MIN_MAP_H or mh > MAX_MAP_H:
+		return {}
+	if d.has("map_w"):
+		var jw: int = int(d.get("map_w", mw))
+		if jw < MIN_MAP_W or jw > MAX_MAP_W:
+			return {}
+	if d.has("map_h"):
+		var jh: int = int(d.get("map_h", mh))
+		if jh < MIN_MAP_H or jh > MAX_MAP_H:
+			return {}
+	d["map_w"] = clampi(mw, MIN_MAP_W, MAX_MAP_W)
+	d["map_h"] = clampi(mh, MIN_MAP_H, MAX_MAP_H)
+	return deserialize_from_json_dict(d)
 
 # ------------------------------------------------------------------------------
 # Automated Curated Map Validator (Soft-Locks, Spawn Safety, Links, Jump Gaps)
@@ -1992,6 +2290,18 @@ static func build_showcase_gauntlet_doc() -> Dictionary:
 # ------------------------------------------------------------------------------
 
 static func build_grand_foundry_doc() -> Dictionary:
+	var canon_path: String = "%s/crucible_foundry_grand_01.json" % MAPS_DIR
+	if FileAccess.file_exists(canon_path):
+		var fa_g := FileAccess.open(canon_path, FileAccess.READ)
+		if fa_g != null:
+			var raw_g: String = fa_g.get_as_text()
+			fa_g.close()
+			var parsed_g: Variant = JSON.parse_string(raw_g)
+			if parsed_g is Dictionary:
+				var pd_g: Dictionary = parsed_g as Dictionary
+				var tr_g: Variant = pd_g.get("terrain_rows", [])
+				if tr_g is Array and not (tr_g as Array).is_empty():
+					return deserialize_from_json_dict(pd_g)
 	var rows: Array[String] = [
 		"##################################################", # 00
 		"##################################################", # 01
@@ -2516,7 +2826,7 @@ static func _has_structural_divider(walls: Dictionary, chasms: Dictionary, a: Ve
 			return true
 	return false
 
-static func _count_distinct_routes(doc: Dictionary, difficulty: int) -> int:
+static func _count_distinct_routes(doc: Dictionary, difficulty: int, out_paths: Array = [], capture_paths: bool = false) -> int:
 	var start_p: Vector2i = doc.get("player_pos", Vector2i(4, 4))
 	var goal_p: Vector2i = doc.get("stairs_pos", Vector2i(10, 4))
 	var walls: Dictionary = doc.get("walls", {})
@@ -2549,6 +2859,10 @@ static func _count_distinct_routes(doc: Dictionary, difficulty: int) -> int:
 					break
 		if truly_separated:
 			route_samples.append(cur_samps)
+			if capture_paths and out_paths.size() < 4:
+				var p_copy: Array[Vector2i] = []
+				p_copy.assign(path)
+				out_paths.append(p_copy)
 		# Mask out a 2-tile band around the interior corridor of this route (keeping Spawn/Exit vestibules open)
 		var i0: int = maxi(1, int(path.size() * 0.20))
 		var i1: int = mini(path.size() - 2, int(path.size() * 0.80))
@@ -2576,18 +2890,8 @@ static func _min_dist_to_any(p: Vector2i, pts: Array) -> float:
 			best = d
 	return best
 
-static func _grade_for_score(total: int) -> Dictionary:
-	if total >= 90:
-		return {"grade": "S", "title": "Crucible Masterpiece", "color": Color("#fde047")}
-	if total >= 80:
-		return {"grade": "A", "title": "Strong Curated Floor", "color": Color("#4ade80")}
-	if total >= 70:
-		return {"grade": "B", "title": "Solid Blueprint", "color": Color("#38bdf8")}
-	if total >= 55:
-		return {"grade": "C", "title": "Playable Draft", "color": Color("#fb923c")}
-	if total >= 40:
-		return {"grade": "D", "title": "Weak Structure", "color": Color("#f87171")}
-	return {"grade": "F", "title": "Broken / Soft-Locked", "color": Color("#ef4444")}
+static func _grade_for_score(total: int, penalty_total: int = 0, sim_verified: bool = false) -> Dictionary:
+	return RubricV5Script.grade_for_score(total, penalty_total, sim_verified)
 
 static func _has_wall_only_los(walls: Dictionary, a: Vector2i, b: Vector2i) -> bool:
 	var steps: int = maxi(absi(b.x - a.x), absi(b.y - a.y))
@@ -2640,7 +2944,7 @@ static func _is_choke_framed(walls: Dictionary, chasms: Dictionary, gate_or_door
 	var ew_framed: bool = is_solid.call(p + Vector2i(-1, 0)) and is_solid.call(p + Vector2i(1, 0))
 	return ns_framed or ew_framed
 
-static func _compute_min_route_resistance(doc: Dictionary, difficulty: int) -> int:
+static func _compute_min_route_resistance(doc: Dictionary, difficulty: int, out_path: Array[Vector2i] = [], capture_path: bool = false) -> int:
 	## Adversarial Anti-Bypass Dijkstra: computes the LOWEST possible mechanical/combat resistance
 	## a player must face to walk/jump from Spawn to Exit. Cost 0 = Free-Walk Bypass Highway cheese!
 	var mw: int = int(doc.get("map_w", 36))
@@ -2712,6 +3016,7 @@ static func _compute_min_route_resistance(doc: Dictionary, difficulty: int) -> i
 					tile_cost[np] = maxi(int(tile_cost.get(np, 0)), 4)
 
 	var dist_map: Dictionary = {start_p: 0}
+	var came_from: Dictionary = {}
 	var open_pts: Array[Vector2i] = [start_p]
 	var dirs: Array[Vector2i] = [Vector2i(1, 0), Vector2i(-1, 0), Vector2i(0, 1), Vector2i(0, -1)]
 	var iters: int = 0
@@ -2727,6 +3032,19 @@ static func _compute_min_route_resistance(doc: Dictionary, difficulty: int) -> i
 		var cur: Vector2i = open_pts[best_i]
 		open_pts.remove_at(best_i)
 		if cur == goal_p:
+			if capture_path:
+				out_path.clear()
+				var rev: Array[Vector2i] = []
+				var trace: Vector2i = goal_p
+				var guard: int = 0
+				while guard < 12000:
+					guard += 1
+					rev.append(trace)
+					if trace == start_p or not came_from.has(trace):
+						break
+					trace = came_from[trace] as Vector2i
+				rev.reverse()
+				out_path.assign(rev)
 			return best_c
 		var ce: int = int(obs_elev.get(cur, elev.get(cur, 1)))
 		for d in dirs:
@@ -2741,6 +3059,8 @@ static func _compute_min_route_resistance(doc: Dictionary, difficulty: int) -> i
 						var nc_j: int = best_c + 3 + int(tile_cost.get(land, 0))
 						if nc_j < int(dist_map.get(land, 99999)):
 							dist_map[land] = nc_j
+							if capture_path:
+								came_from[land] = cur
 							open_pts.append(land)
 				continue
 			var ne: int = int(obs_elev.get(np, elev.get(np, 1)))
@@ -2749,6 +3069,8 @@ static func _compute_min_route_resistance(doc: Dictionary, difficulty: int) -> i
 			var nc: int = best_c + int(tile_cost.get(np, 0))
 			if nc < int(dist_map.get(np, 99999)):
 				dist_map[np] = nc
+				if capture_path:
+					came_from[np] = cur
 				open_pts.append(np)
 	return -1
 
@@ -3010,7 +3332,267 @@ static func _plate_jet_hits_target(doc: Dictionary, tr0: Dictionary, patrol_tile
 			return true
 	return false
 
-static func score_map(doc: Dictionary) -> Dictionary:
+# ------------------------------------------------------------------------------
+# Pure Static Obstacle Cycle Evaluator (Mirrors ObstacleSystem.gd + DIFFICULTY_TIERS)
+# ------------------------------------------------------------------------------
+
+static func evaluate_obstacle_cycle(ob: Dictionary, t: float, difficulty: int = 1) -> Dictionary:
+	var diff: int = clampi(difficulty, 1, 3)
+	var diff_cfg: Dictionary = get_difficulty_cfg(diff)
+	var spd_mult: float = float(diff_cfg.get("obstacle_speed_mult", 1.0))
+	var crm_mult: float = float(diff_cfg.get("crumble_time_mult", 1.0))
+	var kind: String = str(ob.get("kind", "FLAME_VENT"))
+	var odef: Dictionary = get_obstacle_def(kind)
+	var base_period: float = maxf(0.8, float(ob.get("period", odef["default_period"])))
+	var base_active: float = maxf(0.25, float(ob.get("active_dur", odef["default_active"])))
+	var eff_period: float = maxf(0.75, base_period / spd_mult)
+	var eff_active: float = maxf(0.22, (base_active * crm_mult) if kind == "CRUMBLING_SLAB" else (base_active / spd_mult))
+	var period: float = maxf(0.75, eff_period)
+	var act_d: float = clampf(eff_active, 0.22, period * 0.85)
+	var phase: float = fposmod(float(ob.get("phase", 0.0)), period)
+
+	match kind:
+		"FLAME_VENT", "SHOCK_COIL", "FORGE_PISTON":
+			var clk: float = fposmod(phase + t, period)
+			var tele_cap: float = 0.65 if kind == "FLAME_VENT" else (0.70 if kind == "SHOCK_COIL" else 0.62)
+			var tele_win: float = minf(tele_cap, (period - act_d) * 0.55)
+			if clk < act_d:
+				return {"active": true, "telegraph": false, "u": 1.0, "docked": -1, "period": period, "active_dur": act_d, "cycle_t": clk, "state": "ACTIVE"}
+			elif clk >= period - tele_win:
+				var tu: float = clampf((clk - (period - tele_win)) / maxf(0.001, tele_win), 0.0, 1.0)
+				return {"active": false, "telegraph": true, "u": tu, "docked": -1, "period": period, "active_dur": act_d, "cycle_t": clk, "state": "TELEGRAPH"}
+			return {"active": false, "telegraph": false, "u": 0.0, "docked": -1, "period": period, "active_dur": act_d, "cycle_t": clk, "state": "IDLE"}
+		"SAW_TRACK":
+			var p_saw: float = maxf(1.0, period)
+			var saw_t0: float = fposmod(phase / maxf(0.5, period), 1.0)
+			var raw_u: float = fposmod(saw_t0 + (2.0 / p_saw) * t, 2.0)
+			var u_saw: float = raw_u if raw_u <= 1.0 else (2.0 - raw_u)
+			var dock_s: int = 0 if u_saw <= 0.001 else (1 if u_saw >= 0.999 else -1)
+			return {"active": true, "telegraph": false, "u": u_saw, "docked": dock_s, "period": p_saw, "active_dur": act_d, "cycle_t": fposmod(phase + t, p_saw), "state": "ACTIVE"}
+		"RAIL_SHUTTLE", "FORGE_HOIST":
+			var p_eff: float = maxf(1.0, period)
+			var d_eff: float = clampf(act_d, 0.15, p_eff * 0.42)
+			var travel: float = maxf(0.16, (p_eff - 2.0 * d_eff) * 0.5)
+			var c: float = fposmod(phase + t, p_eff)
+			if c < d_eff:
+				return {"active": false, "telegraph": false, "u": 0.0, "docked": 0, "period": p_eff, "active_dur": d_eff, "cycle_t": c, "state": "IDLE"}
+			elif c < d_eff + travel:
+				var u1: float = clampf((c - d_eff) / travel, 0.0, 1.0)
+				return {"active": true, "telegraph": false, "u": 0.5 - 0.5 * cos(u1 * PI), "docked": -1, "period": p_eff, "active_dur": d_eff, "cycle_t": c, "state": "ACTIVE"}
+			elif c < 2.0 * d_eff + travel:
+				return {"active": false, "telegraph": false, "u": 1.0, "docked": 1, "period": p_eff, "active_dur": d_eff, "cycle_t": c, "state": "IDLE"}
+			else:
+				var u2: float = clampf((c - (2.0 * d_eff + travel)) / travel, 0.0, 1.0)
+				return {"active": true, "telegraph": false, "u": 0.5 + 0.5 * cos(u2 * PI), "docked": -1, "period": p_eff, "active_dur": d_eff, "cycle_t": c, "state": "ACTIVE"}
+		"DRAWBRIDGE", "WINCH_GATE":
+			var sw_pos: Vector2i = _arr_to_vec2i(ob.get("linked_switch_pos", Vector2i(-1, -1)), Vector2i(-1, -1))
+			var has_sw: bool = (sw_pos != Vector2i(-1, -1))
+			var want_open: bool = bool(ob.get("start_open", false))
+			var clk_t: float = 0.0
+			if not has_sw:
+				clk_t = fposmod(phase + t, period)
+				want_open = (clk_t < act_d)
+			return {"active": want_open, "telegraph": false, "u": 1.0 if want_open else 0.0, "docked": 1 if want_open else 0, "period": period, "active_dur": act_d, "cycle_t": clk_t, "state": "OPEN" if want_open else "CLOSED"}
+		"CRUMBLING_SLAB":
+			return {"active": false, "telegraph": false, "u": 0.0, "docked": 0, "period": period, "active_dur": act_d, "cycle_t": 0.0, "state": "INTACT"}
+		"BELLOWS_DAMPER":
+			return {"active": false, "telegraph": false, "u": 0.0, "docked": -1, "period": period, "active_dur": act_d, "cycle_t": 0.0, "state": "IDLE"}
+		"SLAG_SLUICE":
+			var sl_dur: float = maxf(4.0, period)
+			return {"active": false, "telegraph": false, "u": 0.0, "docked": -1, "period": sl_dur, "active_dur": sl_dur, "cycle_t": 0.0, "state": "IDLE"}
+		"SEAL_LOCK", "SLAG_SEALED_GATE":
+			return {"active": false, "telegraph": false, "u": 0.0, "docked": 0, "period": period, "active_dur": act_d, "cycle_t": 0.0, "state": "CLOSED"}
+		_:
+			return {"active": false, "telegraph": false, "u": 0.0, "docked": -1, "period": period, "active_dur": act_d, "cycle_t": 0.0, "state": "IDLE"}
+
+static func _nearest_with_los_pt(walls: Dictionary, src: Vector2i, candidates: Array, max_d: float) -> Vector2i:
+	var best_p := Vector2i(-999, -999)
+	var best_d: float = max_d + 0.001
+	for c_v in candidates:
+		var cp: Vector2i = c_v as Vector2i
+		if cp == src:
+			continue
+		var d: float = (cp - src).length()
+		if d <= max_d and d < best_d and _has_wall_only_los(walls, src, cp):
+			best_d = d
+			best_p = cp
+	return best_p
+
+static func _add_synergy_edge(edges: Array[Dictionary], seen: Dictionary, a: Vector2i, b: Vector2i, kind: String, cap: int = 96) -> void:
+	if edges.size() >= cap or a == b or a.x < 0 or b.x < 0:
+		return
+	var key: String = "%s|%d,%d|%d,%d" % [kind, a.x, a.y, b.x, b.y]
+	var rev_key: String = "%s|%d,%d|%d,%d" % [kind, b.x, b.y, a.x, a.y]
+	if seen.has(key) or seen.has(rev_key):
+		return
+	seen[key] = true
+	edges.append({"a": a, "b": b, "kind": kind})
+
+static func _build_spatial_telemetry(
+	mw: int,
+	mh: int,
+	pp: Vector2i,
+	spawn_valid: bool,
+	walls: Dictionary,
+	chasms: Dictionary,
+	doors: Dictionary,
+	surfaces: Dictionary,
+	bridges: Dictionary,
+	wall_hazards: Dictionary,
+	chandeliers: Array,
+	obstacles: Array,
+	props: Array,
+	prop_by_kind: Dictionary,
+	oil_sources: Array,
+	fire_sources: Array,
+	wet_sources: Array,
+	shock_sources: Array,
+	boulder_pts: Array,
+	pillar_pts: Array,
+	ramp_list: Array,
+	piston_or_sw: Array,
+	prism_target_props: Dictionary,
+	patrol_pts_all: Array,
+	patrol_tile_set_all: Dictionary,
+	bypass_path_arr: Array[Vector2i],
+	min_resist: int,
+	distinct_paths_arr: Array,
+	dead_sector_rects: Array[Rect2i]
+) -> Dictionary:
+	var spawn_vis_tiles: Array[Vector2i] = []
+	if spawn_valid:
+		for dy_sv in range(-10, 11):
+			for dx_sv in range(-10, 11):
+				if dx_sv * dx_sv + dy_sv * dy_sv > 100:
+					continue
+				var tv_sv := pp + Vector2i(dx_sv, dy_sv)
+				if tv_sv.x <= 0 or tv_sv.y <= 0 or tv_sv.x >= mw - 1 or tv_sv.y >= mh - 1 or walls.has(tv_sv):
+					continue
+				if _has_tile_los(walls, doors, pp, tv_sv):
+					spawn_vis_tiles.append(tv_sv)
+
+	var syn_edges: Array[Dictionary] = []
+	var seen_edges: Dictionary = {}
+	# Oil + Fire (anchor on casks/pipes first, then nearest oil tile per fire source to avoid pool clutter)
+	var oil_anchors: Array = (prop_by_kind.get("OIL_CASK", []) as Array).duplicate()
+	for whp_s in wall_hazards.keys():
+		if str(wall_hazards[whp_s].get("kind", "")) == "OIL_PIPE":
+			oil_anchors.append((whp_s as Vector2i) + (wall_hazards[whp_s].get("flow_dir", Vector2i(0, 1)) as Vector2i))
+	for oa in oil_anchors:
+		var oap: Vector2i = oa as Vector2i
+		var fp_hit: Vector2i = _nearest_with_los_pt(walls, oap, fire_sources, 6.0)
+		_add_synergy_edge(syn_edges, seen_edges, oap, fp_hit, "OIL_FIRE")
+	for fs in fire_sources:
+		var fsp: Vector2i = fs as Vector2i
+		var op_hit: Vector2i = _nearest_with_los_pt(walls, fsp, oil_sources, 6.0)
+		_add_synergy_edge(syn_edges, seen_edges, op_hit, fsp, "OIL_FIRE")
+
+	# Water + Shock/Anvil (nearest wet per shock source, plus water grates -> shock)
+	for ss in shock_sources:
+		var ssp: Vector2i = ss as Vector2i
+		var wp_hit: Vector2i = _nearest_with_los_pt(walls, ssp, wet_sources, 5.5)
+		_add_synergy_edge(syn_edges, seen_edges, wp_hit, ssp, "WATER_SHOCK")
+	for whp_w in wall_hazards.keys():
+		if str(wall_hazards[whp_w].get("kind", "")) == "WATER_GRATE":
+			var wgp: Vector2i = (whp_w as Vector2i) + (wall_hazards[whp_w].get("flow_dir", Vector2i(0, 1)) as Vector2i)
+			var sh_hit: Vector2i = _nearest_with_los_pt(walls, wgp, shock_sources, 5.5)
+			_add_synergy_edge(syn_edges, seen_edges, wgp, sh_hit, "WATER_SHOCK")
+
+	# Optical Prism cardinal targets
+	for pr_i in props:
+		if str(pr_i.get("prop_kind", "")) != "PRISM":
+			continue
+		var prp: Vector2i = pr_i["pos"]
+		for d_pr in [Vector2i(1, 0), Vector2i(-1, 0), Vector2i(0, 1), Vector2i(0, -1)]:
+			for step_pr in range(1, 15):
+				var tp_pr: Vector2i = prp + d_pr * step_pr
+				if tp_pr.x <= 0 or tp_pr.y <= 0 or tp_pr.x >= mw - 1 or tp_pr.y >= mh - 1 or walls.has(tp_pr):
+					break
+				if patrol_tile_set_all.has(tp_pr) or prism_target_props.has(tp_pr) or str(surfaces.get(tp_pr, "")) in ["WET", "OIL"]:
+					_add_synergy_edge(syn_edges, seen_edges, prp, tp_pr, "PRISM")
+					break
+
+	# Boulder -> Ramp / Piston / Switch
+	for bp_i in boulder_pts:
+		var bpv: Vector2i = bp_i as Vector2i
+		var r_hit: Vector2i = _nearest_with_los_pt(walls, bpv, ramp_list, 3.5)
+		_add_synergy_edge(syn_edges, seen_edges, bpv, r_hit, "BOULDER_JAM")
+		var p_hit: Vector2i = _nearest_with_los_pt(walls, bpv, piston_or_sw, 6.0)
+		_add_synergy_edge(syn_edges, seen_edges, bpv, p_hit, "BOULDER_JAM")
+
+	# Chandelier drop -> patrol / fire
+	for ch0 in chandeliers:
+		var chp: Vector2i = ch0["pos"]
+		var pat_hit: Vector2i = _nearest_with_los_pt(walls, chp, patrol_pts_all, 3.5)
+		_add_synergy_edge(syn_edges, seen_edges, chp, pat_hit, "CHANDELIER")
+		var cf_hit: Vector2i = _nearest_with_los_pt(walls, chp, fire_sources, 3.0)
+		_add_synergy_edge(syn_edges, seen_edges, chp, cf_hit, "CHANDELIER")
+
+	# Crumbling Pillar domino pairs
+	for pi_a in range(pillar_pts.size()):
+		for pi_b in range(pi_a + 1, pillar_pts.size()):
+			var pa: Vector2i = pillar_pts[pi_a] as Vector2i
+			var pb: Vector2i = pillar_pts[pi_b] as Vector2i
+			if (pa - pb).length() <= 4.2 and _has_wall_only_los(walls, pa, pb):
+				_add_synergy_edge(syn_edges, seen_edges, pa, pb, "DOMINO")
+
+	# Bridge drop -> nearest patrol per bridge tile (deduped)
+	var br_list: Array = bridges.keys()
+	for pp_m in patrol_pts_all:
+		var pmv: Vector2i = pp_m as Vector2i
+		var br_hit: Vector2i = _nearest_with_los_pt(walls, pmv, br_list, 4.0)
+		_add_synergy_edge(syn_edges, seen_edges, br_hit, pmv, "BRIDGE_DROP")
+
+	# Over-stoke Bellows -> Slag-Sealed Gate / Slag Sluice
+	var slag_targets: Array[Vector2i] = []
+	for ob_st in obstacles:
+		if str(ob_st.get("kind", "")) in ["SLAG_SEALED_GATE", "SLAG_SLUICE"]:
+			slag_targets.append(ob_st["pos"] as Vector2i)
+	if not slag_targets.is_empty():
+		for ob_bd in obstacles:
+			if str(ob_bd.get("kind", "")) == "BELLOWS_DAMPER":
+				var bdp: Vector2i = ob_bd["pos"] as Vector2i
+				for stp in slag_targets:
+					if (stp - bdp).length() <= 16.0:
+						_add_synergy_edge(syn_edges, seen_edges, bdp, stp, "OVERSTOKE")
+
+	# Chasm gap spans (min horizontal/vertical contiguous chasm width between open rims, 1..6)
+	var chasm_gaps: Dictionary = {}
+	for ch_k in chasms.keys():
+		var cp: Vector2i = ch_k as Vector2i
+		var lx: int = cp.x
+		while chasms.has(Vector2i(lx - 1, cp.y)):
+			lx -= 1
+		var rx: int = cp.x
+		while chasms.has(Vector2i(rx + 1, cp.y)):
+			rx += 1
+		var span_h: int = 99
+		if lx - 1 > 0 and rx + 1 < mw - 1 and not walls.has(Vector2i(lx - 1, cp.y)) and not walls.has(Vector2i(rx + 1, cp.y)):
+			span_h = rx - lx + 1
+		var ty: int = cp.y
+		while chasms.has(Vector2i(cp.x, ty - 1)):
+			ty -= 1
+		var by: int = cp.y
+		while chasms.has(Vector2i(cp.x, by + 1)):
+			by += 1
+		var span_v: int = 99
+		if ty - 1 > 0 and by + 1 < mh - 1 and not walls.has(Vector2i(cp.x, ty - 1)) and not walls.has(Vector2i(cp.x, by + 1)):
+			span_v = by - ty + 1
+		var min_span: int = mini(span_h, span_v)
+		if min_span >= 1 and min_span <= 6:
+			chasm_gaps[cp] = min_span
+
+	return {
+		"bypass_path": bypass_path_arr,
+		"bypass_cost": min_resist,
+		"distinct_paths": distinct_paths_arr,
+		"dead_sectors": dead_sector_rects,
+		"spawn_visible": spawn_vis_tiles,
+		"synergy_edges": syn_edges,
+		"chasm_gaps": chasm_gaps,
+	}
+
+static func score_map(doc: Dictionary, include_spatial: bool = false) -> Dictionary:
 	var mw: int = int(doc.get("map_w", 36))
 	var mh: int = int(doc.get("map_h", 24))
 	var walls: Dictionary = doc.get("walls", {})
@@ -3182,8 +3764,10 @@ static func score_map(doc: Dictionary) -> Dictionary:
 	var p2: int = 0
 	var can_reach: bool = _can_reach_exit(doc, 1, true, true)
 	var no_softlock: bool = _can_reach_exit(doc, 1, false, true)
-	var distinct_routes: int = _count_distinct_routes(doc, 1) if can_reach else 0
-	var min_resist: int = _compute_min_route_resistance(doc, 1) if can_reach else -1
+	var distinct_paths_arr: Array = []
+	var bypass_path_arr: Array[Vector2i] = []
+	var distinct_routes: int = _count_distinct_routes(doc, 1, distinct_paths_arr, true) if can_reach else 0
+	var min_resist: int = _compute_min_route_resistance(doc, 1, bypass_path_arr, true) if can_reach else -1
 	if can_reach:
 		p2 += 3
 	else:
@@ -3662,6 +4246,7 @@ static func score_map(doc: Dictionary) -> Dictionary:
 	var total_sec: int = 0
 	var dead_sec: int = 0
 	var first_dead_pos: Vector2i = pp
+	var dead_sector_rects: Array[Rect2i] = []
 	for sk_v in sec_walk_counts.keys():
 		if int(sec_walk_counts[sk_v]) >= 10:
 			total_sec += 1
@@ -3669,6 +4254,12 @@ static func score_map(doc: Dictionary) -> Dictionary:
 				dead_sec += 1
 				var sv2: Vector2i = sk_v as Vector2i
 				first_dead_pos = Vector2i(clampi(sv2.x * 8 + 4, 2, mw - 3), clampi(sv2.y * 8 + 4, 2, mh - 3))
+				if include_spatial:
+					var rx0: int = maxi(2, sv2.x * 8)
+					var ry0: int = maxi(2, sv2.y * 8)
+					var rx1: int = mini(mw - 2, (sv2.x + 1) * 8)
+					var ry1: int = mini(mh - 2, (sv2.y + 1) * 8)
+					dead_sector_rects.append(Rect2i(rx0, ry0, maxi(1, rx1 - rx0), maxi(1, ry1 - ry0)))
 	var dead_ratio: float = float(dead_sec) / float(maxi(1, total_sec))
 	if dead_ratio == 0.0 and playable_tiles >= 140:
 		p8 += 2
@@ -3919,8 +4510,8 @@ static func score_map(doc: Dictionary) -> Dictionary:
 			penalties.append({"id": "unsafe_winch_placement", "pts": 4, "pos": w_pos, "msg": "Unsafe Chandelier Winch (-4): Chandelier '%s' %s — pull winch back onto a flanking alcove/overlook!" % [str(ch_v3.get("id", "chan")), w_why]})
 
 	# 4. Cosmetic Cracked Wall Shortcuts (-4): Destructible shortcuts on large/multi-breach maps must save > 6 tiles OR bypass a hazard choke!
+	var best_cw_saving: int = 0
 	if cracked_walls.size() >= 2 or (playable_tiles >= 550 and cracked_walls.size() >= 1):
-		var best_cw_saving: int = 0
 		var cw_bypasses_hazard: bool = false
 		var first_cw_pos: Vector2i = cracked_walls[0]
 		var hz_lane_cw: Dictionary = {}
@@ -4391,46 +4982,76 @@ static func score_map(doc: Dictionary) -> Dictionary:
 			"msg": "Diluted Dead Space (-4): %d playable tiles across %d Standard guards (%.1f tiles/guard > 115.0) — trim empty commuter hallways so every wing feels dense!" % [playable_tiles, std_mons_cnt, tiles_per_guard],
 		})
 
-	# Final Score = Base Pillars (10 = 100) - Adversarial Exploit Penalties (Hard Cap <= 39/F on Soft-Lock or Spawn Aggro!)
-	var base_total: int = p1 + p2 + p3 + p4 + p5 + p6 + p7 + p8 + p9 + p10
-	var pen_total: int = 0
-	for pen in penalties:
-		pen_total += int(pen.get("pts", 0))
-	var total: int = clampi(base_total - pen_total, 0, 100)
-	if (not can_reach) or spawn_aggro_warn:
-		total = mini(total, 39)
-	var g_info: Dictionary = _grade_for_score(total)
-
-	# Build crisp adversarial written narrative review
-	var title_s: String = str(doc.get("title", "Untitled Map"))
-	var top_str: String = strengths[0] if not strengths.is_empty() else "Clean architectural base ready for obstacle & physics layering."
-	var top_imp: String = ""
-	if not penalties.is_empty():
-		top_imp = "FIX EXPLOIT FIRST -> %s" % str(penalties[0]["msg"])
-	elif not improvements.is_empty():
-		top_imp = improvements[0]
-	else:
-		top_imp = "Zero exploit deductions & all 10 pillars at flagship level — ready for the 7-Gate Playtest Sign-Off!"
-	var pen_note: String = (" (base %d, -%d penalties across %d exploit(s))" % [base_total, pen_total, penalties.size()]) if pen_total > 0 else " (0 exploit penalties)"
-	var narrative: String = "%s [Ch.%d %s] scores %d/100%s [%s — %s] across %dx%d (%d playable tiles, %d divided routes, min-resist %d). Standout: %s Priority: %s" % [
-		title_s, chap_i, chap_name, total, pen_note, str(g_info["grade"]), str(g_info["title"]),
-		mw, mh, playable_tiles, distinct_routes, maxi(0, min_resist),
-		top_str, top_imp,
-	]
-
-	return {
-		"total": total,
-		"base_total": base_total,
-		"penalty_total": pen_total,
+	# Final Score = Rubric v6.0 (12 smooth-scaled pillars = 100, 46 direct Beauty/Layout/Spectacle)
+	#               minus 36 Adversarial Exploit Penalties (Hard Cap <= 39/F on Soft-Lock or Spawn Aggro!)
+	var v5_ctx: Dictionary = {
+		"can_reach": can_reach,
+		"spawn_aggro_warn": spawn_aggro_warn,
+		"spawn_valid": spawn_valid,
+		"playable_tiles": playable_tiles,
+		"active_elev_tiers": active_elev_tiers,
+		"distinct_routes": distinct_routes,
+		"min_resist": min_resist,
+		"distributed_seal_locks": distributed_seal_locks,
+		"post_ov_mech_resist": post_ov_mech_resist,
+		"distinct_paths": distinct_paths_arr,
+		"bypass_path": bypass_path_arr,
+		"dead_sec": dead_sec,
+		"total_sec": total_sec,
+		"dead_ratio": dead_ratio,
+		"ok_cnt": ok_cnt,
+		"double_duty_obs": double_duty_obs,
+		"distinct_phases_cnt": distinct_phases.size(),
+		"syn_tags": syn_tags,
+		"std_mons_cnt": std_mons_cnt,
+		"mon_archs_cnt": mon_archs.size(),
+		"patrolling_mons": patrolling_mons,
+		"overseer_count": overseer_count,
+		"ov_hazards": ov_hazards,
+		"h_torv": h_torv,
+		"h_nyx": h_nyx,
+		"h_vesp": h_vesp,
+		"h_sera": h_sera,
+		"o1": o1,
+		"o2": o2,
+		"o3": o3,
+		"pr1": pr1,
+		"pr3": pr3,
+		"cond_distinct_cnt": cond_distinct.size(),
+		"err_all": err_all,
+		"ind_purp_ok": ind_purp_ok,
+		"anach_list": anach_list,
+		"chap_i": chap_i,
+		"chap_name": chap_name,
+		"fit_lbl": fit_lbl,
+		"spine_count": spine_count,
+		"sim_verified": is_sim_verified_valid(doc),
+		"v4_p2": p2,
+		"v4_p3": p3,
+		"v4_p4": p4,
+		"v4_p5": p5,
+		"v4_p7": p7,
+		"best_cw_saving": best_cw_saving,
+		"v4_penalties": penalties,
+	}
+	var v5: Dictionary = RubricV5Script.evaluate(doc, v5_ctx)
+	var report: Dictionary = {
+		"rubric_version": str(v5.get("rubric_version", RUBRIC_VERSION)),
+		"total": int(v5["total"]),
+		"base_total": int(v5["base_total"]),
+		"penalty_total": int(v5["penalty_total"]),
 		"max": 100,
-		"grade": str(g_info["grade"]),
-		"grade_title": str(g_info["title"]),
-		"grade_color": g_info["color"],
-		"pillars": pillars,
-		"penalties": penalties,
-		"strengths": strengths,
-		"improvements": improvements,
-		"narrative": narrative,
+		"beauty_layout_score": int(v5.get("beauty_layout_score", 0)),
+		"beauty_layout_max": int(v5.get("beauty_layout_max", RubricV5Script.BEAUTY_LAYOUT_MAX)),
+		"sim_verified": bool(v5.get("sim_verified", false)),
+		"grade": str(v5["grade"]),
+		"grade_title": str(v5["grade_title"]),
+		"grade_color": v5["grade_color"],
+		"pillars": v5["pillars"],
+		"penalties": v5["penalties"],
+		"strengths": v5["strengths"],
+		"improvements": v5["improvements"],
+		"narrative": str(v5["narrative"]),
 		"metrics": {
 			"chapter": chap_i,
 			"chapter_name": chap_name,
@@ -4455,6 +5076,21 @@ static func score_map(doc: Dictionary) -> Dictionary:
 			"errors_all_diffs": err_all,
 		},
 	}
+	var extra_m: Variant = v5.get("extra_metrics", {})
+	if extra_m is Dictionary:
+		var rep_m: Dictionary = report["metrics"] as Dictionary
+		for ek in (extra_m as Dictionary).keys():
+			rep_m[ek] = (extra_m as Dictionary)[ek]
+	if include_spatial:
+		report["spatial"] = _build_spatial_telemetry(
+			mw, mh, pp, spawn_valid, walls, chasms, doors, surfaces, bridges,
+			wall_hazards, chandeliers, obstacles, props, prop_by_kind,
+			oil_sources, fire_sources, wet_sources, shock_sources,
+			boulder_pts, pillar_pts, ramp_list, piston_or_sw, prism_target_props,
+			patrol_pts_all, patrol_tile_set_all,
+			bypass_path_arr, min_resist, distinct_paths_arr, dead_sector_rects
+		)
+	return report
 
 static func _monster_roster_sig(mons: Array) -> String:
 	var parts: Array[String] = []
@@ -4467,9 +5103,22 @@ static func format_score_report(rep: Dictionary) -> String:
 	var lines: Array[String] = []
 	var pt: int = int(rep.get("penalty_total", 0))
 	var bt: int = int(rep.get("base_total", int(rep["total"])))
-	lines.append("=== MAP RUBRIC v4.1 SCORE: %d / 100  [%s — %s]  (Base %d, Penalties -%d) ===" % [int(rep["total"]), str(rep["grade"]), str(rep["grade_title"]), bt, pt])
+	var ver: String = str(rep.get("rubric_version", RUBRIC_VERSION))
+	var sim_tag: String = " [SIM ✓]" if bool(rep.get("sim_verified", false)) else ""
+	lines.append("=== MAP RUBRIC v%s SCORE: %d / 100  [%s — %s]%s  (Base %d, Penalties -%d) ===" % [ver, int(rep["total"]), str(rep["grade"]), str(rep["grade_title"]), sim_tag, bt, pt])
+	lines.append("  Beauty & Layout: %d / %d" % [int(rep.get("beauty_layout_score", 0)), int(rep.get("beauty_layout_max", RubricV5Script.BEAUTY_LAYOUT_MAX))])
+	var rep_met: Dictionary = rep.get("metrics", {}) as Dictionary
+	if rep_met.has("empty_4x4_ratio"):
+		lines.append("  Metrics: 4×4 dead %.0f%% · squads %d (%d mixed) · surf %.1f%% · decor %.1f/100t" % [
+			float(rep_met.get("empty_4x4_ratio", 0.0)) * 100.0,
+			int(rep_met.get("squad_count", 0)),
+			int(rep_met.get("mixed_squad_count", 0)),
+			float(rep_met.get("surface_pct", 0.0)) * 100.0,
+			float(rep_met.get("decor_scar_per_100", 0.0)),
+		])
 	for p in rep.get("pillars", []):
-		lines.append("  - %-32s %2d / %2d  (%s)" % [str(p["name"]), int(p["score"]), int(p["max"]), str(p["detail"])])
+		var grp_mark: String = "✦ " if str((p as Dictionary).get("group", "")) == "beauty" else "  "
+		lines.append("  - %s%-30s %2d / %2d  (%s)" % [grp_mark, str(p["name"]), int(p["score"]), int(p["max"]), str(p["detail"])])
 	if not (rep.get("penalties", []) as Array).is_empty():
 		lines.append("ADVERSARIAL EXPLOIT PENALTIES:")
 		for pen in rep["penalties"]:

@@ -54,11 +54,13 @@ void fragment() {
 		alpha = (pits * 0.46 + crack_mask * 0.35) * mix(1.0, 0.32, is_top);
 		col = mix(vec3(0.20, 0.56, 0.08), wear_color, clamp(crack_mask + 0.35, 0.0, 1.0));
 	} else if (wear_mode == 2) {
-		// Superheated stone/iron: pulsing molten mortar seams & ember fractures
-		float pulse = 0.82 + 0.18 * sin(TIME * 4.2 + n1 * 4.0);
-		float heat_veins = smoothstep(0.64 - damage_frac * 0.20, 0.92, ridge) * pulse;
-		alpha = (heat_veins * 0.62 + n1 * 0.08) * mix(1.0, 0.38, is_top);
-		col = mix(vec3(0.85, 0.24, 0.05), vec3(1.0, 0.78, 0.26), heat_veins);
+		// Superheated stone/iron: subtle charred red-amber hairline mortar cracks (vertical walls only)
+		float pulse = 0.80 + 0.20 * sin(TIME * 3.8 + n1 * 4.0);
+		float heat_veins = smoothstep(0.84 - damage_frac * 0.08, 0.965, ridge) * pulse;
+		float fine_core = smoothstep(0.92, 0.985, ridge) * pulse;
+		float wall_only = 1.0 - is_top;
+		alpha = (heat_veins * 0.26 + fine_core * 0.14) * wall_only;
+		col = mix(vec3(0.32, 0.045, 0.008), vec3(0.78, 0.22, 0.025), fine_core);
 	} else {
 		// Structural fractures: dark chasm crack cores rimmed with warm dust/amber edges
 		float core = smoothstep(0.82 - damage_frac * 0.18, 0.96, ridge);
@@ -67,5 +69,6 @@ void fragment() {
 	}
 
 	ALBEDO = col;
-	ALPHA = clamp(alpha * clamp(damage_frac + 0.28, 0.28, 1.0), 0.0, 0.78);
+	float max_a = (wear_mode == 2) ? 0.32 : 0.78;
+	ALPHA = clamp(alpha * clamp(damage_frac + 0.28, 0.28, 1.0), 0.0, max_a);
 }

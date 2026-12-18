@@ -13,9 +13,26 @@ const KineticPhys = preload("res://scripts/KineticPhysics.gd")
 var m: Node2D
 var _shared_surf_mats: Dictionary = {}
 var _casting_bed_igniting: Dictionary = {}
+var _wow_in_fire_hook: bool = false
+var _warplate_arc_fx_ms: Dictionary = {}
+
+func _notify_wow_fire(p: Vector2i) -> void:
+	if _wow_in_fire_hook or m == null:
+		return
+	var w_f: Variant = m.get("wow")
+	if w_f == null or not is_instance_valid(w_f) or not (w_f as Object).has_method("on_fire_at_tile"):
+		return
+	_wow_in_fire_hook = true
+	(w_f as Object).call("on_fire_at_tile", p)
+	_wow_in_fire_hook = false
 
 func _init(host: Node2D) -> void:
 	m = host
+
+func _elev_delta_from_player(tp: Vector2i) -> int:
+	if m == null or m.player_ent.is_empty():
+		return 0
+	return m._get_elev(tp) - m._get_elev(m.player_ent.get("pos", Vector2i.ZERO))
 
 func _get_shared_surface_mat(mode: int, nmask: Vector4) -> ShaderMaterial:
 	var mbits: int = (1 if nmask.x > 0.5 else 0) | ((1 if nmask.y > 0.5 else 0) << 1) | ((1 if nmask.z > 0.5 else 0) << 2) | ((1 if nmask.w > 0.5 else 0) << 3)
@@ -462,6 +479,8 @@ func set_surface(p: Vector2i, kind: String) -> void:
 			m._log("🔥 Oil flashed into flames on contact with the white-hot Casting Bed!")
 			ignite_connected_oil(p, 12)
 			_casting_bed_igniting.erase(p)
+	if kind == "BURNING":
+		_notify_wow_fire(p)
 
 # ------------------------------------------------------------------------------
 # Oil Cask Fuses, Ruptures & Buoyancy
@@ -479,7 +498,8 @@ func ignite_oil_cask_fuse(cask: Dictionary) -> void:
 		bf.z_index = 10
 		cn.add_child(bf)
 		cask["fuse_flame"] = bf
-	m.sfx.play_steam(1)
+	if m.sfx != null:
+		m.sfx.play_steam(1, m._grid_to_world(cp))
 	m._spawn_hit_sparks(cp, Color("#fb923c"), 12)
 	m._spawn_popup(cp, "🔥 BARREL ON FIRE! (1t!)", Color("#fde047"))
 	m._log("🔥 The Oil Cask caught fire! It's going to blow next turn — get clear!")
@@ -491,7 +511,8 @@ func quench_oil_cask_fuse(cask: Dictionary) -> void:
 	if cask.get("fuse_flame") != null and is_instance_valid(cask["fuse_flame"]):
 		cask["fuse_flame"].queue_free()
 		cask["fuse_flame"] = null
-	m.sfx.play_steam(1)
+	if m.sfx != null:
+		m.sfx.play_steam(1, m._grid_to_world(cask["pos"]))
 	m._spawn_hit_sparks(cask["pos"], Color("#e2e8f0"), 10)
 	m._spawn_popup(cask["pos"], "☁ FUSE QUENCHED!", Color("#e2e8f0"))
 	m._log("☁ Water doused the burning Oil Cask fuse just in time!")
@@ -602,7 +623,8 @@ func sync_cask_buoyancy(ent: Dictionary) -> bool:
 
 func melt_ice_patch(center: Vector2i) -> void:
 	m.combo.register_link("THERMAL THAW")
-	m.sfx.play("ice", -4.0)
+	if m.sfx != null:
+		m.sfx.play_at("ice", m._grid_to_world(center), -4.0)
 	m._spawn_popup(center, "💧 ICE MELTED!", Color("#7dd3fc"))
 	var melted: Array[Vector2i] = []
 	for dy in range(-1, 2):
@@ -628,7 +650,8 @@ func melt_ice_patch(center: Vector2i) -> void:
 
 func trigger_firestorm_wave(origin: Vector2i, dir: Vector2i) -> void:
 	m.combo.register_link("FIRESTORM WAVE")
-	m.sfx.play("fire", -9.0)
+	if m.sfx != null:
+		m.sfx.play_at("fire", m._grid_to_world(origin), -7.5)
 	m.shake_strength = maxf(m.shake_strength, 6.2)
 	m._spawn_popup(origin, "🔥 FIRESTORM WAVE!", Color("#fde047"))
 	m._react_nearby_wall_sconces(origin + dir * 2, "FLARE")
@@ -699,6 +722,8 @@ func apply_thermal_to_tile(p: Vector2i, delta_temp: int, render_now: bool = true
 	var cur_s: String = str(m.surfaces.get(p, ""))
 	var ent: Dictionary = m._get_entity_at(p)
 	var has_bz: bool = (not ent.is_empty() and str(ent.get("prop_kind", "")) == "BRAZIER")
+	if delta_temp > 0:
+		_notify_wow_fire(p)
 
 	if delta_temp > 0 and m.air_gases.has(p):
 		detonate_explosive_gas(p, 12)
@@ -710,8 +735,8 @@ func apply_thermal_to_tile(p: Vector2i, delta_temp: int, render_now: bool = true
 		m.wet_film.erase(p)
 		sync_film_visual(p)
 		m._spawn_hit_sparks(p, Color("#e2e8f0"), 4)
-		if render_now:
-			m.sfx.play_steam(1)
+		if render_now and m.sfx != null:
+			m.sfx.play_steam(1, m._grid_to_world(p))
 	elif delta_temp < 0 and cur_s == "" and m.wet_film.has(p):
 		m.wet_film.erase(p)
 		sync_film_visual(p)
@@ -764,8 +789,8 @@ func apply_thermal_to_tile(p: Vector2i, delta_temp: int, render_now: bool = true
 				m.steam_timers[p] = 2
 				m.liquid_volume.erase(p)
 				m._spawn_hit_sparks(p, Color("#fb923c"), 8)
-				if render_now:
-					m.sfx.play_steam(2)
+				if render_now and m.sfx != null:
+					m.sfx.play_steam(2, m._grid_to_world(p))
 				m.combo.register_link("SCALDING STEAM")
 				m._spawn_popup(p, "♨ SCALDING STEAM!", Color("#fb923c"))
 				if not ent.is_empty() and ent["kind"] == "MONSTER":
@@ -776,8 +801,8 @@ func apply_thermal_to_tile(p: Vector2i, delta_temp: int, render_now: bool = true
 				m.steam_timers[p] = 4
 				m.liquid_volume.erase(p)
 				m._spawn_hit_sparks(p, Color("#e2e8f0"), 6)
-				if render_now:
-					m.sfx.play_steam(1)
+				if render_now and m.sfx != null:
+					m.sfx.play_steam(1, m._grid_to_world(p))
 				if ev == "EVAPORATE_STEAM" or ev == "FLASH_EVAPORATE":
 					m.combo.register_link("STEAM EVAPORATION")
 					m._spawn_popup(p, "☁ STEAM!", Color("#e2e8f0"))
@@ -844,6 +869,7 @@ func apply_fire_wave_entries(entries: Array, sizzle_wet: Array, is_initial_ignit
 			sync_surface_visual(tp)
 			spawn_oil_water_flames(tp)
 			m.combo.register_link("OIL-ON-WATER BLAZE")
+			_notify_wow_fire(tp)
 		else:
 			m.oil_slick.erase(tp)
 			m.oil_film.erase(tp)
@@ -894,9 +920,11 @@ func apply_fire_wave_entries(entries: Array, sizzle_wet: Array, is_initial_ignit
 			if bool(hi["is_cascade"]):
 				any_casc = true
 				break
+		var ed_o: int = _elev_delta_from_player(first_p)
 		if m.director != null:
 			m.director.enqueue(func():
-				m.sfx.play_at("fire", focus_w, -11.5 if h > 0 else -9.0, hop_pitch)
+				if m.sfx != null:
+					m.sfx.play_cue("oil_ignite", focus_w, {"spatial": true, "gain_db": -4.0 if h > 0 else 0.0, "pitch_mult": hop_pitch, "elev_delta": ed_o})
 				m.shake_strength = maxf(m.shake_strength, 3.8 if any_casc else 2.5)
 				for hi in hop_items:
 					var htp: Vector2i = hi["pos"]
@@ -904,11 +932,16 @@ func apply_fire_wave_entries(entries: Array, sizzle_wet: Array, is_initial_ignit
 				if any_casc:
 					m._spawn_popup(first_p, "🔥 FIRE CASCADE!", Color("#fde047"))
 			, 0.075, focus_w)
-		else:
-			m.sfx.play_at("fire", focus_w, -9.5, hop_pitch)
+		elif m.sfx != null:
+			m.sfx.play_cue("oil_ignite", focus_w, {"spatial": true, "gain_db": -2.0, "pitch_mult": hop_pitch, "elev_delta": ed_o})
 
 	if not sizzle_wet.is_empty():
-		m.sfx.play_steam(mini(3, sizzle_wet.size()), m._grid_to_world(sizzle_wet[0]))
+		if m.sfx != null:
+			var sw_w: Vector2 = m._grid_to_world(sizzle_wet[0])
+			if sizzle_wet.size() >= 8:
+				m.sfx.play_at("steam_xl", sw_w, -4.0, 1.0, true)
+			else:
+				m.sfx.play_steam(mini(3, sizzle_wet.size()), sw_w)
 		for sw in sizzle_wet:
 			m._spawn_hit_sparks(sw, Color("#e2e8f0"), 5)
 
@@ -1011,7 +1044,8 @@ func trigger_fire_explosion(center: Vector2i, radius: int, dmg: int, blast_depth
 	var is_d1: bool = (m.depth == 1)
 	var target_shake: float = (4.8 if radius <= 1 else 6.0) if is_d1 else (6.0 if radius <= 1 else 7.8)
 	m.shake_strength = maxf(m.shake_strength, target_shake)
-	m.sfx.play_at("boom", m._grid_to_world(center), -8.5 if (is_d1 and radius <= 1) else (-7.5 if radius <= 1 else -6.5))
+	if m.sfx != null:
+		m.sfx.play_cue("boom", m._grid_to_world(center), {"spatial": true, "gain_db": -2.5 if (is_d1 and radius <= 1) else (-1.5 if radius <= 1 else 0.0), "elev_delta": _elev_delta_from_player(center)})
 	m._do_hitstop(0.024 if radius <= 1 else 0.036, 0.25)
 	if radius >= 2:
 		m._do_camera_zoom_punch(m.target_zoom + 0.035)
@@ -1076,6 +1110,7 @@ func trigger_fire_explosion(center: Vector2i, radius: int, dmg: int, blast_depth
 	var oil_seeds: Array[Vector2i] = []
 	var gas_seeds: Array[Vector2i] = []
 	var steam_cnt: int = 0
+	var ice_shatter_cnt: int = 0
 	var chain_casks: Array[Vector2i] = []
 	var hit_ids: Dictionary = {}
 
@@ -1130,6 +1165,7 @@ func trigger_fire_explosion(center: Vector2i, radius: int, dmg: int, blast_depth
 				m._fade_waterfalls_from(tp)
 				steam_cnt += 1
 			elif cur_s == "ICE":
+				ice_shatter_cnt += 1
 				wake_adjacent_dormant_fluids(tp)
 				var dist_c: int = maxi(absi(dx), absi(dy))
 				if dist_c == 0:
@@ -1198,8 +1234,13 @@ func trigger_fire_explosion(center: Vector2i, radius: int, dmg: int, blast_depth
 				var extra_scald: int = 4 if (str(m.surfaces.get(tp, "")) == "STEAM" and m._has_relic("RELIC_SCALDING_STEAM")) else 0
 				m._damage_entity(victim, dmg + extra_scald, Color("#fb923c"), "🔥 -%d" % (dmg + extra_scald))
 
-	if steam_cnt > 0:
-		m.sfx.play_steam(steam_cnt)
+	if ice_shatter_cnt > 0 and m.sfx != null:
+		m.sfx.play_at("ice_shatter", m._grid_to_world(center), -5.0, 1.0, true)
+	if m.sfx != null:
+		if steam_cnt >= 8:
+			m.sfx.play_at("steam_xl", m._grid_to_world(center), -4.0, 1.0, true)
+		elif steam_cnt > 0:
+			m.sfx.play_steam(steam_cnt, m._grid_to_world(center))
 	for op in oil_seeds:
 		if str(m.surfaces.get(op, "")) == "OIL" or m.oil_slick.has(op) or m.oil_film.has(op):
 			ignite_connected_oil(op, dmg, ctx)
@@ -1227,17 +1268,128 @@ func trigger_fire_explosion(center: Vector2i, radius: int, dmg: int, blast_depth
 # Electrical Conduction: Iron Anvils & Connected Waterfalls / Pools
 # ------------------------------------------------------------------------------
 
-func trigger_anvil_discharge(anvil: Dictionary, shock_dmg: int = 8, conducted_wet: Dictionary = {}, discharged_anvils: Dictionary = {}) -> void:
+func _get_wow_warplate_tiles() -> Array[Vector2i]:
+	var out: Array[Vector2i] = []
+	if m == null:
+		return out
+	var w_el: Variant = m.get("wow")
+	if w_el == null or not is_instance_valid(w_el) or not (w_el as Object).has_method("get_conductive_warplate_tiles"):
+		return out
+	var raw_wps: Variant = (w_el as Object).call("get_conductive_warplate_tiles")
+	if raw_wps is Array:
+		for wp_v in raw_wps as Array:
+			if wp_v is Vector2i:
+				out.append(wp_v as Vector2i)
+	return out
+
+func _is_tile_near_player_env(tile: Vector2i, max_px: float = 520.0) -> bool:
+	if m == null or m.player_ent.is_empty():
+		return false
+	var tw: Vector2 = m._grid_to_world(tile)
+	var pw: Vector2 = m.player_ent.get("wpos", m._grid_to_world(m.player_ent.get("pos", tile))) as Vector2
+	return tw.distance_to(pw) < max_px
+
+func _can_warplate_arc_bridge(a: Vector2i, b: Vector2i) -> bool:
+	var diff: Vector2i = b - a
+	var md: int = absi(diff.x) + absi(diff.y)
+	if md > 2:
+		return false
+	if md == 0:
+		return true
+	if absi(m._get_elev(a) - m._get_elev(b)) > 1:
+		return false
+	if m.walls.has(b):
+		return false
+	if m.doors.has(b) and not bool(m.doors[b].get("open", false)) and str(m.doors[b].get("material", "WOOD")) != "IRON":
+		return false
+	if md == 2:
+		if diff.x == 0 or diff.y == 0:
+			var mid := Vector2i(a.x + signi(diff.x), a.y + signi(diff.y))
+			if m.walls.has(mid):
+				return false
+			if m.doors.has(mid) and not bool(m.doors[mid].get("open", false)) and str(m.doors[mid].get("material", "WOOD")) != "IRON":
+				return false
+		else:
+			var cx := Vector2i(a.x + diff.x, a.y)
+			var cy := Vector2i(a.x, a.y + diff.y)
+			if m.walls.has(cx) and m.walls.has(cy):
+				return false
+	return true
+
+func _emit_warplate_arc_fx(wp: Vector2i, from_env: bool) -> void:
+	if from_env and not _is_tile_near_player_env(wp, 520.0):
+		return
+	var now_ms: int = Time.get_ticks_msec()
+	if now_ms < int(_warplate_arc_fx_ms.get(wp, 0)):
+		return
+	_warplate_arc_fx_ms[wp] = now_ms + 450
+	m._spawn_hit_sparks(wp, Color("#7dd3fc"), 10)
+	var wp_w: Vector2 = m._grid_to_world(wp)
+	if m.sfx != null:
+		if from_env:
+			m.sfx.play_machinery_at("iron_wall_clank", wp_w, -18.0, 1.24)
+		else:
+			m.sfx.play_at("iron_wall_clank", wp_w, -8.5, 1.24)
+	if not from_env:
+		m._spawn_popup(wp, "LIGHTNING ROD!", Color("#38bdf8"))
+	var d3_raw: Variant = m.get("diorama_3d")
+	if is_instance_valid(d3_raw) and d3_raw is Node3D:
+		var d3n: Node3D = d3_raw as Node3D
+		var raw_p3: Variant = d3n.call("tile_to_world_3d", wp) if d3n.has_method("tile_to_world_3d") else null
+		var wp3: Vector3 = (raw_p3 as Vector3) if (raw_p3 is Vector3) else Vector3((float(wp.x) + 0.5) * 2.0, 0.0, (float(wp.y) + 0.5) * 2.0)
+		wp3.y += 0.85
+		var vfx_raw: Variant = d3n.call("get_wow_vfx") if d3n.has_method("get_wow_vfx") else d3n.get("wow_vfx")
+		if is_instance_valid(vfx_raw) and vfx_raw is Node3D:
+			var vn: Node3D = vfx_raw as Node3D
+			if vn.has_method("spawn_bell_ring"):
+				vn.call("spawn_bell_ring", wp3, Color(0.45, 0.86, 1.0, 0.85))
+			if vn.has_method("spawn_spark_burst"):
+				vn.call("spawn_spark_burst", wp3, Vector3.UP, 10, Color(0.55, 0.88, 1.0))
+
+func _spawn_warplate_bolt(a: Vector2i, b: Vector2i, from_env: bool) -> void:
+	if from_env and not _is_tile_near_player_env(a, 520.0) and not _is_tile_near_player_env(b, 520.0):
+		return
+	var fx_raw: Variant = m.get("fx_layer")
+	if not is_instance_valid(fx_raw) or not (fx_raw is Node):
+		return
+	var p0: Vector2 = m._grid_to_world(a) + Vector2(0.0, m._elev_y_offset(m._get_elev(a)) - 10.0)
+	var p1: Vector2 = m._grid_to_world(b) + Vector2(0.0, m._elev_y_offset(m._get_elev(b)) - 8.0)
+	var aln: Line2D = m._make_lightning_line(m._build_fractal_bolt(p0, p1, 3, 7.5), 7.5, Color("#38bdf8"), 1.40)
+	aln.z_index = 18
+	(fx_raw as Node).add_child(aln)
+	var atw: Tween = m.create_tween()
+	atw.tween_method(func(v: float):
+		if is_instance_valid(aln) and aln.material is ShaderMaterial:
+			(aln.material as ShaderMaterial).set_shader_parameter("life", v)
+	, 1.0, 0.0, 0.24).set_ease(Tween.EASE_IN)
+	atw.tween_callback(aln.queue_free)
+
+func trigger_anvil_discharge(anvil: Dictionary, shock_dmg: int = 8, conducted_wet: Dictionary = {}, discharged_anvils: Dictionary = {}, from_env: bool = false) -> void:
 	var aid: String = str(anvil.get("id", ""))
 	if aid != "" and discharged_anvils.has(aid):
 		return
 	if aid != "":
 		discharged_anvils[aid] = true
 	var apos: Vector2i = anvil["pos"]
+	var apos_w: Vector2 = m._grid_to_world(apos)
+	var dist_to_player: float = 0.0
+	if from_env and not m.player_ent.is_empty():
+		var pw_a: Vector2 = m.player_ent.get("wpos", m._grid_to_world(m.player_ent.get("pos", apos))) as Vector2
+		dist_to_player = apos_w.distance_to(pw_a)
 	m.combo.register_link("IRON ANVIL ARC")
-	m.sfx.play_at("elec_arc", m._grid_to_world(apos), -7.5)
-	m.shake_strength = maxf(m.shake_strength, 5.0)
-	m._spawn_popup(apos, "⚡ IRON ANVIL DISCHARGE!", Color("#38bdf8"))
+	if m.sfx != null:
+		if from_env:
+			m.sfx.play_machinery_at("elec_arc", apos_w, -17.0, 1.0)
+		else:
+			m.sfx.play_cue("elec_arc", apos_w, {"spatial": true, "elev_delta": _elev_delta_from_player(apos)})
+	if from_env:
+		if dist_to_player < 520.0:
+			var shake_f: float = clampf(1.0 - dist_to_player / 520.0, 0.0, 1.0)
+			m.shake_strength = maxf(m.shake_strength, 5.0 * shake_f)
+	else:
+		m.shake_strength = maxf(m.shake_strength, 5.0)
+	if not from_env or dist_to_player < 520.0:
+		m._spawn_popup(apos, "⚡ IRON ANVIL DISCHARGE!", Color("#38bdf8"))
 	var anv_w: Vector2 = m._grid_to_world(apos) + Vector2(0.0, m._elev_y_offset(m._get_elev(apos)) - 10.0)
 	m._spawn_prism_starburst(anv_w, Color("#38bdf8"))
 	for ad in [Vector2i(1, 0), Vector2i(-1, 0), Vector2i(0, 1), Vector2i(0, -1)]:
@@ -1271,17 +1423,164 @@ func trigger_anvil_discharge(anvil: Dictionary, shock_dmg: int = 8, conducted_we
 				detonate_oil_cask(av, 1, 14)
 			elif str(av.get("prop_kind", "")) == "ARC_PYLON":
 				m._activate_arc_pylon(av)
+	for wp_rod in _get_wow_warplate_tiles():
+		if not conducted_wet.has(wp_rod) and _can_warplate_arc_bridge(apos, wp_rod) and not adj_wet.has(wp_rod):
+			adj_wet.append(wp_rod)
 	for wp in adj_wet:
 		if not conducted_wet.has(wp):
-			trigger_wet_conduction(wp, shock_dmg, conducted_wet, discharged_anvils)
+			trigger_wet_conduction(wp, shock_dmg, conducted_wet, discharged_anvils, false, from_env)
+
+func _filter_conductive_network_no_uphill_waterfall(origin: Vector2i, raw_tiles: Array[Vector2i]) -> Array[Vector2i]:
+	# Restrict BFS from origin so electricity conducts flat, along aligned wet ramps,
+	# and DOWN active falling waterfalls (high -> low), NEVER climbing UP against gravity!
+	if raw_tiles.size() <= 1 or m == null:
+		return raw_tiles
+	var allowed: Dictionary = {}
+	for rt in raw_tiles:
+		allowed[rt] = true
+	if not allowed.has(origin):
+		return []
+	var out: Array[Vector2i] = []
+	var visited: Dictionary = {origin: true}
+	var queue: Array[Vector2i] = [origin]
+	var head: int = 0
+	var dirs4: Array[Vector2i] = [Vector2i(1, 0), Vector2i(-1, 0), Vector2i(0, 1), Vector2i(0, -1)]
+	while head < queue.size():
+		var cur: Vector2i = queue[head]
+		head += 1
+		out.append(cur)
+		var cur_e: int = m._get_elev(cur)
+		for d in dirs4:
+			var np: Vector2i = cur + d
+			if visited.has(np) or not allowed.has(np):
+				continue
+			var ne: int = m._get_elev(np)
+			var ok: bool = (ne == cur_e)
+			if not ok:
+				var aligned_ramp: bool = (
+					(m.ramps.has(cur) and (m.ramps[cur] == d or m.ramps[cur] == -d))
+					or (m.ramps.has(np) and (m.ramps[np] == d or m.ramps[np] == -d))
+				)
+				if aligned_ramp:
+					ok = true
+				elif ne < cur_e:
+					var k_down: String = "%d,%d_%d,%d_WET" % [cur.x, cur.y, np.x, np.y]
+					if m.active_waterfall_edges.has(k_down):
+						ok = true
+			if ok:
+				visited[np] = true
+				queue.append(np)
+	return out
 
 func trigger_wet_conduction(origin: Vector2i, shock_dmg: int, already_conducted: Dictionary = {}, discharged_anvils: Dictionary = {}, allow_single_tile: bool = false, from_env: bool = false) -> void:
 	if already_conducted.has(origin):
 		return
-	var wet_tiles: Array[Vector2i] = m.get_conductive_network(origin)
+	var wet_tiles: Array[Vector2i] = _filter_conductive_network_no_uphill_waterfall(origin, m.get_conductive_network(origin))
+	var warplate_tiles: Array[Vector2i] = _get_wow_warplate_tiles()
+	var warplate_set: Dictionary = {}
+	for wp_s in warplate_tiles:
+		warplate_set[wp_s] = true
 	if wet_tiles.is_empty():
-		return
-	var has_conductor: bool = false
+		if warplate_set.has(origin):
+			wet_tiles.append(origin)
+		else:
+			return
+	var energized_warplates: Array[Vector2i] = []
+	var energized_wp_set: Dictionary = {}
+	var warplate_bridged_dry: Dictionary = {}
+	if not warplate_tiles.is_empty():
+		var net_set: Dictionary = {}
+		for wt_init in wet_tiles:
+			net_set[wt_init] = true
+		var obs_raw: Variant = m.get("obstacles")
+		var obs_sys: Variant = m.get("obstacles_sys")
+		var changed: bool = true
+		var guard_iter: int = 0
+		var max_iter: int = warplate_tiles.size() + 2
+		while changed and guard_iter < max_iter:
+			changed = false
+			guard_iter += 1
+			for wp in warplate_tiles:
+				if energized_wp_set.has(wp):
+					continue
+				var wp_reached: bool = net_set.has(wp)
+				if not wp_reached:
+					for nt in wet_tiles:
+						if _can_warplate_arc_bridge(nt, wp):
+							wp_reached = true
+							break
+				if not wp_reached:
+					continue
+				energized_wp_set[wp] = true
+				energized_warplates.append(wp)
+				if not net_set.has(wp) and not already_conducted.has(wp):
+					net_set[wp] = true
+					wet_tiles.append(wp)
+					if not m.is_tile_conductive_surface(wp):
+						warplate_bridged_dry[wp] = true
+					changed = true
+				elif not m.is_tile_conductive_surface(wp):
+					warplate_bridged_dry[wp] = true
+				for dy_w in range(-2, 3):
+					for dx_w in range(-2, 3):
+						if absi(dx_w) + absi(dy_w) > 2:
+							continue
+						var cand: Vector2i = wp + Vector2i(dx_w, dy_w)
+						if cand.x < 0 or cand.y < 0 or cand.x >= m.map_w or cand.y >= m.map_h:
+							continue
+						if net_set.has(cand) or already_conducted.has(cand):
+							continue
+						if not _can_warplate_arc_bridge(wp, cand):
+							continue
+						if m.is_tile_conductive_surface(cand):
+							var sub_net: Array[Vector2i] = _filter_conductive_network_no_uphill_waterfall(cand, m.get_conductive_network(cand))
+							for sn_t in sub_net:
+								if not net_set.has(sn_t) and not already_conducted.has(sn_t):
+									net_set[sn_t] = true
+									wet_tiles.append(sn_t)
+									changed = true
+							if not net_set.has(cand):
+								net_set[cand] = true
+								wet_tiles.append(cand)
+								changed = true
+				if obs_raw is Array:
+					for ob_v in obs_raw as Array:
+						if not (ob_v is Dictionary):
+							continue
+						var ob_c: Dictionary = ob_v as Dictionary
+						if bool(ob_c.get("destroyed", false)) or str(ob_c.get("kind", "")) != "SHOCK_COIL":
+							continue
+						var c_lane: Array[Vector2i] = []
+						if obs_sys != null and is_instance_valid(obs_sys) and (obs_sys as Object).has_method("get_obstacle_lane_tiles"):
+							var raw_cl: Variant = (obs_sys as Object).call("get_obstacle_lane_tiles", ob_c)
+							if raw_cl is Array:
+								for cl_v in raw_cl as Array:
+									if cl_v is Vector2i:
+										c_lane.append(cl_v as Vector2i)
+						if c_lane.is_empty():
+							var cp_v: Variant = ob_c.get("pos", Vector2i(-1, -1))
+							if cp_v is Vector2i and (cp_v as Vector2i) != Vector2i(-1, -1):
+								c_lane.append(cp_v as Vector2i)
+						var coil_touches: bool = false
+						for cl_t in c_lane:
+							if _can_warplate_arc_bridge(wp, cl_t):
+								coil_touches = true
+								break
+						if coil_touches:
+							for cl_t in c_lane:
+								if not net_set.has(cl_t) and not already_conducted.has(cl_t):
+									net_set[cl_t] = true
+									wet_tiles.append(cl_t)
+									if not m.is_tile_conductive_surface(cl_t):
+										warplate_bridged_dry[cl_t] = true
+									changed = true
+									if m.is_tile_conductive_surface(cl_t):
+										var c_sub: Array[Vector2i] = _filter_conductive_network_no_uphill_waterfall(cl_t, m.get_conductive_network(cl_t))
+										for cs_t in c_sub:
+											if not net_set.has(cs_t) and not already_conducted.has(cs_t):
+												net_set[cs_t] = true
+												wet_tiles.append(cs_t)
+	var has_conductor: bool = not energized_warplates.is_empty()
 	var has_metal_plate: bool = false
 	var has_wet_tile: bool = false
 	for wt0 in wet_tiles:
@@ -1311,18 +1610,24 @@ func trigger_wet_conduction(origin: Vector2i, shock_dmg: int, already_conducted:
 			return
 	for wt_mark in wet_tiles:
 		already_conducted[wt_mark] = true
-		m.electrified_water_timers[wt_mark] = maxf(float(m.electrified_water_timers.get(wt_mark, 0.0)), 1.35)
+		if not warplate_bridged_dry.has(wt_mark) or m.is_tile_conductive_surface(wt_mark):
+			m.electrified_water_timers[wt_mark] = maxf(float(m.electrified_water_timers.get(wt_mark, 0.0)), 1.35)
+	for wp_fx in energized_warplates:
+		_emit_warplate_arc_fx(wp_fx, from_env)
 	if wet_tiles.size() >= 2 or has_conductor:
-		if has_metal_plate and not has_wet_tile:
+		if not energized_warplates.is_empty() and not has_wet_tile and not has_metal_plate:
+			if not from_env:
+				m.combo.register_link("WARPLATE ARC")
+		elif has_metal_plate and not has_wet_tile:
 			m.combo.register_link("METAL CONDUCTION")
 			m._spawn_popup(origin, "⚡ METAL CONDUCTION!", Color("#38bdf8"))
 		else:
 			m.combo.register_link("WET CONDUCTION")
 			m._spawn_popup(origin, "⚡ METAL-WATER ARC!" if has_metal_plate else "⚡ WET CONDUCTION!", Color("#38bdf8"))
-	if from_env:
+	if from_env and m.sfx != null:
 		m.sfx.play_machinery_at("elec_arc", m._grid_to_world(origin), -17.0, 1.0)
-	else:
-		m.sfx.play_at("elec_arc", m._grid_to_world(origin), -7.0, 1.0)
+	elif m.sfx != null:
+		m.sfx.play_cue("elec_arc", m._grid_to_world(origin), {"spatial": true, "elev_delta": _elev_delta_from_player(origin)})
 	if m.diorama_3d != null and m.diorama_3d.active and m.diorama_3d.has_method("pulse_water_electrified_3d"):
 		m.diorama_3d.pulse_water_electrified_3d(1.35, origin)
 	var shocked_ids: Dictionary = {}
@@ -1370,10 +1675,11 @@ func trigger_wet_conduction(origin: Vector2i, shock_dmg: int, already_conducted:
 		var is_first_wave: bool = (wi == 0)
 		var pmap_ref: Dictionary = parent_map
 		var wset_ref: Dictionary = wet_set
+		var ed_w: int = _elev_delta_from_player(wave_anchor)
 		if m.director != null:
 			m.director.enqueue(func():
-				if not is_first_wave and not from_env:
-					m.sfx.play_at("elec_arc", wave_focus, -14.5, w_pitch)
+				if not is_first_wave and not from_env and m.sfx != null:
+					m.sfx.play_cue("elec_arc", wave_focus, {"spatial": true, "gain_db": -7.5, "pitch_mult": w_pitch, "elev_delta": ed_w})
 				elif is_first_wave:
 					m._electrify_waterfalls_for_tiles(wset_ref)
 				var wfl := PointLight2D.new()
@@ -1469,11 +1775,47 @@ func trigger_wet_conduction(origin: Vector2i, shock_dmg: int, already_conducted:
 		elif str(v.get("prop_kind", "")) == "FORGE_ANVIL":
 			shocked_ids[vid] = true
 			anvils_to_fire.append(v)
+	if not energized_warplates.is_empty():
+		for v_wp in m.entities.duplicate():
+			if int(v_wp.get("hp", 0)) <= 0:
+				continue
+			var vid_wp: String = str(v_wp.get("id", ""))
+			if shocked_ids.has(vid_wp):
+				continue
+			var vkind_wp: String = str(v_wp.get("kind", ""))
+			var vpk_wp: String = str(v_wp.get("prop_kind", ""))
+			if vkind_wp != "MONSTER" and vpk_wp != "ARC_PYLON" and vpk_wp != "FORGE_ANVIL":
+				continue
+			if vkind_wp == "MONSTER" and float(v_wp.get("height_z", 0.0)) > 0.14:
+				continue
+			var vp_wp: Vector2i = v_wp.get("pos", Vector2i(-99, -99))
+			var best_wp := Vector2i(-1, -1)
+			var best_md: int = 99
+			for wp_src in energized_warplates:
+				var md_wp: int = absi(vp_wp.x - wp_src.x) + absi(vp_wp.y - wp_src.y)
+				if md_wp < best_md and _can_warplate_arc_bridge(wp_src, vp_wp):
+					best_md = md_wp
+					best_wp = wp_src
+			if best_wp == Vector2i(-1, -1):
+				continue
+			shocked_ids[vid_wp] = true
+			_spawn_warplate_bolt(best_wp, vp_wp, from_env)
+			if vkind_wp == "MONSTER":
+				v_wp["elec_water_cd"] = 0.65
+				var is_metal_wp: bool = bool(v_wp.get("metal_conductor", false))
+				var tot_wp: int = shock_dmg + (4 if is_metal_wp else 0) + (4 if m._has_relic("RELIC_TESLA_COIL") else 0)
+				if not from_env or _is_tile_near_player_env(vp_wp, 520.0):
+					m._play_electrocute_fx(v_wp, 1)
+				m._damage_entity(v_wp, tot_wp, Color("#38bdf8"), "⚡ WARPLATE ARC -%d" % tot_wp)
+			elif vpk_wp == "ARC_PYLON":
+				m._activate_arc_pylon(v_wp)
+			elif vpk_wp == "FORGE_ANVIL":
+				anvils_to_fire.append(v_wp)
 	for wt in wet_tiles:
 		if m.air_gases.has(wt):
 			detonate_explosive_gas(wt, 12)
 	for anv in anvils_to_fire:
-		trigger_anvil_discharge(anv, shock_dmg, already_conducted, discharged_anvils)
+		trigger_anvil_discharge(anv, shock_dmg, already_conducted, discharged_anvils, from_env)
 
 # ------------------------------------------------------------------------------
 # Liquid Waves, Cloud Gusts, Displacement & Wall Splash
@@ -1481,7 +1823,8 @@ func trigger_wet_conduction(origin: Vector2i, shock_dmg: int, already_conducted:
 
 func trigger_cloud_gust(origin: Vector2i, wdir: Vector2i, cloud_kind: String) -> void:
 	m.combo.register_link("GALE DISPERSION")
-	m.sfx.play("wind", -9.5)
+	if m.sfx != null:
+		m.sfx.play_at("wind", m._grid_to_world(origin), -9.5)
 	var perp := Vector2i(-wdir.y, wdir.x)
 	var blown_from: Array[Vector2i] = []
 	for side: int in [-1, 0, 1]:
@@ -1520,7 +1863,8 @@ func trigger_liquid_wave(origin: Vector2i, wdir: Vector2i, s_kind: String) -> vo
 
 	m.combo.register_link("TIDAL SURGE" if is_water else "OIL WAVE")
 	m.shake_strength = maxf(m.shake_strength, 4.8)
-	m.sfx.play("splash" if is_water else "oil", -8.5)
+	if m.sfx != null:
+		m.sfx.play_at("splash" if is_water else "oil", m._grid_to_world(origin), -8.5)
 
 	var wave_tiles: Array[Vector2i] = []
 	var steam_cnt: int = 0
@@ -1616,7 +1960,8 @@ func trigger_liquid_wave(origin: Vector2i, wdir: Vector2i, s_kind: String) -> vo
 			m.shake_strength = maxf(m.shake_strength, 5.4 if m.depth == 1 else 6.4)
 			m._do_hitstop(0.032, 0.28)
 			m._do_camera_zoom_punch(m.target_zoom + 0.04)
-			m.sfx.play("splash" if is_water else "oil", -7.0)
+			if m.sfx != null:
+				m.sfx.play_at("splash" if is_water else "oil", m._grid_to_world(np), -7.0)
 			m._spawn_waterfall_fx(cur, np, s_kind, rem_vol, 1, false)
 			if rem_vol >= 5:
 				for side_s in [-1, 1]:
@@ -1763,8 +2108,11 @@ func trigger_liquid_wave(origin: Vector2i, wdir: Vector2i, s_kind: String) -> vo
 	if oil_ignite_seed != Vector2i(-1, -1):
 		m.combo.register_link("OIL WAVE IGNITION")
 		ignite_connected_oil(oil_ignite_seed, 13)
-	if steam_cnt > 0:
-		m.sfx.play_steam(steam_cnt)
+	if m.sfx != null:
+		if steam_cnt >= 8:
+			m.sfx.play_at("steam_xl", m._grid_to_world(cur), -4.0, 1.0, true)
+		elif steam_cnt > 0:
+			m.sfx.play_steam(steam_cnt, m._grid_to_world(cur))
 	if not waterfall_triggered and not chasm_spill:
 		m._spawn_popup(origin + wdir, "🌊 TIDAL SURGE!" if is_water else "🛢 OIL WAVE!", Color("#38bdf8") if is_water else Color("#a855f7"))
 		m._log("🌊 Gale Thrust surged the %s pool forward!" % ("Water" if is_water else "Oil"))
@@ -1959,8 +2307,9 @@ func simulate_gravity_liquids() -> void:
 		var k_wf: String = "%d,%d_%d,%d_%s" % [hp_wf.x, hp_wf.y, lp_wf.x, lp_wf.y, kind_wf]
 		live_wf_keys[k_wf] = true
 		m._spawn_waterfall_fx(hp_wf, lp_wf, kind_wf, flow_wf, 0, to_ch)
-	if active_wfs.size() > 0:
-		m.sfx.play("splash", -8.5)
+	if active_wfs.size() > 0 and m.sfx != null:
+		var wf0: Dictionary = active_wfs[0]
+		m.sfx.play_at("splash", m._grid_to_world(wf0.get("low_p", Vector2i.ZERO)), -8.5)
 
 	for wf_k in m.waterfall_nodes.keys().duplicate():
 		if live_wf_keys.has(wf_k):
@@ -2001,8 +2350,12 @@ func simulate_gravity_liquids() -> void:
 		if str(m.surfaces.get(qbp, "")) == "STEAM":
 			m.steam_timers[qbp] = 4
 			set_surface(qbp, "STEAM")
-	if total_steam_q > 0:
-		m.sfx.play_steam(total_steam_q)
+	if total_steam_q > 0 and m.sfx != null:
+		var q_pos: Vector2i = q_fires[0] if not q_fires.is_empty() else q_braz[0]
+		if total_steam_q >= 8:
+			m.sfx.play_at("steam_xl", m._grid_to_world(q_pos), -4.0, 1.0, true)
+		else:
+			m.sfx.play_steam(total_steam_q, m._grid_to_world(q_pos))
 
 	for qf_p in sim["quenched_fuse_tiles"]:
 		var fe: Dictionary = m._get_entity_at(qf_p)
@@ -2465,7 +2818,8 @@ func detonate_explosive_gas(start_p: Vector2i, dmg: int = 12, chain_ctx: Diction
 	var centroid := Vector2i(int(round(cx / maxf(1.0, float(cloud.size())))), int(round(cy / maxf(1.0, float(cloud.size())))))
 
 	m.combo.register_link("THERMOBARIC GAS BLAST")
-	m.sfx.play_at("gas_implode", m._grid_to_world(centroid), -5.8, 1.0, true)
+	if m.sfx != null:
+		m.sfx.play_cue("gas_implode", m._grid_to_world(centroid), {"spatial": true, "force": true, "elev_delta": _elev_delta_from_player(centroid)})
 	m.shake_strength = maxf(m.shake_strength, 5.6 if m.depth == 1 else 7.2)
 	if m.diorama_3d != null and m.diorama_3d.active:
 		var gas_r: int = clampi(int(round(sqrt(float(cloud.size())))), 1, 3)
@@ -2482,6 +2836,7 @@ func detonate_explosive_gas(start_p: Vector2i, dmg: int = 12, chain_ctx: Diction
 	for gp in cloud:
 		m._spawn_scorch_scar(gp, 0.90)
 		m._spawn_hit_sparks(gp, Color("#fb923c"), 6)
+		_notify_wow_fire(gp)
 		if m.wooden_bridges.has(gp):
 			m.arch.damage_or_collapse_bridge(gp, "EXPLOSION", true)
 		var ch_g: Dictionary = m.arch.find_chandelier_at_winch(gp)
@@ -2569,9 +2924,12 @@ func detonate_explosive_gas(start_p: Vector2i, dmg: int = 12, chain_ctx: Diction
 func apply_brittle(ent: Dictionary, turns: int = 2) -> void:
 	if ent.is_empty() or int(ent.get("hp", 0)) <= 0:
 		return
+	var was_brittle: bool = int(ent.get("brittle_turns", 0)) > 0
 	ent["brittle_turns"] = maxi(turns, int(ent.get("brittle_turns", 0)))
 	if ent.get("sprite") != null and is_instance_valid(ent["sprite"]):
 		(ent["sprite"] as Sprite2D).modulate = Color(0.62, 0.92, 1.35, 1.0)
+	if not was_brittle and m.sfx != null:
+		m.sfx.play_at("ice", m._grid_to_world(ent["pos"]), -6.0)
 	m._spawn_popup(ent["pos"], "❄ BRITTLE (2×)!", Color("#67e8f9"))
 
 func apply_acid_corrosion(p: Vector2i, ent: Dictionary) -> void:

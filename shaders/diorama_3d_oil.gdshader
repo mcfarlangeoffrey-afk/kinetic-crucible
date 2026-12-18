@@ -87,15 +87,15 @@ void fragment() {
 	} else {
 		field_d = texture(liquid_tex, grid_uv).g;
 	}
-	if (field_d < 0.13) {
+	if (field_d < 0.10) {
 		discard;
 	}
 
 	float vis_mult = mix(0.26, 1.0, smoothstep(0.05, 0.65, vis));
 	float d_org = field_d;
-	if (field_d < 0.78 || is_slick_on_water > 0.5) {
-		float edge_n = fbm2(v_world_pos.xz * 1.25 + vec2(-3.4, 6.2)) - 0.5;
-		d_org = field_d + edge_n * 0.22;
+	if (field_d < 0.86 || is_slick_on_water > 0.5) {
+		float edge_n = fbm2(v_world_pos.xz * 1.35 + vec2(-3.4, 6.2)) - 0.5;
+		d_org = field_d + edge_n * 0.28;
 	}
 
 	// 1. Sample 512x512 Camera-Centered LIVE GPU Navier-Stokes State (3-tap smooth forward diff -> -2 RGBA16F taps!)
@@ -152,14 +152,14 @@ void fragment() {
 		d_org *= (0.28 + 0.72 * slick_marble);
 	}
 
-	if (d_org < 0.26) {
+	if (d_org < 0.24) {
 		discard;
 	}
 
-	// Wet-soaked bitumen stone fringe (0.26..0.41) -> raised glossy meniscus rim (0.36..0.63) -> deep obsidian tar core
-	float stain_mask = smoothstep(0.26, 0.41, d_org);
-	float body_mask = smoothstep(0.39, 0.53, d_org);
-	float rim_band = smoothstep(0.36, 0.46, d_org) * (1.0 - smoothstep(0.49, 0.63, d_org));
+	// Wet-soaked bitumen stone fringe (0.24..0.44) -> raised glossy meniscus rim (0.36..0.66) -> deep obsidian tar core
+	float stain_mask = smoothstep(0.24, 0.44, d_org);
+	float body_mask = smoothstep(0.40, 0.58, d_org);
+	float rim_band = smoothstep(0.36, 0.48, d_org) * (1.0 - smoothstep(0.50, 0.66, d_org));
 
 	// 3. Raised Meniscus Lip Normal (gated to rim_band > 0.005 -> skips 4 taps on 80% of interior!) + Soft-Clamped Slope
 	vec2 meniscus_slope = vec2(0.0);
@@ -181,9 +181,9 @@ void fragment() {
 	NORMAL = normalize((VIEW_MATRIX * vec4(n_world, 0.0)).xyz);
 
 	// 4. Foreground-Safe Wet-Soaked Bitumen Stone Margin (gated to shoreline body_mask < 0.99 -> skips 3 taps on 85% interior!)
-	vec3 wet_rim_col = vec3(0.010, 0.009, 0.013);
+	float frag_lin = -VERTEX.z;
+	vec3 wet_rim_col = vec3(0.004, 0.004, 0.006);
 	if (is_slick_on_water < 0.5 && body_mask < 0.99) {
-		float frag_lin = -VERTEX.z;
 		vec2 ref_off = clamp(total_slope * 0.004 * (1.0 - body_mask), vec2(-0.006), vec2(0.006));
 		vec2 cand_uv = clamp(SCREEN_UV + ref_off, vec2(0.002), vec2(0.998));
 		vec2 mid_uv = mix(SCREEN_UV, cand_uv, 0.5);
@@ -191,8 +191,8 @@ void fragment() {
 		float mid_lin = linearize_depth(texture(depth_tex, mid_uv).r, mid_uv, INV_PROJECTION_MATRIX);
 		float fg_safe = smoothstep(0.015, 0.14, ref_lin - frag_lin) * smoothstep(0.015, 0.14, mid_lin - frag_lin);
 		vec2 safe_bg_uv = mix(SCREEN_UV, cand_uv, fg_safe);
-		vec3 bg_col = texture(screen_tex, safe_bg_uv).rgb;
-		wet_rim_col = bg_col * 0.36;
+		vec3 bg_col = min(texture(screen_tex, safe_bg_uv).rgb, vec3(0.85));
+		wet_rim_col = bg_col * mix(0.62, 0.28, stain_mask);
 	}
 
 	// 5. SFU-Free Polynomial Fresnel & Restrained Grazing Thin-Film Petrol Iridescence
@@ -201,34 +201,42 @@ void fragment() {
 	float ndv = clamp(dot(N, V), 0.0, 1.0);
 	float f1 = 1.0 - ndv;
 	float fres = f1 * f1 * f1;
+	float graz_f = fres * f1;
 
 	float film_phase = film_thick * 9.10 + f1 * 4.20 + rim_band * 1.35 + ns_h * 2.20;
 	float c_teal = 0.5 + 0.5 * cos(film_phase);
 	float c_viol = 0.5 + 0.5 * cos(film_phase + 2.15);
 	float c_gold = 0.5 + 0.5 * cos(film_phase + 4.35);
-	vec3 petrol_tint = vec3(0.04, 0.24, 0.26) * c_teal
-	                 + vec3(0.14, 0.07, 0.26) * c_viol
-	                 + vec3(0.28, 0.17, 0.05) * c_gold;
+	vec3 petrol_tint = (vec3(0.04, 0.24, 0.26) * c_teal
+	                  + vec3(0.14, 0.07, 0.26) * c_viol
+	                  + vec3(0.28, 0.17, 0.05) * c_gold) * 0.72;
 
-	float ridge_mask = smoothstep(0.60, 0.90, film_thick);
-	float slick_boost = mix(1.0, 1.55, is_slick_on_water);
-	float irid_mask = clamp((fres * 1.85 + rim_band * 0.34 + ridge_mask * (0.14 + fres * 0.65)) * slick_boost, 0.0, 0.92) * body_mask;
+	float ridge_mask = smoothstep(0.70, 0.94, film_thick);
+	float slick_boost = mix(1.0, 1.38, is_slick_on_water);
+	float irid_mask = clamp((graz_f * 1.15 + rim_band * 0.22 + ridge_mask * (0.04 + fres * 0.42)) * slick_boost, 0.0, 0.42) * body_mask;
 
-	// Deep Liquid Obsidian core at normal incidence — NEVER uniform purple!
-	vec3 obsidian = vec3(0.010, 0.009, 0.013);
-	vec3 oil_col = (obsidian + petrol_tint * irid_mask + vec3(0.065, 0.045, 0.025) * rim_band * 0.38) * vis_mult;
+	// Pitch-black Liquid Obsidian core at normal incidence — sinister viscous crude tar!
+	vec3 obsidian = vec3(0.004, 0.004, 0.006);
+	vec3 oil_col = (obsidian + petrol_tint * irid_mask + vec3(0.042, 0.028, 0.016) * rim_band * 0.28) * vis_mult;
 
-	// 6. Liquid-Obsidian Screen-Space Mirror Reflections + SFU-Free Vaulted Moon/Torch Glints
+	// 6. Depth-Occluded Screen-Space Mirror Reflections + Restrained Vaulted Moon/Torch Glints
 	vec3 V_world = normalize((INV_VIEW_MATRIX * vec4(V, 0.0)).xyz);
 	vec3 R_world = reflect(-V_world, n_world);
-	float arch_band = smoothstep(0.44, 0.86, R_world.y) * (0.68 + 0.32 * sin(R_world.x * 7.2 + v_world_pos.x * 0.11));
-	vec3 vault_refl = mix(vec3(0.006, 0.010, 0.018), vec3(0.068, 0.110, 0.165), arch_band);
+	float arch_band = smoothstep(0.48, 0.88, R_world.y) * (0.68 + 0.32 * sin(R_world.x * 7.2 + v_world_pos.x * 0.11));
+	vec3 vault_refl = mix(vec3(0.003, 0.004, 0.008), vec3(0.032, 0.048, 0.072), arch_band);
 
 	vec2 mir_uv = clamp(SCREEN_UV + vec2(total_slope.x * 0.032, -0.050 - total_slope.y * 0.034), vec2(0.015), vec2(0.985));
-	vec3 scene_mir = textureLod(screen_tex, mir_uv, 2.0).rgb;
+	float mir_lin = linearize_depth(texture(depth_tex, mir_uv).r, mir_uv, INV_PROJECTION_MATRIX);
+	vec3 scene_mir_raw = textureLod(screen_tex, mir_uv, 2.5).rgb;
+	float mir_peak_raw = max(scene_mir_raw.r, max(scene_mir_raw.g, scene_mir_raw.b));
+	// Reject foreground pixels (mir_lin < frag_lin + 0.05) & bright HDR diagonal spikes (mir_peak > 1.8)
+	float mir_depth_ok = smoothstep(0.05, 0.28, mir_lin - frag_lin) * step(frag_lin + 0.05, mir_lin);
+	float mir_hdr_ok = 1.0 - smoothstep(1.35, 1.80, mir_peak_raw);
+	vec3 fallback_mir = min(textureLod(screen_tex, SCREEN_UV, 2.5).rgb, vec3(0.42)) * 0.18;
+	vec3 scene_mir = mix(fallback_mir, min(scene_mir_raw, vec3(0.90)), mir_depth_ok * mir_hdr_ok);
 	float mir_peak = max(scene_mir.r, max(scene_mir.g, scene_mir.b));
-	float lum_refl_mask = smoothstep(0.62, 1.38, mir_peak);
-	float amb_mir_mask = smoothstep(0.18, 0.65, mir_peak) * (0.14 + fres * 0.42);
+	float lum_refl_mask = smoothstep(0.55, 1.10, mir_peak);
+	float amb_mir_mask = smoothstep(0.18, 0.65, mir_peak) * (0.08 + fres * 0.26);
 
 	// Polynomial razor specular glints (repeated squaring -> ZERO pow() SFU instructions!)
 	vec3 moon_dir = normalize(vec3(-0.14, 0.88, -0.45));
@@ -245,11 +253,12 @@ void fragment() {
 	float ns_trough_shade = smoothstep(0.04, 0.35, -ns_h) * 0.22;
 
 	oil_col *= (1.0 - ns_trough_shade * body_mask);
-	oil_col = mix(oil_col, vault_refl * vis_mult, clamp(fres * 0.62, 0.0, 0.44) * body_mask);
-	oil_col += scene_mir * (lum_refl_mask * (0.44 + fres * 0.54) + amb_mir_mask) * body_mask * vis_mult;
-	oil_col += vec3(0.76, 0.88, 0.98) * moon_spec * 0.95 * body_mask * vis_mult;
-	oil_col += vec3(1.0, 0.62, 0.26) * torch_spec * 0.46 * body_mask * vis_mult;
-	oil_col += (vec3(0.16, 0.24, 0.28) + petrol_tint * 0.65) * ns_crest_spec * 0.30 * body_mask * vis_mult;
+	oil_col = mix(oil_col, vault_refl * vis_mult, clamp(fres * 0.24, 0.0, 0.10) * body_mask);
+	oil_col += scene_mir * (lum_refl_mask * (0.36 + fres * 0.44) + amb_mir_mask) * 0.16 * body_mask * vis_mult;
+	oil_col += vec3(0.76, 0.88, 0.98) * moon_spec * 0.18 * body_mask * vis_mult;
+	oil_col += vec3(1.0, 0.62, 0.26) * torch_spec * 0.22 * body_mask * vis_mult;
+	oil_col += (vec3(0.12, 0.18, 0.22) + petrol_tint * 0.50) * ns_crest_spec * 0.18 * body_mask * vis_mult;
+	oil_col = min(oil_col, vec3(0.28));
 
 	// 7. Subtle Volatile Fire-Proximity Rim Shimmer (single bilinear tap of liquid_extra_tex.r; 0 extra taps on slicks!)
 	if (is_slick_on_water < 0.5) {
@@ -265,17 +274,17 @@ void fragment() {
 	float thick = smoothstep(0.46, 0.78, field_d);
 	float alpha = (is_slick_on_water > 0.5)
 		? (body_mask * clamp(0.62 + slick_marble * 0.30, 0.0, 0.88))
-		: mix(stain_mask * 0.64, mix(0.84, 0.97, thick), body_mask);
+		: mix(stain_mask * 0.68, mix(0.86, 0.98, thick), body_mask);
 
-	vec3 emit = petrol_tint * (fres * 0.24 + rim_band * 0.06) * body_mask * vis_mult;
-	emit += scene_mir * lum_refl_mask * (0.28 + fres * 0.44) * body_mask * vis_mult;
-	emit += (vec3(0.76, 0.88, 0.98) * moon_spec * 0.26 + vec3(1.0, 0.62, 0.26) * torch_spec * 0.16) * body_mask * vis_mult;
-	emit += vec3(1.15, 0.42, 0.08) * volatile_rim * 0.36 * vis_mult;
+	vec3 emit = petrol_tint * (graz_f * 0.16 + rim_band * 0.04) * body_mask * vis_mult;
+	emit += scene_mir * lum_refl_mask * (0.14 + fres * 0.28) * 0.12 * body_mask * vis_mult;
+	emit += (vec3(0.68, 0.80, 0.92) * moon_spec * 0.05 + vec3(1.0, 0.58, 0.24) * torch_spec * 0.06) * body_mask * vis_mult;
+	emit += vec3(1.05, 0.36, 0.06) * volatile_rim * 0.28 * vis_mult;
 
 	ALBEDO = out_col;
-	ROUGHNESS = mix(0.24, 0.045, body_mask);
-	METALLIC = 0.04;
-	SPECULAR = 1.0;
-	EMISSION = emit;
+	ROUGHNESS = mix(0.42, 0.24, body_mask);
+	METALLIC = 0.0;
+	SPECULAR = 0.26;
+	EMISSION = min(emit, vec3(0.42));
 	ALPHA = alpha * smoothstep(0.04, 0.30, expl);
 }

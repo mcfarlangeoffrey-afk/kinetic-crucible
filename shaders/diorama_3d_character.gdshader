@@ -58,12 +58,25 @@ uniform vec3 hero_rim_col : source_color = vec3(0.58, 0.78, 1.0);
 uniform vec3 hero_accent_col : source_color = vec3(0.0, 0.0, 0.0);
 uniform float hero_accent_amt : hint_range(0.0, 1.0) = 0.0;
 
+uniform sampler2D gi_tex : hint_default_black, filter_linear, repeat_disable;
+uniform vec2 map_size_3d = vec2(88.0, 56.0);
+uniform float gi_rim_strength : hint_range(0.0, 2.0) = 0.0;
+
+uniform float tempered_amount : hint_range(0.0, 1.0) = 0.0;
+uniform vec3 tempered_axis = vec3(0.0, 1.0, 0.0);
+uniform float tempered_min = 0.0;
+uniform float tempered_max = 1.0;
+
 varying float v_ao;
 varying float v_flex;
 varying float v_curv;
 varying vec3 v_world_pos;
 varying vec3 v_world_nrm;
 varying vec3 v_strand_view;
+varying vec3 v_gi_col;
+varying vec3 v_gi_grad;
+varying float v_local_tempered_proj;
+varying vec3 v_local_tempered_pos;
 
 void vertex() {
 	float flex = cloak_uv_flex ? smoothstep(0.18, 0.96, UV.y) : (has_vertex_ao ? clamp(UV2.x, 0.0, 1.0) : 0.0);
@@ -96,6 +109,29 @@ void vertex() {
 	v_world_nrm = normalize((MODEL_MATRIX * vec4(NORMAL, 0.0)).xyz);
 	vec3 b_loc = length(BINORMAL) > 0.001 ? BINORMAL : vec3(0.0, -1.0, 0.0);
 	v_strand_view = normalize((MODELVIEW_MATRIX * vec4(b_loc, 0.0)).xyz);
+	vec3 t_axis_n = (dot(tempered_axis, tempered_axis) > 0.0001) ? normalize(tempered_axis) : vec3(0.0, 1.0, 0.0);
+	v_local_tempered_proj = dot(VERTEX, t_axis_n);
+	v_local_tempered_pos = VERTEX;
+
+	// 4-tap finite-difference GI gradient in vertex() (0 extra fragment taps on Iris Xe, 0 SFU in light()!)
+	v_gi_col = vec3(0.0);
+	v_gi_grad = vec3(0.0);
+	if (gi_rim_strength > 0.001) {
+		vec2 inv_map = 1.0 / max(map_size_3d, vec2(1.0));
+		vec2 guv = clamp(v_world_pos.xz * inv_map, vec2(0.002), vec2(0.998));
+		vec2 d_uv = inv_map * 1.15;
+		vec3 g_px = textureLod(gi_tex, clamp(guv + vec2(d_uv.x, 0.0), vec2(0.002), vec2(0.998)), 0.0).rgb * 2.0;
+		vec3 g_nx = textureLod(gi_tex, clamp(guv - vec2(d_uv.x, 0.0), vec2(0.002), vec2(0.998)), 0.0).rgb * 2.0;
+		vec3 g_pz = textureLod(gi_tex, clamp(guv + vec2(0.0, d_uv.y), vec2(0.002), vec2(0.998)), 0.0).rgb * 2.0;
+		vec3 g_nz = textureLod(gi_tex, clamp(guv - vec2(0.0, d_uv.y), vec2(0.002), vec2(0.998)), 0.0).rgb * 2.0;
+		v_gi_col = (g_px + g_nx + g_pz + g_nz) * 0.25;
+		vec3 luma_w = vec3(0.299, 0.587, 0.114);
+		vec2 grad = vec2(dot(g_px - g_nx, luma_w), dot(g_pz - g_nz, luma_w));
+		float glen = length(grad);
+		if (glen > 0.001) {
+			v_gi_grad = vec3(grad / glen, clamp(glen * 2.2, 0.0, 1.0));
+		}
+	}
 }
 
 // Physically Based GGX Microfacet Specular Helpers (Karis height-correlated visibility -> 1 div vs 3!)
@@ -124,8 +160,10 @@ void fragment() {
 	vec3 alb = tex_c.rgb * albedo_color.rgb;
 	float rough = roughness_val;
 	float tex_ao = 1.0;
+	float rough_tex_r = 1.0;
 	if (has_rough_tex) {
 		vec4 r_sample = texture(rough_tex, UV);
+		rough_tex_r = r_sample.r;
 		rough = clamp(roughness_val * dot(r_sample, rough_channel), 0.04, 0.98);
 		if (has_ao_tex) {
 			tex_ao = clamp(r_sample.r, 0.18, 1.0);
@@ -254,6 +292,116 @@ void fragment() {
 		emit += hero_rim_col * f_rim * (0.30 + 0.70 * up_w) * rim_boost * (0.36 + 0.24 * metal) * (0.45 + 0.55 * ao) * fire_damp;
 		if (hero_accent_amt > 0.01) {
 			emit += hero_accent_col * hero_accent_amt * (f_h3 * 0.28 + metal * curv_pos * 0.22) * (0.45 + 0.55 * up_w);
+		}
+	}
+
+	if (gi_rim_strength > 0.001 && mat_class != 5) {
+		float g_ndv = clamp(dot(normalize(NORMAL), normalize(VIEW)), 0.0, 1.0);
+		float gf1 = 1.0 - g_ndv;
+		float gf2 = gf1 * gf1;
+		float gf_rim = mix(gf2, gf2 * gf1, 0.45);
+		vec2 n_xz = v_world_nrm.xz;
+		float n_xz_len = length(n_xz);
+		float dir_align = (n_xz_len > 0.001 && v_gi_grad.z > 0.01)
+			? smoothstep(-0.22, 0.88, dot(n_xz / n_xz_len, v_gi_grad.xy))
+			: 0.45;
+		float gi_dir_w = mix(0.45, dir_align, v_gi_grad.z);
+		float gi_mag = dot(v_gi_col, vec3(0.299, 0.587, 0.114));
+		vec3 gi_safe = v_gi_col / (1.0 + max(gi_mag - 1.25, 0.0) * 0.55);
+		float gi_str = clamp(gi_rim_strength, 0.0, 1.5);
+		float cls_scale = (mat_class == 0) ? 0.18 : ((mat_class == 1) ? 0.24 : ((mat_class == 7) ? 0.72 : 0.48));
+		float side_w = 0.40 + 0.60 * clamp(1.0 - abs(v_world_nrm.y) * 0.65, 0.0, 1.0);
+		float ao_gate = 0.50 + 0.50 * ao;
+		vec3 gi_add = gi_safe * gf_rim * gi_dir_w * side_w * gi_str * cls_scale * (0.65 + 0.55 * metal) * ao_gate;
+		gi_add += gi_safe * alb * (0.28 + 0.72 * gi_dir_w) * gi_str * ((mat_class == 0) ? 0.08 : 0.16) * ao_gate;
+		// Upward warm/chromatic floor bounce on lower legs, boots & downward-facing armor undersides (cleanly clamped, keeps faces natural)
+		float leg_h = 1.0 - smoothstep(0.10, 1.25, h_above_feet);
+		float under_w = smoothstep(0.42, -0.55, v_world_nrm.y);
+		float up_bounce = clamp(leg_h * (0.45 + 0.55 * under_w) + under_w * 0.30, 0.0, 1.0);
+		float bounce_cls = (mat_class == 0) ? 0.05 : ((mat_class == 1) ? 0.06 : ((mat_class == 4 || mat_class == 7) ? 0.22 : 0.14));
+		gi_add += gi_safe * (alb * 0.38 + vec3(0.08) * (0.40 + 0.60 * metal)) * up_bounce * gi_str * bounce_cls * ao_gate;
+		emit += min(gi_add, vec3(1.15));
+		// Subtle cool slate-steel grazing silhouette lift on dark shadowed backs where GI is near zero (squint-test readability!)
+		float dark_w = (1.0 - clamp(gi_mag * 2.6 * gi_dir_w, 0.0, 0.85)) * clamp(gi_rim_strength, 0.0, 1.0);
+		float up_side = smoothstep(-0.25, 0.60, v_world_nrm.y);
+		float back_lift = (mat_class == 7) ? 0.28 : (is_hero_doll ? 0.18 : 0.14);
+		if (mat_class == 0) {
+			back_lift = 0.06;
+		}
+		emit += vec3(0.56, 0.68, 0.84) * gf_rim * (0.42 + 0.58 * up_side) * dark_w * back_lift * ao_gate;
+	}
+
+	if (tempered_amount > 0.001) {
+		// Compute screen-space geometric crease/bevel edge inside uniform branch (safe quad derivatives)
+		float raw_ge = length(dFdx(NORMAL)) + length(dFdy(NORMAL));
+		float geom_edge = smoothstep(0.06, 0.36, raw_ge);
+		float t_span = max(tempered_max - tempered_min, 0.0001);
+		float head_u = smoothstep(tempered_min, tempered_min + t_span, v_local_tempered_proj);
+		float metal_heat = has_metal_tex ? smoothstep(0.18, 0.58, metal) : 1.0;
+		float wood_mask = 1.0 - metal_heat;
+		// Keep oak shaft & grip completely dark charred oak (subtly scorched near transition collar, zero glow!)
+		float char_u = smoothstep(tempered_min - t_span * 0.20, tempered_min + t_span * 0.25, v_local_tempered_proj);
+		float wood_dark = mix(0.84, 0.48, char_u);
+		alb *= mix(1.0, wood_dark, wood_mask * tempered_amount);
+		rough = mix(rough, max(rough, 0.90), char_u * wood_mask * tempered_amount);
+		if (head_u > 0.001 && metal_heat > 0.001) {
+			vec3 t_axis_f = (dot(tempered_axis, tempered_axis) > 0.0001) ? normalize(tempered_axis) : vec3(0.0, 1.0, 0.0);
+			float t_rad = length(v_local_tempered_pos - t_axis_f * v_local_tempered_proj);
+			float rad_u = smoothstep(0.08, 0.27, t_rad / max(t_span, 0.10)) * smoothstep(0.20, 0.56, head_u);
+			// Object-space hammered forge-scale breakup (0 extra samplers, locked to weapon mesh during swings!)
+			vec3 lp = v_local_tempered_pos * 28.0;
+			float sc1 = sin(lp.x * 1.13 + sin(lp.y * 1.47 + lp.z * 0.91) * 1.6);
+			float sc2 = cos(lp.y * 1.71 - sin(lp.z * 1.29 - lp.x * 1.37) * 1.5);
+			float sc3 = sin((lp.x + lp.z) * 2.45 + lp.y * 2.10 + sc1 * 1.1);
+			float scale_n = clamp(0.5 + 0.26 * sc1 + 0.16 * sc2 + 0.08 * sc3, 0.0, 1.0);
+			// Preserve carved iron normal/AO/albedo silhouette detail under blackbody molten heat
+			bool packed_arm = has_rough_tex && has_metal_tex && (rough_channel.g > 0.5) && (metal_channel.b > 0.5);
+			float arm_ao = has_ao_tex ? tex_ao : (packed_arm ? clamp(rough_tex_r, 0.12, 1.0) : 1.0);
+			float t_ao = clamp(ao * arm_ao, 0.12, 1.0);
+			float t_alb_lum = clamp(dot(tex_c.rgb, vec3(0.299, 0.587, 0.114)), 0.0, 1.0);
+			// Linear-space calibrated albedo luminance (source_color tex is already decoded from sRGB!)
+			float crevice_k = smoothstep(0.10, 0.72, t_ao) * smoothstep(0.015, 0.24, t_alb_lum);
+			float crust = smoothstep(0.32, 0.84, scale_n * 0.62 + (1.0 - rough) * 0.20 + clamp(t_alb_lum * 2.2, 0.0, 1.0) * 0.18);
+			float t_detail = clamp(crevice_k * mix(0.14, 1.0, crust), 0.05, 1.0);
+			vec3 N_t = normalize(NORMAL);
+			float nm_edge = 0.0;
+			if (has_normal_tex && length(TANGENT) > 0.001) {
+				vec3 nm = NORMAL_MAP * 2.0 - 1.0;
+				nm.xy *= normal_scale;
+				nm_edge = clamp(length(nm.xy) * 1.45, 0.0, 1.0);
+				N_t = normalize(TANGENT * nm.x + BINORMAL * nm.y + N_t * max(nm.z, 0.001));
+			}
+			float t_fres = 1.0 - max(dot(N_t, normalize(VIEW)), 0.0);
+			float t_fres2 = t_fres * t_fres;
+			float t_fres3 = t_fres2 * t_fres;
+			float t_edge = clamp(curv_pos * 0.62 + nm_edge * 0.42 + geom_edge * 0.68 + t_fres2 * 0.68, 0.0, 1.0);
+			float t_pulse = 0.91 + 0.06 * sin(TIME * 4.0 + v_local_tempered_proj * 5.0 + scale_n * 2.0) + 0.04 * cos(TIME * 6.7 - v_world_pos.y * 3.2);
+			float head_grad = smoothstep(0.04, 0.94, head_u);
+			float heat_base = clamp(head_grad * 0.78 + rad_u * 0.34, 0.0, 1.15);
+			float heat = clamp((heat_base * (0.20 + 0.80 * t_detail) + t_edge * 0.42 * smoothstep(0.12, 0.58, heat_base) - (1.0 - t_ao) * 0.28) * t_pulse, 0.0, 1.0);
+			vec3 c_cherry = vec3(0.62, 0.06, 0.008);
+			vec3 c_tangerine = vec3(1.55, 0.38, 0.025);
+			vec3 c_whitehot = vec3(2.45, 1.25, 0.38);
+			vec3 bb = mix(vec3(0.0), c_cherry, smoothstep(0.12, 0.42, heat));
+			bb = mix(bb, c_tangerine, smoothstep(0.42, 0.76, heat));
+			float hot_zone = max(smoothstep(0.72, 0.96, head_u), rad_u * smoothstep(0.44, 0.72, head_u));
+			float sharp_edge = clamp(t_fres3 * 1.18 + geom_edge * 0.95 + nm_edge * 0.40 + curv_pos * 0.55 + smoothstep(0.88, 1.0, head_u) * 0.80, 0.0, 1.0);
+			float white_gate = smoothstep(0.56, 0.86, heat) * hot_zone * smoothstep(0.40, 0.86, sharp_edge) * smoothstep(0.18, 0.52, t_detail);
+			float white_pulse = 0.88 + 0.12 * sin(TIME * 5.6 + v_world_pos.x * 4.0 + v_world_pos.z * 4.0 + scale_n * 1.5);
+			bb = mix(bb, c_whitehot * white_pulse, white_gate);
+			// Dark blackened forged iron base (~0.18x albedo) with oxidized matte forge-scale roughness (no waxy plastic sheen!)
+			float head_mask = clamp(head_u + rad_u * 0.28, 0.0, 1.0) * metal_heat;
+			float w_amt = head_mask * tempered_amount;
+			alb = mix(alb, alb * 0.18, w_amt);
+			metal = mix(metal, metal * 0.60, w_amt * (0.35 + 0.65 * heat));
+			rough = mix(rough, mix(0.80, 0.48, heat), w_amt);
+			spec = mix(spec, 0.24, w_amt * (0.45 + 0.55 * heat));
+			emit *= mix(1.0, mix(0.20, 0.12, head_mask), tempered_amount);
+			emit += bb * w_amt * (0.34 + 0.66 * smoothstep(0.0, 0.24, head_u));
+			emit = min(emit, vec3(3.2));
+		} else {
+			// Dampen hero accent/rim on dark shaft while tempered so handle stays strictly dark charred oak
+			emit *= mix(1.0, 0.22, tempered_amount);
 		}
 	}
 

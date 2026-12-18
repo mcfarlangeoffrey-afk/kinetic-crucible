@@ -15,6 +15,8 @@ uniform sampler2D fov_tex : filter_linear, repeat_disable;
 uniform sampler2D liquid_tex : filter_linear, repeat_disable;
 uniform sampler2D water_ns_tex : filter_linear_mipmap_anisotropic, repeat_enable;
 uniform sampler2D ns_sim_tex : filter_linear, repeat_disable;
+uniform sampler2D gi_tex : hint_default_black, filter_linear, repeat_disable;
+uniform float gi_strength : hint_range(0.0, 2.0) = 0.0;
 
 uniform vec2 map_size_3d = vec2(88.0, 56.0);
 uniform vec2 ns_sim_size = vec2(512.0, 512.0);
@@ -234,8 +236,16 @@ void fragment() {
 	vec3 wet_rim_col = bg_col * 0.48;
 	vec3 out_col = mix(wet_rim_col, final_col, water_body);
 
-	// Subtle emissive caustic lift + razor-thin high-voltage branching lightning filaments when electrified!
+	// Subtle emissive caustic lift + flickering GI ripple bounce streaks + razor-thin branching lightning when electrified!
 	vec3 emit = caust_rgb * vec3(0.05, 0.14, 0.20) * caust_env * 0.18 * vis_mult;
+	if (gi_strength > 0.001) {
+		vec2 gi_w_uv = clamp((v_world_pos.xz + n_world.xz * 1.4) / max(map_size_3d, vec2(1.0)), vec2(0.001), vec2(0.999));
+		vec3 gi_w = texture(gi_tex, gi_w_uv).rgb * 2.0 * gi_strength;
+		float rip_energy = clamp(dot(total_slope, total_slope) * 8.5, 0.0, 1.0);
+		float streak = (0.30 + 0.70 * fresnel) * (0.52 + 0.95 * rip_energy);
+		float shimmer = 0.90 + 0.10 * sin(TIME * 6.5 + v_world_pos.x * 2.3 - v_world_pos.z * 1.9);
+		emit += gi_w * streak * shimmer * water_body * (1.0 - foam * 0.72) * vis_mult * 0.42;
+	}
 	if (electrified > 0.05) {
 		vec2 e_warp = vec2(
 			fbm2(v_world_pos.xz * 0.95 + vec2(TIME * 4.2, -TIME * 2.9)),

@@ -8,6 +8,7 @@ class_name ArchitectureSystem
 const TILE_SIZE := 48
 
 var m: Node2D
+var _in_living_bridge: bool = false
 
 func _init(host: Node2D) -> void:
 	m = host
@@ -206,7 +207,7 @@ func toggle_door(p: Vector2i, force_open: bool = false, quiet: bool = true) -> v
 		return
 	var d: Dictionary = m.doors[p]
 	if bool(d.get("barred", false)) and not bool(d.get("open", false)):
-		m.sfx.play("forge", -10.0)
+		m.sfx.play_at("exit_sealed_rattle", m._grid_to_world(p), -8.0)
 		m._spawn_popup(p, "🔒 BARRED — BURN OR DROP-KICK!", Color("#fb923c"))
 		m._log("🔒 This wooden door is barred from the far side! Burn it down with Fire, Oil, Carpet, or smash it with a Flying Drop-Kick!")
 		return
@@ -245,7 +246,10 @@ func toggle_door(p: Vector2i, force_open: bool = false, quiet: bool = true) -> v
 	if d.get("occluder") != null and is_instance_valid(d["occluder"]):
 		var oc: LightOccluder2D = d["occluder"]
 		oc.visible = not now_open
-	m.sfx.play_at("forge" if is_iron_d else "step_wood", m._grid_to_world(p), -11.5 if quiet else -6.5)
+	var door_w: Vector2 = m._grid_to_world(p)
+	if m.sfx != null:
+		m.sfx.play_at("gate_slide" if is_iron_d else "step_wood", door_w, -11.5 if quiet else -6.5)
+		m.sfx.trigger_door_spill(door_w, now_open)
 	m._spawn_popup(p, ("🚪 OPENED" if quiet else "🚪 BASHED OPEN!") if now_open else "🚪 CLOSED", Color("#fbbf24"))
 	if now_open:
 		m._wake_adjacent_dormant_fluids(p)
@@ -264,7 +268,7 @@ func bash_door(p: Vector2i, source: String = "DASH") -> bool:
 		if is_wood and source in ["DROP_KICK", "EARTHBREAKER"]:
 			d["barred"] = false
 		else:
-			m.sfx.play("forge", -9.0)
+			m.sfx.play_at("exit_sealed_rattle", m._grid_to_world(p), -7.5)
 			m._spawn_popup(p, "🔒 BARRED!", Color("#fb923c"))
 			return false
 	toggle_door(p, true, false)
@@ -273,7 +277,7 @@ func bash_door(p: Vector2i, source: String = "DASH") -> bool:
 	m._spawn_hit_sparks(p, Color("#fbbf24") if not is_wood else Color("#d97706"), 12)
 	if is_wood:
 		m._spawn_wood_splinters(p)
-	m.sfx.play_at("wood_crack" if is_wood else "forge", m._grid_to_world(p), -5.5)
+	m.sfx.play_at("wood_crack" if is_wood else "iron_wall_clank", m._grid_to_world(p), -5.5)
 	m.queue_noise_alert(p, 6.0 if source in ["KICK", "DROP_KICK"] else 5.5)
 	return true
 
@@ -289,7 +293,10 @@ func breach_cracked_wall(p: Vector2i) -> void:
 	if m.wall_nodes.has(p) and is_instance_valid(m.wall_nodes[p]):
 		m.wall_nodes[p].queue_free()
 		m.wall_nodes.erase(p)
-	m.sfx.play_at("pillar_crumble", m._grid_to_world(p), -6.0)
+	var cw_w: Vector2 = m._grid_to_world(p)
+	if m.sfx != null:
+		m.sfx.play_at("pillar_crumble", cw_w, -6.0)
+		m.sfx.trigger_door_spill(cw_w, true)
 	m._spawn_hit_sparks(p, Color("#94a3b8"), 20)
 	m._spawn_rubble_debris(p, 4)
 	m._spawn_shockwave(p, 140.0, Color(0.92, 0.84, 0.68, 0.52), 0.022)
@@ -1239,6 +1246,23 @@ func damage_or_collapse_bridge(p: Vector2i, reason: String = "DAMAGE", instant_s
 	var b: Dictionary = m.wooden_bridges[p]
 	if bool(b.get("collapsed", false)):
 		return
+	if _in_living_bridge:
+		return
+	var lv_br: Variant = m.get("living") if (is_instance_valid(m) and m is Node and "living" in m) else null
+	if lv_br != null and bool(lv_br.is_active_foundry()):
+		var bmap: Variant = lv_br.get("_bridge_tile_to_idx")
+		if not (bmap is Dictionary) or (bmap as Dictionary).has(p):
+			_in_living_bridge = true
+			if reason == "FIRE":
+				lv_br.on_fire_at_tile(p)
+			elif instant_snap or reason == "BOULDER" or reason == "HEAVY_ROLL" or reason == "EXPLOSION" or reason == "PILLAR" or reason == "CHANDELIER" or reason == "ACID":
+				lv_br.on_boulder_or_heavy_hit_tile(p)
+			elif reason != "SLASH":
+				# Light non-melee external hit (SLASH is forwarded via RealTimeController -> on_melee_swing).
+				var raw_pe: Variant = m.get("player_ent")
+				lv_br.on_melee_swing(raw_pe if raw_pe is Dictionary else {}, [p])
+			_in_living_bridge = false
+			return
 	if instant_snap:
 		collapse_wooden_bridge(p, reason)
 		return
@@ -1639,9 +1663,18 @@ func drop_chandelier(ch: Dictionary, _source: String = "WINCH") -> void:
 	m._spawn_scorch_scar(cp, 1.35)
 	m._spawn_hit_sparks(cp, Color("#fb923c"), 26)
 	var is_foundry_ch: bool = (int(floor(float(maxi(1, m.depth) - 1) / 3.0)) + 1) >= 5
+	var chand_id: String = str(ch.get("id", ""))
+	var keep_molten: bool = true
+	var lv_ld: Variant = m.get("living") if (is_instance_valid(m) and m is Node and "living" in m) else null
+	if lv_ld != null:
+		keep_molten = bool(lv_ld.on_chandelier_dropped(chand_id, cp))
 	if is_foundry_ch:
-		m._spawn_popup(cp, "MOLTEN LADLE DROPPED!", Color("#fde047"))
-		m._log("Overhead Gantry Molten Ladle crashed down in a wave of white-hot iron!")
+		if keep_molten:
+			m._spawn_popup(cp, "MOLTEN LADLE DROPPED!", Color("#fde047"))
+			m._log("Overhead Gantry Molten Ladle crashed down in a wave of white-hot iron!")
+		else:
+			m._spawn_popup(cp, "EMPTY LADLE CRASH!", Color("#cbd5e1"))
+			m._log("Empty Overhead Gantry Molten Ladle crashed down in a heavy iron impact!")
 	else:
 		m._spawn_popup(cp, "🕯 PENDULUM CRASH!" if is_pendulum_crash else "🕯 CHANDELIER CRASH!", Color("#fde047"))
 		m._log("🕯 Swinging Iron Chandelier hurled sideways into a blazing 3×3 Pendulum Crash!" if is_pendulum_crash else "🕯 Wrought-Iron Chandelier plummeted in a blazing 3×3 crash!")
@@ -1685,7 +1718,7 @@ func drop_chandelier(ch: Dictionary, _source: String = "WINCH") -> void:
 				m._set_surface(tp, "BURNING")
 				m.burn_timers[tp] = maxi(int(m.burn_timers.get(tp, 0)), 3)
 			# WOW #4 (Ch. V-VI): Overhead Molten Ladle splashes a living 3x3 pool of temporary Molten Iron (8.0s)!
-			if is_foundry_ch and not m.walls.has(tp) and not m.chasms.has(tp):
+			if is_foundry_ch and keep_molten and not m.walls.has(tp) and not m.chasms.has(tp):
 				if cur_s == "OIL" or m.oil_slick.has(tp) or m.oil_film.has(tp):
 					m._spawn_popup(tp, "MOLTEN FLASH!", Color("#fb923c"))
 				if cur_s != "WET":
@@ -1702,7 +1735,9 @@ func drop_chandelier(ch: Dictionary, _source: String = "WINCH") -> void:
 				var vpk: String = str(v.get("prop_kind", ""))
 				if v["kind"] == "MONSTER":
 					m._play_fire_engulf_fx(v, 2)
+					v["_last_hit_by_ladle"] = true
 					m._damage_entity(v, 16, Color("#fde047"), "🕯 CRUSHED -16!", true)
+					v.erase("_last_hit_by_ladle")
 					if m.realtime_mode and m.realtime != null:
 						m.realtime.refund_focus(25.0)
 					m.complete_accident_challenge("chandelier_kill")
@@ -1728,6 +1763,9 @@ func drop_chandelier(ch: Dictionary, _source: String = "WINCH") -> void:
 		m.realtime.apply_blast_wave_3d(cp, 2.5, 300.0)
 	m.mark_fov_dirty()
 	m.end_sim_batch()
+	var w_ld: Variant = m.get("wow")
+	if w_ld != null:
+		w_ld.on_ladle_dropped(cp, str(ch.get("id", "")))
 
 func collapse_weak_ledge(p: Vector2i) -> void:
 	if not m.weak_ledges.has(p):
@@ -1811,12 +1849,280 @@ func rebuild_local_cliffs(center: Vector2i, old_el: int, new_el: int) -> void:
 		m._set_surface(center, str(m.surfaces[center]))
 		m._refresh_surface_neighbors(center)
 
+func _is_prime_tile_open(tp: Vector2i) -> bool:
+	if tp.x <= 0 or tp.y <= 0 or tp.x >= m.map_w - 1 or tp.y >= m.map_h - 1:
+		return false
+	if m.walls.has(tp) or m.chasms.has(tp):
+		return false
+	if m.doors.has(tp) and not bool(m.doors[tp].get("open", false)):
+		return false
+	return true
+
+func _append_stepped_line_tiles(a: Vector2i, b: Vector2i, out: Dictionary, vol: int) -> void:
+	var steps: int = maxi(absi(b.x - a.x), absi(b.y - a.y))
+	if steps == 0:
+		out[a] = maxi(int(out.get(a, 0)), vol)
+		return
+	var prev: Vector2i = a
+	for i in range(steps + 1):
+		var t: float = float(i) / float(steps)
+		var cur := Vector2i(int(round(lerpf(float(a.x), float(b.x), t))), int(round(lerpf(float(a.y), float(b.y), t))))
+		if i > 0 and absi(cur.x - prev.x) == 1 and absi(cur.y - prev.y) == 1:
+			var prev_e: int = m._get_elev(prev)
+			var b1 := Vector2i(cur.x, prev.y)
+			var b2 := Vector2i(prev.x, cur.y)
+			var b1_ok: bool = _is_prime_tile_open(b1) and m._get_elev(b1) <= prev_e
+			var b2_ok: bool = _is_prime_tile_open(b2) and m._get_elev(b2) <= prev_e
+			if b1_ok:
+				out[b1] = maxi(int(out.get(b1, 0)), vol)
+			elif b2_ok:
+				out[b2] = maxi(int(out.get(b2, 0)), vol)
+			elif _is_prime_tile_open(b1):
+				out[b1] = maxi(int(out.get(b1, 0)), vol)
+			elif _is_prime_tile_open(b2):
+				out[b2] = maxi(int(out.get(b2, 0)), vol)
+		out[cur] = maxi(int(out.get(cur, 0)), vol)
+		prev = cur
+
+func prime_aqueduct_spillway(wp: Vector2i, is_surge: bool = false, is_initial_prime: bool = false) -> int:
+	if m == null or not m.wall_hazards.has(wp):
+		return 0
+	var wh: Dictionary = m.wall_hazards[wp]
+	if str(wh.get("kind", "")) != "WATER_GRATE":
+		return 0
+	var flow_dir: Vector2i = wh.get("flow_dir", Vector2i(0, 1))
+	var out_p: Vector2i = wp + flow_dir
+	var candidates: Dictionary = {}
+	var has_player: bool = not m.player_ent.is_empty()
+	var player_tp: Vector2i = m.player_ent.get("pos", Vector2i(-99, -99)) if has_player else Vector2i(-99, -99)
+	var dirs4: Array[Vector2i] = [Vector2i(0, 1), Vector2i(1, 0), Vector2i(-1, 0), Vector2i(0, -1)]
+
+	for fl_v in m.waterfall_flumes:
+		var fl: Dictionary = fl_v as Dictionary
+		if (fl.get("source_hazard", Vector2i(-1, -1)) as Vector2i) != wp:
+			continue
+		var entries: Array = fl.get("entry_tiles", [])
+		for et_v in entries:
+			var et: Vector2i = et_v as Vector2i
+			candidates[et] = maxi(int(candidates.get(et, 0)), 2)
+		var wps: Array = fl.get("waypoints", [])
+		if not entries.is_empty() and not wps.is_empty():
+			_append_stepped_line_tiles(entries[entries.size() - 1] as Vector2i, wps[0] as Vector2i, candidates, 2)
+		for wi in range(wps.size()):
+			var wpa: Vector2i = wps[wi] as Vector2i
+			if wi + 1 < wps.size():
+				_append_stepped_line_tiles(wpa, wps[wi + 1] as Vector2i, candidates, 2)
+			else:
+				candidates[wpa] = maxi(int(candidates.get(wpa, 0)), 2)
+		var land_p: Vector2i = fl.get("landing_tile", Vector2i(-1, -1))
+		if land_p != Vector2i(-1, -1):
+			if not wps.is_empty():
+				_append_stepped_line_tiles(wps[wps.size() - 1] as Vector2i, land_p, candidates, 2)
+			candidates[land_p] = maxi(int(candidates.get(land_p, 0)), 2)
+			var land_z: int = m._get_elev(land_p)
+			var splash_added: int = 0
+			for sd in dirs4:
+				var sp: Vector2i = land_p + sd
+				if candidates.has(sp) or not _is_prime_tile_open(sp) or m._get_elev(sp) > land_z:
+					continue
+				if is_initial_prime and has_player and sp == player_tp:
+					continue
+				if is_initial_prime and m.has_method("is_tile_hot_casting_bed") and m.is_tile_hot_casting_bed(sp):
+					continue
+				candidates[sp] = 2 if is_surge else 1
+				splash_added += 1
+				if splash_added >= 4:
+					break
+		for se_v in fl.get("side_entry_tiles", []):
+			var se_tp: Vector2i = se_v as Vector2i
+			candidates[se_tp] = maxi(int(candidates.get(se_tp, 0)), 2 if is_surge else 1)
+
+	# Include SPILLWAY_GUTTER scenic runs connected to this aqueduct stream (fixed-point flood).
+	var gutters: Array = []
+	for sl_v in m.scenic_landmarks:
+		var sl: Dictionary = sl_v as Dictionary
+		if str(sl.get("kind", "")) != "SPILLWAY_GUTTER":
+			continue
+		var g_pos: Vector2i = sl.get("pos", Vector2i(-1, -1))
+		var g_dir: Vector2i = sl.get("dir", Vector2i(0, 1))
+		var g_len: int = maxi(1, int(sl.get("length", 1)))
+		if g_pos.x < 0 or g_pos.y < 0:
+			continue
+		var span: Array[Vector2i] = []
+		for gi in range(g_len):
+			span.append(g_pos + g_dir * gi)
+		gutters.append(span)
+	if not gutters.is_empty():
+		var anchors: Dictionary = candidates.duplicate()
+		anchors[out_p] = 2
+		var added_g: Array[bool] = []
+		added_g.resize(gutters.size())
+		for ai in range(gutters.size()):
+			added_g[ai] = false
+		var progressed: bool = true
+		while progressed:
+			progressed = false
+			for gi in range(gutters.size()):
+				if added_g[gi]:
+					continue
+				var span: Array = gutters[gi]
+				var linked: bool = false
+				for gtp_v in span:
+					var gtp: Vector2i = gtp_v as Vector2i
+					if anchors.has(gtp):
+						linked = true
+						break
+					for sd in dirs4:
+						if anchors.has(gtp + sd):
+							linked = true
+							break
+					if linked:
+						break
+				if linked:
+					added_g[gi] = true
+					progressed = true
+					for gtp_v2 in span:
+						var gtp2: Vector2i = gtp_v2 as Vector2i
+						anchors[gtp2] = 2
+						candidates[gtp2] = maxi(int(candidates.get(gtp2, 0)), 2 if is_surge else 1)
+
+	if candidates.is_empty() and not is_initial_prime and not is_surge:
+		return 0
+	candidates[out_p] = maxi(int(candidates.get(out_p, 0)), 2)
+
+	var changed: Array[Vector2i] = []
+	for tp_v in candidates.keys():
+		var tp: Vector2i = tp_v as Vector2i
+		if not _is_prime_tile_open(tp):
+			continue
+		if is_initial_prime and has_player and tp == player_tp:
+			continue
+		if is_initial_prime and m.has_method("is_tile_hot_casting_bed") and m.is_tile_hot_casting_bed(tp):
+			continue
+		var tvol: int = clampi(int(candidates[tp]), 1, 2)
+		var cur_s: String = str(m.surfaces.get(tp, ""))
+		if cur_s == "WET":
+			var old_v: int = int(m.liquid_volume.get(tp, 0))
+			m.dormant_preplaced_fluids.erase(tp)
+			if old_v < tvol:
+				m.liquid_volume[tp] = tvol
+				if m.elemental != null and m.elemental.has_method("sync_surface_visual"):
+					m.elemental.sync_surface_visual(tp)
+				changed.append(tp)
+		elif cur_s in ["", "STEAM", "SMOKE"]:
+			m.liquid_volume[tp] = tvol
+			m._set_surface(tp, "WET")
+			m.dormant_preplaced_fluids.erase(tp)
+			changed.append(tp)
+
+	for ctp in changed:
+		m._refresh_surface_neighbors(ctp)
+	return changed.size()
+
+func _collect_oil_pipe_spray_plan(out_p: Vector2i, flow_dir: Vector2i) -> Array[Dictionary]:
+	var plan: Array[Dictionary] = []
+	if flow_dir == Vector2i.ZERO:
+		return plan
+	var jet_vols: Array[int] = [3, 2, 1]
+	var prev_e: int = m._get_elev(out_p)
+	for ji in range(jet_vols.size()):
+		var jp: Vector2i = out_p + flow_dir * (ji + 1)
+		if not _is_prime_tile_open(jp):
+			break
+		var je: int = m._get_elev(jp)
+		if je > prev_e:
+			break
+		prev_e = je
+		plan.append({"pos": jp, "vol": jet_vols[ji]})
+	return plan
+
+func _apply_oil_pipe_spray_plan(plan: Array[Dictionary]) -> void:
+	for item in plan:
+		var jp: Vector2i = item["pos"] as Vector2i
+		var amt: int = int(item["vol"])
+		if amt <= 0 or not _is_prime_tile_open(jp):
+			continue
+		var cur_s: String = str(m.surfaces.get(jp, ""))
+		var ignite_now: bool = false
+		if cur_s == "WET":
+			m.oil_slick[jp] = int(m.oil_slick.get(jp, 0)) + amt
+			m.oil_film.erase(jp)
+			if m.burning_oil_water.has(jp):
+				ignite_now = true
+			m._sync_surface_visual(jp)
+			m._wake_adjacent_dormant_fluids(jp)
+			m._refresh_surface_neighbors(jp)
+		else:
+			if cur_s == "BURNING":
+				ignite_now = true
+			elif cur_s == "ICE":
+				m.frozen_volume.erase(jp)
+			var prev_v: int = int(m.liquid_volume.get(jp, 0)) if cur_s == "OIL" else 0
+			m.surfaces[jp] = "OIL"
+			m.liquid_volume[jp] = prev_v + amt
+			m._set_surface(jp, "OIL")
+			m._wake_adjacent_dormant_fluids(jp)
+			m._refresh_surface_neighbors(jp)
+			var j_ent: Dictionary = m._get_entity_at(jp)
+			if not j_ent.is_empty():
+				var jpk: String = str(j_ent.get("prop_kind", ""))
+				if jpk == "OIL_CASK":
+					m._sync_cask_buoyancy(j_ent)
+				elif jpk == "BRAZIER":
+					ignite_now = true
+		if ignite_now:
+			m._ignite_connected_oil(jp, 13)
+
+func _sweep_entities_on_aqueduct_surge(wp: Vector2i, out_p: Vector2i, flow_dir: Vector2i) -> void:
+	if m == null or m.entities.is_empty():
+		return
+	var entry_to_flume: Dictionary = {}
+	for fl_v in m.waterfall_flumes:
+		var fl: Dictionary = fl_v as Dictionary
+		if (fl.get("source_hazard", Vector2i(-1, -1)) as Vector2i) != wp:
+			continue
+		for et_v in fl.get("entry_tiles", []):
+			entry_to_flume[et_v as Vector2i] = fl
+		if not entry_to_flume.has(out_p):
+			entry_to_flume[out_p] = fl
+	var push_dir: Vector2 = Vector2(float(flow_dir.x), float(flow_dir.y)).normalized()
+	if push_dir.length_squared() < 0.01:
+		push_dir = Vector2.DOWN
+	for ent in m.entities.duplicate():
+		if int(ent.get("hp", 0)) <= 0 or ent == m.player_ent or str(ent.get("kind", "")) == "PLAYER":
+			continue
+		if m._is_immovable(ent):
+			continue
+		if str(ent.get("kind", "")) == "PROP" and str(ent.get("prop_kind", "")) in ["STATUE", "SHRINE", "CROWN", "BRAZIER"]:
+			continue
+		var ep: Vector2i = ent.get("pos", Vector2i(-99, -99))
+		if entry_to_flume.has(ep):
+			var fl_hit: Dictionary = entry_to_flume[ep] as Dictionary
+			ent["flume_cd"] = 0.0
+			ent["launch_source"] = "FLOOD"
+			if m.realtime != null and m.realtime.has_method("launch_entity_down_flume"):
+				if m.realtime.launch_entity_down_flume(ent, fl_hit, false):
+					continue
+			if m.realtime != null:
+				m.realtime.apply_impulse(ent, push_dir * 320.0, 4)
+			else:
+				ent["vel"] = (ent.get("vel", Vector2.ZERO) as Vector2) + push_dir * 320.0
+		elif ep == out_p:
+			ent["launch_source"] = "FLOOD"
+			if m.realtime != null:
+				m.realtime.apply_impulse(ent, push_dir * 320.0, 4)
+			else:
+				ent["vel"] = (ent.get("vel", Vector2.ZERO) as Vector2) + push_dir * 320.0
+
 func rupture_wall_hazard(wp: Vector2i, via_valve: bool = false) -> void:
 	if not m.wall_hazards.has(wp):
 		return
 	var h: Dictionary = m.wall_hazards[wp]
 	if bool(h.get("ruptured", false)):
 		return
+	var hkind: String = str(h.get("kind", "WATER_GRATE"))
+	var is_oil: bool = (hkind == "OIL_PIPE")
+	var was_continuous: bool = (not is_oil) and bool(h.get("continuous_flow", false))
 	h["ruptured"] = true
 	h["valve_opened"] = via_valve
 	m.walls[wp] = "SOLID_STONE"
@@ -1826,8 +2132,6 @@ func rupture_wall_hazard(wp: Vector2i, via_valve: bool = false) -> void:
 		if is_instance_valid(w_spr) and m.art.wall_grate_ruptured_tex != null:
 			w_spr.texture = m.art.wall_grate_ruptured_tex
 
-	var hkind: String = str(h.get("kind", "WATER_GRATE"))
-	var is_oil: bool = (hkind == "OIL_PIPE")
 	if not is_oil:
 		h["continuous_flow"] = true
 		m.aqueduct_flowing = true
@@ -1835,26 +2139,50 @@ func rupture_wall_hazard(wp: Vector2i, via_valve: bool = false) -> void:
 	var inject_vol: int = 8 if is_oil else 10
 	var flow_dir: Vector2i = h.get("flow_dir", Vector2i(0, 1))
 	var out_p: Vector2i = wp + flow_dir
+	var out_open: bool = _is_prime_tile_open(out_p)
+	var oil_spray_plan: Array[Dictionary] = []
+	if is_oil and out_open:
+		oil_spray_plan = _collect_oil_pipe_spray_plan(out_p, flow_dir)
+	var display_vol: int = inject_vol
+	for sp_it in oil_spray_plan:
+		display_vol += int(sp_it["vol"])
 
-	m.combo.register_link("OIL VALVE OPENED" if (is_oil and via_valve) else ("AQUEDUCT VALVE" if via_valve else ("OIL PIPE RUPTURE" if is_oil else "AQUEDUCT BREACH")))
+	if was_continuous:
+		m.combo.register_link("AQUEDUCT SURGE")
+	else:
+		m.combo.register_link("OIL VALVE OPENED" if (is_oil and via_valve) else ("AQUEDUCT VALVE" if via_valve else ("OIL PIPE RUPTURE" if is_oil else "AQUEDUCT BREACH")))
 	if m.is_sandbox_mode and m.sandbox != null:
-		m.sandbox.record_physics_event("OIL_PIPE_RUPTURE" if is_oil else "AQUEDUCT_BREACH", 0.0, "Flood current active")
+		m.sandbox.record_physics_event("OIL_PIPE_RUPTURE" if is_oil else ("AQUEDUCT_SURGE" if was_continuous else "AQUEDUCT_BREACH"), 0.0, "Flood current active")
 	if via_valve:
 		m.sfx.play_at("brass_clutch", m._grid_to_world(wp), -6.5, 0.94)
-	m.sfx.play_at("oil" if is_oil else "splash", m._grid_to_world(wp), -7.5)
-	m.shake_strength = maxf(m.shake_strength, 3.6 if via_valve else 4.8)
-	m._spawn_shockwave(out_p, 115.0, Color(0.64, 0.34, 0.92, 0.36) if is_oil else Color(0.28, 0.82, 1.0, 0.38), 0.014)
-	m._spawn_hit_sparks(out_p, Color("#a855f7") if is_oil else Color("#38bdf8"), 12)
+		if hkind == "WATER_GRATE" or hkind == "OIL_PIPE":
+			if m.diorama_3d != null and is_instance_valid(m.diorama_3d) and m.diorama_3d.has_method("spin_valve_wheel_3d"):
+				m.diorama_3d.call("spin_valve_wheel_3d", wp)
+			if m.has_method("play_entity_foundry_action") and not m.player_ent.is_empty():
+				m.play_entity_foundry_action(m.player_ent, "Wheel_Crank_Heavy", 0.08)
+	if is_oil:
+		m.sfx.play_at("oil", m._grid_to_world(wp), -7.5)
+	else:
+		m.sfx.play_at("aqueduct_open", m._grid_to_world(wp), -4.5, 1.0, true)
+	m.shake_strength = maxf(m.shake_strength, 5.2 if was_continuous else (3.6 if via_valve else 4.8))
+	m._spawn_shockwave(out_p, 130.0 if was_continuous else 115.0, Color(0.64, 0.34, 0.92, 0.36) if is_oil else Color(0.28, 0.82, 1.0, 0.38), 0.014)
+	m._spawn_hit_sparks(out_p, Color("#a855f7") if is_oil else Color("#67e8f9" if was_continuous else "#38bdf8"), 16 if was_continuous else 12)
+	if was_continuous and out_open and m.diorama_3d != null and m.diorama_3d.has_method("spawn_flume_foam_burst_3d") and m.realtime != null:
+		m.diorama_3d.spawn_flume_foam_burst_3d(m._grid_to_world(out_p), m.realtime._elev_to_y3(m._get_elev(out_p)))
 	var pop_txt: String = ""
-	if via_valve:
-		pop_txt = "⚙ OIL VALVE OPENED! (%du)" % inject_vol if is_oil else "⚙ AQUEDUCT VALVE OPENED! (%du)" % inject_vol
+	if was_continuous:
+		pop_txt = "🌊 AQUEDUCT SURGE!"
+	elif via_valve:
+		pop_txt = "⚙ OIL VALVE OPENED! (%du)" % display_vol if is_oil else "⚙ AQUEDUCT VALVE OPENED! (%du)" % display_vol
 	else:
-		pop_txt = "🛢 OIL GUSH! (%du)" % inject_vol if is_oil else "💧 AQUEDUCT RUPTURED! (%du)" % inject_vol
-	m._spawn_popup(wp, pop_txt, Color("#c084fc") if is_oil else Color("#38bdf8"))
-	if via_valve:
-		m._log("⚙ Turned the Oil Pipe Valve — %d conserved units of Oil burst forth!" % inject_vol if is_oil else "⚙ Turned the Aqueduct Sluice Valve — %d conserved units of Water surge forth!" % inject_vol)
+		pop_txt = "🛢 OIL GUSH! (%du)" % display_vol if is_oil else "💧 AQUEDUCT RUPTURED! (%du)" % display_vol
+	m._spawn_popup(wp, pop_txt, Color("#c084fc") if is_oil else Color("#67e8f9" if was_continuous else "#38bdf8"))
+	if was_continuous:
+		m._log("🌊 Hydraulic Surge! Aqueduct pressure spikes across the spillway!")
+	elif via_valve:
+		m._log("⚙ Turned the Oil Pipe Valve — %d conserved units of Oil burst forth!" % display_vol if is_oil else "⚙ Turned the Aqueduct Sluice Valve — %d conserved units of Water surge forth!" % display_vol)
 	else:
-		m._log("🛢 Ruptured the Wall Oil Pipe — %d conserved units of Oil burst forth!" % inject_vol if is_oil else "💧 Ruptured the Wall Aqueduct Grate — %d conserved units of Water surge forth!" % inject_vol)
+		m._log("🛢 Ruptured the Wall Oil Pipe — %d conserved units of Oil burst forth!" % display_vol if is_oil else "💧 Ruptured the Wall Aqueduct Grate — %d conserved units of Water surge forth!" % display_vol)
 
 	var spout := CPUParticles2D.new()
 	spout.position = m._grid_to_world(wp) + Vector2(0.0, 4.0)
@@ -1877,7 +2205,7 @@ func rupture_wall_hazard(wp: Vector2i, via_valve: bool = false) -> void:
 
 	if out_p.x > 0 and out_p.y > 0 and out_p.x < m.map_w - 1 and out_p.y < m.map_h - 1 and not m.walls.has(out_p) and not m.chasms.has(out_p):
 		if m.realtime != null:
-			m.realtime.register_flood_current(out_p, flow_dir, 4, 3.0, liq_kind)
+			m.realtime.register_flood_current(out_p, flow_dir, 6 if was_continuous else 4, 3.6 if was_continuous else 3.0, liq_kind)
 		var cur_s: String = str(m.surfaces.get(out_p, ""))
 		var ignite_now: bool = false
 		if is_oil and cur_s == "WET":
@@ -1889,6 +2217,8 @@ func rupture_wall_hazard(wp: Vector2i, via_valve: bool = false) -> void:
 			m._sync_surface_visual(out_p)
 			m._wake_adjacent_dormant_fluids(out_p)
 			m._refresh_surface_neighbors(out_p)
+			if not oil_spray_plan.is_empty():
+				_apply_oil_pipe_spray_plan(oil_spray_plan)
 			if ignite_now:
 				m._ignite_connected_oil(out_p, 13)
 			return
@@ -1914,6 +2244,8 @@ func rupture_wall_hazard(wp: Vector2i, via_valve: bool = false) -> void:
 		m._set_surface(out_p, liq_kind)
 		m._wake_adjacent_dormant_fluids(out_p)
 		m._refresh_surface_neighbors(out_p)
+		if is_oil and not oil_spray_plan.is_empty():
+			_apply_oil_pipe_spray_plan(oil_spray_plan)
 		var out_e: Dictionary = m._get_entity_at(out_p)
 		if not out_e.is_empty():
 			var opk: String = str(out_e.get("prop_kind", ""))
@@ -1923,8 +2255,12 @@ func rupture_wall_hazard(wp: Vector2i, via_valve: bool = false) -> void:
 				ignite_now = true
 		if ignite_now:
 			m._ignite_connected_oil(out_p, 13)
-	if not is_oil and m.has_method("check_thermal_shock_cataclysm"):
-		m.check_thermal_shock_cataclysm(out_p)
+	if not is_oil:
+		prime_aqueduct_spillway(wp, was_continuous, false)
+		if was_continuous:
+			_sweep_entities_on_aqueduct_surge(wp, out_p, flow_dir)
+		if m.has_method("check_thermal_shock_cataclysm"):
+			m.check_thermal_shock_cataclysm(out_p)
 
 func disarm_trap(p: Vector2i) -> void:
 	if not m.traps.has(p):
@@ -1937,7 +2273,7 @@ func disarm_trap(p: Vector2i) -> void:
 		tr["node"].queue_free()
 	tr["node"] = null
 	m.xp_total += 10
-	m.sfx.play("forge")
+	m.sfx.play_at("brass_clutch", m._grid_to_world(p), -7.5, 1.12)
 	m._spawn_popup(p, "🔧 DISARMED (+10 XP)", Color("#4ade80"))
 	m._log("🔧 Disarmed %s trap! (+10 XP)" % str(tr["kind"]))
 	m._end_player_turn()
@@ -1956,6 +2292,7 @@ func snuff_brazier(ent: Dictionary) -> void:
 	m._end_player_turn()
 
 func snuff_brazier_silent(ent: Dictionary) -> void:
+	var was_lit_brazier: bool = (str(ent.get("prop_kind", "")) == "BRAZIER" and bool(ent.get("lit", true)))
 	if ent.get("light") != null and is_instance_valid(ent["light"]):
 		ent["light"].queue_free()
 		ent["light"] = null
@@ -1976,6 +2313,10 @@ func snuff_brazier_silent(ent: Dictionary) -> void:
 		sp.modulate = Color(0.45, 0.45, 0.52, 1.0)
 		if sp.material is ShaderMaterial:
 			(sp.material as ShaderMaterial).set_shader_parameter("emissive_strength", 0.0)
+	if was_lit_brazier and m != null:
+		var w_sb: Variant = m.get("wow")
+		if w_sb != null:
+			w_sb.on_brazier_snuffed(ent.get("pos", Vector2i(-1, -1)) as Vector2i)
 
 func relight_brazier(ent: Dictionary) -> void:
 	if str(ent.get("prop_kind", "")) != "SNUFFED_BRAZIER" or bool(ent.get("tipped", false)):

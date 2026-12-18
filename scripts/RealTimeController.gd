@@ -98,6 +98,15 @@ var last_combo_count: int = 0
 var fov_last_tile: Vector2i = Vector2i(-999, -999)
 var step_sfx_accum: float = 0.0
 var step_dust_count: int = 0
+var _audio_env_accum: float = 0.12
+var _alert_stinger_cd: float = 0.0
+var _flume_loop_active: bool = false
+var _channel_loop_active: bool = false
+var _fire_loop_active: bool = false
+var _boulder_loop_active: bool = false
+var _jump_peak_z: float = 0.0
+var _passby_bolt_cd: float = 0.0
+var _passby_heavy_cd: float = 0.0
 var hud_sync_accum: float = 0.0
 var instinct_refresh_accum: float = 0.0
 var _preview_refresh_accum: float = 0.0
@@ -135,6 +144,8 @@ var _kick_runup_vel: Vector2 = Vector2.ZERO          # True realized approach ve
 var _kick_runup_t: float = 0.0                       # 0.20s foot-plant grace window so tapping [E] right on arrival keeps full sprint speed
 var _last_stepped_player_vel: Vector2 = Vector2.ZERO
 var _has_stepped_player_move: bool = false
+var _zipline_anim_active: bool = false
+var _zipline_anim_t: float = 0.0
 var apex = null                          # Modular HeroApexSystem (TorvaldTech, NyxTech, VesperTech, SeraphinaTech)
 var footsies = null                      # Balanced SC2 + Street Fighter CombatFootsies module (exposed for inspection/tests)
 var martial_combos = null                # Universal 4-button / 5-pattern MartialComboSystem (enabled for Torvald first)
@@ -178,6 +189,9 @@ func _init(host: Node2D) -> void:
 	martial_combos = MartialComboSystemScript.new(self, m)
 
 func cleanup() -> void:
+	Engine.time_scale = 1.0
+	_zipline_anim_active = false
+	_zipline_anim_t = 0.0
 	_clear_tethers_and_wards()
 	if apex != null and apex.has_method("cleanup"):
 		apex.cleanup()
@@ -197,6 +211,8 @@ func is_player_invulnerable() -> bool:
 	return iframe_timer > 0.0
 
 func is_player_airborne() -> bool:
+	if m != null and m.living != null and not m.player_ent.is_empty() and m.living.is_crane_swing_active(m.player_ent):
+		return true
 	return jump_active or player_arc_height_z > 0.0001 or player_arc_vel_z > 0.0
 
 static func _elev_to_y3(elev: int) -> float:
@@ -205,6 +221,8 @@ static func _elev_to_y3(elev: int) -> float:
 	return float(clampi(elev, 0, 4)) * 1.15
 
 func is_player_clearing_floor() -> bool:
+	if m != null and m.living != null and not m.player_ent.is_empty() and m.living.is_crane_swing_active(m.player_ent):
+		return true
 	return maxf(0.0, player_arc_height_z - jump_takeoff_deck_z) > float(CombatFootsiesScript.BALANCE["jump_floor_clear_z"])
 
 func trigger_phantom_graze(source_w: Vector2 = Vector2.ZERO) -> bool:
@@ -216,7 +234,9 @@ func trigger_phantom_graze(source_w: Vector2 = Vector2.ZERO) -> bool:
 	m.combo.register_link("PHANTOM GRAZE")
 	var pp: Vector2i = m.player_ent["pos"]
 	var pw: Vector2 = m.player_ent.get("wpos", _tile_center(pp))
-	m.sfx.play_at("parry", source_w if source_w != Vector2.ZERO else pw, -7.5, 1.28, true)
+	if m.sfx != null:
+		m.sfx.play_at("parry", source_w if source_w != Vector2.ZERO else pw, -7.5, 1.28, true)
+		m.sfx.play_cue("dash_whip", pw, {"spatial": false, "intensity": 0.90})
 	m._spawn_shockwave(pp, 130.0, Color(0.28, 0.88, 1.0, 0.62), 0.016)
 	m._spawn_hit_sparks(pp, Color("#67e8f9"), 10)
 	m._spawn_popup(pp, "⚡ PHANTOM GRAZE!", Color("#67e8f9"))
@@ -283,6 +303,88 @@ func _get_active_hero_id() -> String:
 		"ALCHEMIST_SAPPER": return "cinder_pact"
 		"CHRONOS_ARCHITECT": return "rime_court"
 	return ""
+
+func _get_player_weapon_cat() -> String:
+	if m != null and not m.hero_data.is_empty():
+		for eq_v in m.hero_data.get("equipment", []):
+			if eq_v is Dictionary and str(eq_v.get("slot", "")) == "WEAPON":
+				match str(eq_v.get("weaponCategory", "")).to_upper():
+					"AXE_MACE", "MAUL": return "MAUL"
+					"DAGGER", "DIRK": return "DIRK"
+					"BELLOWS": return "BELLOWS"
+					"POLEARM", "STAFF": return "STAFF"
+	match _get_active_hero_id():
+		"crag_forge": return "MAUL"
+		"night_veil": return "DIRK"
+		"cinder_pact": return "BELLOWS"
+		"rime_court": return "STAFF"
+	return "MAUL"
+
+func _get_entity_hit_material(ent: Dictionary) -> String:
+	if ent.is_empty():
+		return "FLESH"
+	if int(ent.get("brittle_turns", 0)) > 0 or bool(ent.get("frozen", false)):
+		return "ICE"
+	if int(ent.get("armor", 0)) >= 2 or bool(ent.get("metal_conductor", false)):
+		return "ARMOR"
+	var pk_m: String = str(ent.get("prop_kind", ""))
+	if pk_m in ["BOULDER", "CRUMBLING_PILLAR"]:
+		return "STONE"
+	if pk_m == "FORGE_ANVIL":
+		return "IRON"
+	if pk_m in ["OIL_CASK", "BARREL", "CRATE", "WOOD"] or str(ent.get("material", "")).to_upper() == "WOOD":
+		return "WOOD"
+	return "FLESH"
+
+func _elev_delta_from_player(tp: Vector2i) -> int:
+	if m == null or m.player_ent.is_empty():
+		return 0
+	return m._get_elev(tp) - m._get_elev(m.player_ent.get("pos", Vector2i.ZERO))
+
+func _try_play_chain_escalation(mass: float, speed: float, pos_w: Vector2) -> void:
+	if m == null or m.sfx == null or m.combo == null:
+		return
+	var cc: int = int(m.combo.chain_count)
+	if cc >= 2:
+		var energy_norm: float = clampf(mass * speed / 520.0, 0.25, 1.0)
+		m.sfx.play_chain_escalation(cc, pos_w, energy_norm)
+
+func _resolve_audio_surface(tile: Vector2i, raw_surf: String, on_metal: bool) -> String:
+	if on_metal and raw_surf != "WET":
+		return "METAL"
+	if raw_surf == "WET":
+		return "WATER"
+	if m != null and m.wooden_bridges.has(tile):
+		return "WOOD"
+	if raw_surf == "ICE":
+		return "ICE"
+	if raw_surf == "OIL":
+		return "OIL"
+	return "STONE"
+
+func _stop_rt_audio_loops(fade_sec: float = 0.12) -> void:
+	if m != null and m.sfx != null:
+		if _flume_loop_active:
+			m.sfx.stop_loop("_flume_ride", fade_sec)
+		if _channel_loop_active:
+			m.sfx.stop_loop("_channel", fade_sec)
+		if _fire_loop_active:
+			m.sfx.stop_loop("_fire_bed", fade_sec)
+		if _boulder_loop_active:
+			m.sfx.stop_loop("_boulder_roll", fade_sec)
+	_flume_loop_active = false
+	_channel_loop_active = false
+	_fire_loop_active = false
+	_boulder_loop_active = false
+
+func _damage_player_rt(raw_dmg: int, col: Color, label_fmt: String, is_fire: bool = false) -> void:
+	if m == null:
+		return
+	var hp_before: int = int(m.player_ent.get("hp", 0)) if not m.player_ent.is_empty() else 0
+	m._damage_player_hazard(raw_dmg, col, label_fmt, is_fire)
+	if not m.player_ent.is_empty() and int(m.player_ent.get("hp", 0)) < hp_before and m.sfx != null:
+		var pw_h: Vector2 = m.player_ent.get("wpos", _tile_center(m.player_ent.get("pos", Vector2i.ZERO)))
+		m.sfx.play_effort(_get_active_hero_id(), "hurt", pw_h)
 
 func _emit_combat_callout_fx(world_pos: Vector2, kind: String, dir_2d: Vector2 = Vector2.RIGHT, chain_idx: int = 1) -> void:
 	if m == null:
@@ -410,7 +512,19 @@ func reset_floor_state() -> void:
 	focus_blend = 0.0
 	if m.sfx != null:
 		m.sfx.set_focus_blend(0.0)
+		m.sfx.set_low_hp_blend(0.0)
+	_stop_rt_audio_loops(0.10)
+	_audio_env_accum = 0.12
+	_alert_stinger_cd = 0.0
+	_jump_peak_z = 0.0
+	_passby_bolt_cd = 0.0
+	_passby_heavy_cd = 0.0
 	time_scale = 1.0
+	Engine.time_scale = 1.0
+	_zipline_anim_active = false
+	_zipline_anim_t = 0.0
+	if m != null and m.has_method("clear_entity_foundry_action") and not m.player_ent.is_empty():
+		m.clear_entity_foundry_action(m.player_ent)
 	jump_cd = 0.0
 	jump_land_settle_t = 0.0
 	jump_active = false
@@ -596,6 +710,7 @@ func init_entity(ent: Dictionary, force_pos: bool = false) -> void:
 		ent["is_rolling"] = false
 	if not m.chasms.has(gp):
 		ent["last_solid_tile"] = gp
+		ent["_last_solid_tile"] = gp
 		ent["last_solid_wpos"] = ent["wpos"]
 	ent["burn_grace"] = 0.0
 	if ent.get("kind") == "MONSTER":
@@ -830,6 +945,10 @@ func step(real_dt: float) -> void:
 			m.vig_mat.set_shader_parameter("focus_pulse", focus_blend)
 		if m.sfx != null:
 			m.sfx.set_focus_blend(focus_blend)
+			m.sfx.set_low_hp_blend(0.0)
+		_stop_rt_audio_loops(0.12)
+		if martial_combos != null and str(martial_combos.state) != "IDLE":
+			martial_combos.reset_state(true)
 		return
 	if m.modal_overlay != null and m.modal_overlay.visible:
 		focus_active = false
@@ -886,9 +1005,15 @@ func step(real_dt: float) -> void:
 	focus_blend = lerpf(focus_blend, eff_focus_b, minf(1.0, real_dt * 12.0))
 	if m.vig_mat != null:
 		m.vig_mat.set_shader_parameter("focus_pulse", focus_blend)
+	if _alert_stinger_cd > 0.0:
+		_alert_stinger_cd = maxf(0.0, _alert_stinger_cd - real_dt)
+	if _passby_bolt_cd > 0.0:
+		_passby_bolt_cd = maxf(0.0, _passby_bolt_cd - real_dt)
+	if _passby_heavy_cd > 0.0:
+		_passby_heavy_cd = maxf(0.0, _passby_heavy_cd - real_dt)
 	if m.sfx != null:
 		m.sfx.set_focus_blend(focus_blend)
-		_sync_audio_listener_context()
+		_sync_audio_listener_context(real_dt)
 
 	var sim_dt: float = clampf(real_dt * time_scale, 0.0, 0.05)
 	var step_quirk: String = str(_pstat("quirk_id", ""))
@@ -1031,6 +1156,8 @@ func get_footing_modifiers(ent: Dictionary) -> Dictionary:
 		return solid
 	if float(ent.get("height_z", 0.0)) > 0.14 or str(ent.get("platform_id", "")) != "":
 		return solid
+	if m.living != null and m.living.is_crane_swing_active(ent):
+		return solid
 	if ent == m.player_ent and (flume_ride_active or is_player_clearing_floor()):
 		return solid
 	var tp: Vector2i = ent.get("pos", Vector2i(-1, -1))
@@ -1098,11 +1225,12 @@ func _fire_bellows_overstoke(ob: Dictionary) -> bool:
 		m.check_thermal_shock_cataclysm(ob.get("pos", Vector2i(-1, -1)))
 	return fired
 
-func _sync_audio_listener_context() -> void:
+func _sync_audio_listener_context(real_dt: float = 0.0) -> void:
 	if m == null or m.sfx == null or m.player_ent.is_empty():
 		return
 	var pw_a: Vector2 = m.player_ent.get("wpos", _tile_center(m.player_ent.get("pos", Vector2i.ZERO))) as Vector2
 	var best_wf_d2: float = 999999999.0
+	var best_wf_wpos: Vector2 = Vector2.INF
 	if not m.waterfall_flumes.is_empty():
 		for fl_v in m.waterfall_flumes:
 			var fl: Dictionary = fl_v as Dictionary
@@ -1112,11 +1240,164 @@ func _sync_audio_listener_context() -> void:
 				if not (bool(wh_f.get("continuous_flow", false)) or bool(wh_f.get("ruptured", false))):
 					continue
 			for wp_v in fl.get("waypoints", []):
-				var d2: float = pw_a.distance_squared_to(_tile_center(wp_v as Vector2i))
+				var wp_w: Vector2 = _tile_center(wp_v as Vector2i)
+				var d2: float = pw_a.distance_squared_to(wp_w)
 				if d2 < best_wf_d2:
 					best_wf_d2 = d2
+					best_wf_wpos = wp_w
 	var wf_dist: float = sqrt(best_wf_d2) if best_wf_d2 < 99999999.0 else 99999.0
-	m.sfx.update_listener_context(pw_a, wf_dist, false)
+
+	var combat_count: int = 0
+	var boss_engaged: bool = false
+	var closest_d2: float = 999999999.0
+	var combat_rad_sq: float = 900.0 * 900.0
+	for e_v in m.entities:
+		if str(e_v.get("kind", "")) != "MONSTER" or int(e_v.get("hp", 0)) <= 0:
+			continue
+		var ew_c: Vector2 = e_v.get("wpos", _tile_center(e_v.get("pos", Vector2i.ZERO))) as Vector2
+		var ed2: float = pw_a.distance_squared_to(ew_c)
+		if ed2 > combat_rad_sq:
+			continue
+		var e_alert: String = str(e_v.get("alert", "UNWARY"))
+		var e_ai: String = str(e_v.get("ai_state", ""))
+		var e_phase: String = str(e_v.get("combat_phase", ""))
+		if e_alert == "HOSTILE" or e_ai in ["CHASE", "ATTACK", "WINDUP"] or e_phase == "WINDUP":
+			combat_count += 1
+			if ed2 < closest_d2:
+				closest_d2 = ed2
+			if bool(e_v.get("is_boss", false)) or bool(e_v.get("is_overseer", false)) or str(e_v.get("archetype", "")) == "BOSS":
+				boss_engaged = true
+	var lockdown_on: bool = bool(m.garrison_lockdown)
+	var overstoked_on: bool = bool(m.furnace_overstoked)
+	var crown_on: bool = bool(m.has_crown)
+	var in_combat: bool = (combat_count > 0 or lockdown_on or overstoked_on or crown_on)
+	var threat_intensity: float = 0.0
+	if in_combat:
+		var prox_bonus: float = clampf(1.0 - sqrt(closest_d2) / 900.0, 0.0, 1.0) * 0.25 if combat_count > 0 else 0.0
+		threat_intensity = clampf(float(combat_count) * 0.22 + prox_bonus + (0.25 if lockdown_on else 0.0) + (0.30 if overstoked_on else 0.0) + (0.35 if boss_engaged else 0.0) + (0.40 if crown_on else 0.0), 0.0, 1.0)
+	var is_apex: bool = (boss_engaged or overstoked_on or crown_on or (lockdown_on and combat_count >= 3))
+	m.sfx.update_listener_context(pw_a, wf_dist, in_combat, threat_intensity, is_apex, best_wf_wpos)
+
+	var p_hp_a: int = int(m.player_ent.get("hp", 0))
+	var p_max_hp_a: int = int(m.player_ent.get("max_hp", 0))
+	var invuln_mode_a: bool = (
+		(m.is_sandbox_mode and m.sandbox != null and (str(m.sandbox.health_mode) == "INVINCIBLE" or m.sandbox.is_demo_active()))
+		or (m.is_map_maker_mode and m.map_maker != null and (bool(m.map_maker.is_editing) or bool(m.map_maker.god_mode)))
+	)
+	var low_blend: float = 0.0
+	if p_hp_a > 0 and p_max_hp_a > 0 and not invuln_mode_a:
+		var hp_ratio_a: float = float(p_hp_a) / float(p_max_hp_a)
+		low_blend = clampf((0.28 - hp_ratio_a) / 0.18, 0.0, 1.0)
+	m.sfx.set_low_hp_blend(low_blend)
+
+	# Throttled pooled continuous loops (burning fire centroid & fastest rolling boulder) — every 0.12s!
+	if real_dt > 0.0:
+		_audio_env_accum += real_dt
+		if _audio_env_accum < 0.12:
+			return
+		_audio_env_accum = 0.0
+	var fire_rad: float = 480.0
+	var fire_rad_sq: float = fire_rad * fire_rad
+	var fire_cnt: int = 0
+	var fire_w_sum: float = 0.0
+	var fire_pos_sum := Vector2.ZERO
+	if not m.surfaces.is_empty():
+		if m.surfaces.size() <= 400:
+			for stp_v in m.surfaces:
+				if str(m.surfaces[stp_v]) != "BURNING":
+					continue
+				var tw_f: Vector2 = _tile_center(stp_v as Vector2i)
+				var fd2: float = pw_a.distance_squared_to(tw_f)
+				if fd2 <= fire_rad_sq:
+					var fw: float = clampf(1.0 - sqrt(fd2) / fire_rad, 0.15, 1.0)
+					fire_pos_sum += tw_f * fw
+					fire_w_sum += fw
+					fire_cnt += 1
+		else:
+			var pt_f: Vector2i = m.player_ent.get("pos", _world_to_tile(pw_a)) as Vector2i
+			for dy_f in range(-10, 11):
+				for dx_f in range(-10, 11):
+					var stp_l := Vector2i(pt_f.x + dx_f, pt_f.y + dy_f)
+					if str(m.surfaces.get(stp_l, "")) != "BURNING":
+						continue
+					var tw_l: Vector2 = _tile_center(stp_l)
+					var fd2_l: float = pw_a.distance_squared_to(tw_l)
+					if fd2_l <= fire_rad_sq:
+						var fw_l: float = clampf(1.0 - sqrt(fd2_l) / fire_rad, 0.15, 1.0)
+						fire_pos_sum += tw_l * fw_l
+						fire_w_sum += fw_l
+						fire_cnt += 1
+	if not m.burning_oil_water.is_empty():
+		for bow_v in m.burning_oil_water:
+			var tw_b: Vector2 = _tile_center(bow_v as Vector2i)
+			var bd2_f: float = pw_a.distance_squared_to(tw_b)
+			if bd2_f <= fire_rad_sq:
+				var fw_b: float = clampf(1.0 - sqrt(bd2_f) / fire_rad, 0.15, 1.0)
+				fire_pos_sum += tw_b * fw_b
+				fire_w_sum += fw_b
+				fire_cnt += 1
+	if fire_cnt > 0:
+		var fire_centroid: Vector2 = fire_pos_sum / maxf(fire_w_sum, 0.001)
+		var fire_db: float = clampf(-20.0 + float(mini(fire_cnt, 16)) * 0.75, -20.0, -8.0)
+		m.sfx.upsert_loop("_fire_bed", "loop_fire_burn", fire_centroid, fire_db, 1.0, true, "Ambience")
+		_fire_loop_active = true
+	elif _fire_loop_active:
+		m.sfx.stop_loop("_fire_bed", 0.25)
+		_fire_loop_active = false
+
+	var boulder_rad_sq: float = 700.0 * 700.0
+	var best_b_score: float = 0.0
+	var best_b_spd: float = 0.0
+	var best_b_mass: float = 1.0
+	var best_b_wpos := Vector2.ZERO
+	var best_b_vel := Vector2.ZERO
+	var best_b_tile := Vector2i.ZERO
+	var best_b_on_plat: bool = false
+	var found_boulder: bool = false
+	for ent_b in m.entities:
+		if str(ent_b.get("prop_kind", "")) != "BOULDER" or int(ent_b.get("hp", 0)) <= 0 or float(ent_b.get("height_z", 0.0)) > 0.18:
+			continue
+		var bv: Vector2 = ent_b.get("vel", Vector2.ZERO) as Vector2
+		var b_spd_sq: float = bv.length_squared()
+		if b_spd_sq <= 45.0 * 45.0:
+			continue
+		var bw_r: Vector2 = ent_b.get("wpos", _tile_center(ent_b.get("pos", Vector2i.ZERO))) as Vector2
+		if pw_a.distance_squared_to(bw_r) > boulder_rad_sq:
+			continue
+		var b_spd: float = sqrt(b_spd_sq)
+		var b_mass: float = get_entity_mass(ent_b)
+		var b_score: float = b_mass * b_spd
+		if b_score > best_b_score:
+			best_b_score = b_score
+			best_b_spd = b_spd
+			best_b_mass = b_mass
+			best_b_wpos = bw_r
+			best_b_vel = bv
+			best_b_tile = ent_b.get("pos", Vector2i.ZERO) as Vector2i
+			best_b_on_plat = (str(ent_b.get("platform_id", "")) != "")
+			found_boulder = true
+	if found_boulder:
+		var b_raw_surf: String = "" if best_b_on_plat else str(m.surfaces.get(best_b_tile, ""))
+		var b_surf_a: String = _resolve_audio_surface(best_b_tile, b_raw_surf, best_b_on_plat or m.is_foundry_metal_plate_at(best_b_tile))
+		var b_loop_key: String = "loop_boulder_stone"
+		if b_surf_a == "ICE":
+			b_loop_key = "loop_boulder_ice"
+		elif b_surf_a == "METAL":
+			b_loop_key = "loop_boulder_metal"
+		elif b_surf_a == "WATER":
+			b_loop_key = "loop_boulder_water"
+		var b_energy: float = clampf((best_b_mass * best_b_spd - 100.0) / 1400.0, 0.0, 1.0)
+		var b_db: float = lerpf(-18.5, -6.5, b_energy)
+		var b_base_pitch: float = lerpf(0.84, 1.24, b_energy)
+		var to_p_b: Vector2 = pw_a - best_b_wpos
+		var d_b: float = to_p_b.length()
+		var radial_v: float = (best_b_vel.dot(to_p_b) / d_b) if d_b > 1.0 else 0.0
+		var doppler_mult: float = 1.0 + clampf(radial_v / 600.0, -1.0, 1.0) * 0.08
+		m.sfx.upsert_loop("_boulder_roll", b_loop_key, best_b_wpos, b_db, clampf(b_base_pitch * doppler_mult, 0.72, 1.40), true, "World_SFX")
+		_boulder_loop_active = true
+	elif _boulder_loop_active:
+		m.sfx.stop_loop("_boulder_roll", 0.16)
+		_boulder_loop_active = false
 
 func _is_flume_side_entry(fl: Dictionary, tp: Vector2i) -> bool:
 	for st_v in fl.get("side_entry_tiles", []):
@@ -1146,10 +1427,13 @@ func _build_flume_curve(start_w: Vector2, start_tp: Vector2i, fl: Dictionary, us
 	var pts: Array[Vector2] = [start_w]
 	var y0: float = start_y3_override if start_y3_override > -50.0 else _elev_to_y3(m._get_elev(start_tp))
 	var els: Array[float] = [y0]
-	var raw_wps: Array = fl.get("secret_waypoints", []) if use_secret else fl.get("waypoints", [])
-	var landing: Vector2i = fl.get("secret_landing_tile", fl.get("landing_tile", start_tp)) if use_secret else fl.get("landing_tile", start_tp)
+	var sec_land_v: Vector2i = fl.get("secret_landing_tile", Vector2i(-1, -1))
+	var has_secret: bool = (sec_land_v != Vector2i(-1, -1))
+	var eff_secret: bool = use_secret and has_secret
+	var raw_wps: Array = fl.get("secret_waypoints", []) if eff_secret else fl.get("waypoints", [])
+	var landing: Vector2i = sec_land_v if eff_secret else fl.get("landing_tile", start_tp)
 	var start_idx: int = 0
-	if not use_secret:
+	if not eff_secret:
 		var best_wp_d: float = 999999.0
 		for i in range(raw_wps.size()):
 			var wpi: Vector2i = raw_wps[i] as Vector2i
@@ -1173,7 +1457,14 @@ func _build_flume_curve(start_w: Vector2, start_tp: Vector2i, fl: Dictionary, us
 	if pts[pts.size() - 1].distance_to(land_w) > 4.0:
 		pts.append(land_w)
 		els.append(_elev_to_y3(m._get_elev(landing)))
-	var dur: float = 0.65 if use_secret else 1.95
+	var dur: float = 0.65 if eff_secret else float(fl.get("dur", 1.95))
+	if not eff_secret and has_secret:
+		dur = maxf(dur, 1.85)
+		var sw_u: Array = fl.get("secret_window_u", [])
+		if sw_u.size() >= 2:
+			var span_u: float = maxf(0.0, float(sw_u[1]) - float(sw_u[0]))
+			if span_u > 0.05 and span_u * dur < 0.55:
+				dur = clampf(0.58 / span_u, 1.85, 2.25)
 	return {"points": pts, "elevs": els, "landing": landing, "dur": dur}
 
 func _sample_flume_curve(pts: Array[Vector2], els: Array[float], u: float) -> Dictionary:
@@ -1234,9 +1525,37 @@ func start_hero_flume_ride(fl: Dictionary) -> bool:
 		m.combo.register_link("WATERFALL FLUME!")
 	if m.sfx != null:
 		m.sfx.play_at("splash", pw, -5.0, 1.08)
+		m.sfx.upsert_loop("_flume_ride", "loop_flume_ride", pw, -8.5, 0.96, false, "Hero_Combat")
+		_flume_loop_active = true
 	m._spawn_popup(p["pos"], "🌊 RIDING THE WATERFALL!", Color("#38bdf8"))
 	if m.diorama_3d != null and m.diorama_3d.has_method("spawn_flume_foam_burst_3d"):
 		m.diorama_3d.spawn_flume_foam_burst_3d(pw, float(flume_ride_elevs[0]))
+	if m.has_method("play_entity_foundry_action"):
+		m.play_entity_foundry_action(p, "Flume_Slide", 0.10)
+	return true
+
+func launch_entity_down_flume(ent: Dictionary, fl: Dictionary, via_side: bool = false, popup_text: String = "🌊 SWEPT DOWN FLUME!") -> bool:
+	if m == null or ent.is_empty() or fl.is_empty():
+		return false
+	if int(ent.get("hp", 0)) <= 0 or ent == m.player_ent or str(ent.get("kind", "")) == "PLAYER" or m._is_immovable(ent):
+		return false
+	var eid: String = str(ent.get("id", ""))
+	for fr_ex in entity_flume_rides:
+		var fe_ex: Dictionary = fr_ex.get("ent", {})
+		if (eid != "" and str(fe_ex.get("id", "")) == eid) or fe_ex == ent:
+			return false
+	if not ent.has("wpos"):
+		init_entity(ent)
+	var start_tp: Vector2i = ent.get("pos", Vector2i.ZERO)
+	var ec: Dictionary = _build_flume_curve(ent["wpos"] as Vector2, start_tp, fl, via_side)
+	entity_flume_rides.append({
+		"ent": ent, "t": 0.0, "dur": float(ec["dur"]),
+		"points": ec["points"], "elevs": ec["elevs"], "landing": ec["landing"],
+		"foam_acc": 0.0,
+	})
+	ent["platform_id"] = ""
+	ent["platform_jump_active"] = true
+	m._spawn_popup(start_tp, popup_text, Color("#38bdf8"))
 	return true
 
 func divert_flume_to_secret() -> bool:
@@ -1262,15 +1581,37 @@ func divert_flume_to_secret() -> bool:
 	refund_focus(16.0)
 	if m.combo != null:
 		m.combo.register_link("HIDDEN GROTTO CATCH!")
-	if m.sfx != null:
-		m.sfx.play_at("splash", pw, -4.0, 1.28)
+	var wow_grotto_active: bool = (m.wow != null and m.wow.is_active_foundry())
+	if m.sfx != null and not wow_grotto_active:
+		m.sfx.play("flume_secret_enter", -5.0)
 	m._spawn_hit_sparks(p["pos"], Color("#fde047"), 14)
 	m._spawn_popup(p["pos"], "✦ HIDDEN GROTTO CATCH!", Color("#fde047"))
+	if m.wow != null:
+		m.wow.on_grotto_catch(p)
 	if m.diorama_3d != null and m.diorama_3d.has_method("spawn_flume_foam_burst_3d"):
 		m.diorama_3d.spawn_flume_foam_burst_3d(pw, cur_y3)
+	if m.has_method("play_entity_foundry_action"):
+		m.play_entity_foundry_action(p, "Flume_Catch_Vault", 0.06)
+	if DisplayServer.get_name() != "headless" and m.is_inside_tree() and m.vfx != null and m.vfx.has_method("do_hitstop"):
+		m.vfx.do_hitstop(0.08, 0.45)
 	if m.ui != null and m.ui.has_method("sync_realtime_hud"):
 		m.ui.sync_realtime_hud()
 	return true
+
+func on_zipline_ride_started(min_dur: float = 0.45) -> void:
+	_zipline_anim_active = true
+	_zipline_anim_t = maxf(0.20, min_dur)
+	if m != null and not m.player_ent.is_empty():
+		var p_z: Dictionary = m.player_ent
+		var hz_z: float = maxf(player_arc_height_z, float(p_z.get("height_z", 0.48)))
+		player_arc_height_z = hz_z
+		player_arc_vel_z = maxf(player_arc_vel_z, float(p_z.get("vel_z", 2.6)))
+		_jump_peak_z = maxf(_jump_peak_z, hz_z)
+		var tp_z: Vector2i = p_z.get("pos", Vector2i.ZERO)
+		jump_last_safe_tile = tp_z
+		jump_last_safe_pos = p_z.get("wpos", _tile_center(tp_z)) as Vector2
+		if m.has_method("play_entity_foundry_action"):
+			m.play_entity_foundry_action(p_z, "Zipline_Hang", 0.08)
 
 func _step_player_movement(player_dt: float, real_dt: float, sim_dt_in: float = -1.0, move_in_override: Vector2 = Vector2.ZERO) -> void:
 	var p: Dictionary = m.player_ent
@@ -1279,6 +1620,8 @@ func _step_player_movement(player_dt: float, real_dt: float, sim_dt_in: float = 
 	var old_tile: Vector2i = p["pos"]
 
 	flume_ride_cd = maxf(0.0, flume_ride_cd - real_dt)
+	if _zipline_anim_t > 0.0:
+		_zipline_anim_t = maxf(0.0, _zipline_anim_t - real_dt)
 	if flume_ride_active:
 		var fl_dt: float = sim_dt_in if sim_dt_in >= 0.0 else clampf(real_dt * time_scale, 0.0, 0.05)
 		flume_ride_t += fl_dt
@@ -1298,10 +1641,15 @@ func _step_player_movement(player_dt: float, real_dt: float, sim_dt_in: float = 
 		p["height_z"] = 0.0
 		if is_instance_valid(p.get("rig3d")) and fdir_v.length_squared() > 0.01:
 			(p["rig3d"] as CharacterRig3D).face_vector(fdir_v)
+		if u_fl < 1.0 and m.sfx != null:
+			var fl_pitch: float = lerpf(0.94, 1.22, u_fl) + (0.10 if flume_diverted_secret else 0.0)
+			m.sfx.upsert_loop("_flume_ride", "loop_flume_ride", new_fw, -8.5, fl_pitch, false, "Hero_Combat")
+			_flume_loop_active = true
 		# Flash [E] Secret Hidden-Grotto Catch Window!
 		if not flume_diverted_secret and not flume_ride_data.is_empty():
 			var sw_u: Array = flume_ride_data.get("secret_window_u", [])
-			if sw_u.size() >= 2 and flume_ride_data.has("secret_landing_tile"):
+			var sec_land_w: Vector2i = flume_ride_data.get("secret_landing_tile", Vector2i(-1, -1))
+			if sw_u.size() >= 2 and sec_land_w != Vector2i(-1, -1):
 				var in_win: bool = (u_fl >= float(sw_u[0]) and u_fl <= float(sw_u[1]))
 				if in_win:
 					if not flume_catch_window_active:
@@ -1309,10 +1657,13 @@ func _step_player_movement(player_dt: float, real_dt: float, sim_dt_in: float = 
 						flume_catch_prompt = str(flume_ride_data.get("secret_prompt", "⚡ [E] CATCH GROTTO LEDGE!"))
 						if not flume_glint_emitted:
 							flume_glint_emitted = true
+							if m.sfx != null:
+								m.sfx.play_cue("flume_secret_glint", new_fw)
 							var sec_wps: Array = flume_ride_data.get("secret_waypoints", [])
-							var glint_tp: Vector2i = (sec_wps[0] as Vector2i) if not sec_wps.is_empty() else (flume_ride_data.get("secret_landing_tile", Vector2i(18, 15)) as Vector2i)
+							var glint_tp: Vector2i = (sec_wps[0] as Vector2i) if not sec_wps.is_empty() else sec_land_w
+							var glint_z: int = m._get_elev(sec_land_w) if m.chasms.has(glint_tp) else m._get_elev(glint_tp)
 							if m.diorama_3d != null and m.diorama_3d.has_method("spawn_flume_catch_glint_3d"):
-								m.diorama_3d.spawn_flume_catch_glint_3d(_tile_center(glint_tp), _elev_to_y3(1))
+								m.diorama_3d.spawn_flume_catch_glint_3d(_tile_center(glint_tp), _elev_to_y3(glint_z))
 							m._spawn_popup(p["pos"], flume_catch_prompt, Color("#fde047"))
 						if m.ui != null and m.ui.has_method("sync_realtime_hud"):
 							m.ui.sync_realtime_hud()
@@ -1347,21 +1698,32 @@ func _step_player_movement(player_dt: float, real_dt: float, sim_dt_in: float = 
 			m.wet_boot_steps = maxi(m.wet_boot_steps, 4)
 			jump_last_safe_pos = land_w
 			jump_last_safe_tile = land_p
+			if not m.chasms.has(land_p):
+				p["last_solid_tile"] = land_p
+				p["_last_solid_tile"] = land_p
 			if m.diorama_3d != null and m.diorama_3d.has_method("spawn_flume_foam_burst_3d"):
 				m.diorama_3d.spawn_flume_foam_burst_3d(land_w, land_y3)
 			if m.sfx != null:
-				m.sfx.play_at("splash", land_w, -4.5, 1.18)
+				if _flume_loop_active:
+					m.sfx.stop_loop("_flume_ride", 0.14)
+					_flume_loop_active = false
+				m.sfx.play_at("flume_plunge", land_w, -4.0)
 			m._spawn_hit_sparks(land_p, Color("#67e8f9"), 16)
 			if was_secret_land:
 				m._spawn_popup(land_p, "✦ SECRET SABOTEUR'S GROTTO!", Color("#67e8f9"))
 				m._log("🌊 Caught the waterfall ledge and splashed into the Hidden Saboteur's Grotto!")
 			else:
+				if m.has_method("clear_entity_foundry_action"):
+					m.clear_entity_foundry_action(p)
 				m._spawn_popup(land_p, "🌊 WATERFALL SPLASHDOWN!", Color("#38bdf8"))
 				m._log("🌊 Plunged 3 tiers down the Endless Aqueduct Waterfall into the Quench Vault!")
 			m._recompute_fov_and_minimap()
 			fov_last_tile = land_p
 			if m.ui != null and m.ui.has_method("sync_realtime_hud"):
 				m.ui.sync_realtime_hud()
+		_sync_entity_visual(p, real_dt)
+		return
+	elif m.living != null and m.living.is_crane_swing_active(p):
 		_sync_entity_visual(p, real_dt)
 		return
 	elif flume_ride_cd <= 0.0 and not m.waterfall_flumes.is_empty():
@@ -1443,6 +1805,7 @@ func _step_player_movement(player_dt: float, real_dt: float, sim_dt_in: float = 
 		var jump_grav: float = float(CombatFootsiesScript.BALANCE["jump_gravity"])
 		player_arc_height_z += player_arc_vel_z * real_dt
 		player_arc_vel_z -= jump_grav * real_dt
+		_jump_peak_z = maxf(_jump_peak_z, player_arc_height_z)
 		p["air_above_deck_z"] = maxf(0.0, player_arc_height_z - jump_takeoff_deck_z)
 
 	var has_move_in: bool = move_in.length_squared() > 0.001
@@ -1536,6 +1899,8 @@ func _step_player_movement(player_dt: float, real_dt: float, sim_dt_in: float = 
 				var vel_dir_cp: Vector2 = vel / vel_len_cp
 				if move_in.dot(vel_dir_cp) < -0.45:
 					_cut_plant_cd = 0.34
+					if m.sfx != null:
+						m.sfx.play("sprint_skid", -10.5)
 					var cp_ratio: float = clampf(vel_len_cp / maxf(base_spd, 1.0), 0.7, 1.2)
 					if footsies != null:
 						footsies.notify_cut_plant(vel_dir_cp, cp_ratio)
@@ -1562,6 +1927,10 @@ func _step_player_movement(player_dt: float, real_dt: float, sim_dt_in: float = 
 			vel = vel.lerp(desired_vel, minf(1.0, player_dt * accel))
 		if move_in == Vector2.ZERO and vel.length() < 5.0:
 			vel = Vector2.ZERO
+
+	if m.living != null and m.living.is_entity_slag_rooted(p):
+		vel = Vector2.ZERO
+		desired_vel = Vector2.ZERO
 
 	# Swept X/Y tile collision with corner-slide doorway assist!
 	# Airborne jumps (full arc through touchdown) and active moving-platform riders can cross chasm tiles, NEVER auto-bash doors & NEVER phase through enemies!
@@ -1643,14 +2012,21 @@ func _step_player_movement(player_dt: float, real_dt: float, sim_dt_in: float = 
 			jump_land_settle_t = float(CombatFootsiesScript.BALANCE["jump_land_settle_sec"])
 			vel *= 0.80
 			p["vel"] = vel
+			if _zipline_anim_active:
+				_zipline_anim_active = false
+				_zipline_anim_t = 0.0
+				if m.has_method("clear_entity_foundry_action"):
+					m.clear_entity_foundry_action(p)
 			if is_instance_valid(p.get("rig3d")):
 				(p["rig3d"] as CharacterRig3D).play_land(0.84)
 			if m.diorama_3d != null and m.diorama_3d.active:
 				m.diorama_3d.spawn_skid_dust_3d(new_wpos, 1, 0.42)
 			else:
 				m._spawn_footstep_dust(new_wpos + Vector2(0.0, 10.0 + float(p.get("visual_elev_y", 0.0))))
+			var plat_fall_h: float = maxf(_jump_peak_z - l_deck_z, 0.30)
+			_jump_peak_z = 0.0
 			if m.sfx != null:
-				m.sfx.play("iron_land", -8.0, 1.0)
+				m.sfx.play_landing("METAL", _get_active_hero_id(), plat_fall_h, new_wpos)
 			if martial_combos != null:
 				martial_combos.on_jump_touchdown()
 			if l_kind == "SAW_TRACK" and not bool(landed_on_plat.get("ride_popup_shown", false)):
@@ -1675,6 +2051,7 @@ func _step_player_movement(player_dt: float, real_dt: float, sim_dt_in: float = 
 			_jump_aim_locked_dir = Vector2.ZERO
 			if tile_is_chasm_air:
 				jump_crossed_chasm = false
+				_jump_peak_z = 0.0
 				var rescue_w: Vector2 = jump_last_safe_pos
 				var rescue_t: Vector2i = jump_last_safe_tile
 				if rescue_w == Vector2.ZERO or m.chasms.has(rescue_t) or m.walls.has(rescue_t):
@@ -1691,7 +2068,7 @@ func _step_player_movement(player_dt: float, real_dt: float, sim_dt_in: float = 
 					_kick_runup_vel = Vector2.ZERO
 					_kick_runup_t = 0.0
 					_last_stepped_player_vel = Vector2.ZERO
-					m._damage_player_hazard(3, Color("#fb923c"), "⚠ PIT SCRAMBLE -%d!")
+					_damage_player_rt(3, Color("#fb923c"), "⚠ PIT SCRAMBLE -%d!")
 			else:
 				jump_land_settle_t = float(CombatFootsiesScript.BALANCE["jump_land_settle_sec"])
 				vel *= 0.80
@@ -1700,19 +2077,26 @@ func _step_player_movement(player_dt: float, real_dt: float, sim_dt_in: float = 
 				if was_space_jump and jump_crossed_chasm:
 					jump_crossed_chasm = false
 					m._spawn_popup(new_tile, "CHASM LEAP!", Color("#7dd3fc"))
+				if _zipline_anim_active:
+					_zipline_anim_active = false
+					_zipline_anim_t = 0.0
+					if m.has_method("clear_entity_foundry_action"):
+						m.clear_entity_foundry_action(p)
 				if is_instance_valid(p.get("rig3d")):
 					(p["rig3d"] as CharacterRig3D).play_land(land_s)
 				var land_surf: String = str(m.surfaces.get(new_tile, ""))
 				if land_surf == "WET":
 					m._spawn_water_splash(new_wpos, true, false)
-					m.sfx.play("splash", -9.5, 0.96)
 				else:
 					if m.diorama_3d != null and m.diorama_3d.active and land_surf != "ICE" and land_surf != "OIL":
 						m.diorama_3d.spawn_skid_dust_3d(new_wpos, 1, 0.45)
 					else:
 						m._spawn_footstep_dust(new_wpos + Vector2(0.0, 10.0 + float(p.get("visual_elev_y", 0.0))))
-					var l_sfx: String = "step_ice" if land_surf == "ICE" else ("step_wood" if m.wooden_bridges.has(new_tile) else "step")
-					m.sfx.play(l_sfx, -9.5, 0.86)
+				var l_fall_h: float = maxf(_jump_peak_z, maxf(prev_arc_z, 0.35)) + maxf(0.0, float(m._get_elev(jump_last_safe_tile) - next_elev))
+				_jump_peak_z = 0.0
+				if m.sfx != null:
+					var l_surf_a: String = _resolve_audio_surface(new_tile, land_surf, m.is_foundry_metal_plate_at(new_tile))
+					m.sfx.play_landing(l_surf_a, _get_active_hero_id(), l_fall_h, new_wpos)
 				if martial_combos != null:
 					martial_combos.on_jump_touchdown()
 				# Landing directly onto an active Endless Waterfall Flume entry launches the 3-tier waterfall plunge!
@@ -1746,7 +2130,7 @@ func _step_player_movement(player_dt: float, real_dt: float, sim_dt_in: float = 
 			p["height_z"] = float(p["platform_deck_z"])
 			p["platform_jump_active"] = false
 			if newly_boarded and m.sfx != null:
-				m.sfx.play("iron_land", -10.5, 1.05)
+				m.sfx.play_landing("METAL", _get_active_hero_id(), 0.18, new_wpos)
 		elif active_plat_id != "":
 			var prev_deck_z: float = float(p.get("platform_deck_z", 0.0))
 			var prev_base_y3: float = float(p.get("platform_base_y3", cur_base_y3_g))
@@ -1766,6 +2150,10 @@ func _step_player_movement(player_dt: float, real_dt: float, sim_dt_in: float = 
 				p["height_z"] = 0.0
 				p["platform_base_y3"] = _elev_to_y3(next_elev)
 		else:
+			if _zipline_anim_active and _zipline_anim_t <= 0.0:
+				_zipline_anim_active = false
+				if m.has_method("clear_entity_foundry_action"):
+					m.clear_entity_foundry_action(p)
 			if float(p.get("height_z", 0.0)) > 0.0:
 				p["height_z"] = 0.0
 			p["air_above_deck_z"] = 0.0
@@ -1830,48 +2218,34 @@ func _step_player_movement(player_dt: float, real_dt: float, sim_dt_in: float = 
 		if r3_st.has_method("is_motion_foundation_active") and bool(r3_st.call("is_motion_foundation_active")):
 			used_mocap_steps = true
 			var is_3d_act: bool = (m.diorama_3d != null and m.diorama_3d.active)
-			var hid_s: String = str(m.hero_profile.get("id", ""))
-			var hero_pitch_base: float = 0.83 if hid_s == "crag_forge" else (1.14 if hid_s == "night_veil" else 1.00)
-			var hero_vol_bias: float = 2.4 if hid_s == "crag_forge" else (-2.0 if hid_s == "night_veil" else 0.0)
+			var hid_s: String = _get_active_hero_id()
 			var step_evts: Array = r3_st.call("consume_foot_planted_events") as Array
 			for _se in step_evts:
 				if vel.length() <= 18.0:
 					continue
 				var wp3: Vector3 = _se.get("world_pos", Vector3.ZERO) as Vector3
-				var side_s: int = int(_se.get("side", 0))
-				var imp_s: float = float(_se.get("impact_speed", 2.0))
 				var foot_w_m: Vector2 = Vector2(wp3.x * 24.0, wp3.z * 24.0) if (is_3d_act and wp3.length_squared() > 0.01) else (new_wpos if is_3d_act else (new_wpos + Vector2(0.0, 12.0 + float(p.get("visual_elev_y", 0.0)))))
-				var p_step: float = clampf(hero_pitch_base + (-0.035 if side_s == 0 else 0.035) + clampf((imp_s - 2.0) * 0.02, -0.04, 0.06), 0.72, 1.28)
-				var v_step_boost: float = hero_vol_bias + clampf((imp_s - 1.5) * 0.55, -1.5, 1.8)
 				# Subtle footstep dust: only every 3rd step (every 2nd for heavy Torvald), small & faint.
 				step_dust_count += 1
 				var dust_every: int = 2 if hid_s == "crag_forge" else 3
 				var dust_now: bool = (step_dust_count % dust_every) == 0
 				var dust_k: float = 0.42 if hid_s == "crag_forge" else 0.32
 				var on_iron_plat: bool = (str(p.get("platform_id", "")) != "" or m.is_foundry_metal_plate_at(new_tile))
-				if on_iron_plat and surf != "WET":
-					m.sfx.play("step_metal", -15.5 + v_step_boost * 0.5, p_step)
-				elif surf == "WET":
+				var step_surf_m: String = _resolve_audio_surface(new_tile, surf, on_iron_plat)
+				if step_surf_m == "WATER":
 					m._spawn_water_splash(foot_w_m, false, false)
-					m.sfx.play("splash", -10.0 + v_step_boost * 0.6, p_step)
-				elif m.wooden_bridges.has(new_tile):
-					if dust_now:
-						if is_3d_act:
-							m.diorama_3d.spawn_skid_dust_3d(foot_w_m, 1, dust_k * 0.8)
-						else:
-							m._spawn_footstep_dust(foot_w_m)
-					m.sfx.play("step_wood", -10.2 + v_step_boost, p_step)
-				elif surf == "ICE":
-					m.sfx.play("step_ice", -10.2 + v_step_boost, p_step)
-				elif surf == "OIL":
-					m.sfx.play("oil", -12.5 + v_step_boost * 0.5, p_step * 1.12)
-				else:
-					if dust_now:
-						if is_3d_act:
-							m.diorama_3d.spawn_skid_dust_3d(foot_w_m, 1, dust_k)
-						else:
-							m._spawn_footstep_dust(foot_w_m)
-					m.sfx.play("step", -11.0 + v_step_boost, p_step)
+				elif step_surf_m == "WOOD" and dust_now:
+					if is_3d_act:
+						m.diorama_3d.spawn_skid_dust_3d(foot_w_m, 1, dust_k * 0.8)
+					else:
+						m._spawn_footstep_dust(foot_w_m)
+				elif step_surf_m == "STONE" and dust_now:
+					if is_3d_act:
+						m.diorama_3d.spawn_skid_dust_3d(foot_w_m, 1, dust_k)
+					else:
+						m._spawn_footstep_dust(foot_w_m)
+				if m.sfx != null:
+					m.sfx.play_footstep(step_surf_m, hid_s, clampf(vel.length() / maxf(base_spd, 1.0), 0.15, 1.25), foot_w_m, true)
 
 			# Crisp Sprint-Brake & 180-deg Hairpin Cut Scuff Dust + Scuff SFX right under lead braking boot!
 			if r3_st.has_method("consume_brake_scuff_events"):
@@ -1882,41 +2256,39 @@ func _step_player_movement(player_dt: float, real_dt: float, sim_dt_in: float = 
 					var is_cut: bool = bool(_sc.get("is_cut", false))
 					if surf == "WET":
 						m._spawn_water_splash(sc_w, is_cut, false)
-						m.sfx.play("splash", -9.5 + hero_vol_bias * 0.4, hero_pitch_base * 0.92)
-					else:
-						if surf != "ICE" and surf != "OIL":
-							if is_3d_act:
-								m.diorama_3d.spawn_skid_dust_3d(sc_w, 2 if is_cut else 1, 0.6)
-							else:
-								m._spawn_footstep_dust(sc_w)
-						var sc_sfx: String = "step_ice" if surf == "ICE" else ("step_wood" if m.wooden_bridges.has(new_tile) else "step")
-						m.sfx.play(sc_sfx, -9.8 + hero_vol_bias * 0.6, hero_pitch_base * (0.84 if is_cut else 0.78))
+					elif surf != "ICE" and surf != "OIL":
+						if is_3d_act:
+							m.diorama_3d.spawn_skid_dust_3d(sc_w, 2 if is_cut else 1, 0.6)
+						else:
+							m._spawn_footstep_dust(sc_w)
+					if m.sfx != null:
+						var sc_surf_a: String = _resolve_audio_surface(new_tile, surf, str(p.get("platform_id", "")) != "" or m.is_foundry_metal_plate_at(new_tile))
+						m.sfx.play_footstep(sc_surf_a, hid_s, clampf(vel.length() / maxf(base_spd, 1.0), 0.35, 1.15), sc_w, true)
 	if not used_mocap_steps and vel.length() > 28.0 and not is_airborne_now:
 		step_sfx_accum += player_dt
 		var step_int: float = clampf(54.0 / maxf(vel.length(), 40.0), 0.22, 0.44)
 		if step_sfx_accum >= step_int:
 			step_sfx_accum = 0.0
 			var foot_w: Vector2 = new_wpos if (m.diorama_3d != null and m.diorama_3d.active) else (new_wpos + Vector2(0.0, 12.0 + float(p.get("visual_elev_y", 0.0))))
-			if (str(p.get("platform_id", "")) != "" or m.is_foundry_metal_plate_at(new_tile)) and surf != "WET":
-				m.sfx.play("step_metal", -15.5)
-			elif surf == "WET":
+			var step_surf_f: String = _resolve_audio_surface(new_tile, surf, str(p.get("platform_id", "")) != "" or m.is_foundry_metal_plate_at(new_tile))
+			if step_surf_f == "WATER":
 				m._spawn_water_splash(foot_w, false)
-				m.sfx.play("splash", -10.0)
-			elif m.wooden_bridges.has(new_tile):
+			elif step_surf_f != "METAL":
 				m._spawn_footstep_dust(foot_w)
-				m.sfx.play("step_wood", -10.2)
-			elif surf == "ICE":
-				m._spawn_footstep_dust(foot_w)
-				m.sfx.play("step_ice", -10.2)
-			elif surf == "OIL":
-				m._spawn_footstep_dust(foot_w)
-				m.sfx.play("oil", -12.5, 1.15)
-			else:
-				m._spawn_footstep_dust(foot_w)
-				m.sfx.play("step", -11.0)
+			if m.sfx != null:
+				m.sfx.play_footstep(step_surf_f, _get_active_hero_id(), clampf(vel.length() / maxf(base_spd, 1.0), 0.15, 1.25), foot_w, true)
 
 	if new_tile != old_tile:
+		if not tile_is_chasm_air and not m.chasms.has(new_tile):
+			p["last_solid_tile"] = new_tile
+			p["_last_solid_tile"] = new_tile
+		if m.wow != null and str(p.get("platform_id", "")) == "":
+			var is_dash_step: bool = (jump_active and not jump_from_standstill) or iframe_timer > 0.0 or (landed_this_frame and vel.length() >= 180.0) or vel.length() > maxf(235.0, base_spd * 1.18)
+			if not clearing_floor_now or is_dash_step:
+				m.wow.on_dash_or_step(p, old_tile, new_tile, is_dash_step)
 		if not clearing_floor_now and str(p.get("platform_id", "")) == "":
+			if m.living != null and m.living.is_active_foundry():
+				m.living.on_entity_step_tile(p, old_tile, new_tile)
 			if str(m.surfaces.get(old_tile, "")) == "WET":
 				m.wet_boot_steps = 3
 			elif str(m.surfaces.get(new_tile, "")) == "WET":
@@ -2720,6 +3092,7 @@ func _step_kinetic_bodies(sim_dt: float) -> void:
 			fent["platform_base_y3"] = eland_y3
 			fent["visual_elev_y"] = m._elev_y_offset(m._get_elev(eland))
 			fent["last_solid_tile"] = eland
+			fent["_last_solid_tile"] = eland
 			fent["last_solid_wpos"] = eland_w
 			fent["flume_cd"] = 2.0
 			if m.diorama_3d != null and m.diorama_3d.has_method("spawn_flume_foam_burst_3d"):
@@ -2730,10 +3103,15 @@ func _step_kinetic_bodies(sim_dt: float) -> void:
 			entity_flume_rides.remove_at(fri)
 		_sync_entity_visual(fent, sim_dt)
 
+	var has_pw_kb: bool = (m != null and not m.player_ent.is_empty())
+	var pw_kb: Vector2 = (m.player_ent.get("wpos", _tile_center(m.player_ent.get("pos", Vector2i.ZERO))) as Vector2) if has_pw_kb else Vector2.ZERO
 	for ent in m.entities.duplicate():
 		if int(ent.get("hp", 0)) <= 0 or ent.get("kind") == "PLAYER":
 			continue
 		if riding_ent_ids.has(str(ent.get("id", ""))):
+			continue
+		if m.living != null and m.living.is_crane_swing_active(ent):
+			_sync_entity_visual(ent, sim_dt)
 			continue
 		if float(ent.get("flume_cd", 0.0)) > 0.0:
 			ent["flume_cd"] = maxf(0.0, float(ent["flume_cd"]) - sim_dt)
@@ -2748,16 +3126,8 @@ func _step_kinetic_bodies(sim_dt: float) -> void:
 				var efl: Dictionary = _find_active_flume_for_tile(ent["pos"], true)
 				if not efl.is_empty():
 					var via_side: bool = _is_flume_side_entry(efl, ent["pos"])
-					var ec: Dictionary = _build_flume_curve(ent["wpos"], ent["pos"], efl, via_side)
-					entity_flume_rides.append({
-						"ent": ent, "t": 0.0, "dur": float(ec["dur"]),
-						"points": ec["points"], "elevs": ec["elevs"], "landing": ec["landing"],
-						"foam_acc": 0.0,
-					})
-					ent["platform_id"] = ""
-					ent["platform_jump_active"] = true
-					m._spawn_popup(ent["pos"], "🌊 SWEPT DOWN FLUME!", Color("#38bdf8"))
-					continue
+					if launch_entity_down_flume(ent, efl, via_side):
+						continue
 		if float(ent.get("air_intercept_cd", 0.0)) > 0.0:
 			ent["air_intercept_cd"] = maxf(0.0, float(ent["air_intercept_cd"]) - sim_dt)
 		CombatFootsiesScript.step_entity_volley_rest(ent, sim_dt)
@@ -2794,6 +3164,8 @@ func _step_kinetic_bodies(sim_dt: float) -> void:
 				ent["tumble_roll"] = sin(float(Time.get_ticks_msec()) * 0.022) * 0.22
 			else:
 				ent["teeter_dir"] = Vector2.ZERO
+				if m.wow != null:
+					m.wow.on_ledge_teeter(ent, false)
 				m._spawn_popup(ent["pos"], "RECOVERED!", Color("#94a3b8"))
 
 		var vel: Vector2 = ent.get("vel", Vector2.ZERO)
@@ -2806,9 +3178,10 @@ func _step_kinetic_bodies(sim_dt: float) -> void:
 		var vz: float = float(ent.get("vel_z", 0.0))
 
 		# Sustained Locomotive Drive for Matador Foundry Brute Bull-Charge (600 px/s for 0.72s = ~8-9 tiles!)
+		var is_slag_rooted: bool = (m.living != null and m.living.is_entity_slag_rooted(ent))
 		var is_charging_brute: bool = bool(ent.get("charge_active", false))
 		if is_charging_brute:
-			if kd_rem > 0.0 or float(ent.get("stasis_timer", 0.0)) > 0.0 or int(ent.get("brittle_turns", 0)) > 0:
+			if kd_rem > 0.0 or float(ent.get("stasis_timer", 0.0)) > 0.0 or int(ent.get("brittle_turns", 0)) > 0 or is_slag_rooted:
 				ent["charge_active"] = false
 				is_charging_brute = false
 			else:
@@ -2837,6 +3210,13 @@ func _step_kinetic_bodies(sim_dt: float) -> void:
 					ent["facing_dir"] = c_dir
 					if is_instance_valid(ent.get("rig3d")):
 						(ent["rig3d"] as CharacterRig3D).face_vector(c_dir)
+					if hz <= 0.14 and m.sfx != null:
+						var bs_ct: float = float(ent.get("_brute_step_cd", 0.0)) - sim_dt
+						if bs_ct <= 0.0:
+							ent["_brute_step_cd"] = 0.36
+							m.sfx.play_at("step_brute", ent.get("wpos", _tile_center(cur_tile)), -7.5, 1.04)
+						else:
+							ent["_brute_step_cd"] = bs_ct
 
 		# Double-Duty Moving-Platform Coupling for Props (Oil Casks, Boulders, Braziers) & Grounded Monsters on RAIL_SHUTTLE / FORGE_HOIST!
 		var e_pid: String = str(ent.get("platform_id", ""))
@@ -2892,6 +3272,7 @@ func _step_kinetic_bodies(sim_dt: float) -> void:
 
 		if not m.chasms.has(cur_tile) and hz <= 0.04:
 			ent["last_solid_tile"] = cur_tile
+			ent["_last_solid_tile"] = cur_tile
 			ent["last_solid_wpos"] = ent["wpos"]
 
 		# True 3D Airborne Parabolic Integration (height_z, vel_z, tumble pitch/roll & landing!)
@@ -2926,6 +3307,14 @@ func _step_kinetic_bodies(sim_dt: float) -> void:
 						ent["wpos"] = _tile_center(cur_tile)
 						ent["pos"] = cur_tile
 						ent["vel"] = Vector2.ZERO
+						if tt_rem > 0.0:
+							ent["teeter_timer"] = 0.0
+							if m.wow != null:
+								m.wow.on_ledge_teeter(ent, false)
+						if m.wow != null:
+							var raw_ls_a: Variant = ent.get("_last_solid_tile", ent.get("last_solid_tile", Vector2i(-1, -1)))
+							var ls_a: Vector2i = (raw_ls_a as Vector2i) if (raw_ls_a is Vector2i) else Vector2i(-1, -1)
+							m.wow.on_chasm_drop(ent, cur_tile, ls_a)
 						m.combo.register_link("CHASM DROP")
 						refund_focus(16.0)
 						m._damage_entity(ent, 999, Color("#c084fc"), "💀 CHASM DROP!")
@@ -2988,15 +3377,25 @@ func _step_kinetic_bodies(sim_dt: float) -> void:
 				ent["tumble_pitch"] = lerpf(float(ent.get("tumble_pitch", 0.0)), tgt_pitch, minf(1.0, sim_dt * 11.0))
 				ent["tumble_roll"] = lerpf(float(ent.get("tumble_roll", 0.0)), 0.0, minf(1.0, sim_dt * 10.0))
 
+		# Slag-encased root: suppress horizontal velocity integration while keeping gravity/landing/death intact
+		if is_slag_rooted:
+			vel = Vector2.ZERO
+			spd = 0.0
+			ent["vel"] = Vector2.ZERO
+			ent["kicked_active"] = false
+			ent["drop_kicked"] = false
+			ent["sliding"] = false
+			ent["charge_active"] = false
+
 		# Gravity slope acceleration on ramps for Boulders & sliding bodies!
 		var on_ramp: bool = m.ramps.has(cur_tile) and hz <= 0.08
-		if on_ramp and (is_boulder or spd > 35.0):
+		if on_ramp and not is_slag_rooted and (is_boulder or spd > 35.0):
 			var rdir: Vector2 = Vector2(m.ramps[cur_tile]).normalized()
 			vel += rdir * (380.0 if is_boulder else 220.0) * sim_dt
 			ent["vel"] = vel
 			spd = vel.length()
 
-		if spd < 6.0 and not (on_ramp and is_boulder) and not is_airborne and not bool(ent.get("in_flood_current", false)):
+		if spd < 6.0 and not (on_ramp and is_boulder and not is_slag_rooted) and not is_airborne and not (bool(ent.get("in_flood_current", false)) and not is_slag_rooted):
 			if spd > 0.0:
 				ent["vel"] = Vector2.ZERO
 				ent["kicked_active"] = false
@@ -3080,7 +3479,11 @@ func _step_kinetic_bodies(sim_dt: float) -> void:
 					ent["teeter_timer"] = 1.6
 					ent["teeter_dir"] = vel.normalized() if spd > 0.01 else Vector2.RIGHT
 					m.combo.register_link("LEDGE TEETER")
-					m.sfx.play_at("shield_block", safe_w, -6.5, 0.85)
+					var wow_teeter_active: bool = (m.wow != null and m.wow.is_active_foundry())
+					if m.sfx != null and not wow_teeter_active:
+						m.sfx.play_at("ledge_teeter", safe_w, -5.5, 1.0, true)
+					if m.wow != null:
+						m.wow.on_ledge_teeter(ent, true)
 					m._spawn_popup(safe_t, "TEETERING! (STRIKE AGAIN)", Color("#f59e0b"))
 					if m.is_sandbox_mode and m.sandbox != null:
 						m.sandbox.record_physics_event("LEDGE_TEETER", 0.0, str(ent.get("name", "Heavy")))
@@ -3089,6 +3492,14 @@ func _step_kinetic_bodies(sim_dt: float) -> void:
 				ent["wpos"] = _tile_center(center_tile)
 				ent["pos"] = center_tile
 				ent["vel"] = Vector2.ZERO
+				if tt_rem > 0.0:
+					ent["teeter_timer"] = 0.0
+					if m.wow != null:
+						m.wow.on_ledge_teeter(ent, false)
+				if m.wow != null:
+					var raw_ls_c: Variant = ent.get("_last_solid_tile", ent.get("last_solid_tile", prev_solid_t))
+					var ls_c: Vector2i = (raw_ls_c as Vector2i) if (raw_ls_c is Vector2i) else prev_solid_t
+					m.wow.on_chasm_drop(ent, center_tile, ls_c)
 				if is_charging_brute:
 					ent["charge_active"] = false
 					is_charging_brute = false
@@ -3118,6 +3529,15 @@ func _step_kinetic_bodies(sim_dt: float) -> void:
 		else:
 			ent["wpos"] = next_w
 			ent["pos"] = next_tile
+			if _passby_heavy_cd <= 0.0 and has_pw_kb and spd > 260.0 and (is_boulder or ent.get("kind") == "MONSTER") and m.sfx != null:
+				var prev_dot_k: float = vel.dot(pw_kb - wpos)
+				if prev_dot_k > 0.0 and vel.dot(pw_kb - next_w) <= 0.0:
+					var closest_wk: Vector2 = wpos + vel * (prev_dot_k / (spd * spd))
+					var d2_k: float = pw_kb.distance_squared_to(closest_wk)
+					var direct_gore_k: bool = (is_charging_brute and d2_k <= (rad + 15.0) * (rad + 15.0) and float(m.player_ent.get("height_z", 0.0)) <= 0.60)
+					if d2_k <= 95.0 * 95.0 and not direct_gore_k:
+						_passby_heavy_cd = 0.28
+						m.sfx.play_cue("passby_heavy", closest_wk, {"spatial": true, "elev_delta": _elev_delta_from_player(next_tile)})
 			# Elevation drop check (High -> Low) — adds true 3D height_z arc!
 			var next_elev: int = m._get_elev(next_tile)
 			if next_elev < cur_elev and not m.ramps.has(next_tile) and not m.chasms.has(next_tile):
@@ -3155,10 +3575,28 @@ func _step_kinetic_bodies(sim_dt: float) -> void:
 						m._detonate_powder_bearer(ent)
 						continue
 
+			if next_tile != cur_tile:
+				if hz <= 0.14 and not m.chasms.has(next_tile):
+					ent["last_solid_tile"] = next_tile
+					ent["_last_solid_tile"] = next_tile
+					ent["last_solid_wpos"] = next_w
+				if m.wow != null and (hz <= 0.14 or (ent.get("kind") == "MONSTER" and bool(ent.get("kicked_active", false)))):
+					var sl_dir: Vector2i = next_tile - cur_tile
+					if sl_dir == Vector2i.ZERO and spd > 0.1:
+						sl_dir = Vector2i(signi(int(round(vel.x))), signi(int(round(vel.y))))
+					m.wow.on_entity_sliding(ent, next_tile, sl_dir)
+					if int(ent.get("hp", 0)) <= 0 or not m.entities.has(ent):
+						continue
+
 			# Trigger Pressure Plates, Heavy Wooden Bridge Collapse & Burning Cask surfaces on grounded tile entry
 			if next_tile != cur_tile and hz <= 0.14:
+				if m.living != null and m.living.is_active_foundry() and str(ent.get("kind", "")) != "PROP" and str(ent.get("platform_id", "")) == "":
+					m.living.on_entity_step_tile(ent, cur_tile, next_tile)
 				if m.wooden_bridges.has(next_tile) and ((is_boulder and spd >= 95.0) or ((bool(ent.get("heavy_mass", false)) or is_charging_brute) and spd >= 180.0)):
-					m.arch.damage_or_collapse_bridge(next_tile, "HEAVY_ROLL", true)
+					if m.living != null and m.living.is_active_foundry():
+						m.living.on_boulder_or_heavy_hit_tile(next_tile)
+					else:
+						m.arch.damage_or_collapse_bridge(next_tile, "HEAVY_ROLL", true)
 					if int(ent.get("hp", 0)) <= 0 or not m.entities.has(ent):
 						continue
 					if is_charging_brute and m.chasms.has(next_tile):
@@ -3167,6 +3605,10 @@ func _step_kinetic_bodies(sim_dt: float) -> void:
 						ent["vel"] = Vector2.ZERO
 						m.combo.register_link("BULL-DROP!")
 						refund_focus(16.0)
+						if m.wow != null:
+							var raw_ls_b: Variant = ent.get("_last_solid_tile", ent.get("last_solid_tile", cur_tile))
+							var ls_b: Vector2i = (raw_ls_b as Vector2i) if (raw_ls_b is Vector2i) else cur_tile
+							m.wow.on_chasm_drop(ent, next_tile, ls_b)
 						m._damage_entity(ent, 999, Color("#fb923c"), "🐂 BULL-DROP!")
 						continue
 				if m.traps.has(next_tile) and not bool(m.traps[next_tile].get("disarmed", false)):
@@ -3217,7 +3659,7 @@ func _step_kinetic_bodies(sim_dt: float) -> void:
 						m._spawn_popup(m.player_ent["pos"], str(hg_cg["label"]), Color("#fde047"))
 					if float(pf_cg["dmg_taken_mult"]) > 1.01:
 						m._spawn_popup(m.player_ent["pos"], "NO TRACTION!" if str(pf_cg["surf"]) == "ICE" else "OFF-BALANCE!", pf_cg["hud_col"])
-					m._damage_player_hazard(cdmg, Color("#ef4444"), "🐂 GORE CHARGE -%d!")
+					_damage_player_rt(cdmg, Color("#ef4444"), "🐂 GORE CHARGE -%d!")
 					m.player_ent["vel"] = c_dir_g * 520.0 * float(pf_cg["kb_taken_mult"])
 					m.trigger_hitstop(0.055)
 					m.shake_strength = maxf(m.shake_strength, 7.0)
@@ -3377,6 +3819,10 @@ func _handle_kinetic_obstacle_impact(ent: Dictionary, hit_p: Vector2i, vel: Vect
 	var ew: Vector2 = ent.get("wpos", _tile_center(ep))
 	var wall_n: Vector2 = _compute_wall_normal(ew, hit_p, vel)
 	var surf_ep: String = str(m.surfaces.get(ep, ""))
+	var wow_slam_dir := Vector2i(signi(int(round(vel.x))), signi(int(round(vel.y))))
+	if wow_slam_dir == Vector2i.ZERO:
+		wow_slam_dir = hit_p - ep
+	var wow_wall_called: bool = false
 
 	if bool(ent.get("slag_meteor_active", false)):
 		_detonate_slag_meteor_impact(ent, ep)
@@ -3418,6 +3864,8 @@ func _handle_kinetic_obstacle_impact(ent: Dictionary, hit_p: Vector2i, vel: Vect
 			if m.diorama_3d.has_method("add_camera_punch_3d"):
 				m.diorama_3d.add_camera_punch_3d(-wall_n, 0.48)
 		m._spawn_popup(ep, "💫 WALL CRASH STUN!", Color("#fde047"))
+		if m.wow != null and m.walls.has(hit_p):
+			m.wow.on_wall_slam(ent, hit_p, wow_slam_dir, true)
 		return
 
 	# Closed Door Impact
@@ -3469,6 +3917,20 @@ func _handle_kinetic_obstacle_impact(ent: Dictionary, hit_p: Vector2i, vel: Vect
 				return
 	if m.destruct != null and spd >= 110.0:
 		m.destruct.damage_clutter_at(ep, 10 if is_boulder else 6, "KINETIC")
+
+	if m.wow != null and ((is_cask and spd >= 85.0) or (bool(ent.get("volatile_keg", false)) and spd >= 150.0) or (m.walls.has(hit_p) and spd >= 120.0)):
+		wow_wall_called = true
+		var wow_wh: bool = m.wow.on_wall_slam(ent, hit_p, wow_slam_dir, true)
+		if int(ent.get("hp", 0)) <= 0 or not m.entities.has(ent):
+			ent["vel"] = Vector2.ZERO
+			return
+		if wow_wh and (bool(ent.get("ruptured", false)) or bool(ent.get("keg_detonated", false))):
+			ent["vel"] = Vector2.ZERO
+			return
+		if wow_wh:
+			var post_vel: Vector2 = ent.get("vel", Vector2.ZERO) as Vector2
+			if post_vel.dot(wall_n) > 80.0:
+				return
 
 	# OIL CASK smashing into a Wall or Uphill Cliff ALWAYS shatters (or DETONATES if launched with a Fire-Boot!)
 	if is_cask and spd >= 85.0:
@@ -3524,7 +3986,9 @@ func _handle_kinetic_obstacle_impact(ent: Dictionary, hit_p: Vector2i, vel: Vect
 		m.combo.register_link("BANK SHOT!")
 		if m.is_sandbox_mode and m.sandbox != null:
 			m.sandbox.record_physics_event("BANK_SHOT", refl_v.length(), "Bounce ×%d" % (bc + 1))
-		m.sfx.play_at("domino" if is_boulder else "forge", ew, -6.5, 1.12 + float(bc) * 0.08)
+		if m.sfx != null:
+			var bs_cue: String = "domino" if is_boulder else ("iron_wall_clank" if bool(ent.get("metal_conductor", false)) else "boulder_spark")
+			m.sfx.play_at(bs_cue, ew, -6.5, 1.12 + float(bc) * 0.08)
 		m.shake_strength = maxf(m.shake_strength, 3.2 if is_boulder else 2.2)
 		m._spawn_hit_sparks(ep, Color("#38bdf8") if is_high_bounce else Color("#fb923c"), 10)
 		if m.diorama_3d != null and m.diorama_3d.active:
@@ -3549,6 +4013,8 @@ func _handle_kinetic_obstacle_impact(ent: Dictionary, hit_p: Vector2i, vel: Vect
 		if rime_shatter and ent.get("kind") == "MONSTER":
 			slam_dmg += 3
 		m.combo.register_link("CLIFF SLAM" if is_cliff else "WALL SLAM")
+		if m.wow != null and not wow_wall_called:
+			m.wow.on_wall_slam(ent, hit_p, wow_slam_dir, true)
 		m.sfx.play_at("boom", ent["wpos"], -8.0)
 		m.shake_strength = maxf(m.shake_strength, 4.2)
 		m.trigger_hitstop(0.038)
@@ -3561,7 +4027,8 @@ func _handle_kinetic_obstacle_impact(ent: Dictionary, hit_p: Vector2i, vel: Vect
 			if spd >= 240.0:
 				ent["knockdown_timer"] = maxf(float(ent.get("knockdown_timer", 0.0)), 0.42)
 			var sl_lbl: String = ("❄ ICE SHATTER -%d" if rime_shatter else ("⛰ CLIFF SLAM -%d" if is_cliff else "💥 WALL SLAM -%d")) % slam_dmg
-			m._damage_entity(ent, slam_dmg, Color("#67e8f9") if rime_shatter else Color("#fb923c"), sl_lbl, true)
+			if int(ent.get("hp", 0)) > 0:
+				m._damage_entity(ent, slam_dmg, Color("#67e8f9") if rime_shatter else Color("#fb923c"), sl_lbl, true)
 			refund_focus(10.0)
 		elif is_boulder:
 			m._spawn_shockwave(ep, 130.0, Color(0.95, 0.82, 0.58, 0.45), 0.018)
@@ -3618,6 +4085,7 @@ func _check_kinetic_entity_collisions(ent: Dictionary, cur_force: int, is_boulde
 			other["drop_kicked"] = true
 			other["knockdown_timer"] = maxf(float(other.get("knockdown_timer", 0.0)), 0.50)
 			m.combo.register_link("METEOR BOWL!")
+			_try_play_chain_escalation(m1, spd, ow)
 			m._damage_entity(other, 9, Color("#fb923c"), "☄ METEOR -9!", true)
 			if int(other.get("hp", 0)) > 0:
 				apply_impulse(other, scatter_dir * 380.0, maxi(5, cur_force))
@@ -3652,7 +4120,8 @@ func _check_kinetic_entity_collisions(ent: Dictionary, cur_force: int, is_boulde
 				m.complete_accident_challenge("friendly_fire")
 				refund_focus(14.0)
 				if m.sfx != null:
-					m.sfx.play_at("domino", ow, -5.0, 0.88)
+					m.sfx.play_cue("domino", ow, {"spatial": true, "pitch_mult": 0.88, "elev_delta": _elev_delta_from_player(other["pos"])})
+				_try_play_chain_escalation(m1, spd, ow)
 				m.shake_strength = maxf(m.shake_strength, 5.2)
 				other["knockdown_timer"] = maxf(float(other.get("knockdown_timer", 0.0)), 0.55)
 				m._damage_entity(other, 8, Color("#fb923c"), "🐂 STEAMROLLED -8!", true)
@@ -3672,7 +4141,7 @@ func _check_kinetic_entity_collisions(ent: Dictionary, cur_force: int, is_boulde
 				m.shake_strength = maxf(m.shake_strength, 7.2)
 				m.trigger_hitstop(0.050)
 				if m.sfx != null:
-					m.sfx.play_at("boom", ow, -4.5, 0.78)
+					m.sfx.play_cue("boom", ow, {"spatial": true, "pitch_mult": 0.78, "elev_delta": _elev_delta_from_player(other["pos"])})
 				m._spawn_hit_sparks(other["pos"], Color("#fde047"), 20)
 				m._spawn_popup(ent["pos"], "💫 WALL CRASH STUN!", Color("#fde047"))
 				return true
@@ -3693,7 +4162,8 @@ func _check_kinetic_entity_collisions(ent: Dictionary, cur_force: int, is_boulde
 			ent["vel"] = Vector2(new_d).normalized() * maxf(spd, 260.0)
 			ent["wpos"] = ow + Vector2(new_d).normalized() * (min_d + 4.0)
 			m.combo.register_link("90° PRISM BOUNCE")
-			m.sfx.play_at("prism", ow, -5.0)
+			if m.sfx != null:
+				m.sfx.play_at("prism_bounce", ow, -5.0, clampf(0.95 + float(int(ent.get("bounce_count", 0))) * 0.12, 0.95, 1.48))
 			m._spawn_hit_sparks(other["pos"], Color("#38bdf8"), 12)
 			m._spawn_popup(other["pos"], "◇ 90° BOUNCE!", Color("#38bdf8"))
 			refund_focus(12.0)
@@ -3728,7 +4198,8 @@ func _check_kinetic_entity_collisions(ent: Dictionary, cur_force: int, is_boulde
 				m.combo.register_link("ANVIL CRUSH!" if is_anvil_pin else "CRUSH PIN!")
 				if m.is_sandbox_mode and m.sandbox != null:
 					m.sandbox.record_physics_event("ANVIL_CRUSH" if is_anvil_pin else "CRUSH_PIN", float(pin_dmg), "-%d dmg" % pin_dmg)
-				m.sfx.play_at("boom", ow, -4.5, 0.88)
+				if m.sfx != null:
+					m.sfx.play_cue("boom", ow, {"spatial": true, "pitch_mult": 0.88, "elev_delta": _elev_delta_from_player(other["pos"])})
 				m.shake_strength = maxf(m.shake_strength, 6.2)
 				m.trigger_hitstop(0.055)
 				m._spawn_hit_sparks(other["pos"], Color("#f43f5e"), 16)
@@ -3736,8 +4207,11 @@ func _check_kinetic_entity_collisions(ent: Dictionary, cur_force: int, is_boulde
 					m.diorama_3d.spawn_debris_3d(other["pos"], "STONE", 8, n_col)
 					if m.diorama_3d.has_method("add_camera_punch_3d"):
 						m.diorama_3d.add_camera_punch_3d(n_col, 0.44)
+				var was_brittle_pin: bool = int(other.get("brittle_turns", 0)) > 0
 				other["knockdown_timer"] = maxf(float(other.get("knockdown_timer", 0.0)), 0.55)
 				m._damage_entity(other, pin_dmg, Color("#f43f5e"), ("ANVIL CRUSH -%d!" if is_anvil_pin else "CRUSH PIN -%d!") % pin_dmg, true)
+				if was_brittle_pin and int(other.get("brittle_turns", 0)) <= 0 and m.sfx != null:
+					m.sfx.play_at("ice_shatter", ow, -4.5, 1.0, true)
 				refund_focus(14.0)
 
 		# 4) Rolling Boulder BOWLS STRAIGHT THROUGH monsters with mass-weighted scatter angles!
@@ -3748,7 +4222,9 @@ func _check_kinetic_entity_collisions(ent: Dictionary, cur_force: int, is_boulde
 				other["drop_kicked"] = true
 			var crush_dmg: int = 8 + (4 if spd >= 340.0 else 0) + (4 if spd >= 620.0 else 0)
 			m.combo.register_link("BOULDER CRUSH")
-			m.sfx.play_at("domino", ow, -5.5)
+			if m.sfx != null:
+				m.sfx.play_cue("domino", ow, {"spatial": true, "elev_delta": _elev_delta_from_player(other["pos"])})
+			_try_play_chain_escalation(m1, spd, ow)
 			m.shake_strength = maxf(m.shake_strength, 5.5)
 			if m.diorama_3d != null and m.diorama_3d.active and m.diorama_3d.has_method("add_camera_punch_3d"):
 				m.diorama_3d.add_camera_punch_3d(n_col, 0.34)
@@ -3781,7 +4257,9 @@ func _check_kinetic_entity_collisions(ent: Dictionary, cur_force: int, is_boulde
 		m.combo.register_link("WRECKING BALL" if is_heavy else "DOMINO IMPACT")
 		if m.is_sandbox_mode and m.sandbox != null:
 			m.sandbox.record_physics_event("DOMINO", spd, "Mass Transfer")
-		m.sfx.play_at("domino", ow, -6.0)
+		if m.sfx != null:
+			m.sfx.play_cue("domino", ow, {"spatial": true, "elev_delta": _elev_delta_from_player(other["pos"])})
+		_try_play_chain_escalation(m1, spd, ow)
 		m.shake_strength = maxf(m.shake_strength, 4.0)
 		if (other.get("kind") != "PROP" or not m._is_immovable(other)) and int(other.get("hp", 0)) > 0:
 			m._damage_entity(other, dom_dmg, Color("#fb923c"), "⚡ DOMINO -%d" % dom_dmg, true)
@@ -3941,7 +4419,7 @@ func apply_blast_wave_3d(center: Vector2i, radius_tiles: float, strength: float,
 				m.player_ent["vel"] = (m.player_ent.get("vel", Vector2.ZERO) as Vector2) * 0.35 + rdir_p * brace_kb
 				if not bool(blast_ctx.get("player_hit", false)):
 					var b_dmg: int = maxi(1, int(round(4.0 * falloff_p * 0.35)))
-					m._damage_player_hazard(b_dmg, Color("#60a5fa"), "BRACED -%d!", false)
+					_damage_player_rt(b_dmg, Color("#60a5fa"), "BRACED -%d!", false)
 				else:
 					m._spawn_popup(pp, "BRACED!", Color("#60a5fa"))
 				if m.diorama_3d != null and m.diorama_3d.active and m.diorama_3d.has_method("add_camera_punch_3d"):
@@ -3952,7 +4430,7 @@ func apply_blast_wave_3d(center: Vector2i, radius_tiles: float, strength: float,
 				m.player_ent["vel"] = (m.player_ent.get("vel", Vector2.ZERO) as Vector2) * 0.25 + rdir_p * kb_spd
 				if not bool(blast_ctx.get("player_hit", false)):
 					var sw_dmg: int = maxi(2, int(round(4.5 * falloff_p)))
-					m._damage_player_hazard(sw_dmg, Color("#fb923c"), "SHOCKWAVE -%d!", false)
+					_damage_player_rt(sw_dmg, Color("#fb923c"), "SHOCKWAVE -%d!", false)
 				if m.diorama_3d != null and m.diorama_3d.active and m.diorama_3d.has_method("add_camera_punch_3d"):
 					m.diorama_3d.add_camera_punch_3d(rdir_p, 0.44)
 
@@ -4313,6 +4791,7 @@ func trigger_jump(move_in_override: Vector2 = Vector2.ZERO) -> void:
 		p["platform_jump_y3"] = _elev_to_y3(m._get_elev(origin_tile))
 	jump_takeoff_deck_z = takeoff_deck_z
 	player_arc_height_z = takeoff_deck_z + 0.02
+	_jump_peak_z = player_arc_height_z
 	p["height_z"] = player_arc_height_z
 	p["air_above_deck_z"] = 0.02
 	jump_active = true
@@ -4323,14 +4802,17 @@ func trigger_jump(move_in_override: Vector2 = Vector2.ZERO) -> void:
 	var orig_surf: String = "" if active_pid_j != "" else str(m.surfaces.get(origin_tile, ""))
 	if orig_surf == "WET":
 		m._spawn_water_splash(pw, false, false)
-		m.sfx.play("splash", -9.5, 1.16)
 	else:
 		if m.diorama_3d != null and m.diorama_3d.active and orig_surf != "ICE" and orig_surf != "OIL":
 			m.diorama_3d.spawn_skid_dust_3d(pw, 1, 0.36)
 		else:
 			m._spawn_footstep_dust(pw + Vector2(0.0, 10.0 + float(p.get("visual_elev_y", 0.0))))
-		var j_sfx: String = "iron_land" if active_pid_j != "" else ("step_wood" if m.wooden_bridges.has(origin_tile) else "step")
-		m.sfx.play(j_sfx, -9.5, 1.18)
+	if m.sfx != null:
+		m.sfx.play("jump_takeoff", -9.0)
+		if not jump_from_standstill and jump_launch_speed >= base_spd * 0.72:
+			m.sfx.play_cue("dash_whip", pw, {"spatial": false, "intensity": clampf(jump_launch_speed / maxf(base_spd * 1.15, 1.0), 0.35, 1.0)})
+		if orig_surf == "WET":
+			m.sfx.play("step_water", -9.5, 1.14)
 
 	if is_instance_valid(p.get("rig3d")):
 		(p["rig3d"] as CharacterRig3D).play_jump(jump_face_i)
@@ -4384,7 +4866,13 @@ func trigger_melee() -> void:
 	_spawn_cleave_arc_fx(pw + Vector2(0.0, float(p.get("visual_elev_y", 0.0))), aim_dir, hero_cleave_col, hero_m_reach / 72.0)
 	if m.diorama_3d != null and m.diorama_3d.active:
 		m.diorama_3d.spawn_melee_slash_3d(pw, aim_dir, hero_cleave_col, hero_m_reach / 72.0)
-	m.sfx.play("slash", -6.0, 1.0)
+	var wcat_m: String = _get_player_weapon_cat()
+	var is_heavy_m_swing: bool = (m_quirk == "EARTHBREAKER")
+	if m.sfx != null:
+		m.sfx.play_weapon_whoosh(wcat_m, pw, 0.85 if is_heavy_m_swing else 0.60)
+		m.sfx.play_effort(_get_active_hero_id(), "hvy" if is_heavy_m_swing else "atk", pw)
+		if atk_mult_m < 0.9:
+			m.sfx.play_at("footing_slip", pw, -9.5)
 
 	# 1) PARRY / DEFLECT incoming enemy projectiles within cleave arc (Universal PERFECT PARRY! Chains + Normal Parry!)
 	var parried_any: bool = false
@@ -4616,9 +5104,36 @@ func trigger_melee() -> void:
 			ent["damaged_by_player_weapon"] = true
 			m._update_alert_badge(ent)
 			m._spawn_hit_sparks(ent["pos"], Color("#fde047") if is_crit else hero_cleave_col, 14 if is_crit else 8)
-			m.sfx.play("crit" if is_crit else "slash", -5.0)
+			var was_brittle_m: bool = int(ent.get("brittle_turns", 0)) > 0
+			var mat_m: String = _get_entity_hit_material(ent)
+			var hit_col_m: Color = Color("#fde047") if is_crit else Color("#f87171")
 			var crit_lbl: String = "AIR EXECUTION -%d!" if is_air_prey else ("BACKSTAB -%d!" if is_unwary else ("FLANK CRIT -%d!" if is_flanked else "-%d"))
-			m._damage_entity(ent, dmg, Color("#fde047") if is_crit else Color("#f87171"), crit_lbl % dmg, is_crit or int(ent.get("brittle_turns", 0)) > 0)
+			var hit_lbl_m: String = crit_lbl % dmg
+			if m.wow != null:
+				var tmp_s: Dictionary = m.wow.consume_tempered_strike(p, ent, dmg)
+				if bool(tmp_s.get("triggered", false)):
+					dmg += int(tmp_s.get("bonus_dmg", 0))
+					var tmp_lbl: String = str(tmp_s.get("label", ""))
+					hit_lbl_m = ("%s -%d" % [tmp_lbl, dmg]) if tmp_lbl != "" else (crit_lbl % dmg)
+					hit_col_m = Color("#67e8f9") if bool(tmp_s.get("quench_crack", false)) else Color("#fb923c")
+			m._damage_entity(ent, dmg, hit_col_m, hit_lbl_m, is_crit or was_brittle_m)
+			if m.sfx != null:
+				var is_kill_m: bool = int(ent.get("hp", 0)) <= 0
+				m.sfx.play_weapon_hit(wcat_m, mat_m, ew, {
+					"is_crit": is_crit,
+					"is_kill": is_kill_m,
+					"is_backstab": is_unwary or is_flanked,
+					"is_air": is_air_prey,
+					"is_high_ground": int(hg_m["tiers"]) >= 1,
+					"off_balance": float(def_foot_m["dmg_taken_mult"]) > 1.01,
+					"intensity": clampf(float(dmg) / 14.0, 0.35, 1.0),
+					"is_player": true,
+					"elev_delta": _elev_delta_from_player(ent["pos"]),
+				})
+				if is_kill_m and (is_unwary or is_flanked or is_air_prey):
+					m.sfx.play_voice_emblem(_get_active_hero_id(), pw)
+				if was_brittle_m and int(ent.get("brittle_turns", 0)) <= 0:
+					m.sfx.play_cue("ice_shatter", ew, {"spatial": true, "force": true, "elev_delta": _elev_delta_from_player(ent["pos"])})
 			# Nyx Phantom Eclipse Stealth/Flow Hook on Crits!
 			if m_quirk == "VEIL_STEP":
 				var nyx_in_smoke: bool = (str(m.surfaces.get(p["pos"], "")) in ["SMOKE", "STEAM"] or str(m.surfaces.get(ent["pos"], "")) in ["SMOKE", "STEAM"])
@@ -4683,7 +5198,8 @@ func trigger_melee() -> void:
 				if m_quirk == "EARTHBREAKER":
 					m._collapse_pillar(ent, dir_i if dir_i != Vector2i.ZERO else Vector2i(1, 0))
 				else:
-					m.sfx.play("forge", -5.0)
+					if m.sfx != null:
+						m.sfx.play_at("pillar_chip", ew, -5.5)
 					var chip_d: int = 7 + int(p.get("str_bonus", 3)) + hero_m_dmg
 					m._damage_entity(ent, chip_d, Color("#fde047"), "⛏ CRACK -%d" % chip_d)
 			elif pk == "OIL_CASK":
@@ -4702,7 +5218,8 @@ func trigger_melee() -> void:
 			elif pk == "BOULDER":
 				# Boulders are heavy physics tools — plain LMB sparks off granite without shattering them (use [E] Kick / Combos to launch)!
 				hit_any = true
-				m.sfx.play("forge", -6.5, 0.92)
+				if m.sfx != null:
+					m.sfx.play_at("boulder_spark", ew, -6.5)
 				m._spawn_hit_sparks(ent["pos"], Color("#cbd5e1"), 6)
 			elif m.destruct != null:
 				hit_any = true
@@ -4710,6 +5227,31 @@ func trigger_melee() -> void:
 				m.destruct.damage_prop(ent, prop_m_dmg, "HEAVY_KINETIC" if m_quirk == "EARTHBREAKER" else "MELEE", dir_i)
 
 	# 2b) Smash / chop / ignite destructible 3D Cathedral Furniture & Statues in melee arc!
+	var has_living_m: bool = (m.living != null and m.living.is_active_foundry())
+	var living_swing_tiles: Array[Vector2i] = []
+	if m.wow != null or has_living_m:
+		var pp_m: Vector2i = p["pos"]
+		var aim_n_m: Vector2 = aim_dir.normalized() if aim_dir.length_squared() > 0.0001 else Vector2.RIGHT
+		var aim_card_m := Vector2i(signi(int(round(aim_n_m.x))), 0) if absf(aim_n_m.x) >= absf(aim_n_m.y) else Vector2i(0, signi(int(round(aim_n_m.y))))
+		var swing_tiles: Array[Vector2i] = []
+		var must_tiles: Array[Vector2i] = [pp_m, pp_m + dir_i, pp_m + aim_card_m]
+		for mt: Vector2i in must_tiles:
+			if mt.x >= 0 and mt.y >= 0 and mt.x < m.map_w and mt.y < m.map_h and not swing_tiles.has(mt):
+				swing_tiles.append(mt)
+		for dy_m in range(-2, 3):
+			for dx_m in range(-2, 3):
+				var st_m: Vector2i = pp_m + Vector2i(dx_m, dy_m)
+				if st_m.x < 0 or st_m.y < 0 or st_m.x >= m.map_w or st_m.y >= m.map_h or swing_tiles.has(st_m):
+					continue
+				var to_st: Vector2 = _tile_center(st_m) - pw
+				var ds_m: float = to_st.length()
+				if ds_m <= hero_m_reach + 18.0 and (ds_m <= 20.0 or to_st.normalized().dot(aim_n_m) >= 0.20):
+					swing_tiles.append(st_m)
+		if m.wow != null:
+			m.wow.on_melee_swing(p, swing_tiles, aim_n_m)
+		if has_living_m:
+			living_swing_tiles = swing_tiles
+			m.living.on_melee_swing(p, swing_tiles)
 	if m.destruct != null:
 		var cl_hits: int = m.destruct.damage_clutter_in_cone(pw, aim_dir, hero_m_reach, 0.22, 6 + hero_m_dmg, "HEAVY_KINETIC" if m_quirk == "EARTHBREAKER" else "MELEE")
 		if cl_hits > 0:
@@ -4747,7 +5289,11 @@ func trigger_melee() -> void:
 			m.arch.drop_chandelier(ch_m, "MELEE")
 	if m.wooden_bridges.has(check_tp) and _has_world_los(pw, _tile_center(check_tp)):
 		hit_any = true
-		m.arch.damage_or_collapse_bridge(check_tp, "SLASH", false, 6 if m_quirk == "CORROSIVE_EDGE" else 3)
+		if has_living_m:
+			if not living_swing_tiles.has(check_tp):
+				m.living.on_melee_swing(p, [check_tp])
+		else:
+			m.arch.damage_or_collapse_bridge(check_tp, "SLASH", false, 6 if m_quirk == "CORROSIVE_EDGE" else 3)
 
 	if perfect_parry_reset_cd:
 		melee_cd = minf(melee_cd, 0.06)
@@ -4910,6 +5456,9 @@ func trigger_kick(dir_override: Vector2 = Vector2.ZERO) -> void:
 	var dir_i := Vector2i(signi(int(round(k_dir.x))), signi(int(round(k_dir.y))))
 	# Snapshot approach velocity once for all targets inside this kick cone
 	var snap_app_vel: Vector2 = get_kick_approach_vel()
+	var kick_runup_spd_norm: float = clampf(_kick_runup_vel.length() / 260.0, 0.0, 1.0)
+	if float(k_foot_p.get("atk_mult", 1.0)) < 0.9 and m.sfx != null:
+		m.sfx.play_at("footing_slip", pw, -9.5)
 	if k_recoil_px > 0.0:
 		p["vel"] = (p.get("vel", Vector2.ZERO) as Vector2) - k_dir * k_recoil_px
 	var base_kin: Dictionary = compute_kick_kinematics({}, k_dir, snap_app_vel)
@@ -4929,9 +5478,12 @@ func trigger_kick(dir_override: Vector2 = Vector2.ZERO) -> void:
 	_spawn_kick_cone_fx(pw + Vector2(0.0, float(p.get("visual_elev_y", 0.0))), k_dir, lerpf(0.88, 1.48, kick_pow_frac), cone_col)
 
 	var kicked_any: bool = false
+	var kicked_ent: bool = false
 	var kicked_heavy_prop: bool = false
 	var first_kicked_monster: Dictionary = {}
 	var mom_transfer_kick_used: bool = false
+	var kick_target_w: Vector2 = pw + k_dir * 28.0
+	var kick_hit_hg: bool = false
 	# Direct Door Kick-Bash (when trigger_kick() is invoked directly on a closed door or barred door)
 	var bashed_door_tp := Vector2i(-1, -1)
 	var door_slammed_ids: Dictionary = {}
@@ -4943,9 +5495,11 @@ func trigger_kick(dir_override: Vector2 = Vector2.ZERO) -> void:
 		if m.doors.has(cand_dp) and not bool(m.doors[cand_dp].get("open", false)):
 			if m.arch.bash_door(cand_dp, "KICK"):
 				kicked_any = true
+				kicked_ent = true
 				bashed_door_tp = cand_dp
 			elif m.destruct != null:
 				kicked_any = true
+				kicked_ent = true
 				m.destruct.damage_door_at(cand_dp, struct_kick_dmg, "HEAVY_KINETIC" if (str_b >= 5 or bool(base_kin["is_max_speed"])) else "KINETIC", dir_i)
 			break
 	if bashed_door_tp != Vector2i(-1, -1):
@@ -4984,12 +5538,15 @@ func trigger_kick(dir_override: Vector2 = Vector2.ZERO) -> void:
 				if kok == "BELLOWS_DAMPER":
 					if _fire_bellows_overstoke(kick_ob):
 						kicked_any = true
+						kicked_ent = true
 				elif kok == "SLAG_SLUICE" and m.obstacles_sys.has_method("trigger_slag_sluice"):
 					if m.obstacles_sys.trigger_slag_sluice(kick_ob):
 						kicked_any = true
+						kicked_ent = true
 				elif kok == "FORGE_HOIST" and m.obstacles_sys.has_method("trigger_hoist_snap"):
 					if m.obstacles_sys.trigger_hoist_snap(pw + k_dir * 42.0, kick_ob):
 						kicked_any = true
+						kicked_ent = true
 	var base_kick_reach: float = KICK_REACH
 	var min_kick_dot: float = 0.30
 	for ent in m.entities.duplicate():
@@ -5011,7 +5568,10 @@ func trigger_kick(dir_override: Vector2 = Vector2.ZERO) -> void:
 			continue
 
 		if m._is_immovable(ent):
-			m.sfx.play("forge", -6.0)
+			if m.sfx != null:
+				var imp_pk: String = str(ent.get("prop_kind", ""))
+				var imp_cue: String = "iron_wall_clank" if imp_pk == "FORGE_ANVIL" else ("pillar_chip" if imp_pk == "CRUMBLING_PILLAR" else "boulder_spark")
+				m.sfx.play_at(imp_cue, ew, -6.0)
 			m._spawn_hit_sparks(ent["pos"], Color("#94a3b8"), 6)
 			if m.destruct != null:
 				kicked_any = true
@@ -5031,9 +5591,13 @@ func trigger_kick(dir_override: Vector2 = Vector2.ZERO) -> void:
 				ent["ai_state"] = "CHASE"
 				ent["idle_activity"] = ""
 				kicked_any = true
+				kicked_ent = true
 				continue
 
+		if not kicked_any:
+			kick_target_w = ew
 		kicked_any = true
+		kicked_ent = true
 		if ent.get("kind") == "MONSTER" and first_kicked_monster.is_empty():
 			first_kicked_monster = ent
 		var pk: String = str(ent.get("prop_kind", ""))
@@ -5138,6 +5702,7 @@ func trigger_kick(dir_override: Vector2 = Vector2.ZERO) -> void:
 				k_pop_col = Color("#f59e0b")
 			m._spawn_popup(ent["pos"], k_pop_txt, k_pop_col)
 		if int(kin.get("hg_tiers", 0)) >= 1:
+			kick_hit_hg = true
 			m._spawn_popup(ent["pos"], str(kin.get("hg_label", "▲ HIGH GROUND +25%")), Color("#fde047"))
 		if ent["kind"] == "MONSTER":
 			var k_def_foot: Dictionary = get_footing_modifiers(ent)
@@ -5146,7 +5711,37 @@ func trigger_kick(dir_override: Vector2 = Vector2.ZERO) -> void:
 			var k_dmg: int = maxi(1, int(round(float(k_dmg_raw) * k_dmg_scale))) if absf(k_dmg_scale - 1.0) > 0.001 else k_dmg_raw
 			if float(k_def_foot.get("dmg_taken_mult", 1.0)) > 1.01:
 				m._spawn_popup(ent["pos"], "NO TRACTION!" if str(k_def_foot.get("surf", "")) == "ICE" else "OFF-BALANCE!", k_def_foot["hud_col"])
+			var was_brittle_k: bool = int(ent.get("brittle_turns", 0)) > 0
 			m._damage_entity(ent, k_dmg, Color("#fb923c"), "🥾 -%d" % k_dmg, true)
+			if was_brittle_k and int(ent.get("brittle_turns", 0)) <= 0 and m.sfx != null:
+				m.sfx.play_at("ice_shatter", ew, -4.5, 1.0, true)
+
+	var has_living_k: bool = (m.living != null and m.living.is_active_foundry())
+	if (m.wow != null or has_living_k) and not kicked_ent:
+		var hero_tile_k: Vector2i = p["pos"]
+		var k_dir_card := Vector2i(signi(int(round(k_dir.x))), 0) if absf(k_dir.x) >= absf(k_dir.y) else Vector2i(0, signi(int(round(k_dir.y))))
+		if k_dir_card == Vector2i.ZERO:
+			k_dir_card = Vector2i(1, 0)
+		var kick_cand_tiles: Array[Vector2i] = []
+		var raw_kick_cands: Array[Vector2i] = [
+			_world_to_tile(pw + k_dir * 44.0),
+			hero_tile_k + k_dir_card,
+			hero_tile_k + dir_i,
+			_world_to_tile(pw + k_dir * 72.0),
+			hero_tile_k,
+		]
+		for rkt: Vector2i in raw_kick_cands:
+			if rkt.x < 0 or rkt.y < 0 or rkt.x >= m.map_w or rkt.y >= m.map_h:
+				continue
+			if not kick_cand_tiles.has(rkt):
+				kick_cand_tiles.append(rkt)
+		for kt: Vector2i in kick_cand_tiles:
+			if kt != hero_tile_k and not _has_world_los(pw, _tile_center(kt), true):
+				continue
+			if (has_living_k and m.living.on_kick_tile(p, kt, k_dir_card)) or (m.wow != null and m.wow.on_kick_tile(p, kt, k_dir_card)):
+				kicked_any = true
+				kick_target_w = _tile_center(kt)
+				break
 
 	if kicked_any:
 		# Transfer running momentum into the kick cleanly (prevents stale carry on an immediate standing follow-up)
@@ -5157,11 +5752,15 @@ func trigger_kick(dir_override: Vector2 = Vector2.ZERO) -> void:
 			footsies.open_move_cancel()
 		_active_swing_lock_t = 0.0
 		_last_swing_verb = ""
-		var kick_pitch: float = clampf(1.08 - (k_mult - 0.82) * 0.56 - kick_speed_frac * 0.07, 0.76, 1.16)
-		var kick_db: float = -6.2 + kick_pow_frac * 3.0
-		m.sfx.play_at("kick", pw + k_dir * 28.0, kick_db, kick_pitch)
+		var is_heavy_kick: bool = (kick_runup_spd_norm >= 0.72)
+		if m.sfx != null:
+			m.sfx.play_kick(kick_runup_spd_norm, float(str_b), kick_target_w, is_heavy_kick)
+			m.sfx.play_effort(_get_active_hero_id(), "hvy" if is_heavy_kick else "atk", pw)
+			if kick_hit_hg:
+				m.sfx.play_at("high_ground_hit", kick_target_w, -6.5)
 		if kicked_heavy_prop and (bool(base_kin["is_max_speed"]) or str_b >= 5):
-			m.sfx.play_at("boom", pw + k_dir * 32.0, -9.5 + kick_pow_frac * 2.5, 0.86 if str_b >= 5 else 1.02)
+			if m.sfx != null:
+				m.sfx.play_at("boom", pw + k_dir * 32.0, -9.5 + kick_pow_frac * 2.5, 0.86 if str_b >= 5 else 1.02)
 			m.trigger_hitstop(0.032 if bool(base_kin["is_max_speed"]) else 0.020)
 		m.shake_strength = maxf(m.shake_strength, lerpf(3.8, 6.8, kick_pow_frac))
 		m.alert_noise_grid(p["pos"], 5.5 + kick_pow_frac * 2.0)
@@ -5208,6 +5807,8 @@ func trigger_interact() -> void:
 	if flume_ride_active and flume_catch_window_active and not flume_diverted_secret:
 		divert_flume_to_secret()
 		return
+	if m.living != null and m.living.is_crane_swing_active(m.player_ent):
+		return
 	var pp: Vector2i = m.player_ent["pos"]
 	if pp == m.stairs_pos:
 		if m.is_puzzle_mode:
@@ -5215,16 +5816,16 @@ func trigger_interact() -> void:
 			return
 		var alive_ov_i: Array = m.get_living_overseers()
 		if not alive_ov_i.is_empty() and not m.has_crown:
-			if m.sfx != null: m.sfx.play("forge", -6.0)
+			if m.sfx != null: m.sfx.play("exit_sealed_rattle", -6.5)
 			m._spawn_popup(m.stairs_pos, "🔒 SEALED — SLAY OVERSEER!", Color("#f87171"))
 			return
 		var rem_l_i: Array = m.get_locked_seal_locks()
 		if not rem_l_i.is_empty() and not m.has_crown:
-			if m.sfx != null: m.sfx.play("forge", -6.0)
+			if m.sfx != null: m.sfx.play("exit_sealed_rattle", -6.5)
 			m._spawn_popup(m.stairs_pos, "🔒 SEALED — RELEASE %d LOCK(S)!" % rem_l_i.size(), Color("#2dd4bf"))
 			return
 		if not m.get_contesting_exit_hostiles().is_empty():
-			if m.sfx != null: m.sfx.play("forge", -6.0)
+			if m.sfx != null: m.sfx.play("exit_sealed_rattle", -6.5)
 			m._spawn_popup(m.stairs_pos, "⚠ CONTESTED — CLEAR OR SEAL OUT PURSUERS!", Color("#f43f5e"))
 			return
 		if active_channel_kind != "EXIT_HATCH":
@@ -5283,7 +5884,7 @@ func trigger_interact() -> void:
 		if k_dot >= 0.55 and (kw_m.distance_to(pw) < bw_i.distance_to(pw) or b_dot < 0.25):
 			trigger_kick()
 			return
-	if is_instance_valid(m.player_ent.get("rig3d")):
+	if kind != "crane_hook" and is_instance_valid(m.player_ent.get("rig3d")):
 		var ip_t: Vector2i = best.get("pos", pp)
 		(m.player_ent["rig3d"] as CharacterRig3D).play_interact(ip_t - pp)
 	match kind:
@@ -5318,7 +5919,8 @@ func trigger_interact() -> void:
 			var dp: Vector2i = best["pos"]
 			m._toggle_door(dp, not bool(m.doors[dp].get("open", false)))
 		"ANVIL":
-			m.sfx.play("forge", -6.0)
+			if m.sfx != null:
+				m.sfx.play_at("iron_wall_clank", _tile_center(best["pos"]), -6.0)
 			m._spawn_popup(best["pos"], "⚒ CONDUCTIVE ANVIL (ZAP!)", Color("#fbbf24"))
 		"SEAL_LOCK":
 			var sl_ob: Dictionary = best.get("obstacle", {})
@@ -5329,6 +5931,8 @@ func trigger_interact() -> void:
 				active_channel_pos = sl_ob.get("pos", pp)
 				active_channel_obs_id = str(sl_ob.get("id", ""))
 				sl_ob["crank_frac"] = 0.02
+				if m.has_method("play_entity_foundry_action"):
+					m.play_entity_foundry_action(m.player_ent, "Wheel_Crank_Heavy", 0.08)
 				if m.sfx != null:
 					m.sfx.play("brass_clutch", -7.5, 0.96)
 				m.alert_noise_grid(active_channel_pos, 4.0)
@@ -5351,14 +5955,25 @@ func trigger_interact() -> void:
 				m.obstacles_sys.trigger_saboteur_pulley(sp_ob)
 		"SLAG_SEALED_GATE":
 			if m.sfx != null:
-				m.sfx.play("forge", -6.0)
+				m.sfx.play_at("exit_sealed_rattle", _tile_center(best.get("pos", pp)), -6.0)
 			m._spawn_popup(best.get("pos", pp), "🔥 WELDED BY SLAG — OVER-STOKE FURNACE!", Color("#fb923c"))
 			m._log("🔥 Bulkhead is welded shut by cooled iron slag — Over-Stoke the Blast Furnace Throttle to melt it open!")
+		"SABOTEUR_WORKBENCH":
+			if m.wow != null:
+				m.wow.on_interact_tile(best.get("pos", pp) as Vector2i)
+		"crane_hook", "pour_valve", "stockade", "bridge_pin":
+			if m.living != null:
+				m.living.try_interact_by_id(kind, str(best.get("living_id", "")), m.player_ent)
 
 func interrupt_action_channel(reason: String = "") -> void:
+	if _channel_loop_active and m != null and m.sfx != null:
+		m.sfx.stop_loop("_channel", 0.12)
+	_channel_loop_active = false
 	if active_channel_kind == "":
 		return
 	if active_channel_kind == "SEAL_LOCK" and m != null:
+		if m.has_method("clear_entity_foundry_action") and not m.player_ent.is_empty():
+			m.clear_entity_foundry_action(m.player_ent)
 		for ob_c in m.obstacles:
 			if str(ob_c.get("id", "")) == active_channel_obs_id and not bool(ob_c.get("is_open", false)):
 				ob_c["crank_frac"] = 0.0
@@ -5375,6 +5990,9 @@ func _step_action_channel(real_dt: float) -> void:
 	if active_channel_kind == "" or m == null or m.player_ent.is_empty() or int(m.player_ent.get("hp", 0)) <= 0:
 		if active_channel_kind != "":
 			interrupt_action_channel("")
+		elif _channel_loop_active and m != null and m.sfx != null:
+			m.sfx.stop_loop("_channel", 0.12)
+			_channel_loop_active = false
 		return
 	var pw: Vector2 = m.player_ent.get("wpos", _tile_center(m.player_ent["pos"]))
 	var tgt_w: Vector2 = _tile_center(active_channel_pos)
@@ -5391,7 +6009,15 @@ func _step_action_channel(real_dt: float) -> void:
 			active_channel_kind = ""
 			active_channel_t = 0.0
 			active_channel_obs_id = ""
+			if m.sfx != null:
+				if _channel_loop_active:
+					m.sfx.stop_loop("_channel", 0.10)
+					_channel_loop_active = false
+				m.sfx.play_at("hatch_complete", tgt_w, -4.5, 1.0, true)
 			m._descend_stairs()
+		elif m.sfx != null:
+			m.sfx.upsert_loop("_channel", "loop_hatch_crank", pw, -10.0, lerpf(0.90, 1.25, clampf(active_channel_t / maxf(0.1, active_channel_dur), 0.0, 1.0)), true, "Hero_Combat")
+			_channel_loop_active = true
 	elif active_channel_kind == "SEAL_LOCK":
 		var target_ob: Dictionary = {}
 		for ob_s in m.obstacles:
@@ -5407,10 +6033,19 @@ func _step_action_channel(real_dt: float) -> void:
 			active_channel_kind = ""
 			active_channel_t = 0.0
 			active_channel_obs_id = ""
+			if m.sfx != null:
+				if _channel_loop_active:
+					m.sfx.stop_loop("_channel", 0.10)
+					_channel_loop_active = false
+				m.sfx.play_at("valve_complete", tgt_w, -4.5, 1.0, true)
+				m.sfx.play_stinger("seal_lock_released")
 			if m.obstacles_sys != null:
 				m.obstacles_sys.release_seal_lock(target_ob)
 			if m.get_locked_seal_locks().is_empty() and m.has_method("_activate_foundry_emergency_surge"):
 				m._activate_foundry_emergency_surge()
+		elif m.sfx != null:
+			m.sfx.upsert_loop("_channel", "loop_valve_crank", pw, -10.0, lerpf(0.90, 1.25, clampf(active_channel_t / maxf(0.1, active_channel_dur), 0.0, 1.0)), true, "Hero_Combat")
+			_channel_loop_active = true
 
 func ensure_valid_rmb_binding(auto_pick_first: bool = true) -> void:
 	if m == null:
@@ -6131,6 +6766,8 @@ func _spawn_coin_lure_projectile(from_w: Vector2, to_w: Vector2) -> void:
 func _step_projectiles(sim_dt: float) -> void:
 	if sim_dt <= 0.0 or projectiles.is_empty():
 		return
+	var has_pw_pr: bool = (m != null and not m.player_ent.is_empty())
+	var pw_pr: Vector2 = (m.player_ent.get("wpos", _tile_center(m.player_ent.get("pos", Vector2i.ZERO))) as Vector2) if has_pw_pr else Vector2.ZERO
 	for i in range(projectiles.size() - 1, -1, -1):
 		var pr: Dictionary = projectiles[i]
 		var pkind: String = str(pr.get("kind", "BOLT"))
@@ -6169,7 +6806,8 @@ func _step_projectiles(sim_dt: float) -> void:
 
 		pr["life"] = float(pr["life"]) - sim_dt
 		var vel: Vector2 = pr["vel"]
-		var next_w: Vector2 = (pr["wpos"] as Vector2) + vel * sim_dt
+		var prev_w_pr: Vector2 = pr["wpos"] as Vector2
+		var next_w: Vector2 = prev_w_pr + vel * sim_dt
 		pr["wpos"] = next_w
 		var tp: Vector2i = _world_to_tile(next_w)
 		var raw_vn: Variant = pr.get("node")
@@ -6271,7 +6909,8 @@ func _step_projectiles(sim_dt: float) -> void:
 						pr["owner_kind"] = "PLAYER"
 						m.combo.register_link("90° PRISM REFLECT")
 						refund_focus(16.0)
-						m.sfx.play_at("prism", ew, -5.0)
+						if m.sfx != null:
+							m.sfx.play_at("prism_bounce", ew, -5.0, clampf(0.95 + float(maxi(0, bp.size() - 1)) * 0.12, 0.95, 1.48))
 						m._spawn_hit_sparks(ent["pos"], Color("#38bdf8"), 12)
 						m._spawn_popup(ent["pos"], "◇ REFLECTED!", Color("#38bdf8"))
 						break
@@ -6313,12 +6952,12 @@ func _step_projectiles(sim_dt: float) -> void:
 						m._spawn_popup(ent["pos"], "NO TRACTION!" if str(pf_pp["surf"]) == "ICE" else "OFF-BALANCE!", pf_pp["hud_col"])
 					if pkind == "LIGHTNING_ORB":
 						m._play_electrocute_fx(ent, 1)
-						m._damage_player_hazard(dmg_p, Color("#38bdf8"), "⚡ ARC BOLT -%d!")
+						_damage_player_rt(dmg_p, Color("#38bdf8"), "⚡ ARC BOLT -%d!")
 					elif pkind == "PYRE_ORB":
 						m._apply_thermal_to_tile(ent["pos"], 2, true)
-						m._damage_player_hazard(dmg_p, Color("#fb923c"), "🔥 PYRE -%d!", true)
+						_damage_player_rt(dmg_p, Color("#fb923c"), "🔥 PYRE -%d!", true)
 					else:
-						m._damage_player_hazard(dmg_p, Color("#ef4444"), "🎯 BOLT -%d!")
+						_damage_player_rt(dmg_p, Color("#ef4444"), "🎯 BOLT -%d!")
 					remove_me = true
 					break
 				elif ent["kind"] == "MONSTER":
@@ -6360,6 +6999,15 @@ func _step_projectiles(sim_dt: float) -> void:
 			if is_instance_valid(raw_vn):
 				(raw_vn as Node).queue_free()
 			projectiles.remove_at(i)
+		elif _passby_bolt_cd <= 0.0 and has_pw_pr and m.sfx != null:
+			var vel_sq_pr: float = vel.length_squared()
+			if vel_sq_pr > 360.0 * 360.0:
+				var prev_dot_p: float = vel.dot(pw_pr - prev_w_pr)
+				if prev_dot_p > 0.0 and vel.dot(pw_pr - next_w) <= 0.0:
+					var closest_wp: Vector2 = prev_w_pr + vel * (prev_dot_p / vel_sq_pr)
+					if pw_pr.distance_squared_to(closest_wp) <= 95.0 * 95.0:
+						_passby_bolt_cd = 0.28
+						m.sfx.play_cue("passby_bolt", closest_wp, {"spatial": true, "elev_delta": _elev_delta_from_player(tp)})
 
 func _resolve_coin_lure_land(land_w: Vector2) -> void:
 	var tp: Vector2i = _world_to_tile(land_w)
@@ -7180,6 +7828,8 @@ func _step_enemies(sim_dt: float) -> void:
 			e["player_touched_t"] = maxf(0.0, pt_rem_e - sim_dt)
 		if bool(e.get("charge_active", false)):
 			continue
+		if m.living != null and m.living.is_crane_swing_active(e):
+			continue
 		# Skip AI control while frozen in Chronos Stasis, airborne, knocked down, teetering, sliding fast, or BRITTLE!
 		# Respect Boss / hyper_armor poise during WINDUP against non-CC knockback!
 		var vel: Vector2 = e.get("vel", Vector2.ZERO)
@@ -7239,7 +7889,12 @@ func _step_enemies(sim_dt: float) -> void:
 			e["nav_repath_timer"] = 0.0
 			e["stuck_timer"] = 0.0
 			m._update_alert_badge(e)
-			m.sfx.play_at("alert_spotted", ew, -8.0)
+			if m.sfx != null:
+				m.sfx.play_cue("alert_spotted", ew, {"spatial": true, "elev_delta": _elev_delta_from_player(ep)})
+				m.sfx.play_enemy_bark(arch, "alert", ew)
+				if _alert_stinger_cd <= 0.0:
+					m.sfx.play_stinger("alert_spotted", -6.0)
+					_alert_stinger_cd = 6.0
 			m._spawn_popup(ep, "❗ SPOTTED!", Color("#f87171"))
 			alert_st = "HOSTILE"
 
@@ -7249,6 +7904,10 @@ func _step_enemies(sim_dt: float) -> void:
 			e["combat_phase"] = "WINDUP"
 			w_rem -= sim_dt
 			e["windup_timer"] = w_rem
+			if w_rem > 0.0 and w_rem <= 0.24 and str(e.get("windup_kind", "")) == "MARKSMAN_SHOT" and not bool(e.get("xbow_lock_played", false)):
+				e["xbow_lock_played"] = true
+				if m.sfx != null:
+					m.sfx.play_cue("crossbow_lock", ew, {"spatial": true, "elev_delta": _elev_delta_from_player(ep)})
 			if w_rem <= 0.0:
 				_fire_enemy_windup(e)
 			continue
@@ -7409,7 +8068,7 @@ func _step_enemies(sim_dt: float) -> void:
 					var z_kind: String = "ZEALOT_PYRE" if (str(m.surfaces.get(eff_pp, "")) == "OIL" or m.air_gases.has(eff_pp)) else "ZEALOT_ARC"
 					_begin_enemy_windup(e, z_kind, 0.96, aim_to_p, eff_pw)
 					continue
-				elif arch == "FOUNDRY_BRUTE" and dist_p <= 8.5 * TILE_SIZE and dist_p >= 1.5 * TILE_SIZE and m.enemy_ai._has_clear_los(ep, eff_pp) and not _has_chasm_on_segment(ew, eff_pw):
+				elif arch == "FOUNDRY_BRUTE" and not (m.living != null and m.living.is_entity_slag_rooted(e)) and dist_p <= 8.5 * TILE_SIZE and dist_p >= 1.5 * TILE_SIZE and m.enemy_ai._has_clear_los(ep, eff_pp) and not _has_chasm_on_segment(ew, eff_pw):
 					_begin_enemy_windup(e, "BRUTE_CHARGE", 1.10, aim_to_p, eff_pw)
 					continue
 				elif arch == "SHIELD_WARDEN" and dist_p <= 62.0:
@@ -7461,6 +8120,9 @@ func _step_enemies(sim_dt: float) -> void:
 			if sep.length_squared() > 0.001 and (move_dir.length_squared() > 0.01 or sep.length() > 0.18):
 				move_dir = (move_dir + sep).normalized()
 
+		if m.living != null and m.living.is_entity_slag_rooted(e):
+			move_dir = Vector2.ZERO
+			e["vel"] = Vector2.ZERO
 		if move_dir.length_squared() > 0.01:
 			var step_v: Vector2 = move_dir * move_spd * sim_dt
 			var next_ew: Vector2 = _move_body_with_tile_collision(e, ew, step_v, false)
@@ -7473,6 +8135,15 @@ func _step_enemies(sim_dt: float) -> void:
 			var moved_px: float = next_ew.distance_to(ew)
 			e["wpos"] = next_ew
 			e["pos"] = new_tile
+
+			if new_tile != old_tile:
+				if not m.chasms.has(new_tile):
+					e["last_solid_tile"] = new_tile
+					e["_last_solid_tile"] = new_tile
+				if m.wow != null and int(e.get("hp", 0)) > 0:
+					m.wow.on_dash_or_step(e, old_tile, new_tile, bool(e.get("charge_active", false)))
+				if m.living != null and m.living.is_active_foundry() and int(e.get("hp", 0)) > 0 and str(e.get("platform_id", "")) == "":
+					m.living.on_entity_step_tile(e, old_tile, new_tile)
 
 			# Trigger Pressure Plates only for alerted/lured/player-pushed enemies (UNWARY patrols know their own floor's plates!)
 			if new_tile != old_tile and m.traps.has(new_tile) and not bool(m.traps[new_tile].get("disarmed", false)):
@@ -7497,6 +8168,13 @@ func _step_enemies(sim_dt: float) -> void:
 				e["stuck_timer"] = maxf(0.0, float(e.get("stuck_timer", 0.0)) - sim_dt * 2.0)
 
 			var speed_px_s: float = moved_px / maxf(sim_dt, 0.0001)
+			if arch == "FOUNDRY_BRUTE" and speed_px_s >= 28.0 and m.sfx != null:
+				var bs_wt: float = float(e.get("_brute_step_cd", 0.0)) - sim_dt
+				if bs_wt <= 0.0:
+					e["_brute_step_cd"] = 0.36
+					m.sfx.play_at("step_brute", next_ew, -10.5 if alert_st != "HOSTILE" else -8.5)
+				else:
+					e["_brute_step_cd"] = bs_wt
 			var look_vec: Vector2 = (next_ew - ew).normalized() if speed_px_s >= 10.0 else move_dir.normalized()
 			var cur_fd: Vector2 = (e.get("facing_dir", look_vec) as Vector2)
 			e["facing_dir"] = cur_fd.lerp(look_vec, minf(1.0, sim_dt * 10.0)).normalized()
@@ -7612,12 +8290,20 @@ func _begin_enemy_windup(e: Dictionary, wkind: String, dur: float, wdir: Vector2
 		r3_w.face_vector(wdir)
 		r3_w.play_windup(wkind, dur, wdir)
 	var ew_u: Vector2 = e.get("wpos", _tile_center(e["pos"]))
-	if wkind == "MARKSMAN_SHOT":
-		m.sfx.play_at("crossbow_lock", ew_u, -8.5)
-	elif wkind == "BRUTE_CHARGE":
-		m.sfx.play_at("brute_horn", ew_u, -5.5, 0.96)
-	elif wkind in ["ZEALOT_ARC", "ZEALOT_PYRE"]:
-		m.sfx.play_at("cast", ew_u, -11.0, 0.95)
+	e["xbow_lock_played"] = false
+	if m.sfx != null:
+		var ed_u: int = _elev_delta_from_player(e["pos"])
+		if wkind == "MARKSMAN_SHOT":
+			m.sfx.play_cue("crossbow_draw", ew_u, {"spatial": true, "elev_delta": ed_u})
+		elif wkind == "BRUTE_CHARGE":
+			m.sfx.play_cue("brute_horn", ew_u, {"spatial": true, "elev_delta": ed_u})
+			m.sfx.play_enemy_bark("BRUTE", "charge", ew_u)
+		elif wkind in ["ZEALOT_ARC", "ZEALOT_PYRE"]:
+			m.sfx.play_cue("mage_charge", ew_u, {"spatial": true, "pitch_mult": 0.96, "elev_delta": ed_u})
+		elif wkind == "SHIELD_BASH":
+			m.sfx.play_cue("shield_raise", ew_u, {"spatial": true, "elev_delta": ed_u})
+		elif wkind == "MELEE":
+			m.sfx.play_cue("melee_windup", ew_u, {"spatial": true, "elev_delta": ed_u})
 
 func _fire_enemy_windup(e: Dictionary) -> void:
 	var wkind: String = str(e.get("windup_kind", ""))
@@ -7640,18 +8326,22 @@ func _fire_enemy_windup(e: Dictionary) -> void:
 			r3_f.play_attack(dir_i)
 
 	var hit_player_now: bool = false
+	var ed_f: int = _elev_delta_from_player(ep)
 	match wkind:
 		"MARKSMAN_SHOT":
 			e["attack_cd"] = 1.65
-			m.sfx.play_at("crossbow_shot", ew, -6.5)
+			if m.sfx != null:
+				m.sfx.play_cue("crossbow_shot", ew, {"spatial": true, "elev_delta": ed_f})
 			spawn_projectile(ew + wdir * 16.0, wdir, 410.0, "BOLT", "MONSTER", 5 if m.depth == 1 else 7, str(e.get("id", "")))
 		"ZEALOT_ARC":
 			e["attack_cd"] = 2.05
-			m.sfx.play_at("prism", ew, -6.5)
+			if m.sfx != null:
+				m.sfx.play_cue("prism", ew, {"spatial": true, "elev_delta": ed_f})
 			spawn_projectile(ew + wdir * 16.0, wdir, 340.0, "LIGHTNING_ORB", "MONSTER", 5 if m.depth == 1 else 7, str(e.get("id", "")))
 		"ZEALOT_PYRE":
 			e["attack_cd"] = 2.15
-			m.sfx.play_at("fire", ew, -8.5)
+			if m.sfx != null:
+				m.sfx.play_cue("fire", ew, {"spatial": true, "gain_db": -2.0, "elev_delta": ed_f})
 			spawn_projectile(ew + wdir * 16.0, wdir, 320.0, "PYRE_ORB", "MONSTER", 5 if m.depth == 1 else 7, str(e.get("id", "")))
 		"BRUTE_CHARGE":
 			var cdir_b: Vector2 = wdir.normalized() if wdir.length_squared() > 0.001 else Vector2.RIGHT
@@ -7666,6 +8356,7 @@ func _fire_enemy_windup(e: Dictionary) -> void:
 			m._spawn_popup(ep, "🐂 BULL CHARGE!", Color("#fb923c"))
 			apply_impulse(e, cdir_b * 600.0, 6)
 		"SHIELD_BASH":
+			e["_has_swung"] = true
 			e["attack_cd"] = 1.45
 			m.sfx.play_at("shield_block", ew, -6.5)
 			if ew.distance_to(pw) <= 68.0 and (pw - ew).normalized().dot(wdir) >= 0.2:
@@ -7682,9 +8373,10 @@ func _fire_enemy_windup(e: Dictionary) -> void:
 						m._spawn_popup(m.player_ent["pos"], str(hg_sb["label"]), Color("#fde047"))
 					if float(pf_sb["dmg_taken_mult"]) > 1.01:
 						m._spawn_popup(m.player_ent["pos"], "NO TRACTION!" if str(pf_sb["surf"]) == "ICE" else "OFF-BALANCE!", pf_sb["hud_col"])
-					m._damage_player_hazard(sb_dmg, Color("#f43f5e"), "🛡 BASH -%d!")
+					_damage_player_rt(sb_dmg, Color("#f43f5e"), "🛡 BASH -%d!")
 					m.player_ent["vel"] = wdir * 320.0 * float(hg_sb["kb_mult"]) * float(pf_sb["kb_taken_mult"])
 		"MELEE":
+			e["_has_swung"] = true
 			e["attack_cd"] = 1.25
 			m.sfx.play_at("slash", ew, -8.0)
 			_spawn_cleave_arc_fx(ew + Vector2(0.0, float(e.get("visual_elev_y", 0.0))), wdir, Color("#f87171"), 0.85)
@@ -7703,7 +8395,7 @@ func _fire_enemy_windup(e: Dictionary) -> void:
 						m._spawn_popup(m.player_ent["pos"], str(hg_em["label"]), Color("#fde047"))
 					if float(pf_em["dmg_taken_mult"]) > 1.01:
 						m._spawn_popup(m.player_ent["pos"], "NO TRACTION!" if str(pf_em["surf"]) == "ICE" else "OFF-BALANCE!", pf_em["hud_col"])
-					m._damage_player_hazard(mdmg, Color("#f87171"), "⚔ -%d!")
+					_damage_player_rt(mdmg, Color("#f87171"), "⚔ -%d!")
 					m.player_ent["vel"] = wdir * 150.0 * float(hg_em["kb_mult"]) * float(pf_em["kb_taken_mult"])
 	# Transition into Street Fighter RECOVERY phase (or ACTIVE locomotive phase for BRUTE_CHARGE!)
 	if wkind == "BRUTE_CHARGE":
@@ -7776,7 +8468,7 @@ func _step_world_chemistry(sim_dt: float) -> void:
 				m.player_ent["elec_water_cd"] = 0.65
 				m._play_electrocute_fx(m.player_ent, 1)
 				var p_on_metal_e: bool = (m.is_foundry_metal_plate_at(p_pos_e) or m.is_foundry_metal_plate_at(p_wtile_e)) and str(m.surfaces.get(p_pos_e, "")) != "WET"
-				m._damage_player_hazard(4 if m.depth == 1 else 5, Color("#38bdf8"), "⚡ ELECTRIFIED METAL -%d!" if p_on_metal_e else "⚡ ELECTRIFIED WATER -%d!", false)
+				_damage_player_rt(4 if m.depth == 1 else 5, Color("#38bdf8"), "⚡ ELECTRIFIED METAL -%d!" if p_on_metal_e else "⚡ ELECTRIFIED WATER -%d!", false)
 				m._log("⚡ Shocked by electrified iron decking!" if p_on_metal_e else "⚡ Shocked by electrified water!")
 		# 2) Living Monsters walking into live electrified water
 		for m_ec in m.entities.duplicate():
@@ -7827,7 +8519,7 @@ func _step_world_chemistry(sim_dt: float) -> void:
 			if (m.is_tile_hot_casting_bed(p_pos_cb) or m.is_tile_hot_casting_bed(p_wtile_cb)) and str(m.player_ent.get("platform_id", "")) == "" and not is_player_invulnerable() and not is_player_clearing_floor():
 				m.player_ent["cast_bed_cd"] = 0.65
 				m._play_fire_engulf_fx(m.player_ent, 1)
-				m._damage_player_hazard(4, Color("#fb923c"), "MOLTEN CASTING BED -%d!", true)
+				_damage_player_rt(4, Color("#fb923c"), "MOLTEN CASTING BED -%d!", true)
 				m._log("🔥 Scorched by a glowing molten Casting Bed — jump over or quench with Water!")
 		# 2) Living Monsters grounded on an unquenched hot Casting Bed
 		for m_cb in m.entities.duplicate():
@@ -7864,7 +8556,7 @@ func _step_world_chemistry(sim_dt: float) -> void:
 		if (str(m.surfaces.get(pp, "")) == "BURNING" or m.burning_oil_water.has(pp)) and str(m.player_ent.get("platform_id", "")) == "" and not is_player_invulnerable() and not is_player_clearing_floor():
 			if int(m.burn_created_turn.get(pp, -999)) < m.turn_num:
 				m._play_fire_engulf_fx(m.player_ent, 1)
-				m._damage_player_hazard(3, Color("#fb923c"), "🔥 BURN -%d", true)
+				_damage_player_rt(3, Color("#fb923c"), "🔥 BURN -%d", true)
 
 	# Combo chain live banner + auto-flush 2.4s after last physics link
 	if m.combo.chain_count > 0:
@@ -8041,6 +8733,23 @@ func _rebuild_rt_telegraphs() -> void:
 			telegraph_nodes.append(ring)
 
 func _update_rt_previews(real_dt: float) -> void:
+	if m.wow_ui != null and is_instance_valid(m.wow_ui) and m.wow_ui is Node and bool(m.wow_ui.is_blueprint_open()):
+		if is_instance_valid(m.inspect_panel):
+			m.inspect_panel.visible = false
+		if is_instance_valid(kick_preview_line):
+			kick_preview_line.visible = false
+		if is_instance_valid(kick_preview_lbl):
+			kick_preview_lbl.visible = false
+		if is_instance_valid(interact_prompt):
+			interact_prompt.visible = false
+		if is_instance_valid(spell_preview_line):
+			spell_preview_line.visible = false
+		if is_instance_valid(spell_preview_lbl):
+			spell_preview_lbl.visible = false
+		last_kick_preview = {}
+		_preview_refresh_accum = 1.0
+		_hover_refresh_accum = 1.0
+		return
 	var pw: Vector2 = m.player_ent.get("wpos", _tile_center(m.player_ent["pos"]))
 	var pey: float = float(m.player_ent.get("visual_elev_y", 0.0))
 
@@ -8208,9 +8917,54 @@ func _update_rt_previews(real_dt: float) -> void:
 				kick_preview_lbl.position = (hit_info["end_w"] as Vector2) + Vector2(-46.0, tey - 28.0)
 				kick_preview_lbl.visible = true
 			else:
-				last_kick_preview = {}
-				kick_preview_line.visible = false
-				kick_preview_lbl.visible = false
+				var shown_wow_tile_pv: bool = false
+				if m.wow != null and m.wow.is_active_foundry():
+					var pp_pv: Vector2i = m.player_ent["pos"]
+					var aim_n_pv: Vector2 = aim_dir.normalized() if aim_dir.length_squared() > 0.0001 else Vector2.RIGHT
+					var pv_dir_i := Vector2i(signi(int(round(aim_n_pv.x))), 0) if absf(aim_n_pv.x) >= absf(aim_n_pv.y) else Vector2i(0, signi(int(round(aim_n_pv.y))))
+					if pv_dir_i == Vector2i.ZERO:
+						pv_dir_i = Vector2i(1, 0)
+					var aim_tp_pv: Vector2i = _world_to_tile(aim_world)
+					var pv_cands: Array[Vector2i] = []
+					if _tile_center(aim_tp_pv).distance_to(pw) <= KICK_REACH + 28.0:
+						pv_cands.append(aim_tp_pv)
+					for extra_ct: Vector2i in [_world_to_tile(pw + aim_n_pv * 44.0), pp_pv + pv_dir_i, pp_pv]:
+						if not pv_cands.has(extra_ct):
+							pv_cands.append(extra_ct)
+					for ct_pv: Vector2i in pv_cands:
+						if ct_pv.x < 0 or ct_pv.y < 0 or ct_pv.x >= m.map_w or ct_pv.y >= m.map_h:
+							continue
+						if ct_pv != pp_pv and not _has_world_los(pw, _tile_center(ct_pv), true):
+							continue
+						var wpv_e: Dictionary = m.wow.preview_kick_payoff({}, ct_pv, ct_pv + pv_dir_i, pv_dir_i, [])
+						if not wpv_e.is_empty():
+							var ctw: Vector2 = _tile_center(ct_pv)
+							var ctey: float = m._elev_y_offset(m._get_elev(ct_pv))
+							var wcol_v: Variant = wpv_e.get("color", Color("#fbbf24"))
+							var wcol: Color = (wcol_v as Color) if (wcol_v is Color) else Color("#fbbf24")
+							var wlbl: String = str(wpv_e.get("label", ""))
+							var end_ct: Vector2 = ctw
+							for step_l in [1, 2]:
+								var lt: Vector2i = ct_pv + pv_dir_i * step_l
+								if lt.x < 0 or lt.y < 0 or lt.x >= m.map_w or lt.y >= m.map_h or m.walls.has(lt):
+									break
+								end_ct = _tile_center(lt)
+							var unoff_pts: Array[Vector2] = [ctw, end_ct]
+							kick_preview_line.points = PackedVector2Array([ctw + Vector2(0.0, ctey), end_ct + Vector2(0.0, ctey)])
+							kick_preview_line.width = 4.0
+							kick_preview_line.default_color = wcol
+							kick_preview_line.visible = (end_ct != ctw)
+							kick_preview_lbl.text = wlbl
+							kick_preview_lbl.add_theme_color_override("font_color", wcol)
+							kick_preview_lbl.position = ctw + Vector2(-46.0, ctey - 34.0)
+							kick_preview_lbl.visible = true
+							last_kick_preview = {"end_w": end_ct, "points": unoff_pts, "col": wcol, "label": wlbl}
+							shown_wow_tile_pv = true
+							break
+				if not shown_wow_tile_pv:
+					last_kick_preview = {}
+					kick_preview_line.visible = false
+					kick_preview_lbl.visible = false
 
 		# 2) Floating [E] Context Interact Prompt
 		if is_instance_valid(interact_prompt):
@@ -8263,7 +9017,8 @@ func _update_rt_previews(real_dt: float) -> void:
 func _update_rt_hover_inspector() -> void:
 	if m.inspect_panel == null or not is_instance_valid(m.inspect_panel):
 		return
-	if not m.is_inside_tree() or (m.modal_overlay != null and m.modal_overlay.visible):
+	var bp_open: bool = (m.wow_ui != null and is_instance_valid(m.wow_ui) and m.wow_ui is Node and bool(m.wow_ui.is_blueprint_open()))
+	if not m.is_inside_tree() or (m.modal_overlay != null and m.modal_overlay.visible) or bp_open:
 		m.inspect_panel.visible = false
 		return
 	var mouse_w: Vector2 = m.get_aim_mouse_world(false)
@@ -8352,6 +9107,8 @@ func _trace_kick_preview(start_w: Vector2, dir: Vector2, ent: Dictionary) -> Dic
 		runup_suffix = " · RUN ×%.2f" % pred_runup
 
 	var points: Array[Vector2] = [start_w]
+	var start_tile_p: Vector2i = _world_to_tile(start_w)
+	var path_tiles: Array[Vector2i] = [start_tile_p]
 	var chain_hits: Array[Dictionary] = []
 	var seen_ids: Dictionary = {str(ent.get("id", "")): true}
 	var cur_w: Vector2 = start_w
@@ -8378,14 +9135,30 @@ func _trace_kick_preview(start_w: Vector2, dir: Vector2, ent: Dictionary) -> Dic
 	var max_steps: int = clampi(int(round(est_dist_px / step_px)), 10, 30)
 
 	var make_res := func(end_w: Vector2, res_col: Color, res_lbl: String, res_bounced: bool, res_air_lob: bool) -> Dictionary:
+		var out_col: Color = res_col
+		var out_lbl: String = res_lbl
+		if m.wow != null and not out_lbl.contains("TEETER"):
+			var end_tp_p: Vector2i = _world_to_tile(end_w)
+			var pv_dir_v: Vector2 = norm_dir
+			if points.size() >= 2:
+				var seg_d: Vector2 = points[points.size() - 1] - points[points.size() - 2]
+				if seg_d.length_squared() > 0.01:
+					pv_dir_v = seg_d.normalized()
+			var pv_dir_i := Vector2i(signi(int(round(pv_dir_v.x))), 0) if absf(pv_dir_v.x) >= absf(pv_dir_v.y) else Vector2i(0, signi(int(round(pv_dir_v.y))))
+			var wow_pv: Dictionary = m.wow.preview_kick_payoff(ent, start_tile_p, end_tp_p, pv_dir_i, path_tiles)
+			if not wow_pv.is_empty():
+				out_lbl = str(wow_pv.get("label", out_lbl))
+				var raw_wc: Variant = wow_pv.get("color", out_col)
+				if raw_wc is Color:
+					out_col = raw_wc as Color
 		return {
 			"end_w": end_w,
 			"points": points,
 			"chain_hits": chain_hits,
 			"bounced": res_bounced,
 			"airborne_lob": res_air_lob,
-			"col": res_col,
-			"label": res_lbl + runup_suffix,
+			"col": out_col,
+			"label": out_lbl + runup_suffix,
 			"power_frac": pred_pow,
 			"runup_mult": pred_runup,
 			"speed_frac": pred_sf,
@@ -8402,6 +9175,8 @@ func _trace_kick_preview(start_w: Vector2, dir: Vector2, ent: Dictionary) -> Dic
 		if tp.x < 0 or tp.y < 0 or tp.x >= m.map_w or tp.y >= m.map_h:
 			cur_w = prev_w
 			break
+		if path_tiles.is_empty() or path_tiles[path_tiles.size() - 1] != tp:
+			path_tiles.append(tp)
 
 		if m.chasms.has(tp):
 			if can_air_lob and chasm_air_steps < max_chasm_air_steps:
@@ -8438,6 +9213,14 @@ func _trace_kick_preview(start_w: Vector2, dir: Vector2, ent: Dictionary) -> Dic
 			elif hit_closed_door:
 				points.append(test_w)
 				return make_res.call(test_w, Color("#fb923c"), "🚪 DOOR CRASH!", did_bounce, vaulted_chasm_preview)
+
+			if m.wow != null and m.walls.has(tp):
+				var w_dir_i := Vector2i(signi(int(round(cur_dir.x))), 0) if absf(cur_dir.x) >= absf(cur_dir.y) else Vector2i(0, signi(int(round(cur_dir.y))))
+				var w_pv_hit: Dictionary = m.wow.preview_kick_payoff(ent, start_tile_p, tp, w_dir_i, [])
+				if not w_pv_hit.is_empty():
+					points.append(test_w)
+					var w_hc: Variant = w_pv_hit.get("color", Color("#fb923c"))
+					return make_res.call(test_w, (w_hc as Color) if (w_hc is Color) else Color("#fb923c"), str(w_pv_hit.get("label", "WALL SLAM!")), did_bounce, vaulted_chasm_preview)
 
 			var wall_n: Vector2 = _compute_wall_normal(prev_w, tp, cur_dir * 320.0)
 			if not did_bounce and absf(cur_dir.dot(wall_n)) <= 0.85:
@@ -8520,6 +9303,8 @@ func _trace_kick_preview(start_w: Vector2, dir: Vector2, ent: Dictionary) -> Dic
 	return make_res.call(cur_w, col, label, did_bounce, vaulted_chasm_preview)
 
 func _find_nearest_interactable() -> Dictionary:
+	if m.living != null and m.living.is_crane_swing_active(m.player_ent):
+		return {}
 	var pw: Vector2 = m.player_ent.get("wpos", _tile_center(m.player_ent["pos"]))
 	var best: Dictionary = {}
 	var best_score: float = INTERACT_REACH + 1.0
@@ -8648,6 +9433,69 @@ func _find_nearest_interactable() -> Dictionary:
 			best_score = score_dr
 			var is_open: bool = bool(m.doors[dp].get("open", false))
 			best = {"ikind": "DOOR", "pos": dp, "wpos": dw, "prompt": "[E] Close Door" if is_open else "[E] Open Door"}
+	if m.wow != null and m.wow.is_active_foundry():
+		var wb_reach: float = maxf(INTERACT_REACH, 96.0)
+		for lm_v in m.scenic_landmarks:
+			if not (lm_v is Dictionary) or str((lm_v as Dictionary).get("kind", "")) != "SABOTEUR_WORKBENCH":
+				continue
+			var raw_wbp: Variant = (lm_v as Dictionary).get("pos", Vector2i(-1, -1))
+			if not (raw_wbp is Vector2i):
+				continue
+			var wbp: Vector2i = raw_wbp as Vector2i
+			var wbw: Vector2 = _tile_center(wbp)
+			var d_wb: float = wbw.distance_to(pw)
+			var is_adj_wb: bool = (absi(wbp.x - pp_t.x) <= 1 and absi(wbp.y - pp_t.y) <= 1)
+			if (d_wb < wb_reach or is_adj_wb) and (is_adj_wb or _has_world_los(pw, wbw, true)):
+				var score_wb: float = d_wb - 36.0
+				if score_wb < best_score or best.is_empty():
+					best_score = score_wb
+					best = {"ikind": "SABOTEUR_WORKBENCH", "pos": wbp, "wpos": wbw, "prompt": "[E] Inspect Saboteur's Blueprint"}
+	if m.living != null and m.living.is_active_foundry():
+		var best_lv: Dictionary = {}
+		var best_lv_prio: int = -1
+		var best_lv_score: float = INF
+		var lv_items: Array[Dictionary] = m.living.get_interactables()
+		for lvi: Dictionary in lv_items:
+			var lv_kind: String = str(lvi.get("kind", ""))
+			if not (lv_kind in ["stockade", "pour_valve", "bridge_pin", "crane_hook"]):
+				continue
+			var lv_id: String = str(lvi.get("id", ""))
+			var raw_lvt: Variant = lvi.get("tile", Vector2i(-1, -1))
+			if not (raw_lvt is Vector2i):
+				continue
+			var lv_tile: Vector2i = raw_lvt as Vector2i
+			var raw_lvw: Variant = lvi.get("world_2d", null)
+			var lv_w: Vector2 = (raw_lvw as Vector2) if (raw_lvw is Vector2) else _tile_center(lv_tile)
+			var d_lv: float = lv_w.distance_to(pw)
+			var d_lv_t: float = d_lv / TILE_SIZE
+			var min_rt: float = float(lvi.get("min_range_tiles", 0.0))
+			var max_rt: float = float(lvi.get("range_tiles", 1.85))
+			if lv_kind != "crane_hook":
+				if d_lv_t < min_rt or d_lv_t > max_rt:
+					continue
+			elif d_lv_t < min_rt - 0.05 or d_lv_t > max_rt + 0.05:
+				continue
+			var is_adj_lv: bool = (lv_kind != "crane_hook" and absi(lv_tile.x - pp_t.x) <= 1 and absi(lv_tile.y - pp_t.y) <= 1)
+			if not is_adj_lv and not _has_world_los(pw, lv_w, true):
+				continue
+			var prio_lv: int = int(lvi.get("priority", 50))
+			var align_lv: float = maxf(0.0, (lv_w - pw).normalized().dot(aim_dir)) * 20.0 if d_lv > 8.0 else 0.0
+			var score_lv: float = d_lv - align_lv
+			if best_lv.is_empty() or prio_lv > best_lv_prio or (prio_lv == best_lv_prio and score_lv < best_lv_score):
+				best_lv_prio = prio_lv
+				best_lv_score = score_lv
+				best_lv = {
+					"ikind": lv_kind,
+					"living_id": lv_id,
+					"pos": lv_tile,
+					"wpos": lv_w,
+					"prompt": str(lvi.get("label", "[E] Interact")),
+				}
+		if not best_lv.is_empty():
+			var merge_score_lv: float = best_lv_score - float(best_lv_prio - 50) * 1.15
+			if best.is_empty() or merge_score_lv < best_score:
+				best_score = merge_score_lv
+				best = best_lv
 	return best
 
 func _clear_instinct_nodes() -> void:
@@ -9073,7 +9921,8 @@ func execute_combo_shunt_punt(is_spell_infused: bool, spell_id: String) -> void:
 	var tgt: Dictionary = _find_combo_target({}, 112.0, 0.18, true)
 	if tgt.is_empty():
 		_active_swing_lock_t = 0.16
-		m.sfx.play("wind", -9.0, 0.92)
+		if m.sfx != null:
+			m.sfx.play_weapon_whoosh("MAUL", pw, 0.72)
 		return
 	var kin: Dictionary = compute_kick_kinematics(tgt, k_dir)
 	var punt_spd: float = minf(maxf(float(kin["launch_spd"]) * 1.45, 560.0), float(kin["spd_cap"]))
@@ -9094,7 +9943,8 @@ func execute_combo_shunt_punt(is_spell_infused: bool, spell_id: String) -> void:
 	var ev_tag: String = "CATALYST_PUNT" if is_spell_infused else "FORGE_SHUNT"
 	m.combo.register_link("CATALYST PUNT!" if is_spell_infused else "FORGE SHUNT!")
 	_record_combo_event(ev_tag, punt_spd, str(tgt.get("name", "Target")))
-	m.sfx.play_at("kick", pw + k_dir * 28.0, -4.5, 0.86)
+	if m.sfx != null:
+		m.sfx.play_combo_finisher("COMBO_SHUNT_PUNT", "PERFECT" if is_spell_infused else "GOOD", pw + k_dir * 28.0, spell_id)
 	m.trigger_hitstop(0.042)
 	m.shake_strength = maxf(m.shake_strength, 5.4)
 	m._spawn_hit_sparks(tgt["pos"], fx_col, 18)
@@ -9114,7 +9964,7 @@ func arm_combo_anvil_drop_plunge(_grade: String) -> void:
 		(p["rig3d"] as CharacterRig3D).face_vector(aim_dir)
 		(p["rig3d"] as CharacterRig3D).play_attack(dir_i)
 	if m.sfx != null:
-		m.sfx.play("wind", -6.5, 0.78)
+		m.sfx.play_weapon_whoosh("MAUL", p.get("wpos", _tile_center(p["pos"])), 0.90)
 
 func execute_combo_anvil_drop_touchdown(grade: String) -> void:
 	## Combo #2 (Touchdown Payoff): 1.65-tile seismic stagger ring + conserved liquid splash / ember spark!
@@ -9184,8 +10034,11 @@ func execute_combo_anvil_drop_touchdown(grade: String) -> void:
 	if hit_cnt > 0:
 		shave_active_rmb_cooldown(0.55)
 	m.combo.register_link("ANVIL DROP!")
+	if m.wow != null:
+		m.wow.on_explosion_or_blast(pp, 2, false, true)
 	_record_combo_event("ANVIL_DROP", float(hit_cnt), grade)
-	m.sfx.play_at("boom", pw, -5.0, 0.88 if is_perf else 0.96)
+	if m.sfx != null:
+		m.sfx.play_combo_finisher("COMBO_ANVIL_DROP", grade, pw)
 	m._spawn_shockwave(pp, 145.0, Color(0.98, 0.72, 0.22, 0.68), 0.018)
 	m._spawn_hit_sparks(pp, Color("#fde047") if is_perf else Color("#f59e0b"), 20 if is_perf else 12)
 	m._spawn_popup(pp, "⚒ ANVIL DROP! (★ PERFECT)" if is_perf else "⚒ ANVIL DROP!", Color("#fde047") if is_perf else Color("#f59e0b"))
@@ -9229,6 +10082,8 @@ func execute_combo_siege_breaker(grade: String) -> void:
 		if ent.get("kind") == "MONSTER":
 			hit_any_sb = true
 			var broke_guard: bool = ent.has("shield_dir")
+			if broke_guard and m.sfx != null:
+				m.sfx.play_cue("shield_shatter", ew, {"spatial": true, "force": true, "elev_delta": _elev_delta_from_player(ent["pos"])})
 			# Apply 5.0s -3 Armor Crack BEFORE computing damage & bypass Shield-Warden frontal deflection!
 			ent["armor_crack_timer"] = maxf(float(ent.get("armor_crack_timer", 0.0)), 5.0)
 			ent["temp_armor_shred"] = 3
@@ -9271,7 +10126,6 @@ func execute_combo_siege_breaker(grade: String) -> void:
 		shave_active_rmb_cooldown(1.0)
 		m.combo.register_link("SIEGE-BREAKER!")
 		_record_combo_event("SIEGE_BREAKER", 1.0, grade)
-		m.sfx.play_at("boom", pw + k_dir * 34.0, -4.5, 0.84)
 		m._spawn_hit_sparks(_world_to_tile(pw + k_dir * 38.0), Color("#fde047"), 22)
 		m.shake_strength = maxf(m.shake_strength, 6.4)
 		m.trigger_hitstop(0.052)
@@ -9280,7 +10134,6 @@ func execute_combo_siege_breaker(grade: String) -> void:
 		# Honest heavy whiff commitment (0.38s vulnerability window)
 		_active_swing_lock_t = 0.38
 		_last_swing_verb = "HEAVY_MELEE"
-		m.sfx.play("wind", -8.0, 0.78)
 
 func execute_combo_furnace_cyclone(grade: String) -> void:
 	## Combo #4: FURNACE CYCLONE (LMB -> LMB -> [Pause Flash] -> LMB) — 360° 92px cleave + 3-tile frontal boot-element spray!
@@ -9385,7 +10238,6 @@ func execute_combo_furnace_cyclone(grade: String) -> void:
 		shave_active_rmb_cooldown(0.75)
 		m.combo.register_link("FURNACE CYCLONE!")
 		_record_combo_event("FURNACE_CYCLONE", float(hit_cnt_c), boot_surf if boot_surf != "" else grade)
-		m.sfx.play_at("slash", pw, -4.5, 0.84)
 		m._spawn_shockwave(pp, 128.0, Color(0.98, 0.56, 0.22, 0.62), 0.016)
 		m._spawn_hit_sparks(pp, Color("#fb923c"), 18)
 		m.shake_strength = maxf(m.shake_strength, 5.2)
@@ -9413,6 +10265,8 @@ func execute_combo_skyhook_pop_kick(pref_target: Dictionary) -> Dictionary:
 		if not m.walls.has(hoist_tp) and not m.chasms.has(hoist_tp):
 			tgt["wpos"] = hoist_w
 			tgt["pos"] = hoist_tp
+	if float(tgt.get("teeter_timer", 0.0)) > 0.0 and m.wow != null:
+		m.wow.on_ledge_teeter(tgt, false)
 	tgt["teeter_timer"] = 0.0
 	tgt["vel"] = k_dir * 72.0
 	tgt["vel_z"] = 6.6
@@ -9423,7 +10277,8 @@ func execute_combo_skyhook_pop_kick(pref_target: Dictionary) -> Dictionary:
 		(tgt["rig3d"] as CharacterRig3D).stop_windup()
 	torvald_momentum = minf(100.0, torvald_momentum + 12.0)
 	m.combo.register_link("SKYHOOK LAUNCH!")
-	m.sfx.play_at("wind", tgt.get("wpos", ew), -5.5, 1.18)
+	if m.sfx != null:
+		m.sfx.play_at("combo_skyhook_pop", tgt.get("wpos", ew), -4.5)
 	m._spawn_hit_sparks(tgt["pos"], Color("#fde047"), 14)
 	return tgt
 
@@ -9442,7 +10297,6 @@ func execute_combo_skyhook_dunk(pref_target: Dictionary, grade: String) -> void:
 		(p["rig3d"] as CharacterRig3D).play_attack(dir_i)
 	var tgt: Dictionary = _find_combo_target(pref_target, 126.0, -0.10, true)
 	if tgt.is_empty():
-		m.sfx.play("wind", -8.0, 0.85)
 		return
 	tgt["drop_kicked"] = true
 	tgt["launch_source"] = "SKYHOOK_DUNK"
@@ -9456,8 +10310,9 @@ func execute_combo_skyhook_dunk(pref_target: Dictionary, grade: String) -> void:
 	torvald_momentum = minf(100.0, torvald_momentum + 25.0)
 	shave_active_rmb_cooldown(0.85)
 	m.combo.register_link("SKYHOOK DUNK!")
+	if m.wow != null:
+		m.wow.on_explosion_or_blast(tgt["pos"] as Vector2i, 2, false, true)
 	_record_combo_event("SKYHOOK_DUNK", dunk_spd, grade)
-	m.sfx.play_at("boom", tgt.get("wpos", pw), -4.5, 0.92)
 	m._spawn_hit_sparks(tgt["pos"], Color("#fde047"), 22)
 	m.trigger_hitstop(0.052)
 	m.shake_strength = maxf(m.shake_strength, 6.2)
@@ -9479,7 +10334,6 @@ func execute_combo_skyhook_meteor(pref_target: Dictionary, grade: String) -> voi
 		(p["rig3d"] as CharacterRig3D).play_kick(dir_i)
 	var tgt: Dictionary = _find_combo_target(pref_target, 126.0, -0.10, true)
 	if tgt.is_empty():
-		m.sfx.play("wind", -8.0, 0.85)
 		return
 	var met_spd: float = 780.0 if is_perf else 660.0
 	tgt["drop_kicked"] = true
@@ -9496,7 +10350,6 @@ func execute_combo_skyhook_meteor(pref_target: Dictionary, grade: String) -> voi
 	shave_active_rmb_cooldown(0.85)
 	m.combo.register_link("CRUCIBLE METEOR!")
 	_record_combo_event("CRUCIBLE_METEOR", met_spd, grade)
-	m.sfx.play_at("domino", tgt.get("wpos", pw), -4.2, 0.88)
 	m._spawn_hit_sparks(tgt["pos"], Color("#f97316"), 24)
 	m.trigger_hitstop(0.055)
 	m.shake_strength = maxf(m.shake_strength, 6.6)
@@ -9522,8 +10375,11 @@ func _detonate_slag_meteor_impact(meteor_ent: Dictionary, impact_tile: Vector2i)
 		m._ignite_connected_oil(impact_tile, 12)
 	apply_blast_wave_3d(impact_tile, 1.85, 290.0, {"player_wave_done": true}, true)
 	m.combo.register_link("SLAG METEOR BLAST!")
+	if m.wow != null:
+		m.wow.on_explosion_or_blast(impact_tile, 2, true, true)
 	_record_combo_event("SLAG_METEOR_BLAST", 1.85, str(impact_tile))
-	m.sfx.play_at("boom", imp_w, -4.5, 0.84)
+	if m.sfx != null:
+		m.sfx.play_cue("boom", imp_w, {"spatial": true, "pitch_mult": 0.84, "elev_delta": _elev_delta_from_player(impact_tile)})
 	m._spawn_shockwave(impact_tile, 150.0, Color(1.0, 0.52, 0.16, 0.72), 0.018)
 	m._spawn_hit_sparks(impact_tile, Color("#fde047"), 20)
 	m.shake_strength = maxf(m.shake_strength, 6.2)

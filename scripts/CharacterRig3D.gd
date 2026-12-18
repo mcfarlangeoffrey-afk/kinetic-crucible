@@ -228,10 +228,55 @@ var _doll_vial_col: Color = Color(0.95, 0.56, 0.12)
 var _doll_vial_col_init: bool = false
 var _focus_spin_angle: float = 0.0
 var overseer_regalia_built: bool = false
+var _overseer_crown_node: Node3D = null
+var _crown_visible_pref: bool = true
+var _wpn_l_node: Node3D = null
+var _fallback_weapon_mi: MeshInstance3D = null
+var _tempered_weapon_active: bool = false
+var _tempered_saved_mats: Array = []       # Array[{ "mi": MeshInstance3D, "orig_override": Material, "orig_surfaces": Array }]
+var _tempered_live_mats: Array = []        # Array[Material] duplicated tempered materials for subtle pulse & clean teardown
+var _tempered_primary_mi: MeshInstance3D = null
+var _tempered_primary_head_local: Vector3 = Vector3.ZERO
+const _BOSS_P2_PARAM_KEYS: Array[StringName] = [
+	&"mat_class",
+	&"emission_color",
+	&"emission_energy",
+	&"is_hero_doll",
+	&"rim_boost",
+	&"hero_rim_col",
+	&"hero_accent_col",
+	&"hero_accent_amt",
+	&"fire_glow",
+	&"tempered_amount",
+	&"tempered_axis",
+	&"tempered_min",
+	&"tempered_max",
+]
+var _boss_phase2_glow_active: bool = false
+var _boss_p2_saved_sm: Array = []      # Array[{ "sm": ShaderMaterial, "has_emit_tex": bool, "has_metal_tex": bool, "mat_class": int, "params": Dictionary }]
+var _boss_p2_weapon_mats: Dictionary = {} # Material -> true (excluded from Phase 2 glow / fire_glow floor)
+var _boss_p2_saved_std: Array = []     # Array[{ "mi": MeshInstance3D, "orig_override": Material, "orig_surfaces": Array }]
+var _boss_p2_live_std: Array = []      # Array[{ "mat": StandardMaterial3D, "tier": int }] (0=fallback, 1=crown_metal, 2=emissive_gem)
+var _ledge_teeter_active: bool = false
+var _ledge_teeter_blend: float = 0.0
+var _ledge_teeter_phase: float = 0.0
 var showcase_dais_built: bool = false
 var cam_3d: Camera3D = null
 
 func _exit_tree() -> void:
+	set_tempered_weapon(false)
+	if not _tempered_live_mats.is_empty() or not _tempered_saved_mats.is_empty():
+		_restore_tempered_weapon_mats()
+	set_boss_phase2_glow(false)
+	if not _boss_p2_saved_sm.is_empty() or not _boss_p2_saved_std.is_empty() or not _boss_p2_live_std.is_empty():
+		_restore_boss_phase2_glow()
+	_tempered_primary_mi = null
+	_tempered_primary_head_local = Vector3.ZERO
+	_overseer_crown_node = null
+	_wpn_l_node = null
+	_fallback_weapon_mi = null
+	_ledge_teeter_active = false
+	_ledge_teeter_blend = 0.0
 	_hero_shader_mats.clear()
 	_hero_body_accent_mats.clear()
 	_hero_accent_mats.clear()
@@ -318,8 +363,32 @@ static var _aaa_raw_loaded: bool = false
 static var _aaa_ref_hips_rest: Vector3 = Vector3(0.0, 1.137, 0.0)
 static var _aaa_lib_cache: Dictionary = {} # cache_key -> AnimationLibrary
 
+const FOUNDRY_ANIM_GLB_PATH: String = "res://models/animations/foundry_aaa_anims.glb"
+const FOUNDRY_CLIP_LOOPS: Dictionary = {
+	"Flume_Slide": true,
+	"Flume_Catch_Vault": false,
+	"Zipline_Hang": true,
+	"Wheel_Crank_Heavy": false,
+	"Boss_Forge_Inspect": true,
+	"Boss_Armor_Shatter_Roar": false,
+	"Guard_Check_Gauge": true,
+	"Guard_Heft_Keg": true,
+}
+static var _foundry_raw_lib: AnimationLibrary = null
+static var _foundry_raw_loaded: bool = false
+static var _foundry_ref_hips_rest: Vector3 = Vector3(0.0, 1.137, 0.0)
+static var _foundry_clip_names: Dictionary = {} # bare clip name -> true
+
 var _model_cache_key: String = ""
 var _aaa_lib_mounted: bool = false
+var _foundry_lib_mounted: bool = false
+var _work_idle_clip: String = ""
+var _work_idle_active: bool = false
+var _foundry_action_clip: String = ""
+var _foundry_action_elapsed: float = 0.0
+var _foundry_action_hold_sec: float = -1.0
+var _foundry_action_clip_len: float = 0.0
+var _foundry_action_is_loop: bool = false
 var _upper_anim_player: AnimationPlayer = null
 var _upper_clip_name: String = ""
 var _upper_elapsed: float = 0.0
@@ -920,17 +989,27 @@ func _apply_doll_diegetic_visuals(delta: float) -> void:
 					sm3.set_shader_parameter("hero_accent_amt", chrono_amt)
 
 func set_env_coupling(wet: float, fire_glow: float, soot: float, feet_y: float, vel_local: Vector3, wind_local: Vector3) -> void:
-	if _hero_shader_mats.is_empty():
+	if _hero_shader_mats.is_empty() and _tempered_live_mats.is_empty():
 		return
 	for sm in _hero_shader_mats:
 		if not is_instance_valid(sm):
 			continue
+		var fg_eff: float = maxf(fire_glow, 0.90) if (_boss_phase2_glow_active and not _boss_p2_weapon_mats.has(sm)) else fire_glow
 		sm.set_shader_parameter("wet_level", wet)
-		sm.set_shader_parameter("fire_glow", fire_glow)
+		sm.set_shader_parameter("fire_glow", fg_eff)
 		sm.set_shader_parameter("soot_level", soot)
 		sm.set_shader_parameter("feet_world_y", feet_y)
 		sm.set_shader_parameter("move_vel_local", vel_local)
 		sm.set_shader_parameter("wind_vec_local", wind_local)
+	for raw_tm in _tempered_live_mats:
+		if is_instance_valid(raw_tm) and raw_tm is ShaderMaterial:
+			var tsm := raw_tm as ShaderMaterial
+			tsm.set_shader_parameter("wet_level", wet)
+			tsm.set_shader_parameter("fire_glow", fire_glow)
+			tsm.set_shader_parameter("soot_level", soot)
+			tsm.set_shader_parameter("feet_world_y", feet_y)
+			tsm.set_shader_parameter("move_vel_local", vel_local)
+			tsm.set_shader_parameter("wind_vec_local", wind_local)
 
 func _apply_grimdark_materials(node: Node, arch: String, profile: Dictionary = {}) -> void:
 	# Per-mesh PBR material grading: wraps finalized heroes into AAA Vulkan Character PBR Shader (SSS/Kajiya-Kay/Velvet/AO/World Coupling)!
@@ -1147,6 +1226,8 @@ func _attach_hero_loadout(profile: Dictionary) -> void:
 		var hand_l: Node3D = _make_bone_attach(["handslot.l", "hand.l"])
 		var off_root := Node3D.new()
 		hand_l.add_child(off_root)
+		if off_kind == "RIME_OFFHAND_DIRK":
+			_wpn_l_node = off_root
 		_build_hero_offhand(off_root, off_kind, m_steel, m_dark_steel, m_obsidian, m_trim, m_leather, m_cloak, m_glow)
 
 	# 3) CHEST: GENDER-TAILORED BODICE / PAULDRONS, COLLAR MANTLE & DYNAMIC BILLOWING CLOAK
@@ -1161,6 +1242,8 @@ func _attach_hero_loadout(profile: Dictionary) -> void:
 	var hips_att: Node3D = _make_bone_attach(["hips"])
 	_build_hero_hip_garment(hips_att, profile, m_dark_steel, m_obsidian, m_trim, m_cloak, m_cloak_trim)
 	_build_hero_hip_lantern(hips_att, m_obsidian, m_trim)
+	if _tempered_weapon_active:
+		_apply_tempered_weapon_mats()
 
 static var _weapon_glb_cache: Dictionary = {}
 
@@ -1969,13 +2052,19 @@ func set_overseer_regalia(enabled: bool = true) -> void:
 	var b_head: Node3D = _make_bone_attach(["head"])
 	var crown_glb: Node3D = _load_gear_glb("overseer_crown")
 	if crown_glb != null:
+		crown_glb.name = "OverseerCrown"
 		crown_glb.position = Vector3(0.0, 0.27 if _has_baked_pbr_rig else 0.44, 0.0)
 		crown_glb.scale = Vector3(0.84, 0.84, 0.84) if _has_baked_pbr_rig else Vector3(1.05, 1.05, 1.05)
+		crown_glb.visible = _crown_visible_pref
 		b_head.add_child(crown_glb)
+		_overseer_crown_node = crown_glb
 	else:
 		var crown := Node3D.new()
+		crown.name = "OverseerCrown"
 		crown.position = Vector3(0.0, 0.34 if _has_baked_pbr_rig else 0.44, 0.02)
+		crown.visible = _crown_visible_pref
 		b_head.add_child(crown)
+		_overseer_crown_node = crown
 		_add_cyl(crown, 0.28, 0.25, 0.11, Vector3.ZERO, m_gold)
 		for si in range(5):
 			var a: float = (TAU * float(si)) / 5.0
@@ -2378,7 +2467,7 @@ func _build_sculpted_rig() -> void:
 	_add_cyl(right_arm, 0.03, 0.03, 0.22, Vector3(0.0, -0.32, 0.15), m_trim, Vector3(0.0, 0.0, 90.0))
 	var blade_len: float = 0.88 if archetype == "BOSS" else (0.72 if archetype == "HERO" else (0.60 if archetype == "ORC" else 0.44))
 	var blade_r: float = 0.075 if archetype in ["ORC", "BOSS"] else 0.048
-	_add_cyl(right_arm, 0.008, blade_r, blade_len, Vector3(0.0, -0.32, 0.16 + blade_len * 0.5), m_weapon, Vector3(90.0, 0.0, 0.0))
+	_fallback_weapon_mi = _add_cyl(right_arm, 0.008, blade_r, blade_len, Vector3(0.0, -0.32, 0.16 + blade_len * 0.5), m_weapon, Vector3(90.0, 0.0, 0.0))
 
 	left_arm = Node3D.new()
 	left_arm.position = Vector3(-0.30, 0.44, 0.0)
@@ -2534,6 +2623,49 @@ static func _ensure_aaa_raw_library() -> AnimationLibrary:
 	tmp.free()
 	return _aaa_raw_lib
 
+static func _ensure_foundry_raw_library() -> AnimationLibrary:
+	if _foundry_raw_loaded:
+		return _foundry_raw_lib
+	_foundry_raw_loaded = true
+	var p: String = FOUNDRY_ANIM_GLB_PATH
+	var tmp: Node = null
+	var use_packed: bool = ResourceLoader.exists(p, "PackedScene")
+	if use_packed and FileAccess.file_exists(p) and FileAccess.file_exists(p + ".import"):
+		var glb_mtime: int = FileAccess.get_modified_time(p)
+		if glb_mtime > 0:
+			var cfg := ConfigFile.new()
+			if cfg.load(p + ".import") == OK:
+				var imp_path: String = str(cfg.get_value("remap", "path", ""))
+				if imp_path != "" and FileAccess.file_exists(imp_path) and FileAccess.get_modified_time(imp_path) < glb_mtime:
+					use_packed = false
+	if use_packed:
+		var packed := load(p) as PackedScene
+		if packed != null:
+			tmp = packed.instantiate()
+	elif FileAccess.file_exists(p):
+		var gltf_doc := GLTFDocument.new()
+		var gltf_state := GLTFState.new()
+		if gltf_doc.append_from_file(ProjectSettings.globalize_path(p), gltf_state) == OK:
+			tmp = gltf_doc.generate_scene(gltf_state)
+	if tmp == null:
+		return null
+	var ap: AnimationPlayer = _find_anim_player_static(tmp)
+	var sk: Skeleton3D = _find_skeleton_static(tmp)
+	if sk != null:
+		var hi: int = sk.find_bone("hips")
+		if hi >= 0:
+			_foundry_ref_hips_rest = sk.get_bone_rest(hi).origin
+	if ap != null:
+		var raw_lib: AnimationLibrary = ap.get_animation_library("")
+		if raw_lib != null:
+			_foundry_raw_lib = raw_lib.duplicate(true) as AnimationLibrary
+			for aname_sn in _foundry_raw_lib.get_animation_list():
+				var aname: String = str(aname_sn)
+				if aname != "RESET":
+					_foundry_clip_names[aname] = true
+	tmp.free()
+	return _foundry_raw_lib
+
 static func _find_anim_player_static(node: Node) -> AnimationPlayer:
 	if node is AnimationPlayer:
 		return node as AnimationPlayer
@@ -2557,7 +2689,8 @@ func _mount_aaa_animation_library(model_key: String) -> void:
 		return
 	var meta: Dictionary = _load_aaa_motion_meta()
 	var raw_lib: AnimationLibrary = _ensure_aaa_raw_library()
-	if raw_lib == null:
+	var foundry_lib: AnimationLibrary = _ensure_foundry_raw_library()
+	if raw_lib == null and foundry_lib == null:
 		return
 	var root_n: Node = glb_anim_player.get_node_or_null(glb_anim_player.root_node)
 	if root_n == null:
@@ -2565,7 +2698,9 @@ func _mount_aaa_animation_library(model_key: String) -> void:
 	var skel_rel: String = str(root_n.get_path_to(glb_skeleton))
 	var my_hips_rest: Vector3 = glb_skeleton.get_bone_rest(glb_hips_bone).origin
 	var hips_ratio: float = clampf(my_hips_rest.y / maxf(0.25, _aaa_ref_hips_rest.y), 0.45, 1.55)
-	var cache_k: String = "%s|%s|%.3f" % [model_key, skel_rel, my_hips_rest.y]
+	var foundry_hips_ratio: float = clampf(my_hips_rest.y / maxf(0.25, _foundry_ref_hips_rest.y), 0.45, 1.55)
+	var f_tag: String = "f1" if foundry_lib != null else "f0"
+	var cache_k: String = "%s|%s|%.3f|%s" % [model_key, skel_rel, my_hips_rest.y, f_tag]
 
 	var lib: AnimationLibrary = null
 	if _aaa_lib_cache.has(cache_k):
@@ -2573,42 +2708,76 @@ func _mount_aaa_animation_library(model_key: String) -> void:
 	else:
 		lib = AnimationLibrary.new()
 		var clips_meta: Dictionary = meta.get("clips", {})
-		for aname_sn in raw_lib.get_animation_list():
-			var aname: String = str(aname_sn)
-			var src_a: Animation = raw_lib.get_animation(aname_sn)
-			if src_a == null:
-				continue
-			var dup_a := src_a.duplicate(true) as Animation
-			var cinfo: Dictionary = clips_meta.get(aname, {})
-			dup_a.loop_mode = Animation.LOOP_LINEAR if bool(cinfo.get("loop", false)) else Animation.LOOP_NONE
-			for ti in range(dup_a.get_track_count() - 1, -1, -1):
-				var ttype: int = dup_a.track_get_type(ti)
-				var tp: NodePath = dup_a.track_get_path(ti)
-				var bsub: String = str(tp.get_concatenated_subnames())
-				if bsub == "" or glb_skeleton.find_bone(bsub) < 0:
-					dup_a.remove_track(ti)
+		if raw_lib != null:
+			for aname_sn in raw_lib.get_animation_list():
+				var aname: String = str(aname_sn)
+				var src_a: Animation = raw_lib.get_animation(aname_sn)
+				if src_a == null:
 					continue
-				# Strip ALL scale tracks (keeps 4-stage ribcage breathing pure!)
-				if ttype == Animation.TYPE_SCALE_3D:
-					dup_a.remove_track(ti)
-					continue
-				# Strip ALL limb position tracks except hips (preserves exact per-hero/enemy anatomy!)
-				if ttype == Animation.TYPE_POSITION_3D:
-					if bsub != "hips":
+				var dup_a := src_a.duplicate(true) as Animation
+				var cinfo: Dictionary = clips_meta.get(aname, {})
+				dup_a.loop_mode = Animation.LOOP_LINEAR if bool(cinfo.get("loop", false)) else Animation.LOOP_NONE
+				for ti in range(dup_a.get_track_count() - 1, -1, -1):
+					var ttype: int = dup_a.track_get_type(ti)
+					var tp: NodePath = dup_a.track_get_path(ti)
+					var bsub: String = str(tp.get_concatenated_subnames())
+					if bsub == "" or glb_skeleton.find_bone(bsub) < 0:
 						dup_a.remove_track(ti)
 						continue
-					# Rescale hips displacement cleanly around this character's exact rest hips height!
-					for ki in range(dup_a.track_get_key_count(ti)):
-						var kv: Vector3 = dup_a.track_get_key_value(ti, ki)
-						var rel_v: Vector3 = (kv - _aaa_ref_hips_rest) * hips_ratio
-						dup_a.track_set_key_value(ti, ki, my_hips_rest + rel_v)
-				dup_a.track_set_path(ti, NodePath("%s:%s" % [skel_rel, bsub]))
-			lib.add_animation(StringName(aname), dup_a)
+					# Strip ALL scale tracks (keeps 4-stage ribcage breathing pure!)
+					if ttype == Animation.TYPE_SCALE_3D:
+						dup_a.remove_track(ti)
+						continue
+					# Strip ALL limb position tracks except hips (preserves exact per-hero/enemy anatomy!)
+					if ttype == Animation.TYPE_POSITION_3D:
+						if bsub != "hips":
+							dup_a.remove_track(ti)
+							continue
+						# Rescale hips displacement cleanly around this character's exact rest hips height!
+						for ki in range(dup_a.track_get_key_count(ti)):
+							var kv: Vector3 = dup_a.track_get_key_value(ti, ki)
+							var rel_v: Vector3 = (kv - _aaa_ref_hips_rest) * hips_ratio
+							dup_a.track_set_key_value(ti, ki, my_hips_rest + rel_v)
+					dup_a.track_set_path(ti, NodePath("%s:%s" % [skel_rel, bsub]))
+				lib.add_animation(StringName(aname), dup_a)
+		if foundry_lib != null:
+			for f_sn in foundry_lib.get_animation_list():
+				var fname: String = str(f_sn)
+				if fname == "RESET" or lib.has_animation(StringName(fname)):
+					continue
+				var f_src: Animation = foundry_lib.get_animation(f_sn)
+				if f_src == null:
+					continue
+				var f_dup := f_src.duplicate(true) as Animation
+				f_dup.loop_mode = Animation.LOOP_LINEAR if bool(FOUNDRY_CLIP_LOOPS.get(fname, false)) else Animation.LOOP_NONE
+				for ti in range(f_dup.get_track_count() - 1, -1, -1):
+					var ttype: int = f_dup.track_get_type(ti)
+					var tp: NodePath = f_dup.track_get_path(ti)
+					var bsub: String = str(tp.get_concatenated_subnames())
+					if bsub == "" or glb_skeleton.find_bone(bsub) < 0:
+						f_dup.remove_track(ti)
+						continue
+					if ttype == Animation.TYPE_SCALE_3D:
+						f_dup.remove_track(ti)
+						continue
+					if ttype == Animation.TYPE_POSITION_3D:
+						if bsub != "hips":
+							f_dup.remove_track(ti)
+							continue
+						for ki in range(f_dup.track_get_key_count(ti)):
+							var kv: Vector3 = f_dup.track_get_key_value(ti, ki)
+							var rel_v: Vector3 = (kv - _foundry_ref_hips_rest) * foundry_hips_ratio
+							f_dup.track_set_key_value(ti, ki, my_hips_rest + rel_v)
+					f_dup.track_set_path(ti, NodePath("%s:%s" % [skel_rel, bsub]))
+				lib.add_animation(StringName(fname), f_dup)
 		_aaa_lib_cache[cache_k] = lib
 
 	if not glb_anim_player.has_animation_library("aaa"):
 		glb_anim_player.add_animation_library("aaa", lib)
-	_aaa_lib_mounted = true
+	_aaa_lib_mounted = (raw_lib != null)
+	_foundry_lib_mounted = (foundry_lib != null and not _foundry_clip_names.is_empty())
+	if raw_lib == null:
+		return
 
 	# Cache Lower-Body & Upper-Body bone sets for seamless Upper/Lower Split Blending!
 	_lower_bone_indices.clear()
@@ -2680,6 +2849,12 @@ func _start_action_clip(clip_name: String, force_full_body: bool = false, weight
 		_upper_anim_player.advance(0.0)
 	else:
 		# Full-body committed combat arc (with cancelable recovery past cancel_t — NEVER amputated at 0.30s!)
+		_foundry_action_clip = ""
+		_foundry_action_elapsed = 0.0
+		_foundry_action_hold_sec = -1.0
+		_foundry_action_clip_len = 0.0
+		_foundry_action_is_loop = false
+		_work_idle_active = false
 		_upper_clip_name = ""
 		_upper_elapsed = 0.0
 		_upper_duration = 0.0
@@ -2899,12 +3074,99 @@ func play_windup(wkind: String, dur: float, wdir: Vector2 = Vector2.ZERO) -> voi
 	_windup_timer = maxf(0.15, dur)
 	_full_action_clip = ""
 	_upper_clip_name = ""
+	_foundry_action_clip = ""
+	_foundry_action_elapsed = 0.0
+	_foundry_action_hold_sec = -1.0
+	_foundry_action_clip_len = 0.0
+	_foundry_action_is_loop = false
+	_work_idle_active = false
 	_urgent_render = true
 
 func stop_windup() -> void:
 	_windup_active = false
 	_windup_kind = ""
 	_windup_timer = 0.0
+
+func has_foundry_anim(clip_name: String) -> bool:
+	if clip_name == "" or glb_anim_player == null:
+		return false
+	var bare: String = clip_name.trim_prefix("aaa/")
+	if not FOUNDRY_CLIP_LOOPS.has(bare) and not _foundry_clip_names.has(bare):
+		return false
+	return glb_anim_player.has_animation("aaa/" + bare)
+
+func set_work_idle_anim(clip_name: String) -> void:
+	if clip_name == "":
+		_work_idle_clip = ""
+		if _work_idle_active:
+			_work_idle_active = false
+			if has_foundry_anim(_last_glb_anim):
+				_last_glb_anim = ""
+			_urgent_render = true
+		return
+	var bare: String = clip_name.trim_prefix("aaa/")
+	if not has_foundry_anim(bare):
+		_work_idle_clip = ""
+		_work_idle_active = false
+		return
+	var full_key: String = "aaa/" + bare
+	if _work_idle_clip != full_key:
+		_work_idle_clip = full_key
+		_urgent_render = true
+
+func play_foundry_action(clip_name: String, blend_sec: float = 0.12, hold_sec: float = -1.0) -> bool:
+	if not has_foundry_anim(clip_name) or glb_anim_player == null:
+		return false
+	var bare: String = clip_name.trim_prefix("aaa/")
+	var full_key: String = "aaa/" + bare
+	var a_res: Animation = glb_anim_player.get_animation(full_key)
+	var is_loop: bool = bool(FOUNDRY_CLIP_LOOPS.get(bare, a_res != null and a_res.loop_mode != Animation.LOOP_NONE))
+	var clip_len: float = a_res.length if (a_res != null and a_res.length > 0.05) else 0.5
+	if _foundry_action_clip == full_key and _foundry_action_is_loop and is_loop:
+		if hold_sec > 0.0:
+			_foundry_action_hold_sec = hold_sec
+			_foundry_action_elapsed = 0.0
+		else:
+			_foundry_action_hold_sec = -1.0
+		return true
+	_full_action_clip = ""
+	_full_action_elapsed = 0.0
+	_full_action_duration = 0.0
+	_upper_clip_name = ""
+	_upper_elapsed = 0.0
+	_upper_duration = 0.0
+	_upper_blend_w = 0.0
+	_windup_active = false
+	_windup_timer = 0.0
+	_turn_pivot_timer = 0.0
+	_work_idle_active = false
+	_foundry_action_clip = full_key
+	_foundry_action_elapsed = 0.0
+	_foundry_action_clip_len = clip_len
+	_foundry_action_is_loop = is_loop
+	_foundry_action_hold_sec = hold_sec if hold_sec > 0.0 else (-1.0 if is_loop else clip_len)
+	var blend_t: float = maxf(0.0, blend_sec)
+	glb_anim_player.speed_scale = 1.0
+	if glb_anim_player.current_animation == full_key:
+		glb_anim_player.stop()
+	glb_anim_player.play(full_key, blend_t)
+	glb_anim_player.advance(0.0)
+	_last_glb_anim = full_key
+	_urgent_render = true
+	return true
+
+func clear_foundry_action() -> void:
+	if _foundry_action_clip == "":
+		return
+	var prev: String = _foundry_action_clip
+	_foundry_action_clip = ""
+	_foundry_action_elapsed = 0.0
+	_foundry_action_hold_sec = -1.0
+	_foundry_action_clip_len = 0.0
+	_foundry_action_is_loop = false
+	if _last_glb_anim == prev:
+		_last_glb_anim = ""
+	_urgent_render = true
 
 func trigger_impact_recoil(strength: float = 1.0) -> void:
 	# Tactile 40-62ms skeleton hitstop + weapon shock recoil impulse on landed strikes & parries!
@@ -3112,7 +3374,7 @@ static func _sample_breath_curve(phase01: float) -> float:
 		return rem * (0.78 + 0.22 * rem) # Gentle organic exhale sigh curve with zero slope at both ends!
 
 func _undo_living_motion() -> void:
-	if glb_skeleton == null:
+	if not (is_instance_valid(glb_skeleton) and glb_skeleton is Skeleton3D):
 		return
 	if not _prev_living_rot.is_empty():
 		for b_idx_v in _prev_living_rot.keys():
@@ -3127,6 +3389,605 @@ func _undo_living_motion() -> void:
 			var prev_p: Vector3 = _prev_living_pos[b_idx_v] as Vector3
 			glb_skeleton.set_bone_pose_position(b_idx, glb_skeleton.get_bone_pose_position(b_idx) - prev_p)
 		_prev_living_pos.clear()
+
+func set_crown_visible(vis: bool) -> void:
+	_crown_visible_pref = vis
+	if not (is_instance_valid(_overseer_crown_node) and _overseer_crown_node is Node3D):
+		_overseer_crown_node = _find_overseer_crown_in_rig()
+	if is_instance_valid(_overseer_crown_node) and _overseer_crown_node is Node3D:
+		_overseer_crown_node.visible = vis
+		_urgent_render = true
+
+func _find_overseer_crown_in_rig() -> Node3D:
+	if not (is_instance_valid(rig_root) and rig_root is Node):
+		return null
+	var stk: Array[Node] = [rig_root]
+	while not stk.is_empty():
+		var cur: Node = stk.pop_back()
+		if cur is Node3D:
+			var low: String = str(cur.name).to_lower()
+			if low == "overseercrown" or low.contains("overseer_crown"):
+				return cur as Node3D
+		for ch in cur.get_children():
+			stk.append(ch)
+	return null
+
+func is_tempered_weapon_active() -> bool:
+	return _tempered_weapon_active
+
+func get_tempered_head_world_pos() -> Vector3:
+	if is_instance_valid(_tempered_primary_mi) and _tempered_primary_mi is MeshInstance3D:
+		var pmi := _tempered_primary_mi as MeshInstance3D
+		return _node3d_to_world_xf(pmi) * _tempered_primary_head_local
+	var picked: Dictionary = _find_primary_weapon_head()
+	if not picked.is_empty():
+		var fmi_v: Variant = picked.get("mi")
+		if is_instance_valid(fmi_v) and fmi_v is MeshInstance3D:
+			var h_loc: Vector3 = picked.get("head_local", Vector3.ZERO) as Vector3
+			return _node3d_to_world_xf(fmi_v as MeshInstance3D) * h_loc
+	if is_instance_valid(rig_root) and rig_root is Node3D:
+		return _node3d_to_world_xf(rig_root as Node3D) * Vector3(0.0, 1.2, 0.0)
+	if _has_world_pos_3d:
+		return _world_pos_3d + Vector3(0.0, 1.2, 0.0)
+	return Vector3.ZERO
+
+static func _node3d_to_world_xf(node: Node3D) -> Transform3D:
+	if node == null or not is_instance_valid(node):
+		return Transform3D.IDENTITY
+	if node.is_inside_tree():
+		return node.global_transform
+	var xf: Transform3D = Transform3D.IDENTITY
+	var cur: Node = node
+	while cur != null and cur is Node3D:
+		xf = (cur as Node3D).transform * xf
+		cur = cur.get_parent()
+	return xf
+
+static func _compute_tempered_axis_bounds(mi: MeshInstance3D, ref_root: Node3D) -> Dictionary:
+	var aabb: AABB = mi.mesh.get_aabb() if (mi != null and mi.mesh != null) else AABB(Vector3.ZERO, Vector3.ONE)
+	var sz: Vector3 = aabb.size
+	var axis: Vector3 = Vector3.UP
+	var lo: float = aabb.position.y
+	var hi: float = aabb.end.y
+	var best_len: float = sz.y
+	if sz.x > best_len:
+		axis = Vector3.RIGHT
+		lo = aabb.position.x
+		hi = aabb.end.x
+		best_len = sz.x
+	if sz.z > best_len:
+		axis = Vector3.BACK
+		lo = aabb.position.z
+		hi = aabb.end.z
+		best_len = sz.z
+	var rel_xf: Transform3D = Transform3D.IDENTITY
+	var reached_root: bool = false
+	if mi != null and ref_root != null:
+		var cur: Node = mi
+		while cur != null and cur != ref_root and cur is Node3D:
+			rel_xf = (cur as Node3D).transform * rel_xf
+			cur = cur.get_parent()
+		reached_root = (cur == ref_root)
+	var grip_local: Vector3 = Vector3.ZERO
+	if reached_root and absf(rel_xf.basis.determinant()) > 1e-8:
+		grip_local = rel_xf.affine_inverse() * Vector3.ZERO
+	var grip_proj: float = grip_local.dot(axis)
+	if absf(lo - grip_proj) > absf(hi - grip_proj):
+		axis = -axis
+		var prev_lo: float = lo
+		lo = -hi
+		hi = -prev_lo
+	var extent: float = maxf(hi - lo, 0.001)
+	var t_min: float = lo + extent * 0.56
+	var t_max: float = hi
+	var ctr: Vector3 = aabb.get_center()
+	var head_proj: float = lo + extent * 0.82
+	var head_local: Vector3 = ctr + axis * (head_proj - ctr.dot(axis))
+	var head_dist_sq: float = (rel_xf * head_local).length_squared()
+	return {
+		"axis": axis,
+		"min": t_min,
+		"max": t_max,
+		"lo": lo,
+		"hi": hi,
+		"extent": extent,
+		"head_local": head_local,
+		"head_dist_sq": head_dist_sq,
+	}
+
+func _find_primary_weapon_head() -> Dictionary:
+	var roots: Array[Node3D] = []
+	if is_instance_valid(_wpn_r_node) and _wpn_r_node is Node3D:
+		roots.append(_wpn_r_node as Node3D)
+	if is_instance_valid(_wpn_l_node) and _wpn_l_node is Node3D:
+		roots.append(_wpn_l_node as Node3D)
+	if is_instance_valid(_fallback_weapon_mi) and _fallback_weapon_mi is Node3D:
+		roots.append(_fallback_weapon_mi as Node3D)
+	for root_n in roots:
+		var best_mi: MeshInstance3D = null
+		var best_head: Vector3 = Vector3.ZERO
+		var best_d2: float = -1.0
+		var stk: Array[Node] = [root_n]
+		while not stk.is_empty():
+			var cur: Node = stk.pop_back()
+			if cur is MeshInstance3D:
+				var mi := cur as MeshInstance3D
+				if mi.mesh != null:
+					var b: Dictionary = _compute_tempered_axis_bounds(mi, root_n)
+					var d2: float = float(b.get("head_dist_sq", 0.0))
+					if best_mi == null or d2 > best_d2:
+						best_mi = mi
+						best_head = b.get("head_local", Vector3.ZERO) as Vector3
+						best_d2 = d2
+			for ch in cur.get_children():
+				stk.append(ch)
+		if best_mi != null:
+			return { "mi": best_mi, "head_local": best_head }
+	return {}
+
+static func _is_nonmetal_weapon_mat_name(mat: Material) -> bool:
+	if mat == null:
+		return false
+	var low: String = mat.resource_name.to_lower()
+	if low.is_empty():
+		return false
+	return low.contains("oak") or low.contains("wood") or low.contains("ebony") or low.contains("leather") or low.contains("handle") or low.contains("grip") or low.contains("cork")
+
+func set_tempered_weapon(active: bool) -> void:
+	if active == _tempered_weapon_active:
+		if active and _tempered_saved_mats.is_empty():
+			_apply_tempered_weapon_mats()
+		return
+	_tempered_weapon_active = active
+	if active:
+		_apply_tempered_weapon_mats()
+	else:
+		_restore_tempered_weapon_mats()
+	_urgent_render = true
+
+func _make_tempered_mat_from(src: Material, bounds: Dictionary = {}, keep_dark_grip: bool = false) -> Material:
+	if src is ShaderMaterial:
+		var dup_sm := (src as ShaderMaterial).duplicate() as ShaderMaterial
+		if dup_sm != null:
+			var axis: Vector3 = bounds.get("axis", Vector3.UP) as Vector3
+			if axis.length_squared() < 1e-8:
+				axis = Vector3.UP
+			else:
+				axis = axis.normalized()
+			var t_min: float = float(bounds.get("min", 0.0))
+			var t_max: float = float(bounds.get("max", 1.0))
+			if t_max <= t_min:
+				t_max = t_min + 0.001
+			dup_sm.set_shader_parameter("tempered_amount", 1.0)
+			dup_sm.set_shader_parameter("tempered_axis", axis)
+			dup_sm.set_shader_parameter("tempered_min", t_min)
+			dup_sm.set_shader_parameter("tempered_max", t_max)
+			return dup_sm
+	if src is StandardMaterial3D:
+		var dup_st := (src as StandardMaterial3D).duplicate() as StandardMaterial3D
+		if dup_st != null:
+			if keep_dark_grip:
+				dup_st.albedo_color = dup_st.albedo_color.darkened(0.45)
+				dup_st.roughness = maxf(dup_st.roughness, 0.88)
+				dup_st.emission_enabled = false
+				dup_st.emission_energy_multiplier = 0.0
+			else:
+				dup_st.albedo_color = dup_st.albedo_color.lerp(Color(0.24, 0.08, 0.04), 0.56)
+				dup_st.metallic = maxf(dup_st.metallic, 0.68)
+				dup_st.roughness = clampf(dup_st.roughness, 0.28, 0.54)
+				dup_st.emission_enabled = true
+				dup_st.emission = Color(1.08, 0.28, 0.03)
+				dup_st.emission_energy_multiplier = 1.75
+				dup_st.rim_enabled = true
+				dup_st.rim = 0.55
+				dup_st.rim_tint = 0.18
+			return dup_st
+	var fb := StandardMaterial3D.new()
+	fb.albedo_color = Color(0.22, 0.07, 0.035)
+	fb.metallic = 0.72
+	fb.roughness = 0.36
+	fb.emission_enabled = true
+	fb.emission = Color(1.08, 0.28, 0.03)
+	fb.emission_energy_multiplier = 1.75
+	return fb
+
+func _apply_tempered_weapon_mats() -> void:
+	_restore_tempered_weapon_mats()
+	var roots: Array[Node3D] = []
+	if is_instance_valid(_wpn_r_node) and _wpn_r_node is Node3D:
+		roots.append(_wpn_r_node as Node3D)
+	if is_instance_valid(_wpn_l_node) and _wpn_l_node is Node3D:
+		roots.append(_wpn_l_node as Node3D)
+	if is_instance_valid(_fallback_weapon_mi) and _fallback_weapon_mi is Node3D:
+		roots.append(_fallback_weapon_mi as Node3D)
+	if roots.is_empty():
+		return
+	var primary_prio: int = 999
+	var primary_d2: float = -1.0
+	for r_idx in range(roots.size()):
+		var root_n: Node3D = roots[r_idx]
+		var stk: Array[Node] = [root_n]
+		while not stk.is_empty():
+			var cur: Node = stk.pop_back()
+			if cur is MeshInstance3D:
+				var mi := cur as MeshInstance3D
+				var orig_ovr: Material = mi.material_override
+				var orig_surfs: Array = []
+				var sc: int = mi.mesh.get_surface_count() if mi.mesh != null else 0
+				for si in range(sc):
+					orig_surfs.append(mi.get_surface_override_material(si))
+				_tempered_saved_mats.append({
+					"mi": mi,
+					"orig_override": orig_ovr,
+					"orig_surfaces": orig_surfs,
+				})
+				var bounds: Dictionary = _compute_tempered_axis_bounds(mi, root_n) if mi.mesh != null else {}
+				if mi.mesh != null:
+					var d2: float = float(bounds.get("head_dist_sq", 0.0))
+					if _tempered_primary_mi == null or r_idx < primary_prio or (r_idx == primary_prio and d2 > primary_d2):
+						_tempered_primary_mi = mi
+						_tempered_primary_head_local = bounds.get("head_local", Vector3.ZERO) as Vector3
+						primary_prio = r_idx
+						primary_d2 = d2
+				if orig_ovr != null:
+					var tm_o: Material = _make_tempered_mat_from(orig_ovr, bounds)
+					mi.material_override = tm_o
+					_tempered_live_mats.append(tm_o)
+				elif sc > 0:
+					var has_metal_surf: bool = false
+					if sc >= 2:
+						for si_chk in range(sc):
+							if not _is_nonmetal_weapon_mat_name(mi.get_active_material(si_chk)):
+								has_metal_surf = true
+								break
+					for si in range(sc):
+						var act_m: Material = mi.get_active_material(si)
+						var dark_grip: bool = has_metal_surf and _is_nonmetal_weapon_mat_name(act_m)
+						var tm_s: Material = _make_tempered_mat_from(act_m, bounds, dark_grip)
+						mi.set_surface_override_material(si, tm_s)
+						_tempered_live_mats.append(tm_s)
+			for ch in cur.get_children():
+				stk.append(ch)
+	_update_tempered_weapon_pulse()
+
+func _restore_tempered_weapon_mats() -> void:
+	for raw_entry in _tempered_saved_mats:
+		if not (raw_entry is Dictionary):
+			continue
+		var entry := raw_entry as Dictionary
+		var mi_v: Variant = entry.get("mi")
+		if not (is_instance_valid(mi_v) and mi_v is MeshInstance3D):
+			continue
+		var mi := mi_v as MeshInstance3D
+		var orig_ovr_v: Variant = entry.get("orig_override")
+		mi.material_override = (orig_ovr_v as Material) if (orig_ovr_v is Material) else null
+		if mi.mesh != null:
+			var surfs_v: Variant = entry.get("orig_surfaces")
+			if surfs_v is Array:
+				var surfs := surfs_v as Array
+				var sc: int = mini(surfs.size(), mi.mesh.get_surface_count())
+				for si in range(sc):
+					var sm_v: Variant = surfs[si]
+					mi.set_surface_override_material(si, (sm_v as Material) if (sm_v is Material) else null)
+	_tempered_saved_mats.clear()
+	for raw_lm in _tempered_live_mats:
+		if is_instance_valid(raw_lm) and raw_lm is ShaderMaterial:
+			(raw_lm as ShaderMaterial).set_shader_parameter("gi_tex", null)
+	_tempered_live_mats.clear()
+	_tempered_primary_mi = null
+	_tempered_primary_head_local = Vector3.ZERO
+
+func _update_tempered_weapon_pulse() -> void:
+	if not _tempered_weapon_active or _tempered_live_mats.is_empty():
+		return
+	var p: float = 0.5 + 0.5 * cos(anim_time * 5.6)
+	var amt: float = lerpf(0.86, 1.0, p)
+	var col_hot: Color = Color(0.78, 0.14, 0.015).lerp(Color(1.22, 0.38, 0.045), p)
+	var e_std: float = lerpf(1.40, 1.88, p)
+	for raw_m in _tempered_live_mats:
+		if is_instance_valid(raw_m) and raw_m is ShaderMaterial:
+			(raw_m as ShaderMaterial).set_shader_parameter("tempered_amount", amt)
+		elif is_instance_valid(raw_m) and raw_m is StandardMaterial3D:
+			var st := raw_m as StandardMaterial3D
+			if st.emission_enabled:
+				st.emission = col_hot
+				st.emission_energy_multiplier = e_std
+
+func set_boss_phase2_glow(active: bool) -> void:
+	if active == _boss_phase2_glow_active:
+		if active and _boss_p2_saved_sm.is_empty() and _boss_p2_saved_std.is_empty():
+			_apply_boss_phase2_glow()
+		return
+	_boss_phase2_glow_active = active
+	if active:
+		_apply_boss_phase2_glow()
+	else:
+		_restore_boss_phase2_glow()
+	_urgent_render = true
+
+func is_boss_phase2_glow_active() -> bool:
+	return _boss_phase2_glow_active
+
+static func _is_weapon_name(nm: String) -> bool:
+	var low: String = nm.to_lower()
+	if low.is_empty():
+		return false
+	for tok: String in ["hammer", "maul", "weapon", "axe", "mace", "sword", "staff", "spear", "shield", "dagger", "crossbow", "bow", "estoc", "blade", "halberd"]:
+		if low.contains(tok):
+			return true
+	return false
+
+func _is_boss_p2_weapon_node(node: Node) -> bool:
+	var cur: Node = node
+	while cur != null and cur != rig_root and cur != self:
+		if cur == _wpn_r_node or cur == _wpn_l_node or cur == _fallback_weapon_mi:
+			return true
+		if cur is BoneAttachment3D:
+			var bn: String = (cur as BoneAttachment3D).bone_name.to_lower()
+			if bn.contains("hand") or bn.contains("wrist") or bn.contains("weapon"):
+				return true
+		if _is_weapon_name(str(cur.name)):
+			return true
+		cur = cur.get_parent()
+	return false
+
+func _is_boss_p2_crown_node(node: Node) -> bool:
+	var cur: Node = node
+	while cur != null and cur != rig_root and cur != self:
+		if cur == _overseer_crown_node or str(cur.name).to_lower().contains("crown"):
+			return true
+		cur = cur.get_parent()
+	return false
+
+func _apply_boss_phase2_glow() -> void:
+	_restore_boss_phase2_glow()
+	var sm_aabb_y: Dictionary = {} # ShaderMaterial -> Vector2(min_y, max_y)
+	if is_instance_valid(rig_root) and rig_root is Node:
+		var stk_scan: Array[Node] = [rig_root]
+		while not stk_scan.is_empty():
+			var cur_s: Node = stk_scan.pop_back()
+			if cur_s is MeshInstance3D:
+				var mi_s := cur_s as MeshInstance3D
+				var is_wpn_s: bool = _is_boss_p2_weapon_node(mi_s)
+				var aabb_y := Vector2(0.0, 2.0)
+				if mi_s.mesh != null:
+					var ab: AABB = mi_s.mesh.get_aabb()
+					aabb_y = Vector2(ab.position.y, ab.position.y + maxf(ab.size.y, 0.25))
+				var mats_s: Array[Material] = []
+				if mi_s.material_override != null:
+					mats_s.append(mi_s.material_override)
+				elif mi_s.mesh != null:
+					for si_s in range(mi_s.mesh.get_surface_count()):
+						var am_s: Material = mi_s.get_active_material(si_s)
+						if am_s != null:
+							mats_s.append(am_s)
+				for mt_s in mats_s:
+					if is_wpn_s or _is_weapon_name(mt_s.resource_name):
+						_boss_p2_weapon_mats[mt_s] = true
+					elif mt_s is ShaderMaterial and mi_s.mesh != null:
+						if sm_aabb_y.has(mt_s):
+							var prev_ab: Vector2 = sm_aabb_y[mt_s] as Vector2
+							sm_aabb_y[mt_s] = Vector2(minf(prev_ab.x, aabb_y.x), maxf(prev_ab.y, aabb_y.y))
+						else:
+							sm_aabb_y[mt_s] = aabb_y
+			for ch_s in cur_s.get_children():
+				stk_scan.append(ch_s)
+
+	var seen_sm: Dictionary = {}
+	for sm in _hero_shader_mats:
+		if not is_instance_valid(sm) or seen_sm.has(sm) or _boss_p2_weapon_mats.has(sm):
+			continue
+		if sm.shader == null or not sm.shader.resource_path.contains("diorama_3d_character"):
+			continue
+		seen_sm[sm] = true
+		var saved_params: Dictionary = {}
+		for pk: StringName in _BOSS_P2_PARAM_KEYS:
+			saved_params[pk] = sm.get_shader_parameter(pk)
+		var mc_v: Variant = saved_params.get(&"mat_class")
+		var mc: int = int(mc_v) if (mc_v is int or mc_v is float) else 7
+		var he_v: Variant = sm.get_shader_parameter(&"has_emit_tex")
+		var has_emit: bool = (he_v is bool) and (he_v as bool)
+		var hm_v: Variant = sm.get_shader_parameter(&"has_metal_tex")
+		var has_metal: bool = (hm_v is bool) and (hm_v as bool)
+		# Configure vertical molten-seam axis bounds from mesh AABB (head_u stays in crimson-tangerine band, avoiding whitehot clipping on gauntlets/helmet)
+		if has_metal or mc == 4:
+			var ab_y: Vector2 = (sm_aabb_y.get(sm, Vector2(0.0, 2.06)) as Vector2) if sm_aabb_y.has(sm) else Vector2(0.0, 2.06)
+			var ab_h: float = maxf(ab_y.y - ab_y.x, 0.5)
+			sm.set_shader_parameter(&"tempered_axis", Vector3.UP)
+			sm.set_shader_parameter(&"tempered_min", ab_y.x + ab_h * 0.10)
+			sm.set_shader_parameter(&"tempered_max", ab_y.x + ab_h * 1.48)
+		_boss_p2_saved_sm.append({
+			"sm": sm,
+			"has_emit_tex": has_emit,
+			"has_metal_tex": has_metal,
+			"mat_class": mc,
+			"params": saved_params,
+		})
+	# Fallback / crown / emissive accent pass for non-shader StandardMaterial3D gear (weapons excluded; 0 lights, 0 leaked RIDs)
+	var use_std_fallback: bool = _boss_p2_saved_sm.is_empty()
+	if is_instance_valid(rig_root) and rig_root is Node:
+		var stk: Array[Node] = [rig_root]
+		while not stk.is_empty():
+			var cur: Node = stk.pop_back()
+			if cur is MeshInstance3D:
+				var mi := cur as MeshInstance3D
+				var mlow: String = mi.name.to_lower()
+				if not mlow.contains("shadow") and not mlow.contains("cloak") and not mlow.contains("cape") and not _is_boss_p2_weapon_node(mi):
+					var is_crown: bool = _is_boss_p2_crown_node(mi)
+					var orig_ovr: Material = mi.material_override
+					var sc: int = mi.mesh.get_surface_count() if mi.mesh != null else 0
+					var touched: bool = false
+					var orig_surfs: Array = []
+					if orig_ovr is StandardMaterial3D and not _boss_p2_weapon_mats.has(orig_ovr):
+						var s_o := orig_ovr as StandardMaterial3D
+						if not _is_weapon_name(s_o.resource_name) and (use_std_fallback or s_o.emission_enabled or is_crown):
+							var dup_o := s_o.duplicate() as StandardMaterial3D
+							if dup_o != null:
+								var tier_o: int = 2 if s_o.emission_enabled else (1 if is_crown else 0)
+								dup_o.emission_enabled = true
+								mi.material_override = dup_o
+								_boss_p2_live_std.append({"mat": dup_o, "tier": tier_o})
+								touched = true
+					elif orig_ovr == null and sc > 0:
+						for si in range(sc):
+							orig_surfs.append(mi.get_surface_override_material(si))
+						for si in range(sc):
+							var act_m: Material = mi.get_active_material(si)
+							if act_m is StandardMaterial3D and not _boss_p2_weapon_mats.has(act_m):
+								var s_m := act_m as StandardMaterial3D
+								if not _is_weapon_name(s_m.resource_name) and (use_std_fallback or s_m.emission_enabled or is_crown):
+									var dup_s := s_m.duplicate() as StandardMaterial3D
+									if dup_s != null:
+										var tier_s: int = 2 if s_m.emission_enabled else (1 if is_crown else 0)
+										dup_s.emission_enabled = true
+										mi.set_surface_override_material(si, dup_s)
+										_boss_p2_live_std.append({"mat": dup_s, "tier": tier_s})
+										touched = true
+					if touched:
+						_boss_p2_saved_std.append({
+							"mi": mi,
+							"orig_override": orig_ovr,
+							"orig_surfaces": orig_surfs,
+						})
+			for ch in cur.get_children():
+				stk.append(ch)
+	_update_boss_phase2_glow_pulse()
+
+func _restore_boss_phase2_glow() -> void:
+	for raw_e in _boss_p2_saved_sm:
+		if not (raw_e is Dictionary):
+			continue
+		var entry := raw_e as Dictionary
+		var sm_v: Variant = entry.get("sm")
+		if not (is_instance_valid(sm_v) and sm_v is ShaderMaterial):
+			continue
+		var sm := sm_v as ShaderMaterial
+		var params_v: Variant = entry.get("params")
+		if params_v is Dictionary:
+			var params := params_v as Dictionary
+			for pk: StringName in _BOSS_P2_PARAM_KEYS:
+				if params.has(pk):
+					sm.set_shader_parameter(pk, params[pk])
+	_boss_p2_saved_sm.clear()
+	_boss_p2_weapon_mats.clear()
+	for raw_s in _boss_p2_saved_std:
+		if not (raw_s is Dictionary):
+			continue
+		var s_ent := raw_s as Dictionary
+		var mi_v: Variant = s_ent.get("mi")
+		if not (is_instance_valid(mi_v) and mi_v is MeshInstance3D):
+			continue
+		var mi := mi_v as MeshInstance3D
+		var orig_ovr_v: Variant = s_ent.get("orig_override")
+		mi.material_override = (orig_ovr_v as Material) if (orig_ovr_v is Material) else null
+		if mi.mesh != null:
+			var surfs_v: Variant = s_ent.get("orig_surfaces")
+			if surfs_v is Array:
+				var surfs := surfs_v as Array
+				var sc: int = mini(surfs.size(), mi.mesh.get_surface_count())
+				for si in range(sc):
+					var sv: Variant = surfs[si]
+					mi.set_surface_override_material(si, (sv as Material) if (sv is Material) else null)
+	_boss_p2_saved_std.clear()
+	_boss_p2_live_std.clear()
+
+func _update_boss_phase2_glow_pulse() -> void:
+	if not _boss_phase2_glow_active:
+		return
+	var p: float = 0.5 + 0.5 * sin(anim_time * 5.2)
+	var rim_vec := Vector3(lerpf(1.05, 1.35, p), lerpf(0.24, 0.36, p), lerpf(0.018, 0.035, p))
+	var acc_vec := Vector3(lerpf(1.00, 1.30, p), lerpf(0.20, 0.32, p), lerpf(0.015, 0.030, p))
+	var emit_vec := Vector3(1.0, lerpf(0.28, 0.38, p), lerpf(0.025, 0.055, p))
+	var fg_val: float = lerpf(0.90, 1.0, p)
+	var rim_b: float = lerpf(1.65, 2.35, p)
+	var temp_amt: float = lerpf(0.60, 0.76, p)
+	for raw_e in _boss_p2_saved_sm:
+		if not (raw_e is Dictionary):
+			continue
+		var entry := raw_e as Dictionary
+		var sm_v: Variant = entry.get("sm")
+		if not (is_instance_valid(sm_v) and sm_v is ShaderMaterial):
+			continue
+		var sm := sm_v as ShaderMaterial
+		var has_emit: bool = bool(entry.get("has_emit_tex", false))
+		var has_metal: bool = bool(entry.get("has_metal_tex", false))
+		var mc: int = int(entry.get("mat_class", 7))
+		sm.set_shader_parameter(&"fire_glow", fg_val)
+		sm.set_shader_parameter(&"is_hero_doll", true)
+		sm.set_shader_parameter(&"rim_boost", rim_b)
+		sm.set_shader_parameter(&"hero_rim_col", rim_vec)
+		sm.set_shader_parameter(&"hero_accent_col", acc_vec)
+		sm.set_shader_parameter(&"hero_accent_amt", 1.0)
+		if has_metal or mc == 4:
+			sm.set_shader_parameter(&"tempered_amount", temp_amt)
+		if has_emit:
+			sm.set_shader_parameter(&"emission_color", emit_vec)
+			sm.set_shader_parameter(&"emission_energy", lerpf(4.2, 5.6, p))
+		elif (mc == 7 or mc == 6) and not has_metal:
+			sm.set_shader_parameter(&"emission_color", Vector3(0.88, 0.20, 0.015))
+			sm.set_shader_parameter(&"emission_energy", lerpf(0.14, 0.24, p))
+	var gem_col: Color = Color(1.0, 0.24, 0.02).lerp(Color(1.0, 0.42, 0.06), p)
+	var metal_col: Color = Color(0.92, 0.20, 0.015).lerp(Color(1.0, 0.30, 0.03), p)
+	for raw_ls in _boss_p2_live_std:
+		if not (raw_ls is Dictionary):
+			continue
+		var ls := raw_ls as Dictionary
+		var st_v: Variant = ls.get("mat")
+		if is_instance_valid(st_v) and st_v is StandardMaterial3D:
+			var st := st_v as StandardMaterial3D
+			var tier: int = int(ls.get("tier", 0))
+			if tier == 2:
+				st.emission = gem_col
+				st.emission_energy_multiplier = lerpf(1.65, 2.35, p)
+			elif tier == 1:
+				st.emission = metal_col
+				st.emission_energy_multiplier = lerpf(0.16, 0.28, p)
+			else:
+				st.emission = metal_col
+				st.emission_energy_multiplier = lerpf(0.24, 0.40, p)
+
+func set_ledge_teeter(enabled: bool) -> void:
+	_ledge_teeter_active = enabled
+	if enabled:
+		_urgent_render = true
+	elif _rig_sleeping:
+		_ledge_teeter_blend = 0.0
+
+func _add_skel_bone_rot(bone_idx: int, euler_skel_rad: Vector3) -> void:
+	if not (is_instance_valid(glb_skeleton) and glb_skeleton is Skeleton3D):
+		return
+	if bone_idx < 0 or bone_idx >= glb_skeleton.get_bone_count() or euler_skel_rad.length_squared() < 1e-8:
+		return
+	var p_idx: int = glb_skeleton.get_bone_parent(bone_idx)
+	var p_gq: Quaternion = glb_skeleton.get_bone_global_pose(p_idx).basis.get_rotation_quaternion() if p_idx >= 0 else Quaternion.IDENTITY
+	var cur_q: Quaternion = glb_skeleton.get_bone_pose_rotation(bone_idx)
+	var cur_gq: Quaternion = glb_skeleton.get_bone_global_pose(bone_idx).basis.get_rotation_quaternion()
+	var new_gq: Quaternion = (Quaternion.from_euler(euler_skel_rad) * cur_gq).normalized()
+	var new_q: Quaternion = (p_gq.inverse() * new_gq).normalized()
+	var add_q: Quaternion = (cur_q.inverse() * new_q).normalized()
+	glb_skeleton.set_bone_pose_rotation(bone_idx, new_q)
+	if _prev_living_rot.has(bone_idx):
+		_prev_living_rot[bone_idx] = ((_prev_living_rot[bone_idx] as Quaternion) * add_q).normalized()
+	else:
+		_prev_living_rot[bone_idx] = add_q
+
+func _apply_ledge_teeter() -> void:
+	var w: float = _ledge_teeter_blend * _ledge_teeter_blend * (3.0 - 2.0 * _ledge_teeter_blend)
+	if w <= 0.002:
+		return
+	var ph: float = _ledge_teeter_phase
+	var s1: float = sin(ph)
+	var c1: float = cos(ph)
+	var s2: float = sin(ph * 0.58 + 0.7)
+	# Frantic torso balance wobble & head pitch-down glance toward the drop
+	_add_skel_bone_rot(glb_spine_bone, Vector3((-0.10 + 0.16 * s2) * w, 0.12 * s1 * w, 0.20 * s1 * w))
+	_add_skel_bone_rot(glb_chest_bone, Vector3((-0.14 + 0.22 * c1) * w, -0.16 * s1 * w, 0.26 * c1 * w))
+	_add_skel_bone_rot(glb_head_bone, Vector3((0.28 - 0.12 * s2) * w, 0.14 * c1 * w, -0.18 * s1 * w))
+	# Counter-rotating frantic arm windmills in skeleton space (safe across KayKit/Mixamo/AAA rigs)
+	_add_skel_bone_rot(glb_arm_l_bone, Vector3(0.95 * s1 * w, 0.45 * c1 * w, (-1.05 - 0.35 * c1) * w))
+	_add_skel_bone_rot(glb_arm_r_bone, Vector3(-0.95 * s1 * w, -0.45 * c1 * w, (1.05 + 0.35 * c1) * w))
+	_add_skel_bone_rot(glb_forearm_l_bone, Vector3(0.45 * c1 * w, 0.0, -0.25 * w))
+	_add_skel_bone_rot(glb_forearm_r_bone, Vector3(-0.45 * c1 * w, 0.0, 0.25 * w))
 
 func _add_bone_rot(bone_idx: int, euler_rad: Vector3) -> void:
 	if glb_skeleton == null or bone_idx < 0:
@@ -3583,6 +4444,9 @@ func _update_foot_grounding(delta: float) -> void:
 	if not _ground_initialized:
 		_ground_sink_y = target_sink
 		_ground_initialized = true
+	elif _foundry_action_clip == "aaa/Zipline_Hang" or _foundry_action_clip == "aaa/Flume_Catch_Vault":
+		# Keep authored suspended/vaulting vertical offset without slamming boots to Y=0!
+		_ground_sink_y = lerpf(_ground_sink_y, 0.0, clampf(delta * 14.0, 0.0, 1.0))
 	elif jump_timer > 0.0 or dash_timer > 0.0:
 		# Preserve authored vertical lift during jumps & dodge-rolls while preventing underground sink!
 		if target_sink < _ground_sink_y:
@@ -3601,7 +4465,7 @@ func _update_two_hand_weapon_grip(delta: float) -> void:
 	if glb_skeleton == null or glb_hand_r_bone < 0 or glb_hand_l_bone < 0:
 		return
 	var anim_low: String = _last_glb_anim.to_lower()
-	var is_2h_pose: bool = anim_low.contains("2h_") or anim_low.contains("torvald_ram") or is_braced or _motion_foundation_used_frame
+	var is_2h_pose: bool = _ledge_teeter_blend < 0.05 and (anim_low.contains("2h_") or anim_low.contains("torvald_ram") or is_braced or _motion_foundation_used_frame or _foundry_action_clip == "aaa/Flume_Slide")
 	var target_b: Basis = _wpn_2h_rest_basis
 	var target_p: Vector3 = Vector3(0.0, -0.02, 0.0) if _has_baked_pbr_rig else Vector3(0.0, 0.02, 0.0)
 	if is_2h_pose:
@@ -3803,6 +4667,18 @@ func _process(delta: float) -> void:
 	# Smoothly update diegetic hero doll visuals (Vesper reagent vials, Torvald forge glow, Nyx shadow rim, Seraphina Chronos aura)
 	if archetype == "HERO":
 		_apply_doll_diegetic_visuals(delta)
+	if _tempered_weapon_active:
+		_update_tempered_weapon_pulse()
+	if _boss_phase2_glow_active:
+		_update_boss_phase2_glow_pulse()
+	if _ledge_teeter_active:
+		_ledge_teeter_blend = minf(1.0, _ledge_teeter_blend + delta * 10.0)
+	elif _ledge_teeter_blend > 0.0:
+		_ledge_teeter_blend = maxf(0.0, _ledge_teeter_blend - delta * 9.0)
+		if _ledge_teeter_blend < 0.002:
+			_ledge_teeter_blend = 0.0
+	if _ledge_teeter_blend > 0.002:
+		_ledge_teeter_phase = fmod(_ledge_teeter_phase + delta * 15.5, TAU * 100.0)
 
 	# 2nd-order true directional inertial cloak, flowing hair & Crucible Hip Lantern physics!
 	# Reacts accurately to character-local forward sprint, backpedal (settles forward/down instead of streaming back!),
@@ -3904,10 +4780,44 @@ func _process(delta: float) -> void:
 		var full_body_busy: bool = false
 		var base_dt: float = delta
 		var upper_dt: float = 0.0
+		_work_idle_active = false
+		var work_idle_allowed: bool = (
+			_work_idle_clip != ""
+			and glb_anim_player.has_animation(_work_idle_clip)
+			and not showcase_spin
+			and _vitality_ratio > 0.001
+			and _doll_readiness <= 0.05
+			and attack_timer <= 0.0 and kick_timer <= 0.0 and dash_timer <= 0.0
+			and throw_timer <= 0.0 and interact_timer <= 0.0 and cast_timer <= 0.0
+			and hit_timer <= 0.0 and jump_timer <= 0.0
+			and _full_action_clip == "" and _upper_clip_name == "" and not _windup_active
+		)
+
+		# 0) Bespoke Foundry Action Override (flume slide/vault, zipline hang, wheel crank, armor-shatter roar)
+		if _foundry_action_clip != "":
+			if not glb_anim_player.has_animation(_foundry_action_clip):
+				clear_foundry_action()
+			else:
+				var f_step: float = 0.0 if _hitstop_timer > 0.0 else delta
+				_foundry_action_elapsed += f_step
+				if _foundry_action_hold_sec > 0.0 and _foundry_action_elapsed >= _foundry_action_hold_sec:
+					clear_foundry_action()
+				else:
+					full_body_busy = true
+					glb_anim_player.speed_scale = 1.0
+					if glb_anim_player.current_animation != _foundry_action_clip:
+						glb_anim_player.play(_foundry_action_clip, 0.08)
+					if not _foundry_action_is_loop and _foundry_action_clip_len > 0.01:
+						var cur_p: float = glb_anim_player.current_animation_position
+						var max_p: float = maxf(0.0, _foundry_action_clip_len - 0.0005)
+						base_dt = maxf(0.0, minf(f_step, max_p - cur_p))
+					else:
+						base_dt = f_step
+					_last_glb_anim = _foundry_action_clip
 
 		if _aaa_lib_mounted:
 			# 1) Full-Body Committed Action Track (full non-amputated arc with cancelable recovery tail!)
-			if _full_action_clip != "":
+			if not full_body_busy and _full_action_clip != "":
 				var u_full: float = clampf(_full_action_elapsed / maxf(0.08, _full_action_duration), 0.0, 1.0)
 				var warp_f: float = _eval_combat_speed_warp(u_full, _full_action_weight) if (not _full_action_clip.contains("Turn_") and not _full_action_clip.contains("Jump_") and not _full_action_clip.contains("Dodge_")) else 1.25
 				var step_dt: float = 0.0 if _hitstop_timer > 0.0 else (delta * warp_f)
@@ -3995,7 +4905,10 @@ func _process(delta: float) -> void:
 						var stop_blend: float = 0.24 if _is_sprinting_gait else 0.26
 						_was_idle_frame = true
 						_step_pause_t = minf(10.0, _step_pause_t + delta)
-						if not mdb_drives_loco:
+						if work_idle_allowed:
+							_work_idle_active = true
+							_play_glb_anim_if_exists([_work_idle_clip], 1.0, stop_blend)
+						elif not mdb_drives_loco:
 							_play_glb_anim_if_exists(_pick_idle_candidates(), 0.88, stop_blend)
 
 			# 5) Upper-Body Layered Action Track (seamless Flask Throw, Bellows Blast, Staff Lance, Stasis, Quick Dirks, Hit Flinch while moving!)
@@ -4013,7 +4926,7 @@ func _process(delta: float) -> void:
 					_upper_blend_w = minf(fade_in, fade_out)
 			else:
 				_upper_blend_w = maxf(0.0, _upper_blend_w - delta * 12.0)
-		else:
+		elif not full_body_busy:
 			# Legacy KayKit fallback when humanoid_aaa_anims.glb is absent
 			if hit_timer > 0.0:
 				full_body_busy = true
@@ -4045,6 +4958,9 @@ func _process(delta: float) -> void:
 				_play_glb_anim_if_exists(loco_pick2[0] as Array, float(loco_pick2[1]), 0.24, 0.0)
 			elif is_braced:
 				_play_glb_anim_if_exists(["blocking", "block", "guard", "idle"], 1.0, 0.16)
+			elif work_idle_allowed:
+				_work_idle_active = true
+				_play_glb_anim_if_exists([_work_idle_clip], 1.0, 0.22)
 			else:
 				_play_glb_anim_if_exists(_pick_idle_candidates(), 0.90, 0.26)
 
@@ -4076,7 +4992,7 @@ func _process(delta: float) -> void:
 				_combat_exit_blend = 0.0
 			_combat_exit_blend = minf(1.0, _combat_exit_blend + delta / 0.14)
 
-		if use_motion_foundation and not full_body_busy:
+		if use_motion_foundation and not full_body_busy and not _work_idle_active:
 			motion_matched_base = _motion_matcher.update_and_apply(
 				glb_skeleton, _core_bone_indices, delta,
 				mocap_vel_xz, mocap_des_xz, current_yaw, target_yaw,
@@ -4145,7 +5061,9 @@ func _process(delta: float) -> void:
 		if motion_matched_base or in_standing_pivot:
 			_apply_hero_weapon_carry_poise(0.0 if in_standing_pivot else move_ratio, full_body_busy and not in_standing_pivot, _upper_blend_w > 0.05)
 		# 5) 4-Stage Anatomical Breathing Wave, Exertion, Landing Compression & Impact Recoil!
-		_apply_living_motion(delta, move_ratio, full_body_busy and not in_standing_pivot)
+		_apply_living_motion(delta, move_ratio, (full_body_busy and not in_standing_pivot) or _work_idle_active)
+		if _ledge_teeter_blend > 0.002:
+			_apply_ledge_teeter()
 
 		# 5b) Sprint-Brake & 180-deg Hairpin Cut Scuff/Weight Detection (exact lead-boot dust + hip drop + chest pitch-back!)
 		var root_w_pos: Vector3 = _world_pos_3d if _has_world_pos_3d else (rig_root.global_position if is_instance_valid(rig_root) else Vector3.ZERO)
@@ -4190,14 +5108,15 @@ func _process(delta: float) -> void:
 			var is_micro_step_now: bool = (_motion_matcher != null and _motion_matcher.is_micro_stepping)
 			_phys_springs.step_and_apply(
 				glb_skeleton, delta, local_vel_xz, local_acc_xz, _yaw_vel, aim_diff,
-				_surface_kind, _last_near_chasm, chasm_loc, combat_busy_real, _upper_blend_w > 0.05, _lod_tier,
+				_surface_kind, _last_near_chasm, chasm_loc, combat_busy_real or _work_idle_active, _upper_blend_w > 0.05, _lod_tier,
 				_last_terrain_normal, current_yaw, is_micro_step_now
 			)
 
 		# 7) World-Space Foot-Lock, Pelvis Drop, Analytical 2-Bone 6-Riser Ramp Leg IK, Standing Aim-Steps & Exact Heel-Strike Signals!
 		var used_analytical_foot_ik: bool = false
 		if use_motion_foundation and _ik_solver != null and _lod_tier <= 1 and is_instance_valid(glb_model_inst):
-			var is_airborne: bool = (jump_timer > 0.0 or dash_timer > 0.0 or not _grounded_3d)
+			var foundry_air_clip: bool = (_foundry_action_clip == "aaa/Zipline_Hang" or _foundry_action_clip == "aaa/Flume_Catch_Vault" or _foundry_action_clip == "aaa/Flume_Slide")
+			var is_airborne: bool = (jump_timer > 0.0 or dash_timer > 0.0 or not _grounded_3d or foundry_air_clip)
 			if not is_airborne:
 				glb_model_inst.position.y = 0.0
 				var contacts_now: PackedByteArray = _motion_matcher.last_contacts if motion_matched_base else PackedByteArray([1, 1, 1, 1])
@@ -4229,7 +5148,8 @@ func _process(delta: float) -> void:
 		# 8) Two-Handed Forge Maul Grip: Analytical 2-Bone Bilateral Cross-Body Carry + 2nd-Order Inertia + Offhand IK + Haft Alignment!
 		if hero_style == "2H":
 			if use_motion_foundation and _ik_solver != null and is_instance_valid(_wpn_2h_grip_socket):
-				var grip_on: bool = (interact_timer <= 0.0 and throw_timer <= 0.0)
+				var foundry_free_hands: bool = (_foundry_action_clip != "" and _foundry_action_clip != "aaa/Flume_Slide")
+				var grip_on: bool = (interact_timer <= 0.0 and throw_timer <= 0.0 and not foundry_free_hands and not _work_idle_active and _ledge_teeter_blend < 0.05)
 				_ik_solver.solve_two_hand_offhand_grip(glb_skeleton, _wpn_2h_grip_socket, grip_on, delta, motion_matched_base or in_standing_pivot)
 				if grip_on and (motion_matched_base or in_standing_pivot) and not combat_busy_real and _upper_blend_w <= 0.05 and (absf(_wpn_lag_x) > 0.0005 or absf(_wpn_lag_z) > 0.0005):
 					var ex2_u: float = clampf(_combat_exit_blend, 0.0, 1.0)
@@ -4311,3 +5231,17 @@ func _process(delta: float) -> void:
 			left_arm.rotation.y = lerpf(left_arm.rotation.y, 0.0, delta * 10.0)
 			right_arm.rotation.x = lerpf(right_arm.rotation.x, -0.20 - breath * 0.07, delta * 10.0)
 			right_arm.rotation.y = lerpf(right_arm.rotation.y, 0.0, delta * 10.0)
+	if _ledge_teeter_blend > 0.002:
+		var tw: float = _ledge_teeter_blend * _ledge_teeter_blend * (3.0 - 2.0 * _ledge_teeter_blend)
+		var tph: float = _ledge_teeter_phase
+		torso.rotation.z = sin(tph) * 0.34 * tw
+		torso.rotation.x += (-0.12 + cos(tph) * 0.24) * tw
+		left_arm.rotation.z = (-1.15 - cos(tph) * 0.40) * tw
+		right_arm.rotation.z = (1.15 + cos(tph) * 0.40) * tw
+		left_arm.rotation.x = sin(tph) * 1.15 * tw
+		right_arm.rotation.x = -sin(tph) * 1.15 * tw
+	else:
+		var rz_lerp: float = clampf(delta * 12.0, 0.0, 1.0)
+		torso.rotation.z = lerpf(torso.rotation.z, 0.0, rz_lerp)
+		left_arm.rotation.z = lerpf(left_arm.rotation.z, 0.0, rz_lerp)
+		right_arm.rotation.z = lerpf(right_arm.rotation.z, 0.0, rz_lerp)

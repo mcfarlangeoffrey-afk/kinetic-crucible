@@ -61,6 +61,19 @@ static func cleanup(container: Node) -> void:
 		container.remove_child(ch)
 		ch.queue_free()
 
+static func _wire_title_btn_audio(btn: BaseButton, sfx_ref: AudioFX, click_cue: String = "ui_click", click_db: float = -8.0) -> void:
+	if btn == null or sfx_ref == null:
+		return
+	btn.mouse_entered.connect(func():
+		if is_instance_valid(sfx_ref):
+			sfx_ref.play("ui_hover", -14.0)
+	)
+	if click_cue != "":
+		btn.pressed.connect(func():
+			if is_instance_valid(sfx_ref):
+				sfx_ref.play(click_cue, click_db)
+		)
+
 static func build_title_overlay(
 	container: PanelContainer,
 	has_save: bool,
@@ -74,9 +87,13 @@ static func build_title_overlay(
 	on_puzzle_trial: Callable = Callable(),
 	on_cycle_hero: Callable = Callable(),
 	on_sandbox: Callable = Callable(),
-	on_map_maker: Callable = Callable()
+	on_map_maker: Callable = Callable(),
+	sfx_ref: AudioFX = null,
+	on_custom_maps: Callable = Callable()
 ) -> void:
 	cleanup(container)
+	if sfx_ref != null and is_instance_valid(sfx_ref):
+		sfx_ref.set_music_state("TITLE", 0.0)
 
 	var root := Control.new()
 	root.custom_minimum_size = Vector2(860, 480)
@@ -214,6 +231,7 @@ static func build_title_overlay(
 		b_prev.add_theme_stylebox_override("normal", arrow_sb)
 		b_prev.add_theme_stylebox_override("hover", arrow_sb)
 		b_prev.pressed.connect(func(): on_cycle_hero.call(-1))
+		_wire_title_btn_audio(b_prev, sfx_ref, "ui_tab", -8.0)
 		name_row.add_child(b_prev)
 	var h_name := Label.new()
 	h_name.text = "%s %s" % [g_icon, str(hero_data.get("heroName", "Kaelen"))]
@@ -232,6 +250,7 @@ static func build_title_overlay(
 		b_next.add_theme_stylebox_override("normal", arrow_sb)
 		b_next.add_theme_stylebox_override("hover", arrow_sb)
 		b_next.pressed.connect(func(): on_cycle_hero.call(1))
+		_wire_title_btn_audio(b_next, sfx_ref, "ui_tab", -8.0)
 		name_row.add_child(b_next)
 	hc_vb.add_child(name_row)
 
@@ -319,6 +338,7 @@ static func build_title_overlay(
 		b_cont.add_theme_font_size_override("font_size", 15)
 		_style_title_btn(b_cont, Color("#22c55e"), Color(0.05, 0.16, 0.10, 0.96), Color("#86efac"))
 		b_cont.pressed.connect(on_continue)
+		_wire_title_btn_audio(b_cont, sfx_ref, "ui_confirm", -6.5)
 		right_vb.add_child(b_cont)
 
 	var b_new := Button.new()
@@ -327,29 +347,66 @@ static func build_title_overlay(
 	b_new.add_theme_font_size_override("font_size", 17)
 	_style_title_btn(b_new, Color("#f59e0b"), Color(0.22, 0.10, 0.03, 0.96), Color("#fef08a"))
 	b_new.pressed.connect(on_new_run)
+	_wire_title_btn_audio(b_new, sfx_ref, "ui_confirm", -6.0)
 	right_vb.add_child(b_new)
 
-	if on_sandbox.is_valid() or on_map_maker.is_valid():
+	if on_sandbox.is_valid() or on_map_maker.is_valid() or on_custom_maps.is_valid():
+		var lab_count: int = (1 if on_sandbox.is_valid() else 0) + (1 if on_map_maker.is_valid() else 0) + (1 if on_custom_maps.is_valid() else 0)
+		var is_three_lab: bool = lab_count >= 3
+		var lab_font_sz: int = 12 if is_three_lab else 13
 		var lab_row := HBoxContainer.new()
-		lab_row.add_theme_constant_override("separation", 10)
+		lab_row.add_theme_constant_override("separation", 6 if is_three_lab else 10)
 		if on_sandbox.is_valid():
 			var b_sb := Button.new()
 			b_sb.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 			b_sb.custom_minimum_size = Vector2(0, 42)
-			b_sb.text = "Proving Grounds · Sandbox"
-			b_sb.add_theme_font_size_override("font_size", 13)
+			b_sb.text = "Proving Grounds" if is_three_lab else "Proving Grounds · Sandbox"
+			b_sb.tooltip_text = "Proving Grounds · Sandbox"
+			b_sb.add_theme_font_size_override("font_size", lab_font_sz)
 			_style_title_btn(b_sb, Color("#38bdf8"), Color(0.04, 0.12, 0.20, 0.96), Color("#bae6fd"))
+			if is_three_lab:
+				for st_k in ["normal", "hover", "pressed"]:
+					var sb_st: StyleBoxFlat = b_sb.get_theme_stylebox(st_k) as StyleBoxFlat
+					if sb_st != null:
+						sb_st.content_margin_left = 6
+						sb_st.content_margin_right = 6
 			b_sb.pressed.connect(on_sandbox)
+			_wire_title_btn_audio(b_sb, sfx_ref, "ui_click", -8.0)
 			lab_row.add_child(b_sb)
 		if on_map_maker.is_valid():
 			var b_mm := Button.new()
 			b_mm.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 			b_mm.custom_minimum_size = Vector2(0, 42)
-			b_mm.text = "Map Studio · Curated Maker"
-			b_mm.add_theme_font_size_override("font_size", 13)
+			b_mm.text = "Map Studio" if is_three_lab else "Map Studio · Curated Maker"
+			b_mm.tooltip_text = "Map Studio · Curated Maker"
+			b_mm.add_theme_font_size_override("font_size", lab_font_sz)
 			_style_title_btn(b_mm, Color("#c89b44"), Color(0.18, 0.11, 0.04, 0.96), Color("#fef08a"))
+			if is_three_lab:
+				for st_k in ["normal", "hover", "pressed"]:
+					var mm_st: StyleBoxFlat = b_mm.get_theme_stylebox(st_k) as StyleBoxFlat
+					if mm_st != null:
+						mm_st.content_margin_left = 6
+						mm_st.content_margin_right = 6
 			b_mm.pressed.connect(on_map_maker)
+			_wire_title_btn_audio(b_mm, sfx_ref, "ui_click", -8.0)
 			lab_row.add_child(b_mm)
+		if on_custom_maps.is_valid():
+			var b_cm := Button.new()
+			b_cm.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+			b_cm.custom_minimum_size = Vector2(0, 42)
+			b_cm.text = "Custom Maps"
+			b_cm.tooltip_text = "Browse, Play & Import Custom / Curated Maps"
+			b_cm.add_theme_font_size_override("font_size", lab_font_sz)
+			_style_title_btn(b_cm, Color("#2dd4bf"), Color(0.04, 0.15, 0.14, 0.96), Color("#99f6e4"))
+			if is_three_lab:
+				for st_k in ["normal", "hover", "pressed"]:
+					var cm_st: StyleBoxFlat = b_cm.get_theme_stylebox(st_k) as StyleBoxFlat
+					if cm_st != null:
+						cm_st.content_margin_left = 6
+						cm_st.content_margin_right = 6
+			b_cm.pressed.connect(on_custom_maps)
+			_wire_title_btn_audio(b_cm, sfx_ref, "ui_click", -8.0)
+			lab_row.add_child(b_cm)
 		right_vb.add_child(lab_row)
 
 	var sub_row := HBoxContainer.new()
@@ -363,6 +420,7 @@ static func build_title_overlay(
 	b_hero.add_theme_font_size_override("font_size", 13)
 	_style_title_btn(b_hero, Color("#64748b"), Color(0.08, 0.11, 0.18, 0.95), Color("#e2e8f0"))
 	b_hero.pressed.connect(on_pick_hero)
+	_wire_title_btn_audio(b_hero, sfx_ref, "ui_tab", -8.0)
 	sub_row.add_child(b_hero)
 
 	if on_puzzle_trial.is_valid():
@@ -373,6 +431,7 @@ static func build_title_overlay(
 		b_puz.add_theme_font_size_override("font_size", 13)
 		_style_title_btn(b_puz, Color("#0ea5e9"), Color(0.05, 0.13, 0.22, 0.95), Color("#bae6fd"))
 		b_puz.pressed.connect(on_puzzle_trial)
+		_wire_title_btn_audio(b_puz, sfx_ref, "ui_click", -8.0)
 		sub_row.add_child(b_puz)
 
 	# 3) Bottom Footer Strip

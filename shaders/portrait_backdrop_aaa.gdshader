@@ -17,7 +17,7 @@ uniform float u_rack_focus : hint_range(0.0, 1.0) = 0.0;
 uniform float u_gas_haze : hint_range(0.0, 1.0) = 0.0;
 uniform float u_stealth_conceal : hint_range(0.0, 1.0) = 0.0;
 
-// Live 3D Dungeon World Bokeh Feed (96x96 shared World3D camera positioned at the player doll looking into the arena!)
+// Live 3D Dungeon World Bokeh Feed (64x64–128x128 shared World3D camera positioned at the player doll looking into the arena!)
 // When use_live_world == 0.0 (Title/Hero Select/HD-2D Classic/QA beauty shots), renders the procedural Gothic cathedral backdrop.
 uniform sampler2D live_world_tex : source_color, filter_linear, repeat_disable;
 uniform float use_live_world : hint_range(0.0, 1.0) = 0.0;
@@ -53,12 +53,12 @@ void fragment() {
 	vec2 p = UV * 2.0 - 1.0;
 	float r = length(p * vec2(0.95, 1.05));
 
-	// Live 3D Dungeon f/2.0 Cinema Depth-of-Field Mode (96x96 live world feed with head-turn parallax + 7-tap optical hex bokeh + zero-cost whip-pan smear!)
+	// Live 3D Dungeon f/2.0 Cinema Depth-of-Field Mode (64x64–128x128 live world feed with head-turn parallax + 7-tap optical hex bokeh + zero-cost whip-pan smear!)
 	if (use_live_world > 0.01) {
 		// Unrolled 7-tap rotated hexagonal/circular optical bokeh disc (1 center + 6 hex ring taps at 60 deg spacing)
 		// Rapid hero spins elongate the horizontal disc axis cleanly for cinema whip-pan motion blur at 0 extra taps!
 		// Rear-view threats rack-focus the disc tighter so danger behind the hero's shoulders sharpens cleanly!
-		float r_a = mix(0.013 + u_chronos_glow * 0.007, 0.0042, u_rack_focus);
+		float r_a = mix(0.009 + u_chronos_glow * 0.006, 0.0038, u_rack_focus);
 		vec2 r_pan = vec2(r_a * (1.0 + u_pan_blur * 1.45), r_a);
 		vec2 uv_c = clamp(UV + u_parallax_uv, vec2(0.02), vec2(0.98));
 		vec3 s0 = texture(live_world_tex, uv_c).rgb;

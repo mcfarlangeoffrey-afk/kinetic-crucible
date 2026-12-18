@@ -33,6 +33,18 @@ uniform float cutaway_rz = 6.4;
 uniform float foundry_mode : hint_range(0.0, 1.0) = 0.0;
 uniform float bellows_pulse : hint_range(0.0, 1.0) = 0.0;
 
+uniform sampler2D gi_tex : hint_default_black, filter_linear, repeat_disable;
+uniform float gi_strength : hint_range(0.0, 2.5) = 0.0;
+uniform sampler2D history_tex : hint_default_black, filter_linear, repeat_disable;
+uniform float history_strength : hint_range(0.0, 1.5) = 0.0;
+uniform sampler2D gobo_tex : hint_default_white, filter_linear_mipmap, repeat_enable;
+uniform vec4 gobo_weights = vec4(0.0);
+uniform float gobo_strength : hint_range(0.0, 0.85) = 0.0;
+uniform float gobo_scale = 0.065;
+uniform vec2 gobo_scroll = vec2(0.012, 0.007);
+uniform float micro_shadow_strength : hint_range(0.0, 0.85) = 0.0;
+uniform vec3 key_light_dir = vec3(-0.42, 0.78, -0.46);
+
 varying vec3 v_world_pos;
 varying vec3 v_world_norm;
 varying vec3 v_vert_col;
@@ -105,10 +117,21 @@ void fragment() {
 	vec3 temp_shift = mix(vec3(0.90, 0.95, 1.08), vec3(1.09, 1.00, 0.90), m1);
 	alb *= biome_tint * temp_shift * mix(0.78, 1.18, patch_n) * v_vert_col;
 
-	// 3b. SFU-Free Zero-Extra-Tap Overhead Shadow Gobos: Cathedral Vault (Abbey) vs Diagonal Iron Gantry Trusses (Foundry)
+	// 3b. Overhead Shadow Gobos: 1-tap chapter gobo_atlas cookie when active, else zero-tap procedural fallback
 	float fm = clamp(foundry_mode, 0.0, 1.0);
 	float bp_pulse = clamp(bellows_pulse, 0.0, 1.0);
-	if (!is_cliff_surface && (parallax_depth > 0.001 || is_wall_surface)) {
+	float gobo_w_sum = gobo_weights.r + gobo_weights.g + gobo_weights.b + gobo_weights.a;
+	if (!is_cliff_surface && gobo_strength > 0.001 && gobo_w_sum > 0.001) {
+		vec2 k_proj = key_light_dir.xz / max(abs(key_light_dir.y), 0.35);
+		vec2 guv = (v_world_pos.xz - k_proj * v_world_pos.y * 0.45) * gobo_scale + gobo_scroll * TIME;
+		vec4 gs = texture(gobo_tex, guv);
+		float inv_gw = 1.0 / max(gobo_w_sum, 0.001);
+		float g_val = clamp(dot(gs, gobo_weights) * inv_gw, 0.0, 1.0);
+		alb *= mix(1.0, mix(0.72, 1.22, g_val), gobo_strength * (abs(v_world_norm.y) < 0.5 ? 0.75 : 0.45));
+		if (gobo_weights.a > 0.01 && abs(v_world_norm.y) < 0.5) {
+			alb *= mix(vec3(1.0), vec3(0.94, 0.98, 1.08), smoothstep(0.60, 0.95, gs.a) * (gobo_weights.a * inv_gw) * gobo_strength * 0.45);
+		}
+	} else if (!is_cliff_surface && (parallax_depth > 0.001 || is_wall_surface)) {
 		float gobo_abbey = 1.0;
 		if (fm < 0.99) {
 			vec2 gp = v_world_pos.xz + vec2(-v_world_pos.y * 0.38, v_world_pos.y * 0.52);
@@ -157,6 +180,30 @@ void fragment() {
 		ao *= mix(0.78, 1.0, mortar_cav);
 		alb *= mix(0.88, 1.05, mortar_cav) + bevel_lip * 0.055;
 		spec_val = mix(0.16, 0.62, mortar_cav);
+		// 2-tap height micro-shadow along key_light_dir (0 taps when micro_shadow_strength == 0.0 in PERFORMANCE!)
+		if (micro_shadow_strength > 0.001 && !use_mesh_uv) {
+			vec3 ld = normalize(key_light_dir);
+			vec3 an_m = abs(v_world_norm);
+			vec2 l_step;
+			float ndl_g;
+			if (an_m.y >= an_m.x && an_m.y >= an_m.z) {
+				l_step = ld.xz;
+				ndl_g = abs(ld.y);
+			} else if (an_m.x >= an_m.z) {
+				l_step = vec2(ld.z, -ld.y);
+				ndl_g = abs(ld.x);
+			} else {
+				l_step = vec2(ld.x, -ld.y);
+				ndl_g = abs(ld.z);
+			}
+			vec2 ms_uv = (l_step / max(ndl_g, 0.45)) * (parallax_depth * uv_scale * 0.65);
+			float hs1 = textureLod(orm_tex, sample_uv + ms_uv * 0.55, 0.5).a;
+			float hs2 = textureLod(orm_tex, sample_uv + ms_uv * 1.15, 1.0).a;
+			float occ_m = max(hs1 - h_stone, (hs2 - h_stone) * 0.72);
+			float micro_sh = 1.0 - clamp(occ_m * 3.4, 0.0, 1.0) * micro_shadow_strength * 0.55;
+			alb *= mix(1.0, micro_sh, 0.62);
+			ao *= mix(1.0, micro_sh, 0.72);
+		}
 	}
 	float rough = clamp(orm.g + rough_bias, 0.14, 0.98);
 	float metal = orm.b;
@@ -189,8 +236,21 @@ void fragment() {
 		spec_val = mix(spec_val, 0.22, soot_g * 0.42 * fm);
 	}
 
-	// 5. Real-time Smooth 3D Fog of War + Hitman Blueprint Architectural Memory!
+	// 4b. Persistent Battlefield History (strictly upward-normal-masked to horizontal non-wall steps/ledges; never smears vertically up walls/pillars)
 	vec2 fov_uv = clamp(v_world_pos.xz / max(map_size_3d, vec2(1.0)), vec2(0.001), vec2(0.999));
+	float hist_up = smoothstep(0.55, 0.78, v_world_norm.y);
+	if (history_strength > 0.001 && !is_cliff_surface && !is_wall_surface && hist_up > 0.001 && d_floor_all < 1.4) {
+		float h_scorch = clamp(texture(history_tex, fov_uv).r * history_strength * hist_up * (1.0 - smoothstep(0.0, 1.35, d_floor_all)) * 0.62, 0.0, 1.0);
+		if (h_scorch > 0.01) {
+			float sc_n = h_scorch * (0.72 + 0.28 * m2);
+			alb = mix(alb, vec3(0.032, 0.028, 0.026), sc_n * 0.75);
+			rough = mix(rough, 0.94, sc_n * 0.82);
+			spec_val = mix(spec_val, 0.14, sc_n * 0.72);
+			ao *= mix(1.0, 0.76, sc_n);
+		}
+	}
+
+	// 5. Real-time Smooth 3D Fog of War + Hitman Blueprint Architectural Memory!
 	vec3 fov = texture(fov_tex, fov_uv).rgb;
 	float vis = max(fov.r, pan_reveal);
 	float expl = max(fov.g, vis);
@@ -204,11 +264,86 @@ void fragment() {
 		final_alb = mix(final_alb, vec3(ml * 0.78, ml * 0.88, ml * 1.12), mem_w * 0.45);
 	}
 	vec3 final_emit = vec3(0.0);
-	if (fm > 0.01 && is_wall_surface && abs(v_world_norm.y) < 0.5) {
-		// Subtle warm breathing furnace bounce kissing lower foundry masonry (zero glow on flat cutaway wall_cap!)
-		float pulse_breath = 0.58 + 0.42 * bp_pulse;
-		float lower_wall = (1.0 - smoothstep(0.0, 1.45, d_floor_all)) * (0.55 + 0.45 * m1);
-		final_emit += vec3(0.44, 0.14, 0.024) * lower_wall * pulse_breath * fm * vis_mult * 0.36;
+	if (is_wall_surface && v_world_norm.y > 0.5) {
+		// Subtle cool overhead slate/bevel sheen on cutaway wall caps so architectural mass reads cleanly instead of pitch-black voids
+		float cap_ndv = clamp(dot(normalize(NORMAL), normalize(VIEW)), 0.0, 1.0);
+		float cap_f = 1.0 - cap_ndv;
+		float cap_f2 = cap_f * cap_f;
+		float cap_bevel = smoothstep(0.42, 0.85, h_stone) * 0.42 + 0.58;
+		if (foundry_mode > 0.5 && v_world_norm.y > 0.85) {
+			// Dark beveled cast-iron cutaway lip (0 extra samplers via fast analytic 2.0m tile edges)
+			vec2 tile_uv = fract(v_world_pos.xz / 2.0);
+			float dx_e = min(tile_uv.x, 1.0 - tile_uv.x);
+			float dz_e = min(tile_uv.y, 1.0 - tile_uv.y);
+			float edge_d = min(dx_e, dz_e);
+			float outer_drop = smoothstep(0.0, 0.030, edge_d);
+			float rim_bevel = smoothstep(0.016, 0.052, edge_d) * (1.0 - smoothstep(0.064, 0.108, edge_d));
+			float inner_groove = smoothstep(0.098, 0.118, edge_d) * (1.0 - smoothstep(0.118, 0.142, edge_d));
+			float is_interior = smoothstep(0.085, 0.155, edge_d);
+			vec2 edge_dir = (dx_e < dz_e) ? vec2((tile_uv.x < 0.5) ? -1.0 : 1.0, 0.0) : vec2(0.0, (tile_uv.y < 0.5) ? -1.0 : 1.0);
+			vec2 key_xz = key_light_dir.xz;
+			float key_xz_len = max(length(key_xz), 0.001);
+			float bevel_key = clamp(dot(edge_dir, key_xz / key_xz_len) * 0.5 + 0.5, 0.25, 1.0);
+			vec3 cap_base = final_alb * mix(0.68, 0.42, is_interior) * (0.86 + 0.14 * outer_drop) * (1.0 - inner_groove * 0.34);
+			vec3 iron_core = vec3(0.024, 0.028, 0.036) * (0.78 + 0.22 * m2) * cap_bevel;
+			vec3 bevel_steel = vec3(0.16, 0.19, 0.24) * (0.65 + 0.55 * bevel_key) * (0.72 + 0.28 * m2);
+			final_alb = mix(max(cap_base, iron_core * vis_mult), bevel_steel * vis_mult, rim_bevel * 0.65);
+			final_emit += (vec3(0.026, 0.031, 0.040) * (0.22 + 0.55 * cap_f2) * is_interior + vec3(0.10, 0.12, 0.16) * rim_bevel * bevel_key * (0.45 + 0.65 * cap_f2)) * cap_bevel * vis_mult * 0.52;
+			rough = mix(min(rough, 0.48), 0.28, rim_bevel);
+			metal = max(metal, mix(0.42, 0.78, rim_bevel));
+			spec_val = mix(0.56, 0.82, rim_bevel);
+			ao *= mix(0.88, 1.0, rim_bevel) * (1.0 - inner_groove * 0.28);
+		} else {
+			vec3 cap_tint = mix(vec3(0.058, 0.072, 0.094), vec3(0.064, 0.070, 0.080), fm);
+			final_alb = max(final_alb, cap_tint * cap_bevel * vis_mult);
+			final_emit += cap_tint * (0.28 + 0.85 * cap_f2) * cap_bevel * vis_mult * 0.44;
+			rough = min(rough, 0.72);
+			spec_val = max(spec_val, 0.42);
+		}
+	} else {
+		if (gi_strength > 0.001) {
+			// True wall/closed-door-occluded 2D GI sampled from the open sub-texel directly facing this wall face (zero back-side bleed!)
+			vec2 gi_uv = clamp((v_world_pos.xz + v_world_norm.xz * 0.50) / max(map_size_3d, vec2(1.0)), vec2(0.001), vec2(0.999));
+			vec4 gi_s = texture(gi_tex, gi_uv);
+			vec3 gi_col = gi_s.rgb * 2.0 * gi_strength;
+			float gi_ao = mix(0.45, 1.0, clamp((gi_s.a - 0.25) * 1.333333, 0.0, 1.0));
+			ao *= gi_ao;
+			float pulse_mod = 0.85 + 0.15 * bp_pulse;
+			float lower_wall = (1.0 - smoothstep(0.0, 2.8, d_floor_all)) * 0.82 + 0.18;
+			if (foundry_mode > 0.5) {
+				float gi_l = dot(gi_col, vec3(0.2126, 0.7152, 0.0722));
+				vec3 gi_mood = max(vec3(gi_l) + (gi_col - vec3(gi_l)) * 1.22, vec3(0.0));
+				vec3 bounce_alb = max(final_alb, vec3(0.085) * vis_mult * mix(0.55, 1.0, gi_ao));
+				vec3 gi_emit = gi_mood * bounce_alb * lower_wall * pulse_mod * vis_mult * 1.12;
+				final_emit += gi_emit / (vec3(1.0) + gi_emit * 0.48);
+			} else {
+				vec3 bounce_alb = max(final_alb, vec3(0.075) * vis_mult);
+				final_emit += gi_col * bounce_alb * lower_wall * pulse_mod * vis_mult * 0.92;
+			}
+		} else if (fm > 0.01 && is_wall_surface && abs(v_world_norm.y) < 0.5) {
+			// Tiny fallback only when gi_strength <= 0.001 (pre-bind)
+			float pulse_breath = 0.58 + 0.42 * bp_pulse;
+			float lower_wall = (1.0 - smoothstep(0.0, 1.45, d_floor_all)) * (0.55 + 0.45 * m1);
+			final_emit += vec3(0.44, 0.14, 0.024) * lower_wall * pulse_breath * fm * vis_mult * 0.36;
+		}
+		// Subtle upward warm molten-lava rim bounce & caustic tint on lower Foundry wall bricks (stronger near low Y / cliff edges)
+		if (foundry_mode > 0.5 && abs(v_world_norm.y) < 0.65) {
+			float low_y_w = 1.0 - smoothstep(-0.5, 2.9, wy);
+			float low_brick = 1.0 - smoothstep(0.0, 1.55, d_floor_all);
+			float rim_h = clamp(low_brick * (0.45 + 0.55 * low_y_w) + (is_cliff_surface ? low_y_w * 0.55 : 0.0), 0.0, 1.0);
+			if (rim_h > 0.01) {
+				float w_caust = 0.45;
+				if (lut_ok > 0.5) {
+					float wx = (abs(v_world_norm.x) >= abs(v_world_norm.z)) ? v_world_pos.z : v_world_pos.x;
+					vec4 wlv = texture(noise_lut, vec2(wx * 0.11 + TIME * 0.010, wy * 0.13 - TIME * 0.062));
+					w_caust = (1.0 - smoothstep(0.02, 0.28, wlv.b)) * 0.55 + wlv.r * 0.45;
+				}
+				vec3 lava_rim_col = mix(vec3(0.72, 0.15, 0.018), vec3(1.0, 0.36, 0.05), w_caust);
+				float brick_catch = 0.52 + 0.48 * smoothstep(0.25, 0.80, h_stone);
+				float cliff_boost = (is_cliff_surface && wy < 0.0) ? 1.35 : 1.0;
+				final_emit += min(lava_rim_col * (0.28 + 0.72 * w_caust) * rim_h * brick_catch * cliff_boost * (0.82 + 0.26 * bp_pulse) * vis_mult * 0.18, vec3(0.32));
+			}
+		}
 	}
 
 	if (bp > 0.05 && expl < 0.55 && pan_reveal < 0.5) {

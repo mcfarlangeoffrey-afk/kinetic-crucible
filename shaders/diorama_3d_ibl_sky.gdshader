@@ -15,6 +15,10 @@ uniform float key_energy : hint_range(0.0, 8.0) = 1.65;
 uniform vec3 bounce_color : source_color = vec3(1.0, 0.42, 0.12);
 uniform float bounce_energy : hint_range(0.0, 6.0) = 0.95;
 
+uniform sampler2D env_panorama : source_color, filter_linear_mipmap, hint_default_black;
+uniform float env_pano_blend : hint_range(0.0, 1.0) = 0.0;
+uniform float env_pano_exposure : hint_range(0.1, 4.0) = 0.85;
+
 void sky() {
 	vec3 dir = normalize(EYEDIR);
 	float y = dir.y;
@@ -56,6 +60,13 @@ void sky() {
 	float hearth_pockets = 0.72 + 0.28 * (0.5 + 0.5 * cos(az * 3.0 - 0.8));
 	float bounce_lobe = down_env * (0.45 + 0.55 * dn_t) * hearth_pockets;
 	col += bounce_color * bounce_energy * bounce_lobe;
+
+	// 5. Optional Real Equirectangular Chapter HDRI Blend (baked once into radiance cubemap -> 0.0 ms/frame!)
+	if (env_pano_blend > 0.001) {
+		vec2 pano_uv = vec2(az / TAU + 0.5, acos(clamp(dir.y, -1.0, 1.0)) / PI);
+		vec3 pano = min(texture(env_panorama, pano_uv).rgb * env_pano_exposure, vec3(8.0));
+		col = mix(col, pano, env_pano_blend);
+	}
 
 	COLOR = col;
 }

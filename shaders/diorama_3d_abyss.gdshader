@@ -1,5 +1,5 @@
 shader_type spatial;
-render_mode blend_mix, depth_draw_opaque, cull_back, unshaded;
+render_mode blend_mix, depth_draw_opaque, cull_back, unshaded, fog_disabled;
 
 // Kinetic Crucible — True 3D Subterranean Abyssal Chasm Mist & Volcanic Molten Slag River Plane
 uniform vec3 abyss_core : source_color = vec3(0.012, 0.016, 0.032);
@@ -55,9 +55,17 @@ void fragment() {
 	col_abbey += abyss_glow * vein * 1.15;
 	col_abbey += abyss_glow * 2.15 * ember * 0.58;
 
+	float cam_dist = length(v_world_pos - CAMERA_POSITION_WORLD);
+	float depth_below = clamp(-v_world_pos.y, 0.0, 40.0);
+
+	// Preserve Ch. I-IV muted subterranean height-fog look (matches pre-fog_disabled attenuation near abyss_y=-11.05;
+	// abyss_mist is passed as raw linear Vector3 from GDScript so keep haze scale tightly in linear HDR space)
+	float ab_keep = mix(0.11, 0.032, smoothstep(4.0, 14.0, depth_below)) * mix(1.0, 0.28, smoothstep(34.0, 92.0, cam_dist));
+	vec3 ab_haze = mix(abyss_core, abyss_mist * 0.048, 0.65);
+
 	// Auto-activate volcanic smelter river when foundry_mode > 0.5 OR abyss_glow is warm molten!
 	float vol_w = clamp(max(foundry_mode, smoothstep(0.18, 0.35, abyss_glow.r - abyss_glow.b)), 0.0, 1.0);
-	vec3 col = col_abbey;
+	vec3 col = mix(ab_haze, col_abbey, ab_keep);
 	if (vol_w > 0.01) {
 		// Domain-warped flowing liquid-iron river + dark drifting volcanic basalt crust plates + AgX HDR fissures!
 		vec2 flow_p = v_world_pos.xz * 0.34 + vec2(TIME * 0.075, TIME * 0.19);
@@ -85,7 +93,16 @@ void fragment() {
 		float spark = smoothstep(0.84, 0.97, vnoise(v_world_pos.xz * 1.35 + warp * 1.4 + vec2(0.0, -TIME * 0.48)));
 		col_vol += vec3(2.55, 1.15, 0.22) * spark * 0.65;
 
-		col = mix(col_abbey, col_vol, vol_w);
+		// Gentle warm smoky-amber / dark-charcoal shader-side depth & distance fade (linear HDR, AgX-calibrated;
+		// prevents height-fog blackout at y=-18.5..-24.5 while keeping foreground floors & AbyssBackdrop3D silhouettes dominant)
+		float depth_keep = mix(0.21, 0.105, smoothstep(6.0, 26.0, depth_below));
+		float dist_fade = smoothstep(55.0, 145.0, cam_dist);
+		float vol_keep = depth_keep * mix(0.88, 0.0, dist_fade);
+		vec3 vol_haze = mix(vec3(0.012, 0.0038, 0.0020), vec3(0.0), dist_fade);
+		col_vol = mix(vol_haze, col_vol, vol_keep);
+		col_vol = min(col_vol, vec3(0.95, 0.34, 0.06));
+
+		col = mix(col, col_vol, vol_w);
 	}
 	ALBEDO = col;
 }

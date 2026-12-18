@@ -4,7 +4,7 @@ render_mode blend_add, depth_draw_never, cull_disabled, unshaded, fog_disabled;
 // Kinetic Crucible — True 3D Cathedral Clerestory Volumetric God-Ray Shader (Early-Discard + Reversed-Z Soft Depth!)
 uniform sampler2D depth_tex : hint_depth_texture, filter_nearest;
 uniform vec4 ray_color : source_color = vec4(0.76, 0.86, 1.0, 0.18);
-uniform float ray_intensity : hint_range(0.0, 2.0) = 0.64;
+uniform float ray_intensity : hint_range(0.0, 2.0) = 0.78;
 uniform float beam_half_height = 5.75;
 uniform float depth_softness : hint_range(0.05, 4.0) = 0.85;
 
@@ -27,7 +27,7 @@ void fragment() {
 	float ndv = abs(dot(normalize(NORMAL), normalize(VIEW)));
 	float edge = (ndv * ndv) * mix(1.0, ndv, 0.65);
 	float h = clamp((v_local_y + beam_half_height) / max(0.1, beam_half_height * 2.0), 0.0, 1.0);
-	float v_fade = smoothstep(0.0, 0.38, h) * (1.0 - smoothstep(0.66, 1.0, h));
+	float v_fade = smoothstep(0.0, 0.28, h) * (1.0 - smoothstep(0.72, 1.0, h));
 	float env_a = edge * v_fade;
 	if (env_a < 0.004) {
 		discard;
@@ -43,15 +43,31 @@ void fragment() {
 		discard;
 	}
 
-	// Fast analytic streaming cathedral dust shafts (zero procedural vnoise hashes!)
-	float streak = 0.68 + 0.32 * sin(UV.x * 18.8495 + TIME * 0.30);
-	float w_d = sin(v_world_pos.x * 2.1 + v_world_pos.y * 1.7 + TIME * 0.35) * cos(v_world_pos.z * 1.9 - v_world_pos.y * 2.3 - TIME * 0.42);
-	float dust = smoothstep(0.18, 0.82, w_d * 0.5 + 0.5);
+	// Sharpened multi-frequency seamless volumetric cathedral dust-shaft streaks (integer TAU multiples -> 0 UV seam!)
+	float phi = UV.x * 6.2831853;
+	float s_broad = 0.5 + 0.5 * sin(phi * 3.0 + TIME * 0.22);
+	float s_mid = 0.5 + 0.5 * sin(phi * 7.0 - TIME * 0.16 + 1.35);
+	float s_fine = 0.5 + 0.5 * sin(phi * 13.0 + TIME * 0.31 + 2.70);
+	float streak_raw = (s_broad * s_broad) * 0.44 + (s_mid * s_mid) * 0.36 + (s_fine * s_fine) * 0.20;
+	float streak = 0.28 + 1.04 * smoothstep(0.14, 0.86, streak_raw);
 
-	float a = env_a * depth_fade * streak * (0.78 + dust * 0.55) * ray_color.a * ray_intensity;
+	// Gentle scrolling volumetric dust haze & fine pinpoint drifting dust motes (zero vnoise/pow/exp!)
+	float w_d = sin(v_world_pos.x * 2.1 + v_world_pos.y * 1.4 - TIME * 0.38)
+	          * cos(v_world_pos.z * 1.9 - v_world_pos.y * 1.9 - TIME * 0.31);
+	float dust = smoothstep(0.16, 0.84, w_d * 0.5 + 0.5);
+	float w_m = sin(v_world_pos.x * 15.2 - v_world_pos.z * 12.6 + v_world_pos.y * 8.4 - TIME * 0.92)
+	          * sin(v_world_pos.z * 16.8 + v_world_pos.x * 10.9 - v_world_pos.y * 9.6 - TIME * 0.68)
+	          * (0.5 + 0.5 * sin(v_world_pos.y * 3.7 + v_world_pos.x * 4.1 - TIME * 0.45));
+	float mote = smoothstep(0.82, 0.985, w_m);
+	float mote_s = mote * mote;
+
+	// Improved mid-beam readability with hue-preserving ALBEDO & clamped ALPHA (0% blown white with blend_add + cull_disabled)
+	float mid_boost = 0.86 + 0.28 * sin(h * 3.14159265);
+	float a = clamp(env_a * depth_fade * streak * mid_boost * (0.74 + dust * 0.40 + mote_s * 0.26) * ray_color.a * ray_intensity * 1.18, 0.0, 0.28);
 	if (a < 0.003) {
 		discard;
 	}
-	ALBEDO = ray_color.rgb * (0.95 + dust * 0.75);
+	vec3 core_col = mix(ray_color.rgb, min(ray_color.rgb * 1.16 + vec3(0.04), vec3(1.0)), mote_s * 0.40 + streak_raw * 0.14);
+	ALBEDO = min(core_col * (0.92 + dust * 0.26 + mote_s * 0.22), vec3(1.08));
 	ALPHA = a;
 }

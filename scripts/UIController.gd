@@ -9,6 +9,7 @@ const KineticPhys = preload("res://scripts/KineticPhysics.gd")
 const GothicFrame = preload("res://scripts/GothicFrameOverlay.gd")
 const IconBank = preload("res://scripts/IconBank.gd")
 const LivePortraitScript = preload("res://scripts/LivePortrait3D.gd")
+const MapSchemaScript = preload("res://scripts/MapSchema.gd")
 
 var m: Node2D
 var _intro_pan_root: Control = null
@@ -24,6 +25,7 @@ var _portrait_combo_lbl: Label = null
 var _combo_border_phase: String = ""
 var _combo_border_timer: float = 0.0
 var _combo_lbl_timer: float = 0.0
+var _portrait_frame_pop: float = 1.0
 var lbl_footing_status: Label = null
 var lbl_high_ground: Label = null
 var lbl_flume_flash: Label = null
@@ -32,10 +34,53 @@ var _flume_flash_panel: PanelContainer = null
 var _boss_rim: ColorRect = null
 var _boss_bg: ColorRect = null
 var _boss_bar_fill_max_w: float = 416.0
+const _HP_BAR_INNER_W: float = 280.0
+const _FOCUS_BAR_INNER_W: float = 180.0
+const _DASH_BAR_INNER_W: float = 90.0
 var _boss_vp_connected: bool = false
+var _pause_muffle_active: bool = false
+var _title_open: bool = false
 
 func _init(host: Node2D) -> void:
 	m = host
+
+func clear_pause_muffle(play_close_sfx: bool = false) -> void:
+	if not _pause_muffle_active:
+		return
+	_pause_muffle_active = false
+	if m != null and m.sfx != null:
+		m.sfx.set_paused_muffle(false)
+		if play_close_sfx:
+			m.sfx.play("ui_modal_close", -8.0)
+
+func _wire_btn_audio(btn: BaseButton, is_confirm: bool = false, is_cancel: bool = false, play_on_press: bool = true) -> void:
+	if btn == null:
+		return
+	btn.mouse_entered.connect(func():
+		if m != null and m.sfx != null:
+			m.sfx.play("ui_hover", -14.0)
+	)
+	if play_on_press:
+		var cue: String = "ui_cancel" if is_cancel else ("ui_confirm" if is_confirm else "ui_click")
+		var db: float = -7.5 if is_cancel else (-6.5 if is_confirm else -8.0)
+		btn.pressed.connect(func():
+			if m != null and m.sfx != null:
+				m.sfx.play(cue, db)
+		)
+
+static func _pct_to_db(pct: float) -> float:
+	var p: float = clampf(pct, 0.0, 100.0)
+	if p <= 0.5:
+		return -80.0
+	return clampf(linear_to_db(p / 100.0), -40.0, 0.0)
+
+static func _db_to_pct(db: float) -> float:
+	if db <= -45.0:
+		return 0.0
+	return clampf(db_to_linear(db) * 100.0, 0.0, 100.0)
+
+static func _fmt_vol_pct(pct: float) -> String:
+	return "MUTE" if pct <= 0.5 else "%d%%" % int(round(pct))
 
 # ------------------------------------------------------------------------------
 # Theme & Card Styling
@@ -304,9 +349,17 @@ func build_hud() -> void:
 
 	var vit_panel := PanelContainer.new()
 	vit_panel.mouse_filter = Control.MOUSE_FILTER_STOP
-	vit_panel.add_theme_stylebox_override("panel", make_card_style(Color("#9e7532"), Color(0.055, 0.048, 0.058, 0.93), 2))
+	vit_panel.size_flags_horizontal = Control.SIZE_SHRINK_BEGIN
+	vit_panel.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	var vit_sb := make_card_style(Color("#9e7532"), Color(0.055, 0.048, 0.058, 0.93), 2)
+	vit_sb.content_margin_left = 26
+	vit_sb.content_margin_right = 16
+	vit_sb.content_margin_top = 12
+	vit_sb.content_margin_bottom = 12
+	vit_panel.add_theme_stylebox_override("panel", vit_sb)
 	_attach_filigree(vit_panel, Color("#d4a44a"), false, 10.0)
 	var vit_vb := VBoxContainer.new()
+	vit_vb.custom_minimum_size = Vector2(284, 0)
 	vit_vb.add_theme_constant_override("separation", 6)
 	vit_vb.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 
@@ -332,28 +385,28 @@ func build_hud() -> void:
 
 	# Row 2: Hammered-Brass Beveled Crimson HP Bar + Delayed Drain Trail + Animated Shimmer + Ward Overlay
 	var hp_wrap := Control.new()
-	hp_wrap.custom_minimum_size = Vector2(316, 21)
+	hp_wrap.custom_minimum_size = Vector2(284, 21)
 	hp_wrap.tooltip_text = "Vitality (HP) & Arcane Ward Shield"
 	var hp_bevel := ColorRect.new()
-	hp_bevel.size = Vector2(316, 21)
+	hp_bevel.size = Vector2(284, 21)
 	hp_bevel.color = Color("#7c5323")
 	hp_bevel.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	hp_wrap.add_child(hp_bevel)
 	var hp_bg := ColorRect.new()
 	hp_bg.position = Vector2(1, 1)
-	hp_bg.size = Vector2(314, 19)
+	hp_bg.size = Vector2(282, 19)
 	hp_bg.color = Color("#120d10")
 	hp_bg.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	hp_wrap.add_child(hp_bg)
 	_hp_trail_fill = ColorRect.new()
 	_hp_trail_fill.position = Vector2(2, 2)
-	_hp_trail_fill.size = Vector2(312, 17)
+	_hp_trail_fill.size = Vector2(_HP_BAR_INNER_W, 17)
 	_hp_trail_fill.color = Color(0.98, 0.88, 0.62, 0.90)
 	_hp_trail_fill.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	hp_wrap.add_child(_hp_trail_fill)
 	m.hp_bar_fill = ColorRect.new()
 	m.hp_bar_fill.position = Vector2(2, 2)
-	m.hp_bar_fill.size = Vector2(312, 17)
+	m.hp_bar_fill.size = Vector2(_HP_BAR_INNER_W, 17)
 	m.hp_bar_fill.color = Color.WHITE
 	_hp_gauge_mat = _make_gauge_mat(Color("#c81d25"), Color("#ff7b54"), 2.2, 0.24)
 	if _hp_gauge_mat != null:
@@ -369,7 +422,7 @@ func build_hud() -> void:
 	_hp_ward_fill.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	hp_wrap.add_child(_hp_ward_fill)
 	m.hp_bar_lbl = Label.new()
-	m.hp_bar_lbl.size = Vector2(316, 21)
+	m.hp_bar_lbl.size = Vector2(284, 21)
 	m.hp_bar_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	m.hp_bar_lbl.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
 	m.hp_bar_lbl.add_theme_font_size_override("font_size", 11)
@@ -384,22 +437,22 @@ func build_hud() -> void:
 	res_row.add_theme_constant_override("separation", 6)
 
 	var foc_wrap := Control.new()
-	foc_wrap.custom_minimum_size = Vector2(204, 18)
+	foc_wrap.custom_minimum_size = Vector2(184, 18)
 	foc_wrap.tooltip_text = "Crucible Focus (Hold Shift): 0.2× Bullet-Time Slow-Mo & Hitman Room Links!\nRefills over time and instantly on kills & physics combos."
 	var foc_rim := ColorRect.new()
-	foc_rim.size = Vector2(204, 18)
+	foc_rim.size = Vector2(184, 18)
 	foc_rim.color = Color("#284b68")
 	foc_rim.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	foc_wrap.add_child(foc_rim)
 	var foc_bg := ColorRect.new()
 	foc_bg.position = Vector2(1, 1)
-	foc_bg.size = Vector2(202, 16)
+	foc_bg.size = Vector2(182, 16)
 	foc_bg.color = Color("#07111e")
 	foc_bg.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	foc_wrap.add_child(foc_bg)
 	m.focus_bar_fill = ColorRect.new()
 	m.focus_bar_fill.position = Vector2(2, 2)
-	m.focus_bar_fill.size = Vector2(200, 14)
+	m.focus_bar_fill.size = Vector2(_FOCUS_BAR_INNER_W, 14)
 	m.focus_bar_fill.color = Color.WHITE
 	_focus_gauge_mat = _make_gauge_mat(Color("#0369a1"), Color("#67e8f9"), 3.2, 0.30)
 	if _focus_gauge_mat != null:
@@ -409,7 +462,7 @@ func build_hud() -> void:
 	m.focus_bar_fill.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	foc_wrap.add_child(m.focus_bar_fill)
 	m.focus_bar_lbl = Label.new()
-	m.focus_bar_lbl.size = Vector2(204, 18)
+	m.focus_bar_lbl.size = Vector2(184, 18)
 	m.focus_bar_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	m.focus_bar_lbl.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
 	m.focus_bar_lbl.add_theme_font_size_override("font_size", 10)
@@ -421,22 +474,22 @@ func build_hud() -> void:
 	res_row.add_child(foc_wrap)
 
 	var dash_wrap := Control.new()
-	dash_wrap.custom_minimum_size = Vector2(106, 18)
+	dash_wrap.custom_minimum_size = Vector2(94, 18)
 	dash_wrap.tooltip_text = "Momentum Jump (Space): Stand still to jump straight up; move with momentum to leap over floor hazards, traps & 1-tile chasms.\nBalanced: zero free i-frames, minimal air steering, brief landing settle & cooldown (no bunnyhop spam)."
 	var dash_rim := ColorRect.new()
-	dash_rim.size = Vector2(106, 18)
+	dash_rim.size = Vector2(94, 18)
 	dash_rim.color = Color("#244c54")
 	dash_rim.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	dash_wrap.add_child(dash_rim)
 	var dash_bg := ColorRect.new()
 	dash_bg.position = Vector2(1, 1)
-	dash_bg.size = Vector2(104, 16)
+	dash_bg.size = Vector2(92, 16)
 	dash_bg.color = Color("#0b1322")
 	dash_bg.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	dash_wrap.add_child(dash_bg)
 	_dash_bar_fill = ColorRect.new()
 	_dash_bar_fill.position = Vector2(2, 2)
-	_dash_bar_fill.size = Vector2(102, 14)
+	_dash_bar_fill.size = Vector2(_DASH_BAR_INNER_W, 14)
 	_dash_bar_fill.color = Color.WHITE
 	_dash_gauge_mat = _make_gauge_mat(Color("#0e7490"), Color("#5eead4"), 2.4, 0.24)
 	if _dash_gauge_mat != null:
@@ -446,7 +499,7 @@ func build_hud() -> void:
 	_dash_bar_fill.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	dash_wrap.add_child(_dash_bar_fill)
 	m.dash_pip_lbl = Label.new()
-	m.dash_pip_lbl.size = Vector2(106, 18)
+	m.dash_pip_lbl.size = Vector2(94, 18)
 	m.dash_pip_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	m.dash_pip_lbl.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
 	m.dash_pip_lbl.add_theme_font_size_override("font_size", 10)
@@ -465,6 +518,9 @@ func build_hud() -> void:
 	_passive_icon_rect = _make_icon_rect(IconBank.get_icon("spell_prism"), 15)
 	pas_row.add_child(_passive_icon_rect)
 	m.lbl_dread = Label.new()
+	m.lbl_dread.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	m.lbl_dread.clip_text = true
+	m.lbl_dread.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
 	m.lbl_dread.add_theme_font_size_override("font_size", 12)
 	m.lbl_dread.add_theme_color_override("font_color", Color("#e6be6c"))
 	m.lbl_dread.mouse_filter = Control.MOUSE_FILTER_PASS
@@ -473,12 +529,12 @@ func build_hud() -> void:
 
 	# Row 4b: Compact Tactical Status Strip (Surface Footing & High-Ground Advantage pills, hidden when neutral)
 	_tactical_status_row = HBoxContainer.new()
-	_tactical_status_row.add_theme_constant_override("separation", 10)
+	_tactical_status_row.add_theme_constant_override("separation", 6)
 	_tactical_status_row.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_tactical_status_row.visible = false
 	lbl_footing_status = Label.new()
 	lbl_footing_status.name = "FootingStatusLabel"
-	lbl_footing_status.add_theme_font_size_override("font_size", 11)
+	lbl_footing_status.add_theme_font_size_override("font_size", 10)
 	lbl_footing_status.add_theme_color_override("font_color", Color("#7dd3fc"))
 	m._style_outlined_label(lbl_footing_status, 2)
 	lbl_footing_status.mouse_filter = Control.MOUSE_FILTER_IGNORE
@@ -486,7 +542,10 @@ func build_hud() -> void:
 	_tactical_status_row.add_child(lbl_footing_status)
 	lbl_high_ground = Label.new()
 	lbl_high_ground.name = "HighGroundLabel"
-	lbl_high_ground.add_theme_font_size_override("font_size", 11)
+	lbl_high_ground.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	lbl_high_ground.clip_text = true
+	lbl_high_ground.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+	lbl_high_ground.add_theme_font_size_override("font_size", 10)
 	lbl_high_ground.add_theme_color_override("font_color", Color("#fde047"))
 	m._style_outlined_label(lbl_high_ground, 2)
 	lbl_high_ground.mouse_filter = Control.MOUSE_FILTER_IGNORE
@@ -496,19 +555,29 @@ func build_hud() -> void:
 
 	# Keep lbl_stats available for legacy turn-based mode / tests (hidden in Real-Time!)
 	m.lbl_stats = Label.new()
+	m.lbl_stats.clip_text = true
+	m.lbl_stats.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
 	m.lbl_stats.add_theme_font_size_override("font_size", 10)
 	m.lbl_stats.add_theme_color_override("font_color", Color("#94a3b8"))
 	m.lbl_stats.visible = not m.realtime_mode
 	vit_vb.add_child(m.lbl_stats)
 
-	var vit_hb := HBoxContainer.new()
-	vit_hb.add_theme_constant_override("separation", 10)
-	vit_hb.alignment = BoxContainer.ALIGNMENT_CENTER
+	vit_panel.add_child(vit_vb)
 
-	# Real-Time 3D Cinema Facial Expression Portrait Medallion (124x124 framed, 256x256 TAA SubViewport = +32% portrait clarity at 0.00ms extra GPU!)
+	# Protruding Medallion Row: 164x164 framed portrait overlaps the slimmer vitality plate on the left (164 - 14 + 326 = 476px -> right edge 490px <= 496px clear of boss/studio bars!)
+	var vit_row := HBoxContainer.new()
+	vit_row.add_theme_constant_override("separation", -14)
+	vit_row.alignment = BoxContainer.ALIGNMENT_BEGIN
+	vit_row.mouse_filter = Control.MOUSE_FILTER_IGNORE
+
+	# Real-Time 3D Cinema Facial Expression Portrait Medallion (156x156 framed, 256x256 TAA SubViewport = ~1.6x supersampled clarity at 0.00ms extra GPU!)
 	var port_frame := PanelContainer.new()
-	port_frame.custom_minimum_size = Vector2(132, 132)
+	port_frame.custom_minimum_size = Vector2(164, 164)
+	port_frame.size_flags_horizontal = Control.SIZE_SHRINK_BEGIN
 	port_frame.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	port_frame.pivot_offset = Vector2(82, 82)
+	port_frame.z_index = 2
+	port_frame.mouse_filter = Control.MOUSE_FILTER_STOP
 	var port_sb := StyleBoxFlat.new()
 	port_sb.bg_color = Color("#0b0d14")
 	port_sb.border_color = Color("#d4a44a")
@@ -520,15 +589,18 @@ func build_hud() -> void:
 	port_sb.corner_radius_top_right = 6
 	port_sb.corner_radius_bottom_left = 6
 	port_sb.corner_radius_bottom_right = 6
-	port_sb.content_margin_left = 3
-	port_sb.content_margin_right = 3
-	port_sb.content_margin_top = 3
-	port_sb.content_margin_bottom = 3
+	port_sb.content_margin_left = 4
+	port_sb.content_margin_right = 4
+	port_sb.content_margin_top = 4
+	port_sb.content_margin_bottom = 4
+	port_sb.shadow_color = Color(0.0, 0.0, 0.02, 0.85)
+	port_sb.shadow_size = 8
+	port_sb.shadow_offset = Vector2(2, 3)
 	port_frame.add_theme_stylebox_override("panel", port_sb)
 	_portrait_frame_panel = port_frame
 	_portrait_frame_sb = port_sb
 	var port_stack := Control.new()
-	port_stack.custom_minimum_size = Vector2(124, 124)
+	port_stack.custom_minimum_size = Vector2(156, 156)
 	port_stack.clip_contents = true
 	port_stack.mouse_filter = Control.MOUSE_FILTER_IGNORE
 
@@ -550,23 +622,21 @@ func build_hud() -> void:
 
 	_portrait_combo_lbl = Label.new()
 	_portrait_combo_lbl.set_anchors_preset(Control.PRESET_BOTTOM_WIDE)
-	_portrait_combo_lbl.offset_top = -20
-	_portrait_combo_lbl.offset_bottom = -2
+	_portrait_combo_lbl.offset_top = -24
+	_portrait_combo_lbl.offset_bottom = -3
 	_portrait_combo_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	_portrait_combo_lbl.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	_portrait_combo_lbl.add_theme_font_size_override("font_size", 11)
+	_portrait_combo_lbl.add_theme_font_size_override("font_size", 13)
 	_portrait_combo_lbl.add_theme_color_override("font_color", Color("#fef08a"))
 	m._style_outlined_label(_portrait_combo_lbl, 4)
 	_portrait_combo_lbl.visible = false
 	port_stack.add_child(_portrait_combo_lbl)
 
 	port_frame.add_child(port_stack)
-	_attach_filigree(port_frame, Color("#e2b458"), false, 10.0)
-	vit_hb.add_child(port_frame)
-	vit_hb.add_child(vit_vb)
-
-	vit_panel.add_child(vit_hb)
-	tl_stack.add_child(vit_panel)
+	_attach_filigree(port_frame, Color("#e2b458"), false, 12.0)
+	vit_row.add_child(port_frame)
+	vit_row.add_child(vit_panel)
+	tl_stack.add_child(vit_row)
 
 	# Compact Active Relics Row directly under Vitality Plate
 	m.relic_bar = HBoxContainer.new()
@@ -599,6 +669,7 @@ func build_hud() -> void:
 	m.btn_lantern.focus_mode = Control.FOCUS_NONE
 	m.btn_lantern.tooltip_text = "Toggle Lantern Stealth (L) — Dim lantern cuts enemy sight range in half!"
 	m.btn_lantern.pressed.connect(func(): m._toggle_lantern())
+	_wire_btn_audio(m.btn_lantern, false, false, false)
 	tr_hb.add_child(m.btn_lantern)
 
 	var btn_sfx := Button.new()
@@ -614,18 +685,21 @@ func build_hud() -> void:
 			m.sfx.play("ui_click", -8.0)
 		_set_util_btn_icon(btn_sfx, "ui_sound" if m.sfx.enabled else "ui_sound_off")
 	)
+	_wire_btn_audio(btn_sfx, false, false, false)
 	tr_hb.add_child(btn_sfx)
 
 	var btn_music := Button.new()
 	btn_music.custom_minimum_size = Vector2(36, 28)
 	_set_util_btn_icon(btn_music, "ui_music")
 	btn_music.focus_mode = Control.FOCUS_NONE
-	btn_music.tooltip_text = "Toggle Dungeon Ambience"
+	btn_music.tooltip_text = "Toggle Music Score"
 	btn_music.pressed.connect(func():
 		var on: bool = m.sfx.toggle_music()
 		m.sfx.play("ui_click", -8.0)
+		m.sfx.save_settings()
 		_set_util_btn_icon(btn_music, "ui_music", Color.WHITE if on else Color(0.46, 0.44, 0.52, 0.68))
 	)
+	_wire_btn_audio(btn_music, false, false, false)
 	tr_hb.add_child(btn_music)
 
 	var btn_help := Button.new()
@@ -634,9 +708,10 @@ func build_hud() -> void:
 	btn_help.focus_mode = Control.FOCUS_NONE
 	btn_help.tooltip_text = "Controls & Physics Guide (H)"
 	btn_help.pressed.connect(func():
-		m.sfx.play("ui_click", -8.0)
+		m.sfx.play("ui_modal_open", -8.0)
 		show_help_modal()
 	)
+	_wire_btn_audio(btn_help, false, false, false)
 	tr_hb.add_child(btn_help)
 
 	var btn_menu := Button.new()
@@ -648,9 +723,9 @@ func build_hud() -> void:
 	btn_menu.focus_mode = Control.FOCUS_NONE
 	btn_menu.tooltip_text = "Game Menu (Esc): Heroes, Audio Mixer, Save/Load, New Run, Puzzles, DoF & Clip Mode"
 	btn_menu.pressed.connect(func():
-		m.sfx.play("ui_click", -8.0)
 		show_pause_menu_modal()
 	)
+	_wire_btn_audio(btn_menu, false, false, false)
 	tr_hb.add_child(btn_menu)
 
 	tr_panel.add_child(tr_hb)
@@ -961,6 +1036,13 @@ func layout_boss_bar(vp_w_override: float = -1.0) -> void:
 		vp_w = m.get_viewport_rect().size.x
 	if vp_w <= 64.0:
 		vp_w = 1280.0
+	var top_y: float = 12.0
+	var hide_for_mm_edit: bool = (bool(m.get("is_map_maker_mode")) and m.map_maker != null and bool(m.map_maker.is_editing))
+	if bool(m.get("is_map_maker_mode")) and not hide_for_mm_edit and m.map_maker_ui != null and is_instance_valid(m.map_maker_ui):
+		var mm_root: Control = m.map_maker_ui.root_ctrl as Control
+		var mm_tb: Control = m.map_maker_ui.top_bar as Control
+		if mm_tb != null and is_instance_valid(mm_tb) and mm_tb.visible and (mm_root == null or mm_root.visible):
+			top_y = maxf(top_y, mm_tb.offset_bottom + 6.0)
 	if vp_w < 1440.0:
 		var bar_w: float = 420.0
 		var inner_rim_w: float = 392.0
@@ -976,8 +1058,8 @@ func layout_boss_bar(vp_w_override: float = -1.0) -> void:
 		m.boss_bar_panel.set_anchors_preset(Control.PRESET_TOP_LEFT)
 		m.boss_bar_panel.offset_left = roundf(cx - bar_w * 0.5)
 		m.boss_bar_panel.offset_right = roundf(cx + bar_w * 0.5)
-		m.boss_bar_panel.offset_top = 12.0
-		m.boss_bar_panel.offset_bottom = 68.0
+		m.boss_bar_panel.offset_top = top_y
+		m.boss_bar_panel.offset_bottom = top_y + 56.0
 		m.boss_bar_panel.size = Vector2(bar_w, 56.0)
 	else:
 		var inner_rim_w_w: float = 420.0
@@ -990,9 +1072,13 @@ func layout_boss_bar(vp_w_override: float = -1.0) -> void:
 		m.boss_bar_panel.set_anchors_preset(Control.PRESET_CENTER_TOP)
 		m.boss_bar_panel.offset_left = -224.0
 		m.boss_bar_panel.offset_right = 224.0
-		m.boss_bar_panel.offset_top = 12.0
-		m.boss_bar_panel.offset_bottom = 68.0
+		m.boss_bar_panel.offset_top = top_y
+		m.boss_bar_panel.offset_bottom = top_y + 56.0
 		m.boss_bar_panel.size = Vector2(448.0, 56.0)
+	if m.boss_bar_fill != null and is_instance_valid(m.boss_bar_fill):
+		m.boss_bar_fill.size.x = minf(m.boss_bar_fill.size.x, _boss_bar_fill_max_w)
+	if _boss_trail_fill != null and is_instance_valid(_boss_trail_fill):
+		_boss_trail_fill.size.x = minf(_boss_trail_fill.size.x, _boss_bar_fill_max_w)
 
 func _make_verb_chip(vd: Dictionary) -> Button:
 	var col: Color = vd["col"]
@@ -1061,7 +1147,7 @@ func sync_realtime_hud() -> void:
 	var max_hp: int = maxi(1, int(m.player_ent.get("max_hp", 1)))
 	var cur_ward: int = int(m.player_ent.get("ward", 0))
 	var hp_ratio: float = clampf(float(cur_hp) / float(max_hp), 0.0, 1.0)
-	var hp_w: float = 312.0 * hp_ratio
+	var hp_w: float = _HP_BAR_INNER_W * hp_ratio
 	if m.hp_bar_fill != null:
 		m.hp_bar_fill.size.x = hp_w
 	if _hp_trail_fill != null and is_instance_valid(_hp_trail_fill):
@@ -1072,12 +1158,12 @@ func sync_realtime_hud() -> void:
 	if _hp_gauge_mat != null:
 		_hp_gauge_mat.set_shader_parameter("pulse_amp", clampf((0.34 - hp_ratio) / 0.34, 0.0, 1.0) if hp_ratio <= 0.34 else 0.0)
 	if _hp_ward_fill != null:
-		_hp_ward_fill.size.x = 312.0 * clampf(float(cur_ward) / float(max_hp), 0.0, 1.0)
+		_hp_ward_fill.size.x = _HP_BAR_INNER_W * clampf(float(cur_ward) / float(max_hp), 0.0, 1.0)
 	if m.hp_bar_lbl != null:
 		m.hp_bar_lbl.text = "%d / %d HP%s" % [cur_hp, max_hp, ("  ·  +%d WARD" % cur_ward) if cur_ward > 0 else ""]
 	if m.focus_bar_fill != null:
 		var fpct: float = clampf(m.realtime.focus_energy / maxf(1.0, m.realtime.focus_max), 0.0, 1.0)
-		m.focus_bar_fill.size.x = 200.0 * fpct
+		m.focus_bar_fill.size.x = _FOCUS_BAR_INNER_W * fpct
 		if _focus_gauge_mat != null:
 			_focus_gauge_mat.set_shader_parameter("fill_color", Color("#0ea5e9") if m.realtime.focus_active else Color("#0369a1"))
 			_focus_gauge_mat.set_shader_parameter("flow_speed", 6.0 if m.realtime.focus_active else 2.8)
@@ -1093,7 +1179,7 @@ func sync_realtime_hud() -> void:
 		var bar_col: Color = Color("#38bdf8") if is_air_hud else (Color("#0891b2") if j_rem <= 0.04 else Color("#334155"))
 		if _dash_bar_fill != null:
 			var dpct: float = 1.0 if is_air_hud else clampf(1.0 - (j_rem / max_jcd), 0.0, 1.0)
-			_dash_bar_fill.size.x = 102.0 * dpct
+			_dash_bar_fill.size.x = _DASH_BAR_INNER_W * dpct
 			if _dash_gauge_mat != null:
 				_dash_gauge_mat.set_shader_parameter("fill_color", bar_col)
 				_dash_gauge_mat.set_shader_parameter("shimmer_amp", 0.36 if is_air_hud else (0.24 if j_rem <= 0.04 else 0.06))
@@ -1272,6 +1358,13 @@ func set_portrait_anticipation(charge_ratio: float) -> void:
 	if live_portrait != null and is_instance_valid(live_portrait) and live_portrait.has_method("set_anticipation"):
 		live_portrait.set_anticipation(charge_ratio)
 
+func _apply_portrait_frame_scale() -> void:
+	if _portrait_frame_panel == null or not is_instance_valid(_portrait_frame_panel):
+		return
+	if _portrait_frame_panel.size.x > 0.0 and _portrait_frame_panel.size.y > 0.0:
+		_portrait_frame_panel.pivot_offset = _portrait_frame_panel.size * 0.5
+	_portrait_frame_panel.scale = Vector2(_portrait_frame_pop, _portrait_frame_pop)
+
 func _apply_portrait_border_style(col: Color, width_px: int, glow_alpha: float = 0.0, glow_size: int = 0) -> void:
 	if _portrait_frame_sb == null:
 		return
@@ -1283,13 +1376,17 @@ func _apply_portrait_border_style(col: Color, width_px: int, glow_alpha: float =
 	if glow_alpha > 0.01 and glow_size > 0:
 		_portrait_frame_sb.shadow_color = Color(col.r, col.g, col.b, glow_alpha)
 		_portrait_frame_sb.shadow_size = glow_size
+		_portrait_frame_sb.shadow_offset = Vector2.ZERO
 	else:
-		_portrait_frame_sb.shadow_color = Color(0.0, 0.0, 0.0, 0.0)
-		_portrait_frame_sb.shadow_size = 0
+		_portrait_frame_sb.shadow_color = Color(0.0, 0.0, 0.02, 0.85)
+		_portrait_frame_sb.shadow_size = 8
+		_portrait_frame_sb.shadow_offset = Vector2(2, 3)
 
 func clear_combo_glint_border() -> void:
 	_combo_border_phase = ""
 	_combo_border_timer = 0.0
+	_portrait_frame_pop = 1.0
+	_apply_portrait_frame_scale()
 	_apply_portrait_border_style(Color("#d4a44a"), 2, 0.0, 0)
 	if _portrait_combo_lbl != null and is_instance_valid(_portrait_combo_lbl) and _combo_lbl_timer <= 0.0:
 		_portrait_combo_lbl.visible = false
@@ -1307,12 +1404,14 @@ func notify_combo_beat(phase: String, combo_name: String, grade: String, accent_
 	match phase:
 		"STEP":
 			_combo_border_timer = 0.52
-			_apply_portrait_border_style(Color("#e59838"), 3, 0.36, 5)
+			_apply_portrait_border_style(Color("#e59838"), 3, 0.42, 6)
 			glance_portrait_toward(dir_v.x, dir_v.y, 0.34)
 			set_portrait_anticipation(0.55)
 		"GLINT_OPEN":
 			_combo_border_timer = 0.44
-			_apply_portrait_border_style(Color("#fef08a"), 5, 0.88, 11)
+			_apply_portrait_border_style(Color("#fef08a"), 5, 0.95, 15)
+			_portrait_frame_pop = 1.045
+			_apply_portrait_frame_scale()
 			set_portrait_anticipation(1.0)
 			trigger_portrait_spell_flash(Color("#fde047"), dir_v.x, 1.22)
 			if _portrait_combo_lbl != null and is_instance_valid(_portrait_combo_lbl):
@@ -1322,7 +1421,9 @@ func notify_combo_beat(phase: String, combo_name: String, grade: String, accent_
 				_combo_lbl_timer = 0.38
 		"FINISHER":
 			_combo_border_timer = 0.72
-			_apply_portrait_border_style(accent_col, 5, 0.85, 10)
+			_apply_portrait_border_style(accent_col, 5, 0.92, 14)
+			_portrait_frame_pop = 1.055
+			_apply_portrait_frame_scale()
 			set_portrait_anticipation(0.0)
 			trigger_portrait_expression("APEX" if grade == "PERFECT" else "COMBO", 1.25, dir_v.x)
 			trigger_portrait_hair_gust(1.15, dir_v.x)
@@ -1334,6 +1435,8 @@ func notify_combo_beat(phase: String, combo_name: String, grade: String, accent_
 				_combo_lbl_timer = 0.95
 		"DROP":
 			_combo_border_timer = 0.32
+			_portrait_frame_pop = 1.0
+			_apply_portrait_frame_scale()
 			_apply_portrait_border_style(Color("#991b1b"), 2, 0.0, 0)
 			set_portrait_anticipation(0.0)
 			trigger_portrait_expression("FLINCH", 0.72, dir_v.x)
@@ -1342,6 +1445,12 @@ func notify_combo_beat(phase: String, combo_name: String, grade: String, accent_
 				_combo_lbl_timer = 0.0
 
 func tick_combo_portrait_chrome(real_dt: float) -> void:
+	if absf(_portrait_frame_pop - 1.0) > 0.0005:
+		var dt_pop: float = maxf(0.0, real_dt)
+		_portrait_frame_pop = lerpf(_portrait_frame_pop, 1.0, clampf(1.0 - exp(-dt_pop * 14.0), 0.0, 1.0))
+		if absf(_portrait_frame_pop - 1.0) < 0.001:
+			_portrait_frame_pop = 1.0
+		_apply_portrait_frame_scale()
 	if _combo_lbl_timer > 0.0:
 		_combo_lbl_timer = maxf(0.0, _combo_lbl_timer - real_dt)
 		if _combo_lbl_timer <= 0.0 and _portrait_combo_lbl != null and is_instance_valid(_portrait_combo_lbl):
@@ -1359,14 +1468,14 @@ func refresh_hud() -> void:
 	var cur_hp: int = int(m.player_ent.get("hp", 0))
 	var max_hp: int = maxi(1, int(m.player_ent.get("max_hp", 1)))
 	var cur_ward: int = int(m.player_ent.get("ward", 0))
-	var hp_w_r: float = 312.0 * clampf(float(cur_hp) / float(max_hp), 0.0, 1.0)
+	var hp_w_r: float = _HP_BAR_INNER_W * clampf(float(cur_hp) / float(max_hp), 0.0, 1.0)
 	if m.hp_bar_fill != null:
 		m.hp_bar_fill.size.x = hp_w_r
 	if _hp_trail_fill != null and is_instance_valid(_hp_trail_fill):
 		if _hp_trail_fill.size.x < hp_w_r or not m.realtime_mode:
 			_hp_trail_fill.size.x = hp_w_r
 	if _hp_ward_fill != null:
-		_hp_ward_fill.size.x = 312.0 * clampf(float(cur_ward) / float(max_hp), 0.0, 1.0)
+		_hp_ward_fill.size.x = _HP_BAR_INNER_W * clampf(float(cur_ward) / float(max_hp), 0.0, 1.0)
 	if m.hp_bar_lbl != null:
 		m.hp_bar_lbl.text = "%d / %d HP%s" % [cur_hp, max_hp, ("  ·  +%d WARD" % cur_ward) if cur_ward > 0 else ""]
 
@@ -1401,12 +1510,15 @@ func refresh_hud() -> void:
 		elif not m.realtime_mode:
 			m.chain_status_panel.visible = false
 
+	# Hide combat HUD chrome cleanly during Map Maker Edit Mode (restored automatically in Playtest & Gameplay!)
+	var hide_for_mm_edit: bool = (m.is_map_maker_mode and m.map_maker != null and m.map_maker.is_editing)
 	var visible_boss: Dictionary = {}
-	for e in m.entities:
-		if str(e.get("archetype", "")) == "BOSS" and int(e.get("hp", 0)) > 0 and m.is_entity_in_fov(e):
-			visible_boss = e
-			break
-	m.boss_bar_panel.visible = not visible_boss.is_empty()
+	if (not hide_for_mm_edit) and (not m.clip_mode) and (not m.intro_pan_active):
+		for e in m.entities:
+			if str(e.get("archetype", "")) == "BOSS" and int(e.get("hp", 0)) > 0 and m.is_entity_in_fov(e):
+				visible_boss = e
+				break
+	m.boss_bar_panel.visible = (not visible_boss.is_empty()) and (not hide_for_mm_edit) and (not m.clip_mode) and (not m.intro_pan_active)
 	if m.boss_bar_panel.visible:
 		layout_boss_bar()
 		var bhp: int = int(visible_boss["hp"])
@@ -1416,13 +1528,12 @@ func refresh_hud() -> void:
 		m.boss_bar_label.text = "%s  —  %d / %d HP" % [str(visible_boss["name"]).to_upper(), bhp, bmax]
 		m.boss_bar_fill.size.x = bw_now
 		if _boss_trail_fill != null and is_instance_valid(_boss_trail_fill):
-			if _boss_trail_fill.size.x < bw_now:
+			var cur_tw: float = minf(_boss_trail_fill.size.x, _boss_bar_fill_max_w)
+			if cur_tw < bw_now:
 				_boss_trail_fill.size.x = bw_now
 			else:
-				_boss_trail_fill.size.x = lerpf(_boss_trail_fill.size.x, bw_now, 0.22)
+				_boss_trail_fill.size.x = minf(lerpf(cur_tw, bw_now, 0.22), _boss_bar_fill_max_w)
 
-	# Hide combat HUD chrome cleanly during Map Maker Edit Mode (restored automatically in Playtest & Gameplay!)
-	var hide_for_mm_edit: bool = (m.is_map_maker_mode and m.map_maker != null and m.map_maker.is_editing)
 	for hc_mm in m.hud_chrome_nodes:
 		if hc_mm != null and is_instance_valid(hc_mm):
 			hc_mm.visible = (not m.clip_mode) and (not m.intro_pan_active) and (not hide_for_mm_edit)
@@ -2099,7 +2210,7 @@ func open_context_menu(gp: Vector2i, screen_pos: Vector2) -> void:
 					append_angled_kinetic_actions(actions, "Prism", gp, step_dir, max_sp)
 			elif pk == "FORGE_ANVIL" and is_adj:
 				actions.append({"label": "⚒ Inspect Conductive Iron Anvil", "fn": func():
-					m.sfx.play("forge", -6.0)
+					if m.sfx != null: m.sfx.play_at("upgrade_anvil", m._grid_to_world(gp), -7.5)
 					m._spawn_popup(gp, "⚒ IRON ANVIL (CONDUCTIVE)", Color("#fbbf24"))
 					m._log("⚒ Heavy Iron Anvil — Immovable conductor. Zap with Lightning for a 3×3 discharge!")
 				})
@@ -2115,7 +2226,7 @@ func open_context_menu(gp: Vector2i, screen_pos: Vector2) -> void:
 				var chip_d: int = 6 + int(m.player_ent.get("str_bonus", 3))
 				actions.append({"label": "⛏ Strike Crumbling Pillar (-%d HP)" % chip_d, "fn": func():
 					m._lunge_entity(m.player_ent, step_dir)
-					m.sfx.play("forge", -4.0)
+					if m.sfx != null: m.sfx.play_at("pillar_chip", m._grid_to_world(gp), -5.0)
 					m._damage_entity(ent, chip_d, Color("#fde047"), "⛏ CRACK -%d" % chip_d)
 					m._end_player_turn()
 				})
@@ -2197,6 +2308,7 @@ func open_context_menu(gp: Vector2i, screen_pos: Vector2) -> void:
 			m.ctx_menu.visible = false
 			fn.call()
 		)
+		_wire_btn_audio(b, false, false, false)
 		m.ctx_menu_box.add_child(b)
 
 	m.ctx_menu.reset_size()
@@ -2214,56 +2326,362 @@ func open_context_menu(gp: Vector2i, screen_pos: Vector2) -> void:
 
 func dismiss_modal_overlay() -> void:
 	if m == null or m.modal_overlay == null or not is_instance_valid(m.modal_overlay):
+		clear_pause_muffle(false)
+		_title_open = false
 		return
+	var was_vis: bool = m.modal_overlay.visible
+	var was_title: bool = _title_open
+	_title_open = false
 	m.modal_overlay.visible = false
 	TitleScreenUI.cleanup(m.modal_overlay)
+	if _pause_muffle_active:
+		clear_pause_muffle(was_vis)
+	elif was_vis and not was_title and m.sfx != null:
+		m.sfx.play("ui_modal_close", -9.0)
 
 func dismiss_title_screen() -> void:
 	dismiss_modal_overlay()
 
 func show_title_screen() -> void:
+	clear_pause_muffle(false)
+	var was_title: bool = _title_open
+	_title_open = true
+	if m.sfx != null:
+		m.sfx.stop_all_loops(0.15)
+		m.sfx.set_low_hp_blend(0.0)
+		m.sfx.set_music_state("TITLE", 0.0)
 	TitleScreenUI.build_title_overlay(
 		m.modal_overlay,
 		SaveManager.has_save(),
 		m.hero_data,
 		func():
-			if m.sfx != null: m.sfx.play("ui_click", -8.0)
 			dismiss_title_screen()
 			m._load_saved_run(),
 		func():
-			if m.sfx != null: m.sfx.play("ui_click", -8.0)
 			dismiss_title_screen()
 			m._start_new_run(),
 		func():
-			if m.sfx != null: m.sfx.play("ui_click", -8.0)
+			_title_open = false
 			show_hero_picker(),
 		m.art.title_crest_tex,
 		m._pick_hero_model_key(),
 		m.art.ember_tex,
 		func():
-			if m.sfx != null: m.sfx.play("ui_click", -8.0)
 			dismiss_title_screen()
 			m._start_puzzle_trial(1),
 		func(step_dir: int):
 			var all_h: Array = m._get_all_heroes()
 			if all_h.is_empty():
 				return
-			if m.sfx != null: m.sfx.play("ui_arm", -8.0)
 			m.selected_hero_idx = (m.selected_hero_idx + step_dir + all_h.size()) % all_h.size()
 			m.hero_data = all_h[m.selected_hero_idx]
 			show_title_screen(),
 		func():
-			if m.sfx != null: m.sfx.play("ui_click", -8.0)
 			dismiss_title_screen()
 			m.start_sandbox_mode(),
 		func():
-			if m.sfx != null: m.sfx.play("ui_click", -8.0)
 			dismiss_title_screen()
-			m.start_map_maker_mode()
+			m.start_map_maker_mode(),
+		m.sfx,
+		func():
+			dismiss_title_screen()
+			show_custom_maps_modal()
 	)
+	m.modal_overlay.visible = true
+	if not was_title and m.sfx != null and bool(m.get("_boot_init_done")):
+		m.sfx.play("ui_modal_open", -8.5)
+
+static func _roman_chapter(chap: int) -> String:
+	match clampi(chap, 1, 6):
+		1: return "I"
+		2: return "II"
+		3: return "III"
+		4: return "IV"
+		5: return "V"
+		_: return "VI"
+
+func _style_compact_modal_btn(btn: Button, border_col: Color, bg_col: Color, text_col: Color, font_sz: int = 11) -> void:
+	var n_sb := make_card_style(border_col, bg_col, 1)
+	n_sb.content_margin_left = 8
+	n_sb.content_margin_right = 8
+	n_sb.content_margin_top = 4
+	n_sb.content_margin_bottom = 4
+	var h_sb: StyleBoxFlat = n_sb.duplicate() as StyleBoxFlat
+	h_sb.bg_color = bg_col.lightened(0.14)
+	h_sb.border_color = border_col.lightened(0.24)
+	btn.add_theme_stylebox_override("normal", n_sb)
+	btn.add_theme_stylebox_override("hover", h_sb)
+	btn.add_theme_stylebox_override("pressed", h_sb)
+	btn.add_theme_stylebox_override("focus", h_sb)
+	btn.add_theme_color_override("font_color", text_col)
+	btn.add_theme_color_override("font_hover_color", Color("#fef9c3"))
+	btn.add_theme_color_override("font_pressed_color", text_col)
+	btn.add_theme_font_size_override("font_size", font_sz)
+	btn.focus_mode = Control.FOCUS_NONE
+
+func show_custom_maps_modal() -> void:
+	_title_open = false
+	TitleScreenUI.cleanup(m.modal_overlay)
+
+	var vbox := VBoxContainer.new()
+	vbox.custom_minimum_size = Vector2(880, 490)
+	vbox.add_theme_constant_override("separation", 8)
+
+	# Top bar: Title | Paste KC1: Share Code | Import & Play | Back to Title
+	var hdr_row := HBoxContainer.new()
+	hdr_row.alignment = BoxContainer.ALIGNMENT_CENTER
+	hdr_row.add_theme_constant_override("separation", 8)
+
+	var head := Label.new()
+	head.text = "CUSTOM & CURATED MAPS"
+	head.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	head.add_theme_font_size_override("font_size", 18)
+	head.add_theme_color_override("font_color", Color("#fde047"))
+	_apply_display_font(head)
+	hdr_row.add_child(head)
+
+	var code_edit := LineEdit.new()
+	code_edit.placeholder_text = "Paste KC1: Share Code..."
+	code_edit.custom_minimum_size = Vector2(250, 32)
+	code_edit.add_theme_font_size_override("font_size", 11)
+	code_edit.add_theme_color_override("font_color", Color("#e2e8f0"))
+	code_edit.add_theme_color_override("font_placeholder_color", Color("#64748b"))
+	var ce_sb := make_card_style(Color("#475569"), Color(0.03, 0.035, 0.055, 0.96), 1)
+	ce_sb.content_margin_left = 8
+	ce_sb.content_margin_right = 8
+	ce_sb.content_margin_top = 4
+	ce_sb.content_margin_bottom = 4
+	code_edit.add_theme_stylebox_override("normal", ce_sb)
+	var ce_f: StyleBoxFlat = ce_sb.duplicate() as StyleBoxFlat
+	ce_f.border_color = Color("#c89b44")
+	code_edit.add_theme_stylebox_override("focus", ce_f)
+	hdr_row.add_child(code_edit)
+
+	var b_imp := Button.new()
+	b_imp.text = "Import & Play"
+	_style_compact_modal_btn(b_imp, Color("#2dd4bf"), Color(0.04, 0.16, 0.15, 0.96), Color("#99f6e4"), 11)
+	_wire_btn_audio(b_imp, true, false, false)
+	hdr_row.add_child(b_imp)
+
+	var b_back := Button.new()
+	b_back.text = "← Back to Title"
+	_style_compact_modal_btn(b_back, Color("#c89b44"), Color(0.14, 0.10, 0.04, 0.95), Color("#fef08a"), 11)
+	b_back.pressed.connect(func(): show_title_screen())
+	_wire_btn_audio(b_back, false, true)
+	hdr_row.add_child(b_back)
+	vbox.add_child(hdr_row)
+
+	var status_lbl := Label.new()
+	status_lbl.text = "Launch any curated or user map directly into play, open it in Map Studio, or import a KC1: share code."
+	status_lbl.add_theme_font_size_override("font_size", 11)
+	status_lbl.add_theme_color_override("font_color", Color("#94a3b8"))
+	vbox.add_child(status_lbl)
+
+	var maps: Array[Dictionary] = MapSchemaScript.list_saved_maps()
+	var builtin_slugs: Dictionary = {}
+	for sm_chk in maps:
+		if str(sm_chk.get("source", "")) == "builtin":
+			builtin_slugs[str(sm_chk.get("slug", ""))] = true
+
+	b_imp.pressed.connect(func():
+		var raw_code: String = code_edit.text.strip_edges()
+		if raw_code == "":
+			status_lbl.text = "Paste a KC1: share code first."
+			status_lbl.add_theme_color_override("font_color", Color("#fda4af"))
+			return
+		var decoded: Dictionary = MapSchemaScript.decode_share_code(raw_code)
+		if decoded.is_empty():
+			status_lbl.text = "Invalid or oversized KC1: share code."
+			status_lbl.add_theme_color_override("font_color", Color("#fda4af"))
+			if m != null and m.sfx != null:
+				m.sfx.play("ui_error", -10.0)
+			return
+		var base_slug: String = MapSchemaScript.sanitize_slug(str(decoded.get("id", decoded.get("title", "shared_map"))))
+		if builtin_slugs.has(base_slug):
+			base_slug += "_shared"
+		var sv_res: Dictionary = MapSchemaScript.save_map_json(decoded, base_slug, "user")
+		if not bool(sv_res.get("ok", false)):
+			status_lbl.text = "Failed to save imported map: %s" % str(sv_res.get("error", "unknown"))
+			status_lbl.add_theme_color_override("font_color", Color("#fda4af"))
+			return
+		var play_slug: String = str(sv_res.get("slug", base_slug))
+		if m != null and m.sfx != null:
+			m.sfx.play("ui_confirm", -6.5)
+		m.active_difficulty = 1
+		m.start_map_maker_mode(play_slug, true, true)
+	)
+
+	var sc := ScrollContainer.new()
+	sc.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	sc.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	vbox.add_child(sc)
+
+	var list_vb := VBoxContainer.new()
+	list_vb.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	list_vb.add_theme_constant_override("separation", 8)
+	sc.add_child(list_vb)
+
+	if maps.is_empty():
+		var empty_l := Label.new()
+		empty_l.text = "No saved or curated maps found yet. Open Map Studio to draft or save a map!"
+		empty_l.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+		empty_l.add_theme_font_size_override("font_size", 13)
+		empty_l.add_theme_color_override("font_color", Color("#94a3b8"))
+		list_vb.add_child(empty_l)
+	else:
+		for sm in maps:
+			var slug_s: String = str(sm.get("slug", ""))
+			var title_s: String = str(sm.get("title", slug_s))
+			var sz_s: String = str(sm.get("size", "%dx%d" % [int(sm.get("map_w", 0)), int(sm.get("map_h", 0))]))
+			var chap_i: int = int(sm.get("chapter", 1))
+			var src_s: String = str(sm.get("source", "builtin"))
+			var is_builtin: bool = (src_s == "builtin")
+			var obs_n: int = int(sm.get("obstacles", 0))
+			var mon_n: int = int(sm.get("monsters", 0))
+
+			var card := PanelContainer.new()
+			var card_sb := make_card_style(Color("#c89b44").darkened(0.22) if is_builtin else Color("#38bdf8").darkened(0.22), Color(0.055, 0.062, 0.098, 0.96), 1)
+			card_sb.content_margin_left = 10
+			card_sb.content_margin_right = 10
+			card_sb.content_margin_top = 8
+			card_sb.content_margin_bottom = 8
+			card.add_theme_stylebox_override("panel", card_sb)
+
+			var row := HBoxContainer.new()
+			row.alignment = BoxContainer.ALIGNMENT_CENTER
+			row.add_theme_constant_override("separation", 12)
+			card.add_child(row)
+
+			# Optional cached 16:9 thumbnail (user://map_thumbs/<slug>.png)
+			var thumb_frame := PanelContainer.new()
+			thumb_frame.custom_minimum_size = Vector2(128, 72)
+			thumb_frame.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+			var tf_sb := make_card_style(Color("#92400e") if is_builtin else Color("#0284c7"), Color(0.025, 0.03, 0.05, 0.98), 1)
+			tf_sb.content_margin_left = 2
+			tf_sb.content_margin_right = 2
+			tf_sb.content_margin_top = 2
+			tf_sb.content_margin_bottom = 2
+			thumb_frame.add_theme_stylebox_override("panel", tf_sb)
+			var thumb_abs: String = ProjectSettings.globalize_path("user://map_thumbs/%s.png" % slug_s)
+			var thumb_loaded: bool = false
+			if FileAccess.file_exists(thumb_abs):
+				var t_img: Image = Image.load_from_file(thumb_abs)
+				if t_img != null and not t_img.is_empty():
+					var t_rect := TextureRect.new()
+					t_rect.custom_minimum_size = Vector2(122, 66)
+					t_rect.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+					t_rect.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_COVERED
+					t_rect.texture = ImageTexture.create_from_image(t_img)
+					thumb_frame.add_child(t_rect)
+					thumb_loaded = true
+			if not thumb_loaded:
+				var ph_lbl := Label.new()
+				ph_lbl.text = "CH.%s\n%s" % [_roman_chapter(chap_i), sz_s]
+				ph_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+				ph_lbl.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+				ph_lbl.add_theme_font_size_override("font_size", 11)
+				ph_lbl.add_theme_color_override("font_color", Color("#94a3b8"))
+				thumb_frame.add_child(ph_lbl)
+			row.add_child(thumb_frame)
+
+			# Map info column
+			var info_vb := VBoxContainer.new()
+			info_vb.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+			info_vb.alignment = BoxContainer.ALIGNMENT_CENTER
+			info_vb.add_theme_constant_override("separation", 3)
+
+			var title_row := HBoxContainer.new()
+			title_row.alignment = BoxContainer.ALIGNMENT_BEGIN
+			title_row.add_theme_constant_override("separation", 6)
+
+			var pill := Label.new()
+			pill.text = "[BUILT-IN]" if is_builtin else "[USER]"
+			pill.add_theme_font_size_override("font_size", 10)
+			pill.add_theme_color_override("font_color", Color("#fde047") if is_builtin else Color("#7dd3fc"))
+			title_row.add_child(pill)
+
+			var tl := Label.new()
+			tl.text = title_s
+			tl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+			tl.clip_text = true
+			tl.add_theme_font_size_override("font_size", 14)
+			tl.add_theme_color_override("font_color", Color("#fef08a"))
+			_apply_display_font(tl)
+			title_row.add_child(tl)
+			info_vb.add_child(title_row)
+
+			var meta_l := Label.new()
+			meta_l.text = "Ch.%s  ·  %s  ·  %d obstacles  ·  %d foes  ·  %s" % [_roman_chapter(chap_i), sz_s, obs_n, mon_n, slug_s]
+			meta_l.add_theme_font_size_override("font_size", 11)
+			meta_l.add_theme_color_override("font_color", Color("#cbd5e1"))
+			info_vb.add_child(meta_l)
+
+			var vdiffs: Array = sm.get("verified_diffs", []) as Array
+			var vhash: String = str(sm.get("verified_hash", "")).strip_edges()
+			var has_verified: bool = (vhash.length() >= 8 and not vdiffs.is_empty())
+			var star_l := Label.new()
+			if has_verified:
+				var star_parts: String = ""
+				for dv in [1, 2, 3]:
+					if vdiffs.has(dv):
+						star_parts += "★%d" % dv
+				star_l.text = "Creator Clear-Check: %s" % star_parts
+				star_l.add_theme_color_override("font_color", Color("#86efac"))
+			else:
+				star_l.text = "Creator Clear-Check: Unverified"
+				star_l.add_theme_color_override("font_color", Color("#64748b"))
+			star_l.add_theme_font_size_override("font_size", 10)
+			info_vb.add_child(star_l)
+			row.add_child(info_vb)
+
+			# Action buttons (Play Std / Hard / Apex + Edit)
+			var act_vb := VBoxContainer.new()
+			act_vb.alignment = BoxContainer.ALIGNMENT_CENTER
+			act_vb.add_theme_constant_override("separation", 4)
+
+			var play_row := HBoxContainer.new()
+			play_row.add_theme_constant_override("separation", 4)
+			var tier_defs: Array = [
+				{"dl": 1, "lbl": "Play Std", "col": Color("#4ade80")},
+				{"dl": 2, "lbl": "Hard", "col": Color("#f59e0b")},
+				{"dl": 3, "lbl": "Apex", "col": Color("#f43f5e")},
+			]
+			for td in tier_defs:
+				var cap_dl: int = int(td["dl"])
+				var cap_slug: String = slug_s
+				var tc: Color = td["col"]
+				var bp := Button.new()
+				bp.text = str(td["lbl"])
+				_style_compact_modal_btn(bp, tc, Color(tc.r * 0.22, tc.g * 0.22, tc.b * 0.22, 0.96), Color("#ffffff"), 11)
+				bp.pressed.connect(func():
+					m.active_difficulty = cap_dl
+					m.start_map_maker_mode(cap_slug, true, true)
+					if m.map_maker != null and int(m.map_maker.get("active_difficulty")) != cap_dl and m.map_maker.has_method("set_difficulty"):
+						m.map_maker.set_difficulty(cap_dl)
+				)
+				_wire_btn_audio(bp, true, false)
+				play_row.add_child(bp)
+			act_vb.add_child(play_row)
+
+			var b_edit := Button.new()
+			b_edit.text = "Edit"
+			_style_compact_modal_btn(b_edit, Color("#c89b44"), Color(0.14, 0.10, 0.04, 0.95), Color("#fef08a"), 11)
+			var cap_edit_slug: String = slug_s
+			b_edit.pressed.connect(func():
+				m.start_map_maker_mode(cap_edit_slug, false, false)
+			)
+			_wire_btn_audio(b_edit, false, false)
+			act_vb.add_child(b_edit)
+			row.add_child(act_vb)
+
+			list_vb.add_child(card)
+
+	m.modal_overlay.add_child(vbox)
+	m.modal_overlay.move_to_front()
 	m.modal_overlay.visible = true
 
 func show_chronicle_modal(victory: bool) -> void:
+	_title_open = false
 	TitleScreenUI.cleanup(m.modal_overlay)
 	var vbox := VBoxContainer.new()
 	vbox.add_theme_constant_override("separation", 12)
@@ -2289,6 +2707,7 @@ func show_chronicle_modal(victory: bool) -> void:
 		cont.text = "⬇ Keep Descending (Endless)"
 		cont.focus_mode = Control.FOCUS_NONE
 		cont.pressed.connect(func(): dismiss_modal_overlay())
+		_wire_btn_audio(cont, false, false)
 		btn_row.add_child(cont)
 	var new_btn := Button.new()
 	new_btn.text = "🎲 Start New Run"
@@ -2297,6 +2716,7 @@ func show_chronicle_modal(victory: bool) -> void:
 		dismiss_modal_overlay()
 		m._start_new_run()
 	)
+	_wire_btn_audio(new_btn, true, false)
 	btn_row.add_child(new_btn)
 	vbox.add_child(btn_row)
 	m.modal_overlay.add_child(vbox)
@@ -2304,6 +2724,7 @@ func show_chronicle_modal(victory: bool) -> void:
 	m.modal_overlay.visible = true
 
 func show_hero_picker() -> void:
+	_title_open = false
 	TitleScreenUI.cleanup(m.modal_overlay)
 	var vbox := VBoxContainer.new()
 	vbox.add_theme_constant_override("separation", 10)
@@ -2436,6 +2857,7 @@ func show_hero_picker() -> void:
 			dismiss_modal_overlay()
 			m._start_new_run()
 		)
+		_wire_btn_audio(b, true, false)
 		grid.add_child(b)
 	vbox.add_child(grid)
 
@@ -2443,6 +2865,7 @@ func show_hero_picker() -> void:
 	close_btn.text = "Close (Esc)"
 	close_btn.focus_mode = Control.FOCUS_NONE
 	close_btn.pressed.connect(func(): dismiss_modal_overlay())
+	_wire_btn_audio(close_btn, false, true)
 	vbox.add_child(close_btn)
 	m.modal_overlay.add_child(vbox)
 	m.modal_overlay.move_to_front()
@@ -2535,7 +2958,7 @@ func show_spell_draft_modal(title_txt: String, on_done: Callable = Callable()) -
 		card_btn.pressed.connect(func():
 			m.unlock_spell(sp_copy)
 			if m.sfx != null:
-				m.sfx.play("challenge_complete", -6.5, 1.0, true)
+				m.sfx.play("relic_equip", -5.0)
 			m._spawn_popup(m.player_ent["pos"], "📖 LEARNED %s %s!" % [str(sp_copy["icon"]), str(sp_copy["name"])], scol)
 			m._log("📖 Learned Spell [%d]: %s %s — %s" % [m.active_spell_bar.size(), str(sp_copy["icon"]), str(sp_copy["name"]), str(sp_copy["rules"])])
 			dismiss_modal_overlay()
@@ -2543,6 +2966,7 @@ func show_spell_draft_modal(title_txt: String, on_done: Callable = Callable()) -
 			if cb_done.is_valid():
 				cb_done.call()
 		)
+		_wire_btn_audio(card_btn, false, false, false)
 		row.add_child(card_btn)
 	vbox.add_child(row)
 
@@ -2551,13 +2975,13 @@ func show_spell_draft_modal(title_txt: String, on_done: Callable = Callable()) -
 	skip_btn.focus_mode = Control.FOCUS_NONE
 	var cb_skip: Callable = on_done
 	skip_btn.pressed.connect(func():
-		if m.sfx != null: m.sfx.play("ui_click", -8.0)
 		m.xp_total += 25
 		dismiss_modal_overlay()
 		refresh_hud()
 		if cb_skip.is_valid():
 			cb_skip.call()
 	)
+	_wire_btn_audio(skip_btn, false, true)
 	vbox.add_child(skip_btn)
 	m.modal_overlay.add_child(vbox)
 	m.modal_overlay.move_to_front()
@@ -2624,12 +3048,15 @@ func show_relic_draft_modal(title_txt: String) -> void:
 				m.player_ent["ward"] = int(m.player_ent.get("ward", 0)) + 8
 			elif rid == "RELIC_PRISM_LENS":
 				m.apply_prism_lens_belt_bonus()
-			m.sfx.play("forge")
+			if m.sfx != null:
+				m.sfx.play("relic_equip", -4.5)
+				m.sfx.play_stinger("relic_found", -3.0)
 			m._spawn_popup(m.player_ent["pos"], "%s %s!" % [str(rel_copy["icon"]), str(rel_copy["name"])], rcol)
 			m._log("✨ Claimed Crucible Relic: %s %s — %s" % [str(rel_copy["icon"]), str(rel_copy["name"]), str(rel_copy["desc"])])
 			dismiss_modal_overlay()
 			refresh_hud()
 		)
+		_wire_btn_audio(card_btn, false, false, false)
 		row.add_child(card_btn)
 	vbox.add_child(row)
 
@@ -2640,6 +3067,7 @@ func show_relic_draft_modal(title_txt: String) -> void:
 		dismiss_modal_overlay()
 		refresh_hud()
 	)
+	_wire_btn_audio(skip_btn, false, true)
 	vbox.add_child(skip_btn)
 	m.modal_overlay.add_child(vbox)
 	m.modal_overlay.move_to_front()
@@ -2667,116 +3095,179 @@ func show_combat_log_modal() -> void:
 	cb.text = "Close (Esc)"
 	cb.focus_mode = Control.FOCUS_NONE
 	cb.pressed.connect(func():
-		if m.sfx != null: m.sfx.play("ui_click", -8.0)
 		dismiss_modal_overlay()
 	)
+	_wire_btn_audio(cb, false, true)
 	vbox.add_child(cb)
 	m.modal_overlay.add_child(vbox)
 	m.modal_overlay.move_to_front()
 	m.modal_overlay.visible = true
 
 func show_pause_menu_modal() -> void:
+	_title_open = false
 	TitleScreenUI.cleanup(m.modal_overlay)
+	if not _pause_muffle_active:
+		_pause_muffle_active = true
+		if m.sfx != null:
+			m.sfx.set_paused_muffle(true)
+			m.sfx.play("ui_modal_open", -7.5)
 	var vbox := VBoxContainer.new()
-	vbox.add_theme_constant_override("separation", 10)
+	vbox.add_theme_constant_override("separation", 8)
 	var head := Label.new()
 	head.text = "☰ KINETIC CRUCIBLE — GAME MENU"
 	head.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	head.add_theme_font_size_override("font_size", 18)
+	head.add_theme_font_size_override("font_size", 17)
 	head.add_theme_color_override("font_color", Color("#fbbf24"))
 	vbox.add_child(head)
 
-	# Forged-Iron Live Audio Mixer Bar (SFX/Ambience Sliders + Output Device Picker + Live Sound Test)
+	# Expanded 5-Slider Forged-Iron Live Audio Mixer (Master/SFX/Music/Ambience/Voice + DR + Accessibility + Device + Audition Bench)
 	if m.sfx != null:
 		var mix_panel := PanelContainer.new()
 		var mix_sb := StyleBoxFlat.new()
-		mix_sb.bg_color = Color(0.06, 0.08, 0.13, 0.92)
-		mix_sb.border_color = Color(0.55, 0.42, 0.22, 0.65)
+		mix_sb.bg_color = Color(0.055, 0.070, 0.115, 0.94)
+		mix_sb.border_color = Color(0.62, 0.46, 0.24, 0.72)
 		mix_sb.set_border_width_all(1)
 		mix_sb.set_corner_radius_all(6)
-		mix_sb.set_content_margin_all(10)
+		mix_sb.content_margin_left = 10
+		mix_sb.content_margin_right = 10
+		mix_sb.content_margin_top = 7
+		mix_sb.content_margin_bottom = 7
 		mix_panel.add_theme_stylebox_override("panel", mix_sb)
 		var mix_vb := VBoxContainer.new()
-		mix_vb.add_theme_constant_override("separation", 8)
-		var mix_hb := HBoxContainer.new()
-		mix_hb.add_theme_constant_override("separation", 18)
+		mix_vb.add_theme_constant_override("separation", 6)
 
-		# SFX Slider (-30..+6 dB, 0 dB nominal = 100%, +6 dB boost = 120%)
-		var sfx_row := HBoxContainer.new()
-		sfx_row.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		sfx_row.add_theme_constant_override("separation", 8)
-		var sfx_lbl := Label.new()
-		sfx_lbl.text = "🔊 SFX"
-		sfx_lbl.add_theme_font_size_override("font_size", 13)
-		sfx_lbl.add_theme_color_override("font_color", Color("#fde68a"))
-		sfx_row.add_child(sfx_lbl)
-		var sfx_slider := HSlider.new()
-		sfx_slider.min_value = -30.0
-		sfx_slider.max_value = 6.0
-		sfx_slider.step = 1.0
-		sfx_slider.value = m.sfx.sfx_volume_db
-		sfx_slider.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		sfx_slider.focus_mode = Control.FOCUS_NONE
-		var sfx_val := Label.new()
-		sfx_val.custom_minimum_size = Vector2(46, 0)
-		sfx_val.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
-		sfx_val.text = "%d%%" % int(round((m.sfx.sfx_volume_db + 30.0) / 30.0 * 100.0))
-		sfx_val.add_theme_font_size_override("font_size", 12)
-		sfx_val.add_theme_color_override("font_color", Color("#cbd5e1"))
-		sfx_slider.value_changed.connect(func(v: float):
-			m.sfx.set_sfx_volume_db(v)
-			sfx_val.text = "%d%%" % int(round((v + 30.0) / 30.0 * 100.0))
-		)
-		sfx_slider.drag_ended.connect(func(_changed: bool):
-			m.sfx.play("ui_click", -8.0, 1.0, true)
-		)
-		sfx_row.add_child(sfx_slider)
-		sfx_row.add_child(sfx_val)
-		mix_hb.add_child(sfx_row)
+		var make_vol_row := func(slider_name: String, lbl_txt: String, col: Color, init_db: float, setter_fn: Callable) -> HBoxContainer:
+			var row_h := HBoxContainer.new()
+			row_h.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+			row_h.add_theme_constant_override("separation", 6)
+			var lb := Label.new()
+			lb.text = lbl_txt
+			lb.custom_minimum_size = Vector2(76, 0)
+			lb.add_theme_font_size_override("font_size", 12)
+			lb.add_theme_color_override("font_color", col)
+			row_h.add_child(lb)
+			var sl := HSlider.new()
+			sl.name = slider_name
+			sl.min_value = 0.0
+			sl.max_value = 100.0
+			sl.step = 1.0
+			var init_pct: float = round(_db_to_pct(init_db))
+			sl.value = init_pct
+			sl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+			sl.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+			sl.focus_mode = Control.FOCUS_NONE
+			var vl := Label.new()
+			vl.custom_minimum_size = Vector2(40, 0)
+			vl.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+			vl.text = _fmt_vol_pct(init_pct)
+			vl.add_theme_font_size_override("font_size", 11)
+			vl.add_theme_color_override("font_color", Color("#cbd5e1"))
+			sl.value_changed.connect(func(v: float):
+				setter_fn.call(_pct_to_db(v))
+				vl.text = _fmt_vol_pct(v)
+			)
+			sl.drag_ended.connect(func(_changed: bool):
+				if m.sfx != null:
+					m.sfx.play("ui_slider", -10.0, 1.0, true)
+					m.sfx.save_settings()
+			)
+			row_h.add_child(sl)
+			row_h.add_child(vl)
+			return row_h
 
-		# Ambience Slider (-36..0 dB)
-		var amb_row := HBoxContainer.new()
-		amb_row.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		amb_row.add_theme_constant_override("separation", 8)
-		var amb_lbl := Label.new()
-		amb_lbl.text = "🎵 Ambience"
-		amb_lbl.add_theme_font_size_override("font_size", 13)
-		amb_lbl.add_theme_color_override("font_color", Color("#bae6fd"))
-		amb_row.add_child(amb_lbl)
-		var amb_slider := HSlider.new()
-		amb_slider.min_value = -36.0
-		amb_slider.max_value = 0.0
-		amb_slider.step = 1.0
-		amb_slider.value = m.sfx.music_volume_db
-		amb_slider.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		amb_slider.focus_mode = Control.FOCUS_NONE
-		var amb_val := Label.new()
-		amb_val.custom_minimum_size = Vector2(46, 0)
-		amb_val.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
-		amb_val.text = "%d%%" % int(round((m.sfx.music_volume_db + 36.0) / 36.0 * 100.0))
-		amb_val.add_theme_font_size_override("font_size", 12)
-		amb_val.add_theme_color_override("font_color", Color("#cbd5e1"))
-		amb_slider.value_changed.connect(func(v: float):
-			m.sfx.set_music_volume_db(v)
-			amb_val.text = "%d%%" % int(round((v + 36.0) / 36.0 * 100.0))
-		)
-		amb_row.add_child(amb_slider)
-		amb_row.add_child(amb_val)
-		mix_hb.add_child(amb_row)
-		mix_vb.add_child(mix_hb)
+		var sl_grid := GridContainer.new()
+		sl_grid.columns = 2
+		sl_grid.add_theme_constant_override("h_separation", 18)
+		sl_grid.add_theme_constant_override("v_separation", 4)
+		sl_grid.add_child(make_vol_row.call("MasterVolumeSlider", "Master", Color("#fef08a"), m.sfx.master_volume_db, Callable(m.sfx, "set_master_volume_db")))
+		sl_grid.add_child(make_vol_row.call("SfxVolumeSlider", "SFX", Color("#fde68a"), m.sfx.sfx_volume_db, Callable(m.sfx, "set_sfx_volume_db")))
+		sl_grid.add_child(make_vol_row.call("MusicVolumeSlider", "Music", Color("#c4b5fd"), m.sfx.music_volume_db, Callable(m.sfx, "set_music_volume_db")))
+		sl_grid.add_child(make_vol_row.call("AmbienceVolumeSlider", "Ambience", Color("#bae6fd"), m.sfx.ambience_volume_db, Callable(m.sfx, "set_ambience_volume_db")))
+		sl_grid.add_child(make_vol_row.call("VoiceVolumeSlider", "Voice", Color("#86efac"), m.sfx.voice_volume_db, Callable(m.sfx, "set_voice_volume_db")))
 
-		# Row 2: Live Audio Output Device Picker + Sound Test Button
+		# Dynamic Range Preset cell
+		var dr_row := HBoxContainer.new()
+		dr_row.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		dr_row.add_theme_constant_override("separation", 6)
+		var dr_lbl := Label.new()
+		dr_lbl.text = "Dyn Range"
+		dr_lbl.custom_minimum_size = Vector2(76, 0)
+		dr_lbl.add_theme_font_size_override("font_size", 12)
+		dr_lbl.add_theme_color_override("font_color", Color("#fbbf24"))
+		dr_row.add_child(dr_lbl)
+		var dr_opt := OptionButton.new()
+		dr_opt.name = "DynamicRangeOption"
+		dr_opt.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		dr_opt.focus_mode = Control.FOCUS_NONE
+		dr_opt.add_theme_font_size_override("font_size", 11)
+		dr_opt.add_item("Cinema")
+		dr_opt.add_item("Standard")
+		dr_opt.add_item("Night Mode")
+		var dr_keys: PackedStringArray = PackedStringArray(["CINEMA", "STANDARD", "NIGHT"])
+		var cur_dr: String = str(m.sfx.dynamic_range_preset).to_upper()
+		var dr_sel: int = 1
+		for dri in range(dr_keys.size()):
+			if dr_keys[dri] == cur_dr:
+				dr_sel = dri
+				break
+		dr_opt.select(dr_sel)
+		dr_opt.item_selected.connect(func(idx: int):
+			if idx >= 0 and idx < dr_keys.size() and m.sfx != null:
+				m.sfx.set_dynamic_range(dr_keys[idx])
+				m.sfx.play("ui_click", -8.0)
+				m.sfx.save_settings()
+		)
+		_wire_btn_audio(dr_opt, false, false, false)
+		dr_row.add_child(dr_opt)
+		sl_grid.add_child(dr_row)
+		mix_vb.add_child(sl_grid)
+
+		# Row 2: Accessibility, Voice & Phase 8 Toggles (compact 3×2 grid)
+		var tog_grid := GridContainer.new()
+		tog_grid.columns = 3
+		tog_grid.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
+		tog_grid.add_theme_constant_override("h_separation", 14)
+		tog_grid.add_theme_constant_override("v_separation", 2)
+		var make_toggle := func(node_name: String, lbl_txt: String, init_on: bool, on_toggle: Callable) -> CheckButton:
+			var cb_t := CheckButton.new()
+			cb_t.name = node_name
+			cb_t.text = lbl_txt
+			cb_t.button_pressed = init_on
+			cb_t.focus_mode = Control.FOCUS_NONE
+			cb_t.add_theme_font_size_override("font_size", 11)
+			cb_t.add_theme_color_override("font_color", Color("#e2e8f0"))
+			cb_t.toggled.connect(func(on: bool):
+				on_toggle.call(on)
+				if m.sfx != null:
+					m.sfx.play("ui_click", -9.0)
+					m.sfx.save_settings()
+			)
+			_wire_btn_audio(cb_t, false, false, false)
+			return cb_t
+		tog_grid.add_child(make_toggle.call("MonoDownmixCheck", "Mono", bool(m.sfx.mono_downmix), func(on: bool): m.sfx.set_mono_downmix(on)))
+		tog_grid.add_child(make_toggle.call("GlintBoostCheck", "Glint +3dB", bool(m.sfx.glint_boost_enabled), func(on: bool): m.sfx.set_glint_boost(on)))
+		tog_grid.add_child(make_toggle.call("EffortsCheck", "Efforts", bool(m.sfx.efforts_enabled), func(on: bool): m.sfx.set_efforts_enabled(on)))
+		tog_grid.add_child(make_toggle.call("DialogueCheck", "Dialogue", bool(m.sfx.dialogue_enabled), func(on: bool):
+			m.sfx.set_dialogue_enabled(on)
+			m.voices_enabled = on
+		))
+		tog_grid.add_child(make_toggle.call("EmblemsCheck", "Voice Emblems", bool(m.sfx.emblems_enabled), func(on: bool): m.sfx.set_emblems_enabled(on)))
+		tog_grid.add_child(make_toggle.call("BeatSyncCheck", "Beat-Sync Foundry", bool(m.sfx.beat_sync_machinery), func(on: bool): m.sfx.set_beat_sync_machinery(on)))
+		mix_vb.add_child(tog_grid)
+
+		# Row 3: Live Audio Output Device Picker + Sound Test + Audio Bench (F9)
 		var dev_hb := HBoxContainer.new()
-		dev_hb.add_theme_constant_override("separation", 10)
+		dev_hb.add_theme_constant_override("separation", 8)
 		var dev_lbl := Label.new()
 		dev_lbl.text = "🎧 Output"
-		dev_lbl.add_theme_font_size_override("font_size", 12)
+		dev_lbl.add_theme_font_size_override("font_size", 11)
 		dev_lbl.add_theme_color_override("font_color", Color("#cbd5e1"))
 		dev_hb.add_child(dev_lbl)
 		var dev_opt := OptionButton.new()
 		dev_opt.name = "OutputDeviceOption"
 		dev_opt.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		dev_opt.focus_mode = Control.FOCUS_NONE
+		dev_opt.add_theme_font_size_override("font_size", 11)
 		var devs: PackedStringArray = m.sfx.get_output_devices()
 		if devs.is_empty():
 			devs = PackedStringArray(["Default"])
@@ -2788,29 +3279,90 @@ func show_pause_menu_modal() -> void:
 				sel_idx = di
 		dev_opt.select(sel_idx)
 		dev_opt.item_selected.connect(func(idx: int):
-			if idx >= 0 and idx < dev_opt.item_count:
+			if idx >= 0 and idx < dev_opt.item_count and m.sfx != null:
 				m.sfx.set_output_device(dev_opt.get_item_text(idx))
+				m.sfx.save_settings()
 				m.sfx.play_test_tone()
 		)
+		_wire_btn_audio(dev_opt, false, false, false)
 		dev_hb.add_child(dev_opt)
 		var test_btn := Button.new()
 		test_btn.name = "TestSoundBtn"
 		test_btn.text = "🔔 Test Sound"
-		test_btn.custom_minimum_size = Vector2(124, 26)
+		test_btn.custom_minimum_size = Vector2(114, 24)
 		test_btn.focus_mode = Control.FOCUS_NONE
+		test_btn.add_theme_font_size_override("font_size", 11)
 		test_btn.pressed.connect(func():
-			m.sfx.play_test_tone()
+			if m.sfx != null:
+				m.sfx.play_test_tone()
 		)
+		_wire_btn_audio(test_btn, false, false, false)
 		dev_hb.add_child(test_btn)
+		var bench_btn := Button.new()
+		bench_btn.name = "AudioBenchBtn"
+		bench_btn.text = "🎛 Audio Bench (F9)"
+		bench_btn.custom_minimum_size = Vector2(142, 24)
+		bench_btn.focus_mode = Control.FOCUS_NONE
+		bench_btn.add_theme_font_size_override("font_size", 11)
+		bench_btn.pressed.connect(func():
+			dismiss_modal_overlay()
+			m.open_audio_audition_bench()
+		)
+		_wire_btn_audio(bench_btn, false, false)
+		dev_hb.add_child(bench_btn)
 		mix_vb.add_child(dev_hb)
 
 		mix_panel.add_child(mix_vb)
 		vbox.add_child(mix_panel)
 
+	# Compact Display / Atmosphere Toggle Bar (Impact Flash & Foreground Framing)
+	var vis_bar := HBoxContainer.new()
+	vis_bar.alignment = BoxContainer.ALIGNMENT_CENTER
+	vis_bar.add_theme_constant_override("separation", 18)
+	var init_iflash: bool = bool(m.diorama_3d.impact_flash_enabled) if (m.diorama_3d != null and "impact_flash_enabled" in m.diorama_3d) else true
+	var init_fframe: bool = bool(m.diorama_3d.fore_frame_enabled) if (m.diorama_3d != null and "fore_frame_enabled" in m.diorama_3d) else true
+	var cb_iflash := CheckButton.new()
+	cb_iflash.name = "ImpactFlashCheck"
+	cb_iflash.text = "Impact Flash"
+	cb_iflash.button_pressed = init_iflash
+	cb_iflash.focus_mode = Control.FOCUS_NONE
+	cb_iflash.add_theme_font_size_override("font_size", 11)
+	cb_iflash.add_theme_color_override("font_color", Color("#e2e8f0"))
+	cb_iflash.toggled.connect(func(on: bool):
+		if m.diorama_3d != null:
+			if m.diorama_3d.has_method("set_impact_flash_enabled"):
+				m.diorama_3d.call("set_impact_flash_enabled", on)
+			elif "impact_flash_enabled" in m.diorama_3d:
+				m.diorama_3d.impact_flash_enabled = on
+		if m.sfx != null:
+			m.sfx.play("ui_click", -9.0)
+	)
+	_wire_btn_audio(cb_iflash, false, false, false)
+	vis_bar.add_child(cb_iflash)
+	var cb_fframe := CheckButton.new()
+	cb_fframe.name = "ForeFrameCheck"
+	cb_fframe.text = "Foreground Framing"
+	cb_fframe.button_pressed = init_fframe
+	cb_fframe.focus_mode = Control.FOCUS_NONE
+	cb_fframe.add_theme_font_size_override("font_size", 11)
+	cb_fframe.add_theme_color_override("font_color", Color("#e2e8f0"))
+	cb_fframe.toggled.connect(func(on: bool):
+		if m.diorama_3d != null:
+			if m.diorama_3d.has_method("set_fore_frame_enabled"):
+				m.diorama_3d.call("set_fore_frame_enabled", on)
+			elif "fore_frame_enabled" in m.diorama_3d:
+				m.diorama_3d.fore_frame_enabled = on
+		if m.sfx != null:
+			m.sfx.play("ui_click", -9.0)
+	)
+	_wire_btn_audio(cb_fframe, false, false, false)
+	vis_bar.add_child(cb_fframe)
+	vbox.add_child(vis_bar)
+
 	var grid := GridContainer.new()
 	grid.columns = 2
 	grid.add_theme_constant_override("h_separation", 10)
-	grid.add_theme_constant_override("v_separation", 10)
+	grid.add_theme_constant_override("v_separation", 7)
 	var fn_3d := func() -> void:
 		m.toggle_diorama_3d()
 		show_pause_menu_modal()
@@ -2856,7 +3408,7 @@ func show_pause_menu_modal() -> void:
 		{"lbl": "🧩 Physics Puzzle Trials", "fn": func(): dismiss_modal_overlay(); m._start_puzzle_trial(1)},
 		{"lbl": "💾 Save Run", "fn": func(): m._save_current_run(false); dismiss_modal_overlay()},
 		{"lbl": "📂 Load Saved Run", "fn": func(): dismiss_modal_overlay(); m._load_saved_run()},
-		{"lbl": "🏰 3D Diorama Mode (F9): %s" % ("ON" if m.diorama_3d_enabled else "OFF"), "fn": fn_3d},
+		{"lbl": "🏰 3D Diorama Mode (F8): %s" % ("ON" if m.diorama_3d_enabled else "OFF"), "fn": fn_3d},
 		{"lbl": "✨ Atmosphere: %s" % atmo_lbl, "fn": fn_atmo},
 		{"lbl": "🎞 Tilt-Shift DoF: %s" % ("ON" if m.dof_enabled else "OFF"), "fn": fn_dof},
 		{"lbl": "📷 Clip Mode (F10): %s" % ("ON" if m.clip_mode else "OFF"), "fn": fn_clip},
@@ -2867,15 +3419,16 @@ func show_pause_menu_modal() -> void:
 	]
 	for item in menu_items:
 		var b := Button.new()
-		b.custom_minimum_size = Vector2(360, 36)
+		b.custom_minimum_size = Vector2(360, 31)
 		b.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		b.focus_mode = Control.FOCUS_NONE
-		b.text = str(item["lbl"])
+		var lbl_s: String = str(item["lbl"])
+		b.text = lbl_s
 		var fn_ref: Callable = item["fn"]
 		b.pressed.connect(func():
-			if m.sfx != null: m.sfx.play("ui_click", -8.0)
 			fn_ref.call()
 		)
+		_wire_btn_audio(b, lbl_s.begins_with("▶"), false)
 		grid.add_child(b)
 	vbox.add_child(grid)
 	m.modal_overlay.add_child(vbox)
@@ -2908,9 +3461,9 @@ func show_help_modal() -> void:
 	cb.text = "Close (Esc)"
 	cb.focus_mode = Control.FOCUS_NONE
 	cb.pressed.connect(func():
-		if m.sfx != null: m.sfx.play("ui_click", -8.0)
 		dismiss_modal_overlay()
 	)
+	_wire_btn_audio(cb, false, true)
 	vbox.add_child(cb)
 	m.modal_overlay.add_child(vbox)
 	m.modal_overlay.move_to_front()

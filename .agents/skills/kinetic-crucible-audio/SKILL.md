@@ -1,0 +1,47 @@
+---
+name: kinetic-crucible-audio
+description: >-
+  Use this skill whenever adding, tuning, or debugging audio inside the Kinetic
+  Crucible repository (e.g., new hero combo audio for Nyx/Vesper/Seraphina,
+  Foley swaps, Foundry loops, music stems, stingers, mixer UI, or audio tests).
+---
+
+# Kinetic Crucible Audio Runbook
+
+Pair this with the global `godot-aaa-audio` skill for general mastering and ear-critic rules.
+
+## 1. Repository Layout & Tools (`tools/` is gitignored)
+- **Runtime scripts:** `scripts/AudioFX.gd` (engine, 16 buses, 48-voice pool + 4 stereo tail players), `scripts/AudioCue.gd` (multi-layer cue library, 234+ cues), `scripts/MusicDirector.gd` (5-state dual-deck `AudioStreamSynchronized` + beat clock), `scripts/SaveManager.gd` (`user://audio_settings.cfg`), `scripts/AudioAuditionUI.gd` (`F9`, 7 tabs incl. `Innovation (P8)`). *(3D diorama toggle is `F8`.)*
+- **Manifests & credits:** `data/voice_manifest.json` (52 legacy `audio/voices/*.mp3`, muted by default via `voices_enabled = false`), `CREDITS_LICENSES.md`.
+- **Mastered assets (`audio/`):** `sfx/` (`.wav`, PCM16, 44.1 kHz), `ambience/` (12 stereo `.ogg`, `amb_ch{1..6}_{a,b}`), `loops/` (16 `.ogg`, incl. 4 surface boulder loops), `tails/` (18 stereo OpenAIR `.ogg`, `tail_{blast,steel,horn}_ch{1..6}`), `music/` (18 stereo `.ogg`, D minor `A4=440`), `stingers/` (11 stereo `.ogg`).
+- **Offline pipelines (run via Blender 5.3 `--background --factory-startup --python <script> -- ...`):**
+  - `tools/master_audio_aaa.py` — `--fetch`, `--master`, `--only-amb`, `--only-loops`, `--only-sfx`, `--filter <substr>`. Guards the 9 `music-composer`-owned tuned WAVs (`chime_d5/f5/g5/a5/c6/d6`, `combo_glint_pause`, `combo_glint_air`, `combo_perfect_ring`).
+  - `tools/generate_adaptive_music.py` — `--only <list>` for targeted rebuilds. Uses `VSCO 2 CE` Catmull-Rom sampler + 19-hit Foundry rack + FluidSynth + 6 OpenAIR IRs.
+  - `tools/audit_audio_report.py` — `--summary-only` (must exit `0` with `0 FAIL`).
+  - `tools/build_audio_reels.py` — `--tag <name>` / `--mix-only` to build Wave A/B reels & 4-speaker mixdowns in `<scratch>/audio_reels/`.
+- **External caches (NEVER inside repo):** `<scratch>/cc0_audio_raw/`, `<scratch>/ir_raw/`, `<scratch>/music_tools/` (`vsco2/`, FluidSynth, `MuseScore_General.sf2`), `<scratch>/audio_reels/`.
+
+## 2. Sonic Conventions & Musical Identity
+- **Key & tempos:** **D minor (`A4=440 Hz`)** across all stems, stingers, chimes, and glints.
+  - `TITLE` / `EXPLORE` / `TENSION`: **92 BPM**, 16 bars = exact **`1,840,696` samples** (all `mus_explore_ch1..6.ogg` + `bed` + `tension_pulse` + `motif` alias must match sample-for-sample).
+  - `COMBAT`: **116 BPM**, 16 bars = **`1,459,861` samples** (`base`, `perc`, `lead`).
+  - `APEX`: **124 BPM**, 16 bars = **`1,365,678` samples** (`base`, `perc`, `brass`).
+- **16-bus tree (parent before child):** `Master`, `Music`, `Ambience`, `SFX`, `World_SFX`, `World_Mid`, `World_Far` (slapback delay), `World_Occ1`, `World_Occ2`, `Foley`, `Machinery`, `Hero_Combat`, `Tail_Reverb`, `Voice`, `Telegraphs` (Focus-exempt), `UI` (Focus/Pause-exempt).
+- **Hero signatures (use when adding new martial combos):**
+  - **Torvald (`crag_forge` / `MAUL`):** heavy low-mid punch, riveted plate, forged hot-steel glint, gravelly emblem.
+  - **Nyx (`night_veil` / `DIRK`):** razor `4–12 kHz` whips, frosty rime crit/glint, quiet cloth, airy whisper emblem.
+  - **Vesper (`cinder_pact` / `BELLOWS`):** pneumatic puff, warm brass glint/ping, clinking vials, muffled respirator emblem.
+  - **Seraphina (`rime_court` / `STAFF`):** harmonic arc, clockwork/astrolabe crystal glint, silk hem, reversed-reverb emblem.
+- **Preserved "Top 5" anchors (do not regress):** `combo_anvil_drop`, `brute_horn`, core world loops (`molten`, `fire_burn`, `waterfall`, `boulder_roll`, `valve_crank`), core steel (`hit_iron`, `hit_armor`, `parry`, `cask_shatter`, `ice_shatter`, `oil_ignite`, `pillar_crumble`, `gear_plate`, `exit_sealed_rattle`), and `amb_ch3_a` / `amb_ch5_a+b`.
+- **Chapter OpenAIR IR mapping:** Ch.1 Tyndall Bruce, Ch.2 Maes Howe, Ch.3 Purnodes Tunnel, Ch.4 St Albans Lady Chapel, Ch.5 R1 Reactor Hall, Ch.6 York Minster.
+
+## 3. Adding or Updating Audio (Checklist)
+1. Regenerate only affected cues (`--filter` / `--only`) and run `tools/audit_audio_report.py --summary-only` (`0 FAIL`).
+2. Register new cues/variants in `scripts/AudioCue.gd` and load streams in `scripts/AudioFX.gd` (attach `tail_family` for heavy/metallic/horn impacts; pass `"elev_delta"` on spatial world calls).
+3. Run Godot `--headless --path . --import --quit`. If any **new** `.wav` files were added in `audio/sfx/`, flip their `.wav.import` sidecars from `compress/mode=2` to `compress/mode=0` (PCM16) and re-run `--import --quit`.
+4. Confirm `used_raw_file_fallback_count == 0` on both `AudioFX` and `MusicDirector`.
+5. Rebuild & listen to the affected reel via `read_file` (`tools/build_audio_reels.py`).
+6. Keep `ObstacleSystem` listener sync from overwriting `RealTimeController`'s `in_combat` / `waterfall_wpos` state.
+7. Run the 5-frame live Vulkan boot check (`--path . --quit-after 5`) and `tests/headless_suite.gd` (relevant sections: `14a`, `14e`, `21a–d`, `28m-5`, `30a-6`, `30l-4`, `30m-1`, `30w-1..4`, `30y-1..4`, `30z-1..3`).
+   - **Test pitfall:** All suite tests run in one synchronous tick where `AudioDriverDummy` leaves active voices marked `playing`. Always flush `ma.sfx` voice pools before asserting a new playback succeeds or checking `max_instances=1` cues (like `emblem_*`).
+   - Update exact count assertions in `30y`/`30z` when intentionally adding cues, buses, tabs, loops, or stems. Keep Foundry audio perf `< 500 µs/frame`.

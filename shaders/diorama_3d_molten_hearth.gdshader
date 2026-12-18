@@ -10,6 +10,13 @@ uniform int mode = 0; // 0 = FURNACE_CORE, 1 = HOT_CASTING_BED, 2 = IRON_DECK_PL
 uniform float cool_blend : hint_range(0.0, 1.0) = 0.0; // 0=molten hot, 1=quenched dark obsidian steel
 uniform float bellows_pulse : hint_range(0.0, 1.5) = 0.5; // rhythmic furnace blast flare
 
+// Optional world-space traveling molten slag surge wave (mode 0 only; default OFF -> zero visual change at rest!)
+uniform float slag_wave_active : hint_range(0.0, 1.0) = 0.0;
+uniform vec2 slag_wave_head_xz = vec2(0.0, 0.0);
+uniform float slag_wave_radius = 2.6;
+// Optional normalized XZ travel direction for elongated trailing wake (vec2(0.0) falls back to soft radial wake skirt)
+uniform vec2 slag_wave_dir_xz = vec2(0.0, 0.0);
+
 // Optional Fog of War / Blueprint Memory integration (defaults to white = fully lit when unbound!)
 uniform sampler2D fov_tex : hint_default_white, filter_linear, repeat_disable;
 uniform vec2 map_size_3d = vec2(88.0, 56.0);
@@ -216,6 +223,37 @@ void fragment() {
 		float hdr_boost = mix(0.85, 1.55, clamp(pulse / 1.35, 0.0, 1.0));
 		alb = mix(slag_crust, vec3(0.28, 0.09, 0.025), molten_mask);
 		emit = hot_col * molten_mask * hdr_boost * (1.0 - cool);
+		if (slag_wave_active > 0.01 && cool < 0.999) {
+			float sw_r = max(slag_wave_radius, 0.25);
+			vec2 to_frag = wp - slag_wave_head_xz;
+			float d_wave = length(to_frag);
+			float sw_front = 1.0 - smoothstep(sw_r * 0.28, sw_r, d_wave);
+			float dir_len = length(slag_wave_dir_xz);
+			float sw_wake = 0.0;
+			if (dir_len > 0.01) {
+				vec2 wd = slag_wave_dir_xz / dir_len;
+				float along = dot(to_frag, wd);
+				float across = length(to_frag - wd * along);
+				float behind = smoothstep(sw_r * 0.25, -sw_r * 0.20, along) * (1.0 - smoothstep(sw_r * 0.65, sw_r * 2.10, -along));
+				sw_wake = behind * (1.0 - smoothstep(sw_r * 0.25, sw_r * 0.92, across));
+			} else {
+				sw_wake = smoothstep(sw_r * 0.42, sw_r * 0.85, d_wave) * (1.0 - smoothstep(sw_r * 0.85, sw_r * 1.55, d_wave));
+			}
+			float sw_crest = (1.0 - smoothstep(0.0, sw_r * 0.55, d_wave)) * (0.78 + 0.22 * bubble_boil);
+			float sw_env = clamp(max(sw_front, sw_wake * 0.58) * slag_wave_active, 0.0, 1.0);
+			if (sw_env > 0.001) {
+				vec3 wake_col = vec3(1.08, 0.14, 0.010);
+				vec3 crest_col = vec3(1.82, 0.48, 0.028);
+				vec3 wave_col = mix(wake_col, crest_col, clamp(sw_front * 0.72 + sw_crest * 0.45, 0.0, 1.0));
+				// Keep dark volcanic slag-crust plates legible while blazing intensely through molten veins & surge core
+				float vein_open = clamp(max(molten_mask, crust_veins * 0.82), 0.0, 1.0);
+				float crust_break = clamp(0.10 + 0.90 * vein_open + sw_crest * 0.16 * vein_open, 0.0, 1.0);
+				vec3 wave_emit = wave_col * crust_break * sw_env * (1.0 - cool);
+				// Strictly clamp wave-boosted emission <= 1.85 HDR with saturated fiery ratio (zero AgX peach/whiteout)
+				emit = max(emit, min(emit + wave_emit, vec3(1.85, 0.76, 0.09)));
+				alb = mix(alb, vec3(0.36, 0.09, 0.018), sw_crest * vein_open * slag_wave_active * 0.55 * (1.0 - cool));
+			}
+		}
 		rough = mix(0.75, 0.25, molten_mask);
 		metal = mix(0.14, 0.32, molten_mask);
 		ao = mix(0.52, 1.0, molten_mask);

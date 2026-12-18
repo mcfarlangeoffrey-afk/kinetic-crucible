@@ -1,0 +1,352 @@
+{
+  "version": "1.0.0",
+  "aliases": {
+    "hit_01": "hazard_backfire"
+  },
+  "lines": {
+    "crit_kill": {
+      "speaker": "hero",
+      "category": "combat",
+      "cooldown_s": 10.0,
+      "subtitle": "Clean through! Did you see that?",
+      "paths": {
+        "male": "res://audio/voices/hm_crit_01.mp3",
+        "female": "res://audio/voices/hf_crit_01.mp3"
+      }
+    },
+    "warden_slain": {
+      "speaker": "hero",
+      "category": "story",
+      "cooldown_s": 0.0,
+      "subtitle": "The Warden falls! The Crucible is ours!",
+      "paths": {
+        "male": "res://audio/voices/hm_crit_02.mp3",
+        "female": "res://audio/voices/hf_crit_02.mp3"
+      }
+    },
+    "crown_escape": {
+      "speaker": "hero",
+      "category": "story",
+      "cooldown_s": 0.0,
+      "subtitle": "We escaped the Crucible with the Crown!",
+      "paths": {
+        "male": "res://audio/voices/hm_crown_01.mp3",
+        "female": "res://audio/voices/hf_crown_01.mp3"
+      }
+    },
+    "descend_floor": {
+      "speaker": "hero",
+      "category": "story",
+      "cooldown_s": 6.0,
+      "subtitle": "Deeper into the Crucible. Stay sharp.",
+      "paths": {
+        "male": "res://audio/voices/hm_desc_01.mp3",
+        "female": "res://audio/voices/hf_desc_01.mp3"
+      }
+    },
+    "hazard_backfire": {
+      "speaker": "hero",
+      "category": "hazard",
+      "cooldown_s": 4.0,
+      "subtitle": "Well... that backfired.",
+      "paths": {
+        "male": "res://audio/voices/hm_dng_01.mp3",
+        "female": "res://audio/voices/hf_dng_01.mp3"
+      }
+    },
+    "hit_01": {
+      "speaker": "hero",
+      "category": "hazard",
+      "cooldown_s": 4.0,
+      "subtitle": "Well... that backfired.",
+      "paths": {
+        "male": "res://audio/voices/hm_dng_01.mp3",
+        "female": "res://audio/voices/hf_dng_01.mp3"
+      }
+    },
+    "crit_01": {
+      "speaker": "hero",
+      "category": "combat",
+      "cooldown_s": 10.0,
+      "subtitle": "Clean through! Did you see that?",
+      "paths": {
+        "male": "res://audio/voices/hm_crit_01.mp3",
+        "female": "res://audio/voices/hf_crit_01.mp3"
+      }
+    },
+    "crit_02": {
+      "speaker": "hero",
+      "category": "combat",
+      "cooldown_s": 10.0,
+      "subtitle": "Right through the seam!",
+      "paths": {
+        "male": "res://audio/voices/hm_crit_02.mp3",
+        "female": "res://audio/voices/hf_crit_02.mp3"
+      }
+    },
+    "crown_01": {
+      "speaker": "hero",
+      "category": "story",
+      "cooldown_s": 0.0,
+      "subtitle": "The Crown is ours. Time to climb.",
+      "paths": {
+        "male": "res://audio/voices/hm_crown_01.mp3",
+        "female": "res://audio/voices/hf_crown_01.mp3"
+      }
+    },
+    "fire_01": {
+      "speaker": "hero",
+      "category": "combat",
+      "cooldown_s": 14.0,
+      "subtitle": "Oops. Dropped a brazier. Looked expensive.",
+      "paths": {
+        "male": "res://audio/voices/hm_fire_01.mp3",
+        "female": "res://audio/voices/hf_fire_01.mp3"
+      }
+    },
+    "fire_02": {
+      "speaker": "hero",
+      "category": "combat",
+      "cooldown_s": 14.0,
+      "subtitle": "Nothing says diplomacy like a tipped brazier.",
+      "paths": {
+        "male": "res://audio/voices/hm_fire_02.mp3",
+        "female": "res://audio/voices/hf_fire_02.mp3"
+      }
+    },
+    "burn_01": {
+      "speaker": "hero",
+      "category": "hazard",
+      "cooldown_s": 8.0,
+      "subtitle": "Hot! Watch the embers!",
+      "paths": {
+        "male": "res://audio/voices/hm_burn_01.mp3",
+        "female": "res://audio/voices/hf_burn_01.mp3"
+      }
+    },
+    "burn_02": {
+      "speaker": "hero",
+      "category": "hazard",
+      "cooldown_s": 8.0,
+      "subtitle": "Too close to the flame.",
+      "paths": {
+        "male": "res://audio/voices/hm_burn_02.mp3",
+        "female": "res://audio/voices/hf_burn_02.mp3"
+      }
+    },
+    "ice_01": {
+      "speaker": "hero",
+      "category": "combat",
+      "cooldown_s": 14.0,
+      "subtitle": "Cold steel, colder floor.",
+      "paths": {
+        "male": "res://audio/voices/hm_ice_01.mp3",
+        "female": "res://audio/voices/hf_ice_01.mp3"
+      }
+    },
+    "ice_02": {
+      "speaker": "hero",
+      "category": "combat",
+      "cooldown_s": 14.0,
+      "subtitle": "Mind the frost.",
+      "paths": {
+        "male": "res://audio/voices/hm_ice_02.mp3",
+        "female": "res://audio/voices/hf_ice_02.mp3"
+      }
+    },
+    "dng_01": {
+      "speaker": "hero",
+      "category": "hazard",
+      "cooldown_s": 8.0,
+      "subtitle": "Watch your footing down here.",
+      "paths": {
+        "male": "res://audio/voices/hm_dng_01.mp3",
+        "female": "res://audio/voices/hf_dng_01.mp3"
+      }
+    },
+    "dng_02": {
+      "speaker": "hero",
+      "category": "hazard",
+      "cooldown_s": 10.0,
+      "subtitle": "Danger ahead. Stay ready.",
+      "paths": {
+        "male": "res://audio/voices/hm_dng_02.mp3",
+        "female": "res://audio/voices/hf_dng_02.mp3"
+      }
+    },
+    "dng_03": {
+      "speaker": "hero",
+      "category": "hazard",
+      "cooldown_s": 10.0,
+      "subtitle": "That was too close.",
+      "paths": {
+        "male": "res://audio/voices/hm_dng_03.mp3",
+        "female": "res://audio/voices/hf_dng_03.mp3"
+      }
+    },
+    "dark_01": {
+      "speaker": "hero",
+      "category": "story",
+      "cooldown_s": 24.0,
+      "subtitle": "Dark down here. Keep the lantern lit.",
+      "paths": {
+        "male": "res://audio/voices/hm_dark_01.mp3",
+        "female": "res://audio/voices/hf_dark_01.mp3"
+      }
+    },
+    "dark_02": {
+      "speaker": "hero",
+      "category": "story",
+      "cooldown_s": 24.0,
+      "subtitle": "Shadows move when the flame dips.",
+      "paths": {
+        "male": "res://audio/voices/hm_dark_02.mp3",
+        "female": "res://audio/voices/hf_dark_02.mp3"
+      }
+    },
+    "dark_03": {
+      "speaker": "hero",
+      "category": "story",
+      "cooldown_s": 24.0,
+      "subtitle": "Every stone in this place remembers.",
+      "paths": {
+        "male": "res://audio/voices/hm_dark_03.mp3",
+        "female": "res://audio/voices/hf_dark_03.mp3"
+      }
+    },
+    "desc_01": {
+      "speaker": "hero",
+      "category": "story",
+      "cooldown_s": 6.0,
+      "subtitle": "Deeper into the Crucible. Stay sharp.",
+      "paths": {
+        "male": "res://audio/voices/hm_desc_01.mp3",
+        "female": "res://audio/voices/hf_desc_01.mp3"
+      }
+    },
+    "desc_02": {
+      "speaker": "hero",
+      "category": "story",
+      "cooldown_s": 6.0,
+      "subtitle": "Another tier down.",
+      "paths": {
+        "male": "res://audio/voices/hm_desc_02.mp3",
+        "female": "res://audio/voices/hf_desc_02.mp3"
+      }
+    },
+    "desc_03": {
+      "speaker": "hero",
+      "category": "story",
+      "cooldown_s": 6.0,
+      "subtitle": "The heat rises with every step.",
+      "paths": {
+        "male": "res://audio/voices/hm_desc_03.mp3",
+        "female": "res://audio/voices/hf_desc_03.mp3"
+      }
+    },
+    "desc_04": {
+      "speaker": "hero",
+      "category": "story",
+      "cooldown_s": 6.0,
+      "subtitle": "No turning back now.",
+      "paths": {
+        "male": "res://audio/voices/hm_desc_04.mp3",
+        "female": "res://audio/voices/hf_desc_04.mp3"
+      }
+    },
+    "mythic_01": {
+      "speaker": "hero",
+      "category": "story",
+      "cooldown_s": 12.0,
+      "subtitle": "Now that is worth the descent.",
+      "paths": {
+        "male": "res://audio/voices/hm_mythic_01.mp3",
+        "female": "res://audio/voices/hf_mythic_01.mp3"
+      }
+    },
+    "mythic_02": {
+      "speaker": "hero",
+      "category": "story",
+      "cooldown_s": 12.0,
+      "subtitle": "Old work. Finer than anything forged today.",
+      "paths": {
+        "male": "res://audio/voices/hm_mythic_02.mp3",
+        "female": "res://audio/voices/hf_mythic_02.mp3"
+      }
+    },
+    "4th_01": {
+      "speaker": "hero",
+      "category": "story",
+      "cooldown_s": 45.0,
+      "subtitle": "You are sure this is the plan?",
+      "paths": {
+        "male": "res://audio/voices/hm_4th_01.mp3",
+        "female": "res://audio/voices/hf_4th_01.mp3"
+      }
+    },
+    "4th_02": {
+      "speaker": "hero",
+      "category": "story",
+      "cooldown_s": 45.0,
+      "subtitle": "Bold choice. Let us see it hold.",
+      "paths": {
+        "male": "res://audio/voices/hm_4th_02.mp3",
+        "female": "res://audio/voices/hf_4th_02.mp3"
+      }
+    },
+    "boss_01": {
+      "speaker": "boss",
+      "category": "boss",
+      "cooldown_s": 12.0,
+      "subtitle": "Step into the furnace and be weighed.",
+      "paths": {
+        "boss": "res://audio/voices/boss_01.mp3"
+      }
+    },
+    "boss_02": {
+      "speaker": "boss",
+      "category": "boss",
+      "cooldown_s": 12.0,
+      "subtitle": "Your iron is soft. Break!",
+      "paths": {
+        "boss": "res://audio/voices/boss_02.mp3"
+      }
+    },
+    "boss_03": {
+      "speaker": "boss",
+      "category": "boss",
+      "cooldown_s": 12.0,
+      "subtitle": "The Crown does not leave my hall.",
+      "paths": {
+        "boss": "res://audio/voices/boss_03.mp3"
+      }
+    },
+    "boss_04": {
+      "speaker": "boss",
+      "category": "boss",
+      "cooldown_s": 12.0,
+      "subtitle": "Ashes to slag!",
+      "paths": {
+        "boss": "res://audio/voices/boss_04.mp3"
+      }
+    },
+    "boss_die_01": {
+      "speaker": "boss",
+      "category": "boss",
+      "cooldown_s": 0.0,
+      "subtitle": "The fire... cools...",
+      "paths": {
+        "boss": "res://audio/voices/boss_die_01.mp3"
+      }
+    },
+    "boss_die_02": {
+      "speaker": "boss",
+      "category": "boss",
+      "cooldown_s": 0.0,
+      "subtitle": "Claim it... if you can bear the weight...",
+      "paths": {
+        "boss": "res://audio/voices/boss_die_02.mp3"
+      }
+    }
+  }
+}

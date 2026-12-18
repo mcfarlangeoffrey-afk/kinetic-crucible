@@ -35,6 +35,10 @@ const MapSchemaScript = preload("res://scripts/MapSchema.gd")
 const ObstacleSystemScript = preload("res://scripts/ObstacleSystem.gd")
 const MapMakerControllerScript = preload("res://scripts/MapMakerController.gd")
 const MapMakerUIScript = preload("res://scripts/MapMakerUI.gd")
+const AudioAuditionUIScript = preload("res://scripts/AudioAuditionUI.gd")
+const FoundryWowSystemScript = preload("res://scripts/FoundryWowSystem.gd")
+const FoundryWowUIScript = preload("res://scripts/FoundryWowUI.gd")
+const FoundryLivingSystemScript = preload("res://scripts/FoundryLivingSystem.gd")
 
 @onready var floor_layer: Node2D = $WorldLayer/FloorLayer
 @onready var surface_layer: Node2D = $WorldLayer/SurfaceLayer
@@ -46,6 +50,13 @@ const MapMakerUIScript = preload("res://scripts/MapMakerUI.gd")
 @onready var voice_player: AudioStreamPlayer = $VoicePlayer
 @onready var hud: CanvasLayer = $HUD
 var voices_enabled: bool = false # Temporarily muted during testing (clips preserved in res://audio/voices/)
+var _voice_manifest: Dictionary = {}
+var _voice_manifest_loaded: bool = false
+var _voice_last_ms: Dictionary = {}
+var _last_sfx_dialogue: bool = false
+var _last_mm_editing_audio: int = -1
+var _secret_alcove_announced: bool = false
+var audio_audition_ui: AudioAuditionUIScript = null
 
 var rng := RandomNumberGenerator.new()
 var art: PixelArtBank
@@ -224,6 +235,10 @@ var stairs_node: Node2D = null
 var traps: Dictionary = {} # Vector2i -> Dictionary { pos, kind, revealed, disarmed, node }
 var obstacles: Array = []  # Array[Dictionary] of live Clockwork Foundry Obstacles
 var obstacles_sys: ObstacleSystemScript = null
+var wow: FoundryWowSystemScript = null
+var wow_ui: FoundryWowUIScript = null
+var living: FoundryLivingSystemScript = null
+var _wow_in_fire_hook: bool = false
 var entities: Array = []
 
 var selected_hero_idx: int = 0
@@ -337,6 +352,8 @@ func _init() -> void:
 	realtime = RealTimeControllerScript.new(self)
 	sandbox = SandboxControllerScript.new(self)
 	obstacles_sys = ObstacleSystemScript.new(self)
+	wow = FoundryWowSystemScript.new(self)
+	living = FoundryLivingSystemScript.new(self)
 	map_maker = MapMakerControllerScript.new(self)
 
 func _ready() -> void:
@@ -347,6 +364,10 @@ func _ready() -> void:
 	art = PixelArtBank.new()
 	sfx = AudioFX.new()
 	add_child(sfx)
+	sfx.set_occlusion_callable(_count_acoustic_walls_between)
+	_last_sfx_dialogue = bool(sfx.dialogue_enabled)
+	voices_enabled = _last_sfx_dialogue
+	_load_voice_manifest()
 	if voice_player != null:
 		if AudioServer.get_bus_index("Voice") >= 0:
 			voice_player.bus = &"Voice"
@@ -382,6 +403,14 @@ func _ready() -> void:
 	fantasy_font = _load_bundled_font("res://fonts/EBGaramond-SemiBold.ttf", sys_fallback)
 	fantasy_display_font = _load_bundled_font("res://fonts/Cinzel-Bold.ttf", fantasy_font)
 	_build_hud()
+	wow_ui = FoundryWowUIScript.new()
+	hud.add_child(wow_ui)
+	wow_ui.setup(self)
+	if is_instance_valid(modal_overlay) and modal_overlay is Node and modal_overlay.get_parent() == hud:
+		var wow_ui_idx: int = modal_overlay.get_index()
+		if is_instance_valid(ctx_menu) and ctx_menu is Node and ctx_menu.get_parent() == hud:
+			wow_ui_idx = mini(wow_ui_idx, ctx_menu.get_index())
+		hud.move_child(wow_ui, wow_ui_idx)
 	sandbox_ui = SandboxUIScript.new()
 	add_child(sandbox_ui)
 	sandbox_ui.setup(self, sandbox, hud)
@@ -413,6 +442,9 @@ func _load_bundled_font(res_path: String, fallback_font: Font) -> Font:
 	return fallback_font
 
 func _exit_tree() -> void:
+	Engine.time_scale = 1.0
+	if living != null:
+		Engine.time_scale = 1.0
 	if realtime != null and realtime.has_method("cleanup"):
 		realtime.cleanup()
 	if sandbox != null and sandbox.has_method("cleanup"):
@@ -425,10 +457,15 @@ func _exit_tree() -> void:
 		map_maker.cleanup()
 	if map_maker_ui != null and is_instance_valid(map_maker_ui):
 		map_maker_ui.cleanup()
+	if audio_audition_ui != null and is_instance_valid(audio_audition_ui):
+		audio_audition_ui.cleanup()
 	IconBank.clear_cache()
 
 func _process(delta: float) -> void:
 	flicker_time += delta
+	_sync_map_maker_music_state()
+	if ui != null and ui._pause_muffle_active and (modal_overlay == null or not modal_overlay.visible):
+		ui.clear_pause_muffle()
 	if _pending_intro_pan and intro_pan_enabled and not modal_overlay.visible and not intro_pan_active:
 		start_floor_intro_pan()
 	# Subtle AAA mouse camera look-ahead (10px tactile parallax) + screen shake + impact chromatic pulse!
@@ -481,6 +518,19 @@ func _process(delta: float) -> void:
 			if cam.position.distance_to(p_home) < 2.5:
 				cam.position = p_home
 				cam_return_to_player = false
+	var can_step_foundry: bool = not intro_pan_active and not (is_map_maker_mode and map_maker != null and map_maker.is_editing) and not (is_instance_valid(modal_overlay) and modal_overlay.visible) and not (is_inside_tree() and get_tree().paused)
+	if (wow != null or living != null) and can_step_foundry:
+		var wow_ts: float = clampf(realtime.time_scale, 0.0, 2.0) if (realtime_mode and realtime != null) else 1.0
+		var wow_dt: float = clampf(delta * wow_ts, 0.0, 0.1)
+		if wow_dt > 0.0:
+			if wow != null:
+				wow.step(wow_dt)
+			if living != null:
+				living.step(wow_dt)
+		elif living != null and Engine.time_scale != 1.0:
+			living.step(0.0)
+	elif living != null and Engine.time_scale != 1.0:
+		living.step(0.0)
 	var php: float = float(player_ent.get("hp", 30))
 	var pmax: float = maxf(1.0, float(player_ent.get("max_hp", 30)))
 	var hp_ratio: float = php / pmax
@@ -654,6 +704,17 @@ func _input(event: InputEvent) -> void:
 	var key_ev := event as InputEventKey
 	if not key_ev.pressed or key_ev.echo:
 		return
+	if audio_audition_ui != null and is_instance_valid(audio_audition_ui) and audio_audition_ui.is_open():
+		if key_ev.keycode == KEY_ESCAPE or key_ev.keycode == KEY_F9:
+			audio_audition_ui.set_open(false)
+			get_viewport().set_input_as_handled()
+			return
+	if key_ev.keycode == KEY_F9:
+		var fo_aud: Control = get_viewport().gui_get_focus_owner() if get_viewport() != null else null
+		if not (fo_aud is LineEdit or fo_aud is TextEdit):
+			toggle_audio_audition_bench()
+			get_viewport().set_input_as_handled()
+			return
 	if modal_overlay.visible:
 		if key_ev.keycode == KEY_ESCAPE:
 			if ui != null:
@@ -728,7 +789,7 @@ func _input(event: InputEvent) -> void:
 				else:
 					target_zoom = 0.90
 				_apply_camera_zoom()
-			KEY_F9:
+			KEY_F8:
 				toggle_diorama_3d()
 			KEY_F10:
 				_toggle_clip_mode()
@@ -983,7 +1044,7 @@ func _unhandled_input(event: InputEvent) -> void:
 			elif ent["kind"] == "PROP":
 				var pk: String = str(ent.get("prop_kind", ""))
 				if pk == "FORGE_ANVIL":
-					sfx.play("forge", -6.0)
+					sfx.play_at("upgrade_anvil", _grid_to_world(gp), -7.5)
 					_spawn_popup(gp, "⚒ IRON ANVIL (CONDUCTIVE)", Color("#fbbf24"))
 					_log("⚒ Heavy Iron Anvil — Immovable conductor. Zap it with Lightning for a 3×3 discharge, or slam foes into it!")
 					return
@@ -1004,7 +1065,7 @@ func _unhandled_input(event: InputEvent) -> void:
 					return
 				elif pk == "CRUMBLING_PILLAR":
 					_lunge_entity(player_ent, diff)
-					sfx.play("forge", -4.0)
+					sfx.play_at("pillar_chip", _grid_to_world(gp), -5.0)
 					var chip_dmg: int = 6 + int(player_ent.get("str_bonus", 3))
 					_damage_entity(ent, chip_dmg, Color("#fde047"), "⛏ CRACK -%d" % chip_dmg)
 					_end_player_turn()
@@ -1364,7 +1425,7 @@ func _update_combo_preview(gp: Vector2i, ent: Dictionary) -> void:
 					if air_gases.has(bp_l):
 						blast_seeds_l.append(bp_l)
 					if is_tile_conductive_surface(bp_l) and not shock_set.has(bp_l):
-						var net_w: Array[Vector2i] = get_conductive_network(bp_l)
+						var net_w: Array[Vector2i] = get_conductive_network(bp_l, false)
 						if net_w.size() >= 2 or is_foundry_metal_plate_at(bp_l):
 							for nw in net_w:
 								shock_set[nw] = true
@@ -1733,6 +1794,12 @@ func _start_new_run() -> void:
 	}
 
 	_generate_and_build_floor()
+	_last_mm_editing_audio = -1
+	if sfx != null:
+		sfx.stop_all_loops(0.1)
+		sfx.set_low_hp_blend(0.0)
+		if _boot_init_done:
+			sfx.set_music_state("EXPLORE", 0.0)
 	if _boot_init_done and intro_pan_enabled:
 		_pending_intro_pan = true
 	_log("⚔ %s [%s] — 1–%d Starting Spells · Draft new spells at Leyline Shrines & Floor Clears!" % [player_ent["name"], str(hero_profile.get("quirk_name", "Crucible Hero")), active_spell_bar.size()])
@@ -1826,6 +1893,11 @@ func _start_puzzle_trial(trial_num: int = 1) -> void:
 	}
 
 	_generate_and_build_floor()
+	_last_mm_editing_audio = -1
+	if sfx != null:
+		sfx.stop_all_loops(0.1)
+		sfx.set_low_hp_blend(0.0)
+		sfx.set_music_state("EXPLORE", 0.0)
 	if intro_pan_enabled:
 		_pending_intro_pan = true
 	_log("🧩 TRIAL I: THE CRUCIBLE CROSSING (Zero Enemies!) — Use physics, boulders, fire, & 90° Prisms to cross the chamber to the Golden Stairs!")
@@ -1914,6 +1986,11 @@ func start_sandbox_mode(hero_idx: int = -1) -> void:
 		sandbox.reset_session_state()
 		sandbox.load_spell_preset("KINETIC")
 	_generate_and_build_floor()
+	_last_mm_editing_audio = -1
+	if sfx != null:
+		sfx.stop_all_loops(0.1)
+		sfx.set_low_hp_blend(0.0)
+		sfx.set_music_state("EXPLORE", 0.0)
 	if sandbox != null:
 		sandbox._reveal_entire_arena()
 	if obj_panel != null and is_instance_valid(obj_panel):
@@ -1924,7 +2001,7 @@ func start_sandbox_mode(hero_idx: int = -1) -> void:
 	_refresh_hud()
 	_log("THE CRUCIBLE PROVING GROUNDS — Press [Tab] for Sandbox Controls, [F1-F6] to hop Bays!")
 
-func start_map_maker_mode(load_slug: String = "") -> void:
+func start_map_maker_mode(load_slug: String = "", start_in_playtest: bool = false, play_only: bool = false) -> void:
 	is_puzzle_mode = false
 	is_sandbox_mode = false
 	is_map_maker_mode = true
@@ -1977,8 +2054,17 @@ func start_map_maker_mode(load_slug: String = "") -> void:
 	has_crown = false
 	if map_maker != null:
 		map_maker.open_session(load_slug)
+		if map_maker.has_method("configure_launch_mode"):
+			map_maker.call("configure_launch_mode", start_in_playtest, play_only)
+		elif start_in_playtest and map_maker.is_editing:
+			map_maker.toggle_playtest()
+	_last_mm_editing_audio = 1 if (map_maker == null or map_maker.is_editing) else 0
+	if sfx != null:
+		sfx.stop_all_loops(0.15)
+		sfx.set_low_hp_blend(0.0)
+		sfx.set_music_state("TITLE" if _last_mm_editing_audio == 1 else "EXPLORE", 0.0)
 	if map_maker_ui != null:
-		map_maker_ui.drawer_open = true
+		map_maker_ui.drawer_open = (not play_only) and (map_maker == null or map_maker.is_editing)
 		map_maker_ui.set_visible_all(true)
 	_refresh_hud()
 	_log("CRUCIBLE MAP STUDIO — Sculpt in 3D, tune Clockwork Obstacles & Difficulty Layers, press [P] to Playtest instantly!")
@@ -2039,7 +2125,8 @@ func trigger_garrison_lockdown(reason: String = "") -> void:
 		return
 	garrison_lockdown = true
 	if sfx != null:
-		sfx.play("forge", -5.0, 0.85)
+		sfx.play_stinger("lockdown")
+		sfx.play("lockdown_alarm", -5.5)
 		sfx.play("brass_clutch", -6.5, 0.78)
 	shake_strength = maxf(shake_strength, 4.0)
 	if not player_ent.is_empty():
@@ -2094,7 +2181,7 @@ func complete_accident_challenge(cid: String) -> bool:
 			if realtime_mode and realtime != null:
 				realtime.refund_focus(25.0)
 			if sfx != null:
-				sfx.play("challenge_complete", -6.0, 1.0, true)
+				sfx.play_stinger("challenge_complete")
 			if not player_ent.is_empty():
 				_spawn_popup(player_ent["pos"], "🏆 %s (+%d Slag!)" % [str(ch.get("title", "Challenge")), rew], Color("#fde047"))
 			if ui != null:
@@ -2157,6 +2244,8 @@ func compute_acoustic_distance(origin: Vector2i, target: Vector2i, max_tiles: fl
 func alert_noise_grid(origin: Vector2i, radius_tiles: float) -> int:
 	if realtime_mode and realtime != null and realtime.apex != null and realtime.apex.is_noise_muted():
 		return 0
+	if living != null and _autonomous_env_depth == 0 and player_acted_on_floor and living.is_active_foundry():
+		living.notify_combat_noise(origin, radius_tiles)
 	var candidates: Array = []
 	var max_euclid_sq: float = (radius_tiles + 2.5) * (radius_tiles + 2.5)
 	for e in entities:
@@ -2264,6 +2353,8 @@ func mark_arch_tile_dirty(p: Vector2i) -> void:
 			diorama_3d.mark_arch_tile_dirty(p)
 		elif diorama_3d.has_method("rebuild_static_architecture_3d"):
 			diorama_3d.rebuild_static_architecture_3d()
+		if diorama_3d.has_method("mark_gi_dirty"):
+			diorama_3d.call("mark_gi_dirty", true)
 
 func mark_carpet_burn_dirty() -> void:
 	if diorama_3d != null:
@@ -2276,14 +2367,34 @@ func mark_nav_dirty() -> void:
 	if realtime != null:
 		realtime.mark_nav_dirty()
 
+func trigger_impact_flash(strength: float = 1.0, zoom_punch: float = 0.075) -> void:
+	if diorama_3d != null and diorama_3d.has_method("trigger_impact_flash"):
+		diorama_3d.call("trigger_impact_flash", strength, zoom_punch)
+
+func trigger_visual_warp(duration: float = 0.55) -> void:
+	if diorama_3d != null and diorama_3d.has_method("trigger_visual_warp"):
+		diorama_3d.call("trigger_visual_warp", duration)
+
 func trigger_hitstop(duration_sec: float = 0.042) -> void:
 	# Simulation-level AAA hit-stop micro-freeze (freezes bodies/blades for 35-55ms while keeping UI & shake velvety 60 FPS!)
 	hitstop_timer = maxf(hitstop_timer, clampf(duration_sec, 0.0, 0.065))
 	if sfx != null and duration_sec >= 0.036:
 		sfx.play("hitstop_thump", -8.5)
+		sfx.trigger_hitstop_vacuum(duration_sec)
+	if duration_sec >= 0.052:
+		trigger_impact_flash(1.0, 0.075)
+		if combo != null and not combo.chain_events.is_empty() and str(combo.chain_events[-1]) == "SIEGE-BREAKER!":
+			if diorama_3d != null and diorama_3d.has_method("stamp_history_scorch") and not player_ent.is_empty():
+				var sb_pw: Vector2 = player_ent.get("wpos", _grid_to_world(player_ent.get("pos", Vector2i.ZERO)))
+				var sb_dir: Vector2 = realtime.aim_dir.normalized() if (realtime != null and realtime.aim_dir.length_squared() > 0.001) else Vector2.RIGHT
+				diorama_3d.call("stamp_history_scorch", sb_pw + sb_dir * 38.0, 1.45, 0.88, 1.0)
 
 func _on_overseer_slain(ent: Dictionary) -> void:
 	trigger_hitstop(0.055)
+	if wow != null:
+		var raw_ov_solid: Variant = ent.get("_last_solid_tile", ent.get("last_solid_tile", ent.get("pos", Vector2i(-1, -1))))
+		var ov_solid: Vector2i = (raw_ov_solid as Vector2i) if (raw_ov_solid is Vector2i) else Vector2i(-1, -1)
+		wow.on_overseer_slain(ent, str(ent.get("_last_dmg_label", "")), ov_solid)
 	var clean_kill: bool = not bool(ent.get("damaged_by_player_weapon", false))
 	if clean_kill:
 		complete_accident_challenge("clean_overseer")
@@ -2301,13 +2412,18 @@ func _on_overseer_slain(ent: Dictionary) -> void:
 	if get_living_overseers().is_empty() and rem_locks <= 0 and not exit_unsealed_announced:
 		exit_unsealed_announced = true
 		if sfx != null:
-			sfx.play("overseer_slain", -6.0, 1.0, true)
+			sfx.play_stinger("overseer_slain")
+			if is_inside_tree():
+				get_tree().create_timer(1.15).timeout.connect(func():
+					if is_instance_valid(self) and sfx != null and is_instance_valid(sfx):
+						sfx.play_stinger("exit_unsealed", -1.5)
+				)
 		_spawn_popup(stairs_pos, "🔓 EXIT UNSEALED!", Color("#4ade80"))
 		_spawn_popup(ent["pos"], "👑 OVERSEER SLAIN — EXIT UNSEALED!", Color("#fde047"))
 		_log("🔓 All Floor Overseers eliminated! The Descending Stairs are UNSEALED!")
 	elif get_living_overseers().is_empty() and rem_locks > 0:
 		if sfx != null:
-			sfx.play("overseer_slain", -7.0, 1.0, true)
+			sfx.play_stinger("overseer_slain", -1.0)
 		_spawn_popup(ent["pos"], "👑 OVERSEER SLAIN — %d SEAL LOCK(S) LEFT!" % rem_locks, Color("#2dd4bf"))
 		_log("👑 Overseer eliminated, but %d Industrial Seal Lock(s) still hold the descent hatch!" % rem_locks)
 	_refresh_hud()
@@ -2316,29 +2432,31 @@ func _descend_stairs() -> void:
 	if is_map_maker_mode and map_maker != null and not map_maker.is_editing:
 		var alive_ov_mm: Array = get_living_overseers()
 		if not alive_ov_mm.is_empty():
-			if sfx != null: sfx.play("forge", -6.0)
+			if sfx != null: sfx.play("exit_sealed_rattle", -7.0)
 			_spawn_popup(stairs_pos, "🔒 SEALED — SLAY OVERSEER!", Color("#f87171"))
 			return
 		var locks_mm: Array = get_locked_seal_locks()
 		if not locks_mm.is_empty():
-			if sfx != null: sfx.play("forge", -6.0)
+			if sfx != null: sfx.play("exit_sealed_rattle", -7.0)
 			_spawn_popup(stairs_pos, "🔒 SEALED — RELEASE %d LOCK(S)!" % locks_mm.size(), Color("#2dd4bf"))
 			return
 		if realtime_mode and not get_contesting_exit_hostiles().is_empty():
-			if sfx != null: sfx.play("forge", -6.0)
+			if sfx != null: sfx.play("exit_sealed_rattle", -7.0)
 			_spawn_popup(stairs_pos, "⚠ CONTESTED — CLEAR OR SEAL OUT PURSUERS!", Color("#f43f5e"))
 			return
-		if sfx != null: sfx.play("fanfare", -8.0)
+		if sfx != null: sfx.play_stinger("floor_cleared")
 		shake_strength = 4.5
 		var d_nm: String = str(MapSchemaScript.get_difficulty_cfg(map_maker.active_difficulty)["name"])
 		_spawn_popup(stairs_pos, "🏆 MAP CLEARED (%s)!" % d_nm, Color("#fde047"))
 		map_maker.set_toast("MAP CLEARED on %s! Press [P] to return to Editor or click Reset to Replay!" % d_nm, 4.5)
+		if map_maker.has_method("on_playtest_cleared"):
+			map_maker.call("on_playtest_cleared")
 		return
 	if is_puzzle_mode:
-		sfx.play("fanfare", -9.0)
+		if sfx != null: sfx.play_stinger("floor_cleared")
 		shake_strength = 4.2
 		_spawn_popup(stairs_pos, "🎉 TRIAL COMPLETE! (%d Turns)" % turn_num, Color("#fde047"))
-		_play_hero_voice("crit_01", "Clean through! Did you see that?")
+		_play_hero_voice("crit_kill", "Clean through! Did you see that?")
 		_log("🎉 PUZZLE SOLVED in %d turns! Click '🧩 Puzzle' to replay or '🎲 New Run' to return to the dungeon!" % turn_num)
 		_refresh_hud()
 		return
@@ -2349,26 +2467,26 @@ func _descend_stairs() -> void:
 			for ov in alive_ov:
 				ov_names.append(str(ov.get("name", "Overseer")))
 			if sfx != null:
-				sfx.play("forge", -6.0)
+				sfx.play("exit_sealed_rattle", -7.0)
 			_spawn_popup(stairs_pos, "🔒 SEALED — SLAY OVERSEER!", Color("#f87171"))
 			_log("🔒 Exit Sealed! Eliminate Floor Overseer(s) first: %s" % ", ".join(ov_names))
 			return
 		var rem_locks_d: Array = get_locked_seal_locks()
 		if not rem_locks_d.is_empty():
 			if sfx != null:
-				sfx.play("forge", -6.0)
+				sfx.play("exit_sealed_rattle", -7.0)
 			_spawn_popup(stairs_pos, "🔒 SEALED — RELEASE %d FACILITY LOCK(S)!" % rem_locks_d.size(), Color("#2dd4bf"))
 			_log("🔒 Exit Sealed! Release %d pressurized Seal Lock Valve(s) in the facility wings first!" % rem_locks_d.size())
 			return
 		if realtime_mode and not get_contesting_exit_hostiles().is_empty():
 			if sfx != null:
-				sfx.play("forge", -6.0)
+				sfx.play("exit_sealed_rattle", -7.0)
 			_spawn_popup(stairs_pos, "⚠ EXIT CONTESTED — CLEAR OR SEAL OUT PURSUERS!", Color("#f43f5e"))
 			_log("⚠ Cannot unlatch descent hatch while hostile pursuers contest the exit room! Eliminate them, close a door/portcullis, or drop Smoke!")
 			return
 	if has_crown:
 		if depth <= 1:
-			_play_hero_voice("crit_01", "We escaped the Crucible with the Crown!")
+			_play_hero_voice("crown_escape", "We escaped the Crucible with the Crown!")
 			_show_chronicle_modal(true)
 			return
 		depth -= 1
@@ -2407,7 +2525,9 @@ func _descend_stairs() -> void:
 		player_ent["ward"] = maxi(int(player_ent.get("ward", 0)), start_ward)
 	ability_cooldowns.clear()
 	refill_belt_for_floor(true)
-	_play_hero_voice("crit_01", "Deeper into the Crucible. Stay sharp.")
+	if sfx != null:
+		sfx.play_stinger("floor_cleared", -2.0)
+	_play_hero_voice("descend_floor", "Deeper into the Crucible. Stay sharp.")
 	_generate_and_build_floor()
 	if intro_pan_enabled:
 		_pending_intro_pan = true
@@ -2498,6 +2618,7 @@ func _generate_and_build_floor() -> void:
 	aqueduct_flowing = false
 	furnace_overstoked = false
 	thermal_shock_triggered = false
+	_secret_alcove_announced = false
 	grate_steam_count = 0
 	entry_pos = Vector2i(-1, -1)
 	floor_nodes.clear()
@@ -2527,12 +2648,20 @@ func _generate_and_build_floor() -> void:
 	traps.clear()
 	if obstacles_sys != null:
 		obstacles_sys.clear()
+	if wow != null:
+		wow.reset_floor()
+	if living != null:
+		living.reset_floor()
+	Engine.time_scale = 1.0
+	if is_instance_valid(wow_ui) and wow_ui is Node:
+		wow_ui.reset_floor()
 	obstacles.clear()
 	entities.clear()
 	stairs_node = null
 
 	current_biome = BiomeSystem.get_biome_for_depth(depth)
 	if sfx != null:
+		sfx.stop_all_loops(0.15)
 		sfx.set_biome_chapter(int(current_biome.get("chapter", 1)))
 	if ambient_darkness != null:
 		ambient_darkness.color = current_biome.get("ambient", Color(0.36, 0.41, 0.54, 1.0))
@@ -2568,9 +2697,9 @@ func _generate_and_build_floor() -> void:
 		# True dark-fantasy chapter split-toning (cool slate/crimson/teal/violet shadow depth vs warm highlights!)
 		var gs_max: float = maxf(0.01, maxf(gs_c.r, maxf(gs_c.g, gs_c.b)))
 		var sh_tint := Vector3(
-			lerpf(0.84, 1.08, gs_c.r / gs_max),
-			lerpf(0.84, 1.06, gs_c.g / gs_max),
-			lerpf(0.86, 1.12, gs_c.b / gs_max)
+			lerpf(0.92, 1.03, gs_c.r / gs_max),
+			lerpf(0.92, 1.02, gs_c.g / gs_max),
+			lerpf(0.93, 1.05, gs_c.b / gs_max)
 		)
 		vig_mat.set_shader_parameter("shadow_tint", sh_tint)
 		vig_mat.set_shader_parameter("hi_tint", Vector3(gh_c.r, gh_c.g, gh_c.b))
@@ -2603,8 +2732,9 @@ func _generate_and_build_floor() -> void:
 	# Per-diorama abyssal vista tint override applies ONLY inside Chapter 1 (e.g., Depth 2 Molten Foundry vs Depth 1/3 Aqueduct rivers);
 	# Chapter II+ (Ember Crypts, Flooded Cisterns, Mirror Catacombs, Obsidian Foundry, Throne Sanctum) always honor their BiomeSystem palettes!
 	var cur_chapter: int = int(current_biome.get("chapter", 1))
-	current_abyss_glow = gen["abyss_glow_override"] if (cur_chapter == 1 and gen.has("abyss_glow_override")) else null
-	if chasm_mat != null and cur_chapter == 1 and gen.has("abyss_glow_override"):
+	var allow_abyss_ov: bool = (cur_chapter == 1 or is_map_maker_mode) and gen.has("abyss_glow_override")
+	current_abyss_glow = gen["abyss_glow_override"] if allow_abyss_ov else null
+	if chasm_mat != null and allow_abyss_ov:
 		var ov_glow: Color = gen["abyss_glow_override"]
 		chasm_mat.set_shader_parameter("abyss_glow_tint", Vector3(ov_glow.r, ov_glow.g, ov_glow.b))
 
@@ -2614,7 +2744,7 @@ func _generate_and_build_floor() -> void:
 			outer_bedrock_mat = ShaderMaterial.new()
 			outer_bedrock_mat.shader = outer_bedrock_shader
 		var br_c: Color = current_biome.get("bedrock_tint", Color(0.15, 0.17, 0.23))
-		var vn_c: Color = gen["abyss_glow_override"] if (cur_chapter == 1 and gen.has("abyss_glow_override")) else current_biome.get("vein_tint", Color(0.16, 0.36, 0.46))
+		var vn_c: Color = gen["abyss_glow_override"] if allow_abyss_ov else current_biome.get("vein_tint", Color(0.16, 0.36, 0.46))
 		outer_bedrock_mat.set_shader_parameter("bedrock_tint", Vector3(br_c.r, br_c.g, br_c.b))
 		outer_bedrock_mat.set_shader_parameter("vein_tint", Vector3(vn_c.r, vn_c.g, vn_c.b))
 		outer_bedrock_mat.set_shader_parameter("compound_bounds", Vector4(
@@ -2973,6 +3103,15 @@ func _generate_and_build_floor() -> void:
 		if sk_d == "WET" or sk_d == "OIL":
 			dormant_preplaced_fluids[sp] = true
 
+	# Frame-0 Endless Aqueduct priming for continuous_flow WATER_GRATEs (keep ruptured=false so interacting fires Hydraulic Surge!)
+	for wh_k in wall_hazards.keys():
+		var wh_d: Dictionary = wall_hazards[wh_k]
+		if str(wh_d.get("kind", "")) == "WATER_GRATE" and bool(wh_d.get("continuous_flow", false)):
+			wh_d["ruptured"] = false
+			aqueduct_flowing = true
+			if arch != null and arch.has_method("prime_aqueduct_spillway"):
+				arch.prime_aqueduct_spillway(wh_k as Vector2i, false, true)
+
 	# Pre-placed Air-Layer Explosive Gas pockets (from Diorama Sockets / Volatile Air condition!)
 	var gen_air: Dictionary = gen.get("air_gases_init", {})
 	for agp in gen_air.keys():
@@ -3127,9 +3266,15 @@ func _generate_and_build_floor() -> void:
 	cam.position = _entity_world_center(player_ent["pos"], 1)
 	if realtime_mode and realtime != null:
 		realtime.reset_floor_state()
+	if wow != null:
+		wow.reset_floor()
+	if living != null:
+		living.reset_floor()
+	Engine.time_scale = 1.0
 	if diorama_3d != null:
 		diorama_3d.rebuild_for_current_floor()
 		diorama_3d.set_enabled(diorama_3d_enabled)
+	assign_all_foundry_work_idles()
 	_recompute_fov_and_minimap()
 	if not realtime_mode:
 		_rebuild_active_telegraphs()
@@ -3194,8 +3339,14 @@ func _has_open_neighbor(p: Vector2i) -> bool: return arch.has_open_neighbor(p)
 func _spawn_stairs_marker(p: Vector2i) -> void: arch.spawn_stairs_marker(p)
 func _spawn_wall_with_occluder(p: Vector2i) -> Node2D: return arch.spawn_wall_with_occluder(p)
 func _spawn_door_node(d_spec: Dictionary) -> Node2D: return arch.spawn_door_node(d_spec)
-func _toggle_door(p: Vector2i, force_open: bool = false, quiet: bool = true) -> void: arch.toggle_door(p, force_open, quiet)
-func _breach_cracked_wall(p: Vector2i) -> void: arch.breach_cracked_wall(p)
+func _toggle_door(p: Vector2i, force_open: bool = false, quiet: bool = true) -> void:
+	arch.toggle_door(p, force_open, quiet)
+	if diorama_3d != null and diorama_3d.has_method("mark_gi_dirty"):
+		diorama_3d.call("mark_gi_dirty", true)
+func _breach_cracked_wall(p: Vector2i) -> void:
+	arch.breach_cracked_wall(p)
+	if diorama_3d != null and diorama_3d.has_method("mark_gi_dirty"):
+		diorama_3d.call("mark_gi_dirty", true)
 func _damage_wall_at(p: Vector2i, dmg: int, dmg_type: String = "MELEE", hit_dir: Vector2i = Vector2i.ZERO, silent_chip: bool = false) -> bool:
 	return destruct.damage_wall_at(p, dmg, dmg_type, hit_dir, silent_chip) if destruct != null else false
 func _damage_door_at(p: Vector2i, dmg: int, dmg_type: String = "MELEE", hit_dir: Vector2i = Vector2i.ZERO) -> bool:
@@ -3249,6 +3400,8 @@ func _pick_entity_texture(spec: Dictionary) -> Texture2D:
 func _spawn_entity(spec: Dictionary) -> Dictionary:
 	var sz_t: int = int(spec.get("size_tiles", 1))
 	var gp_spawn: Vector2i = spec["pos"]
+	if not chasms.has(gp_spawn):
+		spec["_last_solid_tile"] = gp_spawn
 	var half_s: float = float(sz_t) * TILE_SIZE * 0.5
 	# Ground-plane Y-sort anchor (keeps elevated z=2 & jumping units strictly in front of North walls!)
 	var root_node := Node2D.new()
@@ -3373,6 +3526,7 @@ func _spawn_entity(spec: Dictionary) -> Dictionary:
 			node.add_child(occ)
 		node.add_child(rig)
 		spec["rig3d"] = rig
+		assign_foundry_work_idle(spec)
 
 		spr.texture = rig.get_texture()
 		spr.texture_filter = CanvasItem.TEXTURE_FILTER_LINEAR
@@ -3695,8 +3849,19 @@ func _sync_surface_visual(p: Vector2i) -> void: elemental.sync_surface_visual(p)
 func _refresh_surface_neighbors(p: Vector2i) -> void: elemental.refresh_surface_neighbors(p)
 func _wake_dormant_fluid(p: Vector2i) -> void: elemental.wake_dormant_fluid(p)
 func _wake_adjacent_dormant_fluids(p: Vector2i) -> void: elemental.wake_adjacent_dormant_fluids(p)
-func _clear_surface_at(p: Vector2i) -> void: elemental.clear_surface_at(p)
-func _set_surface(p: Vector2i, kind: String) -> void: elemental.set_surface(p, kind)
+func _clear_surface_at(p: Vector2i) -> void:
+	elemental.clear_surface_at(p)
+	if diorama_3d != null and diorama_3d.has_method("mark_gi_dirty"):
+		diorama_3d.call("mark_gi_dirty", false)
+func _set_surface(p: Vector2i, kind: String) -> void:
+	var old_kind: String = str(surfaces.get(p, ""))
+	elemental.set_surface(p, kind)
+	if diorama_3d != null and diorama_3d.has_method("mark_gi_dirty") and (kind == "BURNING" or kind == "ACID" or kind == "WET" or kind == ""):
+		diorama_3d.call("mark_gi_dirty", false)
+	if kind == "BURNING" and old_kind != "BURNING" and wow != null and not _wow_in_fire_hook:
+		_wow_in_fire_hook = true
+		wow.on_fire_at_tile(p)
+		_wow_in_fire_hook = false
 
 func is_tile_known(p: Vector2i) -> bool:
 	return explored_tiles.has(p) or blueprint_tiles.has(p)
@@ -4023,7 +4188,8 @@ func _step_intro_pan(delta: float) -> void:
 			if not _intro_pan_boss_sting_played:
 				_intro_pan_boss_sting_played = true
 				if sfx != null:
-					sfx.play("forge", -11.5, 0.72, true)
+					sfx.play_stinger("alert_spotted", -5.5)
+					sfx.play_voice_emblem("malakor")
 			if not _intro_pan_boss_card_shown and ui != null:
 				_intro_pan_boss_card_shown = true
 				ui.set_intro_pan_callout(_intro_pan_boss_title, _intro_pan_boss_sub, true)
@@ -4610,7 +4776,7 @@ func _try_player_move_or_attack(dir: Vector2i) -> void:
 				if is_crit:
 					_do_hitstop(0.032, 0.25)
 					_do_camera_zoom_punch(target_zoom + 0.035)
-					_play_hero_voice("crit_01", "Clean through! Did you see that?")
+					_play_hero_voice("crit_kill", "Clean through! Did you see that?")
 				CombatSilQ.alert_monsters_by_noise(target_pos, 6, entities)
 			else:
 				_spawn_popup(target_pos, str(res["label"]), Color("#94a3b8"))
@@ -4632,7 +4798,7 @@ func _try_player_move_or_attack(dir: Vector2i) -> void:
 		elif blocker["kind"] == "PROP":
 			var pk: String = str(blocker.get("prop_kind", ""))
 			if pk == "FORGE_ANVIL":
-				sfx.play("forge", -6.0)
+				sfx.play_at("upgrade_anvil", _grid_to_world(target_pos), -7.5)
 				_spawn_popup(target_pos, "⚒ IRON ANVIL (CONDUCTIVE)", Color("#fbbf24"))
 				_log("⚒ Heavy Iron Anvil — Immovable conductor. Zap it with Lightning for a 3×3 discharge, or slam foes into it!")
 				return
@@ -4652,6 +4818,8 @@ func _try_player_move_or_attack(dir: Vector2i) -> void:
 		wet_boot_steps = 3
 	player_ent["pos"] = target_pos
 	_tween_entity_pos(player_ent, prev_e, next_e)
+	if living != null and living.is_active_foundry():
+		living.on_entity_step_tile(player_ent, prev_pos, target_pos)
 	if str(surfaces.get(target_pos, "")) == "WET":
 		wet_boot_steps = 3
 	elif wet_boot_steps > 0 and str(surfaces.get(target_pos, "")) == "":
@@ -4731,16 +4899,21 @@ func is_flammable_carpet_at(p: Vector2i) -> bool:
 	return false
 
 func is_tile_conductive_surface(p: Vector2i) -> bool:
-	return str(surfaces.get(p, "")) == "WET" or wet_film.has(p) or is_foundry_metal_plate_at(p)
+	if str(surfaces.get(p, "")) == "WET" or wet_film.has(p) or is_foundry_metal_plate_at(p):
+		return true
+	return wow != null and wow.is_active_foundry() and wow.get_conductive_warplate_tiles().has(p)
 
 func is_tile_electrified_water(p: Vector2i) -> bool:
 	return float(electrified_water_timers.get(p, 0.0)) > 0.0 and is_tile_conductive_surface(p)
 
-func get_conductive_network(origin: Vector2i) -> Array[Vector2i]:
+func get_conductive_network(origin: Vector2i, allow_uphill_waterfall: bool = false) -> Array[Vector2i]:
 	if not is_foundry_chapter():
-		return FluidPhys.get_connected_conductive_network(
+		var raw_net: Array[Vector2i] = FluidPhys.get_connected_conductive_network(
 			origin, surfaces, elevation, ramps, active_waterfall_edges, doors, entities, wall_hazards, wet_film
 		)
+		if not allow_uphill_waterfall and elemental != null and elemental.has_method("_filter_conductive_network_no_uphill_waterfall"):
+			return elemental._filter_conductive_network_no_uphill_waterfall(origin, raw_net)
+		return raw_net
 	# Foundry Ch. V-VI Unified Conduction Network:
 	# Bridges WET pools, Thin Wet Film, Active Waterfalls, Stone Ramps, Iron Doors, Water Grates,
 	# Conductive Props/Armored Foes, AND Fireproof Cast-Iron Deck Plates seamlessly!
@@ -4762,6 +4935,9 @@ func get_conductive_network(origin: Vector2i) -> Array[Vector2i]:
 			for dy in range(sz_t):
 				for dx in range(sz_t):
 					metal_set[Vector2i(ep.x + dx, ep.y + dy)] = true
+	if wow != null and wow.is_active_foundry():
+		for wpt in wow.get_conductive_warplate_tiles():
+			metal_set[wpt] = true
 	var is_cond := func(p: Vector2i) -> bool:
 		if metal_set.has(p):
 			return true
@@ -4802,9 +4978,12 @@ func get_conductive_network(origin: Vector2i) -> Array[Vector2i]:
 					connected = true
 				else:
 					var k_down: String = "%d,%d_%d,%d_WET" % [cur.x, cur.y, np.x, np.y]
-					var k_up: String = "%d,%d_%d,%d_WET" % [np.x, np.y, cur.x, cur.y]
-					if active_waterfall_edges.has(k_down) or active_waterfall_edges.has(k_up):
+					if active_waterfall_edges.has(k_down) and (allow_uphill_waterfall or ne < cur_e):
 						connected = true
+					elif allow_uphill_waterfall:
+						var k_up: String = "%d,%d_%d,%d_WET" % [np.x, np.y, cur.x, cur.y]
+						if active_waterfall_edges.has(k_up):
+							connected = true
 			if connected:
 				visited[np] = true
 				queue.append(np)
@@ -4824,6 +5003,21 @@ func _activate_foundry_emergency_surge() -> void:
 	var chap_es: int = int(floor(float(maxi(1, depth) - 1) / 3.0)) + 1
 	if chap_es >= 5 and diorama_3d != null and diorama_3d.has_method("set_foundry_emergency_surge"):
 		diorama_3d.set_foundry_emergency_surge(true)
+
+func request_brief_camera_peek_tile(target_tile: Vector2i, hold_sec: float = 0.65, min_dist_tiles: float = 7.0) -> bool:
+	if target_tile.x < 0 or target_tile.y < 0 or player_ent.is_empty():
+		return false
+	if clip_mode or intro_pan_active:
+		return false
+	if is_map_maker_mode and map_maker != null and bool(map_maker.is_editing):
+		return false
+	if diorama_3d == null or not is_instance_valid(diorama_3d) or not diorama_3d.has_method("request_brief_camera_peek"):
+		return false
+	var pp_pk: Vector2i = player_ent.get("pos", Vector2i(-999, -999))
+	if Vector2(target_tile - pp_pk).length() <= min_dist_tiles:
+		return false
+	diorama_3d.request_brief_camera_peek(_grid_to_world(target_tile), hold_sec)
+	return true
 
 func check_thermal_shock_cataclysm(origin_tile: Vector2i = Vector2i(-1, -1)) -> bool:
 	if thermal_shock_triggered:
@@ -4877,37 +5071,57 @@ func check_thermal_shock_cataclysm(origin_tile: Vector2i = Vector2i(-1, -1)) -> 
 			_refresh_surface_neighbors(tp_t)
 			steam_cnt_ts += 1
 
-	# 2) Crack armor (8.0s) & briefly stagger (0.9s) every monster within 12 tiles (skill setup, NOT a 1-shot nuke!)
+	# 2) Crack armor (10.5s) & stagger (1.4s) every monster within 12 tiles (skill setup, NOT a 1-shot nuke!)
 	var cracked_cnt: int = 0
 	for e_ts in entities:
 		if str(e_ts.get("kind", "")) != "MONSTER" or int(e_ts.get("hp", 0)) <= 0:
 			continue
 		var mp_ts: Vector2i = e_ts.get("pos", Vector2i(-99, -99))
 		if Vector2(mp_ts - epicenter).length() <= 12.0:
-			e_ts["armor_crack_timer"] = maxf(float(e_ts.get("armor_crack_timer", 0.0)), 8.0)
-			e_ts["knockdown_timer"] = maxf(float(e_ts.get("knockdown_timer", 0.0)), 0.9)
+			e_ts["armor_crack_timer"] = maxf(float(e_ts.get("armor_crack_timer", 0.0)), 10.5)
+			e_ts["knockdown_timer"] = maxf(float(e_ts.get("knockdown_timer", 0.0)), 1.4)
 			e_ts["windup_timer"] = 0.0
 			e_ts["windup_kind"] = ""
 			e_ts["combat_phase"] = "RECOVERY"
-			e_ts["recovery_timer"] = maxf(float(e_ts.get("recovery_timer", 0.0)), 0.9)
+			e_ts["recovery_timer"] = maxf(float(e_ts.get("recovery_timer", 0.0)), 1.4)
+			if bool(e_ts.get("is_overseer", false)) or str(e_ts.get("id", "")) == "overseer_vip":
+				play_entity_foundry_action(e_ts, "Boss_Armor_Shatter_Roar", 0.08)
 			_spawn_popup(mp_ts, "⚡ ARMOR CRACKED!", Color("#67e8f9"))
 			cracked_cnt += 1
 
 	# 3) Violently shatter every Slag-Welded Bulkhead on the floor!
+	var melted_gate_ts := Vector2i(-1, -1)
+	var melted_gate_d: float = 999999.0
+	for ob_g in obstacles:
+		if str(ob_g.get("kind", "")) == "SLAG_SEALED_GATE" and not bool(ob_g.get("is_open", false)):
+			var gp_ts: Vector2i = ob_g.get("pos", Vector2i(-1, -1))
+			var gd_ts: float = Vector2(gp_ts - epicenter).length()
+			if gd_ts < melted_gate_d:
+				melted_gate_d = gd_ts
+				melted_gate_ts = gp_ts
+	var melted_ts_cnt: int = 0
 	if obstacles_sys != null and obstacles_sys.has_method("melt_all_slag_gates"):
-		obstacles_sys.melt_all_slag_gates(true)
+		melted_ts_cnt = obstacles_sys.melt_all_slag_gates(true)
+	if melted_ts_cnt == 0 and living != null and living.is_active_foundry():
+		living.on_thermal_shock(epicenter)
 
-	# 4) Trigger colossal 3D Thermal Shock pressure-steam dome + award challenge!
+	# 4) Trigger colossal 3D Thermal Shock pressure-steam dome + brief camera peek if off-screen + award challenge!
 	var ep_w: Vector2 = _grid_to_world(epicenter)
 	if diorama_3d != null and diorama_3d.has_method("trigger_thermal_shock_fx_3d"):
 		diorama_3d.trigger_thermal_shock_fx_3d(ep_w)
+	_kick_ladle_pendulum_3d(ep_w, 1.0)
+	if not request_brief_camera_peek_tile(epicenter, 0.65, 7.0) and melted_ts_cnt > 0 and melted_gate_ts != Vector2i(-1, -1):
+		request_brief_camera_peek_tile(melted_gate_ts, 0.65, 7.0)
 	complete_accident_challenge("thermal_shock")
 	if combo != null:
 		combo.register_link("THERMAL SHOCK CATACLYSM!")
 	shake_strength = maxf(shake_strength, 9.5)
 	if sfx != null:
-		sfx.play_steam(maxi(3, mini(6, steam_cnt_ts)))
-		sfx.play_at("boom", ep_w, -6.0, 0.88, true)
+		sfx.play_at("thermal_cataclysm", ep_w, -3.5, 1.0, true)
+		sfx.trigger_hitstop_vacuum(0.06)
+		sfx.trigger_time_warp(0.42, 920.0)
+	trigger_impact_flash(1.0, 0.08)
+	trigger_visual_warp(0.42)
 	_spawn_shockwave(epicenter, 280.0, Color(0.55, 0.92, 1.0, 0.65), 0.025)
 	_spawn_hit_sparks(epicenter, Color("#67e8f9"), 28)
 	_spawn_popup(epicenter, "⚡ THERMAL SHOCK CATACLYSM!", Color("#67e8f9"))
@@ -4922,6 +5136,8 @@ func quench_casting_bed(p: Vector2i) -> bool:
 	quenched_casting_beds[p] = true
 	hot_casting_beds.erase(p)
 	ladle_molten_timers.erase(p)
+	if diorama_3d != null and diorama_3d.has_method("mark_gi_dirty"):
+		diorama_3d.call("mark_gi_dirty", false)
 	var steam_spawned: int = 0
 	for dy in range(-1, 2):
 		for dx in range(-1, 2):
@@ -5066,7 +5282,7 @@ func _try_shove(dir: Vector2i, target_override: Vector2i = Vector2i(-999, -999))
 		return
 	if _is_frontal_shield_blocked(target, dir):
 		_lunge_entity(player_ent, dir)
-		sfx.play("forge", -4.0)
+		sfx.play_at("shield_block", _grid_to_world(adj), -5.0)
 		_spawn_hit_sparks(adj, Color("#fbbf24"), 10)
 		_spawn_popup(adj, "🛡 SHIELD BLOCKED!", Color("#fbbf24"))
 		_log("🛡 %s's Iron Shield blocked your frontal shove! Flank sideways, melt with Acid, freeze Brittle, or shock it!" % target["name"])
@@ -5138,7 +5354,7 @@ func _slide_entity(ent: Dictionary, dir: Vector2i, steps: int, depth_guard: int 
 		return
 	if realtime_mode and realtime != null:
 		if _is_frontal_shield_blocked(ent, dir):
-			sfx.play("forge", -5.0)
+			sfx.play_at("shield_block", ent.get("wpos", _grid_to_world(ent["pos"])), -5.0)
 			_spawn_hit_sparks(ent["pos"], Color("#fbbf24"), 8)
 			_spawn_popup(ent["pos"], "🛡 SHIELD BLOCKED!", Color("#fbbf24"))
 			return
@@ -5147,7 +5363,7 @@ func _slide_entity(ent: Dictionary, dir: Vector2i, steps: int, depth_guard: int 
 		realtime.apply_impulse(ent, Vector2(dir).normalized() * spd_rt, f_rt)
 		return
 	if _is_frontal_shield_blocked(ent, dir):
-		sfx.play("forge", -5.0)
+		sfx.play_at("shield_block", ent.get("wpos", _grid_to_world(ent["pos"])), -5.0)
 		_spawn_hit_sparks(ent["pos"], Color("#fbbf24"), 8)
 		_spawn_popup(ent["pos"], "🛡 SHIELD BLOCKED!", Color("#fbbf24"))
 		return
@@ -5297,18 +5513,28 @@ func _advance_entity_kinetic_turn(ent: Dictionary, depth_guard: int = 0) -> void
 			combo.register_link("WALL SLAM")
 			var allow_reb_rem: int = remaining if transit_pos == ent["pos"] else 0
 			ent.erase("kinetic")
+			var wow_wall_handled: bool = false
+			if wow != null:
+				wow_wall_handled = wow.on_wall_slam(ent, hit_wall_p, cur_dir, _autonomous_env_depth == 0)
 			if str(ent.get("prop_kind", "")) == "OIL_CASK":
-				combo.register_link("CASK SHATTER")
-				_rupture_oil_cask_at(ent, ent["pos"], false)
-			else:
+				if not bool(ent.get("ruptured", false)) and int(ent.get("hp", 0)) > 0:
+					combo.register_link("CASK SHATTER")
+					_rupture_oil_cask_at(ent, ent["pos"], false)
+			elif int(ent.get("hp", 0)) > 0 and not (wow_wall_handled and bool(ent.get("keg_detonated", false))):
 				_apply_slam_consequences(ent, cur_dir, slid_ice, is_boulder, allow_reb_rem, "SLAM", breached_wall)
 			break
 
 		if hit_chasm_p != Vector2i(-1, -1):
+			var raw_prev_ls: Variant = ent.get("_last_solid_tile", ent.get("last_solid_tile", Vector2i(-1, -1)))
+			var prev_solid_k: Vector2i = transit_pos if not chasms.has(transit_pos) else ((raw_prev_ls as Vector2i) if (raw_prev_ls is Vector2i) else Vector2i(-1, -1))
+			if not chasms.has(transit_pos):
+				ent["_last_solid_tile"] = transit_pos
 			ent["pos"] = next_p
 			ent.erase("kinetic")
 			_enqueue_step_move_beat(ent, next_p, prev_elev, 0, cur_dir, false, is_boulder)
 			combo.register_link("CHASM DROP")
+			if wow != null:
+				wow.on_chasm_drop(ent, hit_chasm_p, prev_solid_k)
 			_damage_entity(ent, 999, Color("#c084fc"), "💀 FELL INTO CHASM!")
 			break
 
@@ -5600,6 +5826,34 @@ func _simulate_active_kinetics() -> void:
 		_advance_entity_kinetic_turn(e, 0)
 
 func _try_interact_adjacent() -> void:
+	if player_ent.is_empty():
+		return
+	if wow != null:
+		var pp_i: Vector2i = player_ent["pos"]
+		var wow_cands: Array[Vector2i] = [pp_i]
+		if last_move_dir != Vector2i.ZERO:
+			wow_cands.append(pp_i + last_move_dir)
+		for wd: Vector2i in [Vector2i(1, 0), Vector2i(-1, 0), Vector2i(0, 1), Vector2i(0, -1), Vector2i(1, 1), Vector2i(-1, 1), Vector2i(1, -1), Vector2i(-1, -1)]:
+			var wt: Vector2i = pp_i + wd
+			if not wow_cands.has(wt):
+				wow_cands.append(wt)
+		for wt: Vector2i in wow_cands:
+			if wt.x >= 0 and wt.y >= 0 and wt.x < map_w and wt.y < map_h and wow.on_interact_tile(wt):
+				mark_player_acted(wt, 1)
+				return
+	if living != null and living.is_active_foundry():
+		var pp_lv: Vector2i = player_ent["pos"]
+		var lv_cands: Array[Vector2i] = [pp_lv]
+		if last_move_dir != Vector2i.ZERO:
+			lv_cands.append(pp_lv + last_move_dir)
+		for ld: Vector2i in [Vector2i(1, 0), Vector2i(-1, 0), Vector2i(0, 1), Vector2i(0, -1), Vector2i(1, 1), Vector2i(-1, 1), Vector2i(1, -1), Vector2i(-1, -1)]:
+			var lt: Vector2i = pp_lv + ld
+			if not lv_cands.has(lt):
+				lv_cands.append(lt)
+		for lt: Vector2i in lv_cands:
+			if lt.x >= 0 and lt.y >= 0 and lt.x < map_w and lt.y < map_h and living.on_interact_tile(lt, player_ent):
+				mark_player_acted(lt, 1)
+				return
 	for d in [Vector2i(1, 0), Vector2i(-1, 0), Vector2i(0, 1), Vector2i(0, -1)]:
 		var p: Vector2i = player_ent["pos"] + d
 		if wall_hazards.has(p) and not bool(wall_hazards[p].get("ruptured", false)):
@@ -5659,6 +5913,8 @@ func _tip_brazier_from(brazier_pos: Vector2i, tip_dir: Vector2i) -> void:
 	var safe_t: Dictionary = {}
 	if not player_ent.is_empty() and tip_c != player_ent["pos"]:
 		safe_t[player_ent["pos"]] = true
+	if sfx != null:
+		sfx.play_at("brazier_flip", _grid_to_world(brazier_pos), -5.5)
 	_trigger_fire_explosion(tip_c, 1, 9, 0, safe_t)
 	if not bz_tip.is_empty():
 		bz_tip.erase("tip_protected")
@@ -5679,8 +5935,74 @@ func _tip_brazier_from(brazier_pos: Vector2i, tip_dir: Vector2i) -> void:
 	_play_hero_voice("fire_02", "Nothing says diplomacy like a tipped brazier.")
 	_end_player_turn()
 
-func _detonate_oil_cask(cask: Dictionary, radius: int, dmg: int, blast_depth: int = 0, chain_ctx: Dictionary = {}) -> void: elemental.detonate_oil_cask(cask, radius, dmg, blast_depth, chain_ctx)
-func _trigger_fire_explosion(center: Vector2i, radius: int, dmg: int, blast_depth: int = 0, safe_tiles: Dictionary = {}, chain_ctx: Dictionary = {}) -> void: elemental.trigger_fire_explosion(center, radius, dmg, blast_depth, safe_tiles, chain_ctx)
+func get_entity_rig3d(ent: Dictionary) -> Node:
+	if ent.is_empty():
+		return null
+	var raw_r: Variant = ent.get("rig3d")
+	if is_instance_valid(raw_r) and raw_r is Node:
+		return raw_r as Node
+	if diorama_3d != null and is_instance_valid(diorama_3d):
+		var eid: String = str(ent.get("id", ""))
+		if eid != "":
+			var ma_v: Variant = diorama_3d.get("_mounted_actors")
+			if ma_v is Dictionary and (ma_v as Dictionary).has(eid):
+				var md_v: Variant = (ma_v as Dictionary)[eid]
+				if md_v is Dictionary:
+					var mr: Variant = (md_v as Dictionary).get("rig3d")
+					if is_instance_valid(mr) and mr is Node:
+						return mr as Node
+	return null
+
+func play_entity_foundry_action(ent: Dictionary, clip_name: String, blend_sec: float = 0.08, hold_sec: float = -1.0) -> bool:
+	var rig: Node = get_entity_rig3d(ent)
+	if rig != null and rig.has_method("play_foundry_action"):
+		return bool(rig.call("play_foundry_action", clip_name, blend_sec, hold_sec))
+	return false
+
+func clear_entity_foundry_action(ent: Dictionary) -> void:
+	var rig: Node = get_entity_rig3d(ent)
+	if rig != null and rig.has_method("clear_foundry_action"):
+		rig.call("clear_foundry_action")
+
+func assign_foundry_work_idle(ent: Dictionary) -> void:
+	if depth < 13 or ent.is_empty() or str(ent.get("kind", "")) != "MONSTER":
+		return
+	var rig: Node = get_entity_rig3d(ent)
+	if rig == null or not rig.has_method("set_work_idle_anim"):
+		return
+	var arch_s: String = str(ent.get("archetype", ""))
+	var eid_l: String = str(ent.get("id", "")).to_lower()
+	if bool(ent.get("is_overseer", false)):
+		rig.call("set_work_idle_anim", "Boss_Forge_Inspect")
+	elif eid_l.contains("valve") or eid_l.contains("lockhouse") or arch_s == "SHIELD_WARDEN":
+		rig.call("set_work_idle_anim", "Guard_Check_Gauge")
+	elif arch_s == "POWDER_BEARER":
+		rig.call("set_work_idle_anim", "Guard_Heft_Keg")
+
+func assign_all_foundry_work_idles() -> void:
+	if depth < 13:
+		return
+	for e_wi in entities:
+		assign_foundry_work_idle(e_wi)
+
+func _kick_ladle_pendulum_3d(world_pos: Vector2, impulse: float = 1.0) -> void:
+	if diorama_3d != null and is_instance_valid(diorama_3d) and diorama_3d.has_method("kick_ladle_pendulum_3d"):
+		diorama_3d.call("kick_ladle_pendulum_3d", world_pos, impulse)
+
+func _detonate_oil_cask(cask: Dictionary, radius: int, dmg: int, blast_depth: int = 0, chain_ctx: Dictionary = {}) -> void:
+	var kick_cp := Vector2i(-1, -1)
+	if not cask.is_empty() and not bool(cask.get("dead_handled", false)):
+		kick_cp = cask.get("pos", Vector2i(-1, -1))
+	elemental.detonate_oil_cask(cask, radius, dmg, blast_depth, chain_ctx)
+	if kick_cp != Vector2i(-1, -1):
+		_kick_ladle_pendulum_3d(_grid_to_world(kick_cp), 1.0)
+
+func _trigger_fire_explosion(center: Vector2i, radius: int, dmg: int, blast_depth: int = 0, safe_tiles: Dictionary = {}, chain_ctx: Dictionary = {}) -> void:
+	elemental.trigger_fire_explosion(center, radius, dmg, blast_depth, safe_tiles, chain_ctx)
+	if blast_depth <= 4:
+		_kick_ladle_pendulum_3d(_grid_to_world(center), 1.0)
+	if wow != null:
+		wow.on_explosion_or_blast(center, radius, true, dmg >= 8)
 func _get_blast_tiles(center: Vector2i, radius: int, safe_tiles: Dictionary = {}) -> Array[Vector2i]: return elemental.get_blast_tiles(center, radius, safe_tiles)
 
 func _unwind_entire_stack() -> void:
@@ -5738,7 +6060,7 @@ func _pulse_water_shock_tile(p: Vector2i, dur: float = 0.72) -> void: vfx.pulse_
 func _electrify_waterfalls_for_tiles(wet_set: Dictionary) -> void: vfx.electrify_waterfalls_for_tiles(wet_set)
 func _spawn_ozone_hiss(world_pos: Vector2) -> void: vfx.spawn_ozone_hiss(world_pos)
 
-func _trigger_anvil_discharge(anvil: Dictionary, shock_dmg: int = 8, conducted_wet: Dictionary = {}, discharged_anvils: Dictionary = {}) -> void: elemental.trigger_anvil_discharge(anvil, shock_dmg, conducted_wet, discharged_anvils)
+func _trigger_anvil_discharge(anvil: Dictionary, shock_dmg: int = 8, conducted_wet: Dictionary = {}, discharged_anvils: Dictionary = {}, from_env: bool = false) -> void: elemental.trigger_anvil_discharge(anvil, shock_dmg, conducted_wet, discharged_anvils, from_env)
 func _trigger_wet_conduction(origin: Vector2i, shock_dmg: int, already_conducted: Dictionary = {}, discharged_anvils: Dictionary = {}) -> void: elemental.trigger_wet_conduction(origin, shock_dmg, already_conducted, discharged_anvils)
 
 func _activate_arc_pylon(pylon: Dictionary) -> void: arch.activate_arc_pylon(pylon)
@@ -6383,7 +6705,7 @@ func _run_kinetic_kind(kkind: String, gp: Vector2i) -> void:
 			elif not ig_ent.is_empty() and str(ig_ent.get("prop_kind", "")) == "BRAZIER":
 				_trigger_fire_explosion(ig_gp, 1, 13)
 			elif doors.has(ig_gp) and not bool(doors[ig_gp].get("open", false)) and str(doors[ig_gp].get("material", "")) == "IRON":
-				sfx.play("forge", -8.0)
+				sfx.play_at("iron_wall_clank", _grid_to_world(ig_gp), -7.5)
 				_spawn_hit_sparks(ig_gp, Color("#fb923c"), 8)
 				if destruct != null:
 					destruct.damage_door_at(ig_gp, 8, "FIRE")
@@ -6403,7 +6725,8 @@ func _run_kinetic_kind(kkind: String, gp: Vector2i) -> void:
 					combo.register_link("CARPET FUSE")
 					_spawn_popup(ig_gp, "🔥 CARPET LIT!", Color("#fb923c"))
 				elif wooden_bridges.has(ig_gp):
-					arch.damage_or_collapse_bridge(ig_gp, "FIRE", false)
+					if not (living != null and living.is_active_foundry()):
+						arch.damage_or_collapse_bridge(ig_gp, "FIRE", false)
 				if not ig_ent.is_empty() and ig_ent["kind"] == "MONSTER":
 					_damage_entity(ig_ent, 5, Color("#fb923c"), "🔥 -5")
 				elif not ig_ent.is_empty() and ig_ent["kind"] == "PROP" and destruct != null:
@@ -6596,7 +6919,10 @@ func _run_kinetic_kind(kkind: String, gp: Vector2i) -> void:
 			if weak_ledges.has(gp):
 				_collapse_weak_ledge(gp)
 			if wooden_bridges.has(gp):
-				arch.damage_or_collapse_bridge(gp, "BOULDER", true)
+				if living != null and living.is_active_foundry():
+					living.on_boulder_or_heavy_hit_tile(gp)
+				else:
+					arch.damage_or_collapse_bridge(gp, "BOULDER", true)
 			var all_8: Array[Vector2i] = [
 				Vector2i(1, 0), Vector2i(-1, 0), Vector2i(0, 1), Vector2i(0, -1),
 				Vector2i(1, 1), Vector2i(-1, 1), Vector2i(1, -1), Vector2i(-1, -1),
@@ -6610,7 +6936,8 @@ func _run_kinetic_kind(kkind: String, gp: Vector2i) -> void:
 				if weak_ledges.has(np):
 					_collapse_weak_ledge(np)
 				if wooden_bridges.has(np):
-					arch.damage_or_collapse_bridge(np, "BOULDER", false)
+					if not (living != null and living.is_active_foundry()):
+						arch.damage_or_collapse_bridge(np, "BOULDER", false)
 				# Shatter adjacent Ice tiles & slosh puddles outward in a radial ripple!
 				var ns_st: String = str(surfaces.get(np, ""))
 				if ns_st == "ICE":
@@ -6634,6 +6961,8 @@ func _run_kinetic_kind(kkind: String, gp: Vector2i) -> void:
 						realtime.impulse_chandelier(ch_s, sw_v if sw_v.length_squared() > 0.01 else Vector2.RIGHT, 2.2)
 			if destruct != null:
 				destruct.trigger_earthquake_wave(gp, 2, 16)
+			if wow != null:
+				wow.on_explosion_or_blast(gp, 2, false, true)
 			var center_w: Vector2 = _grid_to_world(gp)
 			if realtime_mode and realtime != null:
 				for re in entities.duplicate():
@@ -6727,7 +7056,10 @@ func _run_kinetic_kind(kkind: String, gp: Vector2i) -> void:
 			for tp in painted_ac:
 				_refresh_surface_neighbors(tp)
 				if wooden_bridges.has(tp):
-					arch.damage_or_collapse_bridge(tp, "ACID", true)
+					if living != null and living.is_active_foundry():
+						living.on_boulder_or_heavy_hit_tile(tp)
+					else:
+						arch.damage_or_collapse_bridge(tp, "ACID", true)
 				if destruct != null:
 					destruct.damage_clutter_at(tp, 12, "ACID")
 				var ae_m := _get_entity_at(tp)
@@ -6819,7 +7151,10 @@ func _run_kinetic_kind(kkind: String, gp: Vector2i) -> void:
 				if weak_ledges.has(gp):
 					_collapse_weak_ledge(gp)
 				if wooden_bridges.has(gp):
-					arch.damage_or_collapse_bridge(gp, "BOULDER", true)
+					if living != null and living.is_active_foundry():
+						living.on_boulder_or_heavy_hit_tile(gp)
+					else:
+						arch.damage_or_collapse_bridge(gp, "BOULDER", true)
 				sfx.play_at("pillar_crumble", _grid_to_world(gp), -7.5, 1.15)
 				shake_strength = maxf(shake_strength, 4.2)
 				_spawn_hit_sparks(gp, Color("#cbd5e1"), 14)
@@ -6873,6 +7208,8 @@ func _run_kinetic_kind(kkind: String, gp: Vector2i) -> void:
 							prj["vel"] = (mag_w - pr_w).normalized() * maxf((prj["vel"] as Vector2).length(), 420.0)
 							prj["owner_kind"] = "PLAYER"
 							pulled_cnt += 1
+			if wow != null:
+				wow.on_magnet_pulse(gp, 6)
 			_spawn_popup(gp, "🧲 LODESTONE (%d)!" % pulled_cnt if pulled_cnt > 0 else "🧲 LODESTONE SURGE!", Color("#60a5fa"))
 		"SNUFF_ECLIPSE":
 			# VOID SNUFF: Silently extinguishes all Braziers, Sconces & Fires within 3 tiles into darkness/Steam & panics patrols!
@@ -7359,6 +7696,11 @@ func _finish_enemy_turn_after_stack() -> void:
 	in_enemy_turn = false
 
 	if int(player_ent.get("hp", 0)) <= 0:
+		if is_map_maker_mode and map_maker != null:
+			if map_maker.has_method("on_playtest_death"):
+				map_maker.call("on_playtest_death", player_ent.get("pos", Vector2i(-1, -1)), "combat")
+			map_maker.reset_playtest()
+			return
 		_log("☠ YOU FELL ON DEPTH %d! Click New Run to start a fresh Crucible Run." % depth)
 		_show_chronicle_modal(false)
 
@@ -7645,7 +7987,7 @@ func _rebuild_active_telegraphs() -> void:
 					if air_gases.has(zp):
 						z_bseeds.append(zp)
 					if is_tile_conductive_surface(zp) and not z_shock.has(zp):
-						var znet: Array[Vector2i] = get_conductive_network(zp)
+						var znet: Array[Vector2i] = get_conductive_network(zp, false)
 						if znet.size() >= 2 or is_foundry_metal_plate_at(zp):
 							for znw in znet:
 								z_shock[znw] = true
@@ -7709,7 +8051,10 @@ func _rebuild_active_telegraphs() -> void:
 			fx_layer.add_child(ilbl)
 			active_telegraph_nodes.append(ilbl)
 
-func _update_alert_badge(ent: Dictionary) -> void: enemy_ai.update_alert_badge(ent)
+func _update_alert_badge(ent: Dictionary) -> void:
+	enemy_ai.update_alert_badge(ent)
+	if living != null and living.is_active_foundry() and str(ent.get("alert", "UNWARY")) == "HOSTILE":
+		living.on_overseer_aggro(ent)
 
 func _damage_player_hazard(raw_dmg: int, col: Color, label_fmt: String, is_fire: bool = false) -> void:
 	if int(player_ent.get("hp", 0)) <= 0:
@@ -7752,16 +8097,20 @@ func _damage_player_hazard(raw_dmg: int, col: Color, label_fmt: String, is_fire:
 			sandbox.reset_full_arena(true)
 			return
 		if is_map_maker_mode and map_maker != null:
+			if map_maker.has_method("on_playtest_death"):
+				map_maker.call("on_playtest_death", player_ent.get("pos", Vector2i(-1, -1)), "hazard")
 			map_maker.reset_playtest()
 			return
-		_play_hero_voice("hit_01", "Well... that backfired.")
+		_play_hero_voice("hazard_backfire", "Well... that backfired.")
 		_log("☠ You were felled by your own Crucible physics!")
 		_show_chronicle_modal(false)
 
 func _set_air_gas(p: Vector2i, kind: String = "EXPLOSIVE_GAS", turns: int = 5) -> void: elemental.set_air_gas(p, kind, turns)
 func _clear_air_gas(p: Vector2i) -> void: elemental.clear_air_gas(p)
 func _push_air_gases_in_dir(origin: Vector2i, wdir: Vector2i, radius: int = 1) -> int: return elemental.push_air_gases_in_dir(origin, wdir, radius)
-func _detonate_explosive_gas(start_p: Vector2i, dmg: int = 12, chain_ctx: Dictionary = {}) -> void: elemental.detonate_explosive_gas(start_p, dmg, chain_ctx)
+func _detonate_explosive_gas(start_p: Vector2i, dmg: int = 12, chain_ctx: Dictionary = {}) -> void:
+	elemental.detonate_explosive_gas(start_p, dmg, chain_ctx)
+	_kick_ladle_pendulum_3d(_grid_to_world(start_p), 1.0)
 func _apply_brittle(ent: Dictionary, turns: int = 2) -> void: elemental.apply_brittle(ent, turns)
 func _apply_acid_corrosion(p: Vector2i, ent: Dictionary) -> void: elemental.apply_acid_corrosion(p, ent)
 func _splash_basin_liquid(center: Vector2i) -> int: return elemental.splash_basin_liquid(center)
@@ -7805,10 +8154,18 @@ func _damage_entity(ent: Dictionary, dmg: int, color: Color, label_txt: String, 
 		final_col = Color("#67e8f9")
 		final_lbl = "❄ SHATTER 2× (-%d)" % final_dmg
 		combo.register_link("BRITTLE SHATTER")
-		sfx.play("ice", -2.0)
+		if sfx != null:
+			sfx.play_at("ice_shatter", ent.get("wpos", _grid_to_world(ent["pos"])), -4.5)
 		_spawn_hit_sparks(ent["pos"], Color("#67e8f9"), 16)
 		_log("❄ CRYO-SHATTER! Brittle %s shattered for %d damage!" % [str(ent.get("name", "target")), final_dmg])
 	ent["hp"] = int(ent["hp"]) - final_dmg
+	ent["_last_dmg_label"] = final_lbl
+	if wow != null:
+		wow.on_entity_damaged(ent, final_dmg, final_lbl)
+	if living != null and final_dmg > 0 and living.is_active_foundry():
+		living.on_entity_damaged(ent, final_dmg, final_lbl)
+		if _autonomous_env_depth == 0 and ent.get("pos") is Vector2i:
+			living.notify_combat_noise(ent["pos"] as Vector2i, 9.0)
 	if ent.get("kind") == "PLAYER" and final_dmg > 0:
 		floor_dmg_taken += final_dmg
 		if realtime_mode and realtime != null:
@@ -7864,10 +8221,33 @@ func _damage_entity(ent: Dictionary, dmg: int, color: Color, label_txt: String, 
 		if is_sandbox_mode and sandbox != null:
 			sandbox.on_entity_destroyed(ent)
 		var pos_dead: Vector2i = ent["pos"]
+		var dead_wpos: Vector2 = ent.get("wpos", _grid_to_world(pos_dead)) as Vector2
 		var arch: String = str(ent.get("archetype", ""))
 		var was_monster: bool = (ent["kind"] == "MONSTER")
 		var was_prop: bool = (ent["kind"] == "PROP")
 		var was_brazier: bool = (was_prop and str(ent.get("prop_kind", "")) == "BRAZIER")
+		var is_chasm_drop: bool = chasms.has(pos_dead) or label_txt.contains("CHASM") or label_txt.contains("BULL-DROP") or label_txt.contains("PLUNGE")
+		var wow_chasm_handled: bool = false
+		if is_chasm_drop and wow != null:
+			var raw_last_solid: Variant = ent.get("_last_solid_tile", ent.get("last_solid_tile", Vector2i(-1, -1)))
+			var last_solid: Vector2i = (raw_last_solid as Vector2i) if (raw_last_solid is Vector2i) else Vector2i(-1, -1)
+			wow_chasm_handled = wow.on_chasm_drop(ent, pos_dead, last_solid)
+		if sfx != null:
+			if is_chasm_drop:
+				sfx.play_at("chasm_fall", dead_wpos, -5.5, 1.0, true)
+				if not wow_chasm_handled and is_inside_tree() and (was_monster or was_prop):
+					var spl_pos: Vector2 = dead_wpos
+					get_tree().create_timer(0.55).timeout.connect(func():
+						if is_instance_valid(self) and sfx != null and is_instance_valid(sfx):
+							sfx.play_at("chasm_splash", spl_pos, -10.5, 0.96, false)
+					)
+			elif was_monster:
+				var is_rt_melee: bool = realtime_mode and (label_txt.begins_with("-") or label_txt.contains("BACKSTAB") or label_txt.contains("FLANK CRIT") or label_txt.contains("AIR EXECUTION"))
+				var is_major_foe: bool = bool(ent.get("is_overseer", false)) or arch == "BOSS"
+				if not is_rt_melee and not bool(ent.get("_melee_kill_sfx_played", false)):
+					sfx.play_at("enemy_death", dead_wpos, -7.5)
+					if not is_major_foe and _autonomous_env_depth == 0:
+						sfx.play_at("enemy_kill", dead_wpos, -9.0)
 		if was_monster:
 			monsters_slain += 1
 			floor_kills += 1
@@ -7898,7 +8278,7 @@ func _damage_entity(ent: Dictionary, dmg: int, color: Color, label_txt: String, 
 				_set_surface(pos_dead, "BURNING")
 				_spawn_popup(pos_dead, "🔥 COALS SCATTERED!", Color("#fb923c"))
 		if arch == "BOSS" and not is_sandbox_mode:
-			_play_hero_voice("crit_01", "The Warden falls! The Crucible is ours!")
+			_play_hero_voice("warden_slain", "The Warden falls! The Crucible is ours!")
 			_show_chronicle_modal(true)
 		elif arch == "ORC":
 			var routed: Array = CombatSilQ.check_morale_shock(pos_dead, 5, 3, entities, rng)
@@ -7986,7 +8366,10 @@ func _spawn_scorch_scar(p: Vector2i, base_scale: float = 1.0) -> void: vfx.spawn
 func _spawn_shockwave(grid_pos: Vector2i, radius_px: float = 175.0, rim_col: Color = Color(1.0, 0.82, 0.48, 0.55), str_val: float = 0.026) -> void: vfx.spawn_shockwave(grid_pos, radius_px, rim_col, str_val)
 func _spawn_rubble_debris(p: Vector2i, count: int = 4) -> void: vfx.spawn_rubble_debris(p, count)
 func _spawn_wood_splinters(p: Vector2i) -> void: vfx.spawn_wood_splinters(p)
-func _spawn_bootprint(p: Vector2i, dir: Vector2i, alpha_mult: float) -> void: vfx.spawn_bootprint(p, dir, alpha_mult)
+func _spawn_bootprint(p: Vector2i, dir: Vector2i, alpha_mult: float) -> void:
+	vfx.spawn_bootprint(p, dir, alpha_mult)
+	if diorama_3d != null and diorama_3d.has_method("stamp_history_trail"):
+		diorama_3d.call("stamp_history_trail", _grid_to_world(p), 0.36, clampf(alpha_mult * 0.55, 0.15, 0.55))
 func _spawn_footstep_dust(world_pos: Vector2) -> void: vfx.spawn_footstep_dust(world_pos)
 
 func _grid_to_world(p: Vector2i) -> Vector2:
@@ -7996,23 +8379,171 @@ func _style_outlined_label(lbl: Label, out_size: int = 4) -> void: vfx.style_out
 func _apply_telegraph_mat(line: Line2D, glow_col: Color, speed_val: float = 2.6) -> void: vfx.apply_telegraph_mat(line, glow_col, speed_val)
 
 func _toggle_clip_mode() -> void: ui.toggle_clip_mode()
-func _spawn_popup(grid_pos: Vector2i, text: String, color: Color) -> void: vfx.spawn_popup(grid_pos, text, color)
+func _spawn_popup(grid_pos: Vector2i, text: String, color: Color) -> void:
+	if not _secret_alcove_announced and text.contains("SECRET") and (text.contains("GROTTO") or text.contains("ALCOVE")):
+		_secret_alcove_announced = true
+		if sfx != null:
+			sfx.play_stinger("secret_discovered")
+	if text.contains("ANVIL DROP"):
+		if diorama_3d != null and diorama_3d.has_method("stamp_history_scorch"):
+			diorama_3d.call("stamp_history_scorch", _grid_to_world(grid_pos), 1.85, 0.90, 1.0)
+		if text.contains("PERFECT"):
+			trigger_impact_flash(0.92, 0.075)
+	elif text.contains("SIEGE-BREAKER"):
+		if diorama_3d != null and diorama_3d.has_method("stamp_history_scorch"):
+			diorama_3d.call("stamp_history_scorch", _grid_to_world(grid_pos), 1.45, 0.88, 1.0)
+	vfx.spawn_popup(grid_pos, text, color)
 
-func _play_hero_voice(suffix: String, subtitle: String) -> void:
+func _count_acoustic_walls_between(from_wpos: Vector2, to_wpos: Vector2) -> int:
+	var inv_t: float = 1.0 / float(TILE_SIZE)
+	var x0: int = int(floor(from_wpos.x * inv_t))
+	var y0: int = int(floor(from_wpos.y * inv_t))
+	var x1: int = int(floor(to_wpos.x * inv_t))
+	var y1: int = int(floor(to_wpos.y * inv_t))
+	var dx: int = absi(x1 - x0)
+	var dy: int = absi(y1 - y0)
+	if dx <= 1 and dy <= 1:
+		return 0
+	var sx: int = 1 if x0 < x1 else -1
+	var sy: int = 1 if y0 < y1 else -1
+	var err: int = dx - dy
+	var count: int = 0
+	var steps: int = 0
+	while (x0 != x1 or y0 != y1) and steps < 64:
+		var e2: int = err * 2
+		if e2 > -dy:
+			err -= dy
+			x0 += sx
+		if e2 < dx:
+			err += dx
+			y0 += sy
+		steps += 1
+		if x0 == x1 and y0 == y1:
+			break
+		var tp := Vector2i(x0, y0)
+		if walls.has(tp):
+			count += 1
+			if count >= 2:
+				return 2
+		elif doors.has(tp) and not bool(doors[tp].get("open", false)):
+			count += 1
+			if count >= 2:
+				return 2
+	return count
+
+func _load_voice_manifest() -> void:
+	if _voice_manifest_loaded:
+		return
+	_voice_manifest_loaded = true
+	var mpath := "res://data/voice_manifest.json"
+	if not FileAccess.file_exists(mpath):
+		return
+	var raw_txt: String = FileAccess.get_file_as_string(mpath)
+	if raw_txt.is_empty():
+		return
+	var parsed: Variant = JSON.parse_string(raw_txt)
+	if parsed is Dictionary:
+		_voice_manifest = parsed as Dictionary
+
+func toggle_audio_audition_bench() -> void:
+	if audio_audition_ui == null or not is_instance_valid(audio_audition_ui):
+		audio_audition_ui = AudioAuditionUIScript.new()
+		add_child(audio_audition_ui)
+		audio_audition_ui.setup(self)
+	audio_audition_ui.toggle()
+
+func open_audio_audition_bench() -> void:
+	if audio_audition_ui == null or not is_instance_valid(audio_audition_ui):
+		audio_audition_ui = AudioAuditionUIScript.new()
+		add_child(audio_audition_ui)
+		audio_audition_ui.setup(self)
+	audio_audition_ui.set_open(true)
+
+func _sync_map_maker_music_state() -> void:
+	if not is_map_maker_mode or map_maker == null:
+		_last_mm_editing_audio = -1
+		return
+	var ed_i: int = 1 if map_maker.is_editing else 0
+	if ed_i == _last_mm_editing_audio:
+		return
+	_last_mm_editing_audio = ed_i
+	if sfx != null:
+		if ed_i == 1:
+			sfx.stop_all_loops(0.15)
+			sfx.set_low_hp_blend(0.0)
+			sfx.set_music_state("TITLE", 0.0)
+		else:
+			sfx.stop_all_loops(0.1)
+			sfx.set_low_hp_blend(0.0)
+			sfx.set_music_state("EXPLORE", 0.0)
+
+func _play_hero_voice(line_id_or_suffix: String, subtitle: String) -> void:
+	if sfx != null:
+		var sfx_dlg: bool = bool(sfx.dialogue_enabled)
+		if sfx_dlg != _last_sfx_dialogue:
+			_last_sfx_dialogue = sfx_dlg
+			voices_enabled = sfx_dlg
 	if not voices_enabled:
 		if lbl_subtitle != null:
 			lbl_subtitle.visible = false
 		if voice_player != null and voice_player.playing:
 			voice_player.stop()
+		if sfx != null and subtitle != "":
+			sfx.play_voice_emblem(str(hero_data.get("id", "crag_forge")))
 		return
-	var prefix := "hf_" if str(hero_data.get("gender", "MALE")) == "FEMALE" else "hm_"
-	var path := "res://audio/voices/%s%s.mp3" % [prefix, suffix]
-	lbl_subtitle.text = "“%s”" % subtitle
-	lbl_subtitle.visible = true
-	get_tree().create_timer(3.2).timeout.connect(func(): lbl_subtitle.visible = false)
-	if ResourceLoader.exists(path) and (sfx == null or sfx.enabled):
+	if not _voice_manifest_loaded:
+		_load_voice_manifest()
+	var table: Dictionary = _voice_manifest
+	if _voice_manifest.has("lines") and _voice_manifest["lines"] is Dictionary:
+		table = _voice_manifest["lines"] as Dictionary
+	var entry: Dictionary = {}
+	if table.has(line_id_or_suffix) and table[line_id_or_suffix] is Dictionary:
+		entry = table[line_id_or_suffix] as Dictionary
+	var cd_s: float = float(entry.get("cooldown_s", 0.0))
+	var now_ms: int = Time.get_ticks_msec()
+	if cd_s > 0.0 and _voice_last_ms.has(line_id_or_suffix):
+		if float(now_ms - int(_voice_last_ms[line_id_or_suffix])) < cd_s * 1000.0:
+			return
+	var is_fem: bool = str(hero_data.get("gender", "MALE")).to_upper() == "FEMALE"
+	var gkey: String = "female" if is_fem else "male"
+	var path: String = ""
+	if entry.has("paths") and entry["paths"] is Dictionary:
+		var pdict: Dictionary = entry["paths"] as Dictionary
+		var pval: Variant = pdict.get(gkey, pdict.get("boss", pdict.get("male", "")))
+		if pval is Array and not (pval as Array).is_empty():
+			var parr: Array = pval as Array
+			path = str(parr[rng.randi() % parr.size()])
+		elif pval is String:
+			path = pval as String
+	elif entry.has("path") and entry["path"] is String:
+		path = str(entry["path"])
+	if path == "":
+		var fallback_suffix: String = line_id_or_suffix
+		match line_id_or_suffix:
+			"hazard_backfire": fallback_suffix = "dng_01"
+			"crit_kill": fallback_suffix = "crit_01"
+			"crown_escape": fallback_suffix = "crown_01"
+			"descend_floor": fallback_suffix = "desc_01"
+			"warden_slain": fallback_suffix = "mythic_01"
+		var prefix := "hf_" if is_fem else "hm_"
+		path = "res://audio/voices/%s%s.mp3" % [prefix, fallback_suffix]
+	elif not path.begins_with("res://"):
+		path = ("res://" + path) if path.begins_with("audio/") else ("res://audio/voices/" + path)
+	var shown_sub: String = subtitle if subtitle != "" else str(entry.get("subtitle", ""))
+	if lbl_subtitle != null and shown_sub != "":
+		lbl_subtitle.text = "“%s”" % shown_sub
+		lbl_subtitle.visible = true
+		if is_inside_tree():
+			get_tree().create_timer(3.2).timeout.connect(func():
+				if is_instance_valid(self) and lbl_subtitle != null:
+					lbl_subtitle.visible = false
+			)
+	_voice_last_ms[line_id_or_suffix] = now_ms
+	if voice_player != null and ResourceLoader.exists(path) and (sfx == null or sfx.enabled):
 		voice_player.stream = load(path)
 		voice_player.play()
+		if sfx != null and sfx.has_method("notify_voice_pulse"):
+			sfx.call("notify_voice_pulse", 1.6)
 
 func _make_radial_light_texture(sz: int) -> Texture2D: return vfx.make_radial_light_texture(sz)
 func _make_aaa_theme() -> Theme: return ui.make_aaa_theme()
@@ -8126,12 +8657,29 @@ func _load_saved_run() -> void:
 	player_ent["armor"] = int(data.get("armor", 2))
 	player_ent["str_bonus"] = int(data.get("str_bonus", 3))
 	_generate_and_build_floor()
+	_last_mm_editing_audio = -1
+	if sfx != null:
+		sfx.stop_all_loops(0.1)
+		sfx.set_low_hp_blend(0.0)
+		sfx.set_music_state("APEX" if has_crown else "EXPLORE", 1.0 if has_crown else 0.0)
 	_log("📂 Loaded saved run — %s on Depth %d!" % [player_ent["name"], depth])
 
-func _show_chronicle_modal(victory: bool) -> void: ui.show_chronicle_modal(victory)
+func _show_chronicle_modal(victory: bool) -> void:
+	if sfx != null:
+		sfx.set_low_hp_blend(0.0)
+		if victory:
+			sfx.play_stinger("floor_cleared")
+		else:
+			sfx.play_stinger("hero_death")
+			sfx.trigger_time_warp(0.65, 580.0)
+			sfx.set_music_state("SILENT", 0.0)
+	if not victory:
+		trigger_visual_warp(0.65)
+	ui.show_chronicle_modal(victory)
 func _show_hero_picker() -> void: ui.show_hero_picker()
 func _make_card_style(border_col: Color, bg_col: Color, border_w: int) -> StyleBoxFlat: return ui.make_card_style(border_col, bg_col, border_w)
 func _refresh_hud() -> void:
+	_sync_map_maker_music_state()
 	if exit_unsealed_announced:
 		_activate_foundry_emergency_surge()
 	_last_hover_preview_key = ""
@@ -8336,7 +8884,8 @@ func _use_leyline_shrine(shrine: Dictionary) -> void:
 	refill_belt_for_floor(true)
 	if realtime != null:
 		realtime.ability_cd_sec.clear()
-	sfx.play("fanfare")
+	if sfx != null:
+		sfx.play_stinger("relic_found", -2.5)
 	var hid_sh: String = str(hero_data.get("id", "sun_vanguard"))
 	var sh_cands: Array = AbilitySystem.roll_spell_draft_choices(hid_sh, unlocked_spell_ids, rng, 3)
 	if active_spell_bar.size() < 8 and not sh_cands.is_empty():
@@ -8357,7 +8906,9 @@ func _seize_crown(crown: Dictionary) -> void:
 		crown["node"].queue_free()
 	crown["node"] = null
 	entities.erase(crown)
-	sfx.play("fanfare")
+	if sfx != null:
+		sfx.play_stinger("crown_seized")
+		sfx.set_music_state("APEX", 1.0)
 	_spawn_popup(player_ent["pos"], "👑 CROWN SEIZED!", Color("#fde047"))
 	_log("👑 YOU SEIZED THE CROWN OF THE CRUCIBLE! Survive the Ascent back to Depth 1 to win!")
 	_refresh_hud()

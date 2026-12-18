@@ -81,7 +81,17 @@ func get_wall_material_and_hp(p: Vector2i) -> Dictionary:
 		return {"material": "IRON", "max_hp": 48, "title": "Aqueduct Sluice Wall"}
 	if wkind == "OIL_PIPE":
 		return {"material": "IRON", "max_hp": 46, "title": "Pressurized Oil Pipe Wall"}
-	return {"material": "STONE", "max_hp": 60, "title": "Cathedral Stone Wall"}
+	var bd: int = int(m.get("depth")) if (m != null and m.get("depth") != null) else 0
+	var default_title: String = "Cathedral Stone Wall"
+	if bd >= 13:
+		default_title = "Obsidian Foundry Wall"
+	elif bd >= 10:
+		default_title = "Mirror Catacomb Wall"
+	elif bd >= 7:
+		default_title = "Basalt Cistern Wall"
+	elif bd >= 4:
+		default_title = "Ember Crypt Wall"
+	return {"material": "STONE", "max_hp": 60, "title": default_title}
 
 func get_wall_info(p: Vector2i) -> Dictionary:
 	if not m.walls.has(p):
@@ -217,7 +227,7 @@ func damage_wall_at(p: Vector2i, raw_dmg: int, dmg_type: String = "MELEE", hit_d
 			m.walls[p] = "CRACKED_WALL"
 			_refresh_2d_wall_sprite(p)
 			m.mark_arch_tile_dirty(p)
-		m.sfx.play_at("pillar_crumble", m._grid_to_world(p), -8.5, 1.18)
+		m.sfx.play_at("iron_wall_clank" if mat == "IRON" else "pillar_crumble", m._grid_to_world(p), -8.5, 1.18)
 		m._spawn_hit_sparks(p, Color("#fbbf24"), 10)
 		m._spawn_popup(p, "⛏ %s CRACKING! (%d/%d)" % [str(ws["title"]).to_upper(), hp_now, max_h], Color("#fbbf24"))
 	elif newly_softened:
@@ -309,7 +319,10 @@ func breach_any_wall(p: Vector2i, reason: String = "BREACH", hit_dir: Vector2i =
 
 	# Juice, audio, debris, shockwave & logging!
 	var is_iron_w: bool = (mat == "IRON")
-	m.sfx.play_at("forge" if is_iron_w else "pillar_crumble", m._grid_to_world(p), -5.0, 0.84 if was_outer else 1.0)
+	var wall_w: Vector2 = m._grid_to_world(p)
+	if m.sfx != null:
+		m.sfx.play_at("iron_wall_clank" if is_iron_w else "pillar_crumble", wall_w, -5.0, 0.84 if was_outer else 1.0)
+		m.sfx.trigger_door_spill(wall_w, true)
 	m.shake_strength = maxf(m.shake_strength, 7.8 if was_outer else (6.5 if not was_cracked else 5.2))
 	m._spawn_hit_sparks(p, Color("#38bdf8") if is_iron_w else Color("#e2e8f0"), 24)
 	m._spawn_rubble_debris(p, 6 if was_outer else 4)
@@ -437,17 +450,24 @@ func damage_door_at(p: Vector2i, raw_dmg: int, dmg_type: String = "MELEE", hit_d
 
 	if hp_now <= 0:
 		destroy_door_at(p, dmg_type, hit_dir)
+		if thermal_bonus > 0:
+			var w_tsd: Variant = m.get("wow")
+			if w_tsd != null:
+				w_tsd.on_thermal_shock(p)
 		return true
 
 	var sp_col: Color = Color("#84cc16") if dmg_type == "ACID" else (Color("#38bdf8") if dmg_type == "LIGHTNING" else (Color("#fb923c") if dmg_type in ["FIRE", "EXPLOSION"] else Color("#fbbf24")))
 	m._spawn_hit_sparks(p, sp_col, 8)
 	if mat == "IRON":
-		m.sfx.play_at("acid_sizzle" if dmg_type == "ACID" else "forge", m._grid_to_world(p), -7.0)
+		m.sfx.play_at("acid_sizzle" if dmg_type == "ACID" else "iron_wall_clank", m._grid_to_world(p), -7.0)
 	else:
 		m.sfx.play_at("wood_crack", m._grid_to_world(p), -7.0)
 	if thermal_bonus > 0:
 		m.combo.register_link("THERMAL SHOCK DOOR")
 		m._spawn_popup(p, "❄🔥 DOOR SHATTERED -%d (%d/%d)" % [dmg, hp_now, max_h], Color("#67e8f9"))
+		var w_ts: Variant = m.get("wow")
+		if w_ts != null:
+			w_ts.on_thermal_shock(p)
 	elif dmg_type == "ACID" and mat == "IRON":
 		m._spawn_popup(p, "🧪 IRON MELTING -%d (%d/%d)" % [dmg, hp_now, max_h], Color("#84cc16"))
 	elif dmg_type == "FIRE" and mat == "IRON":
@@ -464,6 +484,7 @@ func destroy_door_at(p: Vector2i, reason: String = "SMASH", hit_dir: Vector2i = 
 	if m == null or not m.doors.has(p):
 		return
 	var d_mat: String = str(m.doors[p].get("material", "WOOD"))
+	var was_closed: bool = not bool(m.doors[p].get("open", false))
 	var raw_dn: Variant = m.doors[p].get("node")
 	if is_instance_valid(raw_dn):
 		(raw_dn as Node).queue_free()
@@ -472,7 +493,11 @@ func destroy_door_at(p: Vector2i, reason: String = "SMASH", hit_dir: Vector2i = 
 	m.burn_fuel_timers.erase(p)
 
 	var is_iron: bool = (d_mat == "IRON")
-	m.sfx.play_at("forge" if is_iron else "wood_collapse", m._grid_to_world(p), -5.0, 0.85 if is_iron else 1.0)
+	var d_w: Vector2 = m._grid_to_world(p)
+	if m.sfx != null:
+		m.sfx.play_at("iron_wall_clank" if is_iron else "wood_collapse", d_w, -5.0, 0.85 if is_iron else 1.0)
+		if was_closed:
+			m.sfx.trigger_door_spill(d_w, true)
 	m.shake_strength = maxf(m.shake_strength, 6.0 if is_iron else 4.6)
 	m._spawn_hit_sparks(p, Color("#84cc16") if reason == "ACID" else (Color("#38bdf8") if is_iron else Color("#fb923c")), 18)
 	if is_iron:
@@ -597,6 +622,9 @@ func on_prop_destroyed_payoff(ent: Dictionary, pos_dead: Vector2i) -> void:
 							m._damage_entity(vic, 14, Color("#fde047"), "⚒ MOLTEN SHRAPNEL -14!", true)
 			if m.realtime_mode and m.realtime != null:
 				m.realtime.apply_blast_wave_3d(pos_dead, 2.8, 420.0)
+			var w_as: Variant = m.get("wow")
+			if w_as != null:
+				w_as.on_anvil_shattered(pos_dead)
 		"BOULDER":
 			# Shattering a Granite Boulder bursts radial stone shrapnel damaging adjacent foes!
 			m.combo.register_link("BOULDER SHATTERED")
