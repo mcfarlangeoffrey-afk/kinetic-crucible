@@ -12,7 +12,7 @@ class_name MusicDirector
 ##   EXPLORE <-> TENSION happens purely via smooth vertical stem crossfades with
 ##   zero deck restart or beat drift.
 ## - Beat-quantized transitions between distinct tempo groups (TITLE 92 BPM,
-##   EXPLORE/TENSION 92 BPM, COMBAT 116 BPM, APEX 124 BPM), with a 5.0s combat-tail
+##   EXPLORE/TENSION 92 BPM, COMBAT 102 BPM, APEX 124 BPM), with a 5.0s combat-tail
 ##   cooldown before relaxing down from COMBAT/APEX back to EXPLORE/TENSION.
 ## - Dedicated one-shot transition player fires mus_trans_to_combat.ogg and
 ##   mus_trans_to_explore.ogg cleanly across calm <-> combat tempo changes.
@@ -50,12 +50,13 @@ const GROUP_CONFIG: Dictionary = {
 		],
 	},
 	"COMBAT": {
-		"bpm": 116.0,
+		"bpm": 102.0,
 		"bars": 16,
 		"stems": [
 			{"key": "combat_base", "path": "res://audio/music/mus_combat_base.ogg"},
 			{"key": "combat_perc", "path": "res://audio/music/mus_combat_perc.ogg"},
 			{"key": "combat_lead", "path": "res://audio/music/mus_combat_lead.ogg"},
+			{"key": "combat_lead_b", "path": "res://audio/music/mus_combat_lead_b.ogg"},
 			{"key": "combat_ch5", "path": "res://audio/music/mus_combat_ch5_foundry.ogg"},
 		],
 	},
@@ -95,6 +96,8 @@ const SILENT_DB := -60.0
 const PLAYER_SILENT_DB := -80.0
 const FOCUS_UPPER_DIP_DB := -3.5
 const FOCUS_BASE_DIP_DB := -0.8
+const ACCENT_DECAY_TAU_SEC := 0.08
+const COMBAT_CHORD_CHART: Array[String] = ["DM", "DM9", "BBM7", "GM9", "DM", "BBM7", "GM9", "A7SB9", "DM", "DM9", "BBM7", "GM9", "EBM7", "C_E", "GM9", "A7SB9"]
 
 var used_raw_file_fallback_count: int = 0
 
@@ -110,6 +113,9 @@ var _active_state: String = "SILENT"
 var _intensity: float = 0.0
 var _focus_blend: float = 0.0
 var _combat_tail_timer: float = 0.0
+var _combat_lead_alt: bool = false
+var _last_combat_pos_sec: float = 0.0
+var _accent_duck_env: float = 0.0
 var _boss_id: String = ""
 var _boss_phase: int = 0
 
@@ -197,6 +203,9 @@ func set_enabled(on: bool) -> void:
 		_pending_group = ""
 		_pending_wait_sec = 0.0
 		_combat_tail_timer = 0.0
+		_combat_lead_alt = false
+		_last_combat_pos_sec = 0.0
+		_accent_duck_env = 0.0
 		if is_instance_valid(_trans_player) and _trans_player.playing:
 			_trans_player.stop()
 		for d in _decks:
@@ -339,6 +348,29 @@ func get_beat_phase() -> float:
 	return clampf(fposmod(pos, beat_sec) / beat_sec, 0.0, 1.0)
 
 
+func get_current_chord_root() -> String:
+	if _active_deck_idx >= 0 and _active_deck_idx < _decks.size():
+		var d: Dictionary = _decks[_active_deck_idx]
+		if String(d["group"]) == "COMBAT":
+			var p: AudioStreamPlayer = d["player"]
+			if _enabled and is_instance_valid(p) and p.playing:
+				var bar_sec := 240.0 / maxf(get_bpm(), 30.0)
+				return COMBAT_CHORD_CHART[int(floor(_get_active_musical_pos_sec() / bar_sec)) % COMBAT_CHORD_CHART.size()]
+	return "DM"
+
+
+func trigger_combat_accent(kind: String = "PERFECT_PARRY") -> void:
+	if not _enabled or not is_playing():
+		return
+	match kind.strip_edges().to_upper():
+		"PERFECT_PARRY", "BOSS_PHASE":
+			_accent_duck_env = 1.0
+		"PUNISH":
+			_accent_duck_env = 0.75
+		_:
+			_accent_duck_env = 0.0
+
+
 func get_delay_to_next_subdivision(subdiv: float = 0.5, max_nudge_sec: float = 0.14) -> float:
 	if not is_playing() or max_nudge_sec <= 0.0:
 		return 0.0
@@ -387,6 +419,23 @@ func _process(delta: float) -> void:
 
 	# 2b. If a state was set before entering the SceneTree, start playback now that we're in the tree.
 	_ensure_active_deck_started()
+
+	# 2c. Seamless 32-bar anti-habituation lead rotation on COMBAT loop wrap.
+	if _enabled and _active_deck_idx >= 0 and _active_deck_idx < _decks.size():
+		var act_d: Dictionary = _decks[_active_deck_idx]
+		if String(act_d["group"]) == "COMBAT":
+			var act_p: AudioStreamPlayer = act_d["player"]
+			if is_instance_valid(act_p) and act_p.playing:
+				var cur_pos := _get_active_musical_pos_sec()
+				if cur_pos + 1.0 < _last_combat_pos_sec:
+					_combat_lead_alt = not _combat_lead_alt
+				_last_combat_pos_sec = cur_pos
+
+	# 2d. Decay micro-ITPRA combat accent ducking envelope.
+	if _accent_duck_env > 0.0:
+		_accent_duck_env *= exp(-dt / ACCENT_DECAY_TAU_SEC)
+		if _accent_duck_env < 0.002:
+			_accent_duck_env = 0.0
 
 	# 3. Update dual-deck equal-power crossfade gains and vertical stem volumes.
 	var resolved_bus := _resolve_bus_name(_music_bus)
@@ -521,6 +570,10 @@ func _start_group_crossfade(group_name: String, xfade_sec: float) -> void:
 			_decks[prev_idx]["target_gain"] = 0.0
 			_decks[prev_idx]["xfade_sec"] = xfade_sec
 		return
+
+	if group_name == "COMBAT":
+		_combat_lead_alt = false
+		_last_combat_pos_sec = 0.0
 
 	var init_gains := PackedFloat32Array()
 	init_gains.resize(keys.size())
@@ -698,7 +751,10 @@ func _compute_stem_target_linear(state_name: String, stem_key: String, active_mo
 					base = lerpf(0.75, 1.0, clampf(_intensity * 1.35, 0.0, 1.0))
 					is_perc = true
 				"combat_lead":
-					base = smoothstep(0.28, 0.82, _intensity)
+					base = smoothstep(0.28, 0.82, _intensity) if not _combat_lead_alt else 0.0
+					is_upper = true
+				"combat_lead_b":
+					base = smoothstep(0.28, 0.82, _intensity) if _combat_lead_alt else 0.0
 					is_upper = true
 				"combat_ch5":
 					base = lerpf(0.80, 1.0, _intensity) if _biome_chapter == 5 else 0.0
@@ -734,6 +790,15 @@ func _compute_stem_target_linear(state_name: String, stem_key: String, active_mo
 		elif is_perc:
 			dip_db = lerpf(FOCUS_BASE_DIP_DB, FOCUS_UPPER_DIP_DB, 0.45)
 		base *= db_to_linear(dip_db * _focus_blend)
+
+	if _accent_duck_env > 0.002:
+		var accent_dip_db := 0.0
+		if is_upper:
+			accent_dip_db = -2.5 * _accent_duck_env
+		elif is_perc:
+			accent_dip_db = -0.8 * _accent_duck_env
+		if accent_dip_db != 0.0:
+			base *= db_to_linear(accent_dip_db)
 
 	return clampf(base, 0.0, 1.0)
 
@@ -795,3 +860,6 @@ func _exit_tree() -> void:
 	_loaded_stem_count = 0
 	_boss_id = ""
 	_boss_phase = 0
+	_combat_lead_alt = false
+	_last_combat_pos_sec = 0.0
+	_accent_duck_env = 0.0

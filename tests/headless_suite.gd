@@ -17717,12 +17717,13 @@ func _run_30af_and_finish(arch_scn: PackedScene, failures: int) -> void:
 			print("  [30ak-1 dbg] bad=%s" % str(ak1_bad))
 		failures += _assert_eq(ak1_bad.is_empty(), true, "Audio Overhaul A9 30ak-1: Foundry grate surface resolution (18 grates -> GRATE vs METAL/STONE, _norm_surface), 12 bespoke play_spell_cast IDs + stack cues, key A9 cues/streams, emblem_kael max_instances=1, 482/482 PCM16, 0.0 dB trims, MAX_MACHINERY_VOICES<=2 & 0 raw fallback verified!")
 
-		# 30ak-2: MusicDirector A9 registry (19 stems, 22 .ogg files, BOSS_KAEL, combat_ch5), P1->P2->clear & no-clobber
+		# 30ak-2: MusicDirector A9 registry (20 stems, 23 .ogg files, BOSS_KAEL, combat_ch5, combat_lead_b @ 102 BPM), chord clock, accent & P1->P2->clear no-clobber
 		var ak2_bad: Array[String] = []
 		if not MusicDirector.VALID_STATES.has("BOSS_KAEL"):
 			ak2_bad.append("no_BOSS_KAEL_state")
 		var ak2_stem_total: int = 0
 		var ak2_has_ch5: bool = false
+		var ak2_has_lead_b: bool = false
 		for ak2_gk in MusicDirector.GROUP_CONFIG.keys():
 			var ak2_gcfg: Dictionary = MusicDirector.GROUP_CONFIG[ak2_gk] as Dictionary
 			var ak2_stems: Array = ak2_gcfg.get("stems", []) as Array
@@ -17732,10 +17733,14 @@ func _run_30af_and_finish(arch_scn: PackedScene, failures: int) -> void:
 					var ak2_sd: Dictionary = ak2_sd_v as Dictionary
 					if str(ak2_sd.get("key", "")) == "combat_ch5" and str(ak2_sd.get("path", "")) == "res://audio/music/mus_combat_ch5_foundry.ogg":
 						ak2_has_ch5 = true
-		if ak2_stem_total != 19:
+					if str(ak2_sd.get("key", "")) == "combat_lead_b" and str(ak2_sd.get("path", "")) == "res://audio/music/mus_combat_lead_b.ogg":
+						ak2_has_lead_b = true
+		if ak2_stem_total != 20:
 			ak2_bad.append("group_stems=%d" % ak2_stem_total)
 		if not ak2_has_ch5:
 			ak2_bad.append("missing_combat_ch5_cfg")
+		if not ak2_has_lead_b:
+			ak2_bad.append("missing_combat_lead_b_cfg")
 		var ak2_mus_dir: DirAccess = DirAccess.open("res://audio/music")
 		var ak2_ogg_cnt: int = 0
 		if ak2_mus_dir != null:
@@ -17746,12 +17751,15 @@ func _run_30af_and_finish(arch_scn: PackedScene, failures: int) -> void:
 					ak2_ogg_cnt += 1
 				ak2_fn = ak2_mus_dir.get_next()
 			ak2_mus_dir.list_dir_end()
-		if ak2_ogg_cnt != 22:
+		if ak2_ogg_cnt != 23:
 			ak2_bad.append("music_oggs=%d" % ak2_ogg_cnt)
 		var ak2_cb := ResourceLoader.load("res://audio/music/mus_combat_base.ogg") as AudioStream
 		var ak2_c5 := ResourceLoader.load("res://audio/music/mus_combat_ch5_foundry.ogg") as AudioStream
+		var ak2_clb := ResourceLoader.load("res://audio/music/mus_combat_lead_b.ogg") as AudioStream
 		if not (ak2_cb is AudioStreamOggVorbis) or not (ak2_c5 is AudioStreamOggVorbis) or ak2_c5.is_monophonic() or absf(ak2_c5.get_length() - ak2_cb.get_length()) > 0.0005:
 			ak2_bad.append("combat_ch5_len")
+		if not (ak2_cb is AudioStreamOggVorbis) or not (ak2_clb is AudioStreamOggVorbis) or ak2_clb.is_monophonic() or absf(ak2_clb.get_length() - ak2_cb.get_length()) > 0.0005:
+			ak2_bad.append("combat_lead_b_len")
 		var ak2_kb := ResourceLoader.load("res://audio/music/mus_boss_kael_base.ogg") as AudioStream
 		var ak2_kp := ResourceLoader.load("res://audio/music/mus_boss_kael_perc.ogg") as AudioStream
 		var ak2_kl := ResourceLoader.load("res://audio/music/mus_boss_kael_p2_lead.ogg") as AudioStream
@@ -17772,8 +17780,25 @@ func _run_30af_and_finish(arch_scn: PackedScene, failures: int) -> void:
 				ak_md._process(0.1)
 			var ak2_c_idx: int = int(ak_md.get("_active_deck_idx"))
 			var ak2_c_decks: Array = ak_md.get("_decks") as Array
-			if ak2_c_idx < 0 or String(ak2_c_decks[ak2_c_idx].get("group", "")) != "COMBAT" or not (ak2_c_decks[ak2_c_idx].get("keys", []) as Array).has("combat_ch5"):
+			var ak2_c_keys: Array = ak2_c_decks[ak2_c_idx].get("keys", []) as Array if ak2_c_idx >= 0 else []
+			if ak2_c_idx < 0 or String(ak2_c_decks[ak2_c_idx].get("group", "")) != "COMBAT" or not ak2_c_keys.has("combat_ch5"):
 				ak2_bad.append("combat_deck_missing_ch5")
+			if not ak2_c_keys.has("combat_lead_b"):
+				ak2_bad.append("combat_deck_missing_lead_b")
+			var ak2_c_bpm: float = float(ak_md.call("get_bpm"))
+			if not is_equal_approx(ak2_c_bpm, 102.0):
+				ak2_bad.append("combat_bpm=%.2f" % ak2_c_bpm)
+			var ak2_c_chord: String = str(ak_md.call("get_current_chord_root"))
+			if not MusicDirector.COMBAT_CHORD_CHART.has(ak2_c_chord):
+				ak2_bad.append("combat_chord=%s" % ak2_c_chord)
+			var ak2_c_sy1: int = (ak2_c_decks[ak2_c_idx]["sync"] as Object).get_instance_id() if (ak2_c_idx >= 0 and ak2_c_decks[ak2_c_idx]["sync"] != null) else 0
+			ak_md.call("trigger_combat_accent", "PERFECT_PARRY")
+			ak_md._process(0.05)
+			var ak2_c_idx2: int = int(ak_md.get("_active_deck_idx"))
+			var ak2_c_decks2: Array = ak_md.get("_decks") as Array
+			var ak2_c_sy2: int = (ak2_c_decks2[ak2_c_idx2]["sync"] as Object).get_instance_id() if (ak2_c_idx2 >= 0 and ak2_c_decks2[ak2_c_idx2]["sync"] != null) else 0
+			if str(ak_md.call("get_current_state")) != "COMBAT" or ak2_c_idx2 != ak2_c_idx or ak2_c_sy2 == 0 or ak2_c_sy2 != ak2_c_sy1:
+				ak2_bad.append("combat_accent_clobber=%s/dk=%d->%d" % [str(ak_md.call("get_current_state")), ak2_c_idx, ak2_c_idx2])
 			ak_sfx.set_music_state("SILENT", 0.0)
 			for _ak2s2 in range(8):
 				ak_md._process(0.15)
@@ -17808,7 +17833,7 @@ func _run_30af_and_finish(arch_scn: PackedScene, failures: int) -> void:
 				ak_md._process(0.2)
 		if not ak2_bad.is_empty():
 			print("  [30ak-2 dbg] bad=%s" % str(ak2_bad))
-		failures += _assert_eq(ak2_bad.is_empty(), true, "Audio Overhaul A9 30ak-2: MusicDirector 19 GROUP_CONFIG stems, 22 audio/music .ogg files, sample-locked combat_ch5 & BOSS_KAEL (P1->P2 zero-restart -> clear, update_listener_context no-clobber) & 0 raw fallback verified!")
+		failures += _assert_eq(ak2_bad.is_empty(), true, "Audio Overhaul A9 30ak-2: MusicDirector 20 GROUP_CONFIG stems, 23 audio/music .ogg files, sample-locked combat_ch5/combat_lead_b (102 BPM, chord clock, accent) & BOSS_KAEL (P1->P2 zero-restart -> clear, update_listener_context no-clobber) & 0 raw fallback verified!")
 
 		# 30ak-3: Spatial AudioListener2D pos/yaw, acoustic zones + resolve_audio_acoustic_zone (zero double-scaling), ObstacleSystem 3D peek sync
 		var ak3_bad: Array[String] = []

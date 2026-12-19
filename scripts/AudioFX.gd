@@ -2007,6 +2007,8 @@ func set_boss_music(boss_id: String, phase: int = 1) -> void:
 		music_director.call("set_boss_mode", norm, maxi(1, phase))
 	if norm == "kael":
 		_music_state = "BOSS_KAEL"
+	if phase >= 2 and music_director != null and music_director.has_method("trigger_combat_accent"):
+		music_director.call("trigger_combat_accent", "BOSS_PHASE")
 
 func set_biome_chapter(chapter: int) -> void:
 	var ch_id: int = clampi(chapter, 1, 6)
@@ -3548,6 +3550,8 @@ func play_combat_callout(kind: String, world_pos: Vector2 = Vector2.ZERO, chain_
 			played = _play_callout_layer("parry_perfect", -4.0, p_step, true, world_pos, true, &"Hero_Combat") or played
 			played = _play_callout_layer("combo_chime", -8.5, p_step, false, world_pos, true, &"Telegraphs") or played
 			notify_telegraph_pulse(0.18)
+			if music_director != null and music_director.has_method("trigger_combat_accent"):
+				music_director.call("trigger_combat_accent", k)
 		"COUNTER":
 			played = _play_callout_layer("hitstop_thump", -5.5, 1.08, true, world_pos, false, &"Hero_Combat") or played
 			played = _play_callout_layer("crit", -6.5, 1.06, true, world_pos, true, &"Hero_Combat") or played
@@ -3556,6 +3560,8 @@ func play_combat_callout(kind: String, world_pos: Vector2 = Vector2.ZERO, chain_
 			played = _play_callout_layer("punish_crush", -5.5, 0.94, true, world_pos, true, &"Hero_Combat") or played
 			played = _play_callout_layer("shield_block", -9.0, 1.05, true, world_pos, false, &"Hero_Combat") or played
 			notify_heavy_hit_pulse(0.26)
+			if music_director != null and music_director.has_method("trigger_combat_accent"):
+				music_director.call("trigger_combat_accent", k)
 		"VOLLEY_SPIKE":
 			played = _play_callout_layer("domino", -5.5, 1.14, true, world_pos, true, &"Hero_Combat") or played
 			played = _play_callout_layer("kick", -5.0, 1.08, true, world_pos, false, &"Hero_Combat") or played
