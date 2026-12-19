@@ -534,6 +534,11 @@ static func build_default_library() -> Dictionary:
 	_add_simple(lib, "door_spill_close", &"World_SFX", 58, 180, ["door_spill_close"], -9.0, 0.95, 1.04, true, false, 2, 1050.0)
 	_add_simple(lib, "heartbeat_low_hp", &"Hero_Combat", 74, 550, ["heartbeat_low_hp"], -7.5, 0.98, 1.02, false, false, 1, 0.0, ["heartbeat"], 3.0, 0.04, 0.2, true)
 
+	# Campaign A2: TVA Biological Breath & Micro-Exertion Cues
+	_add_simple(lib, "breath_exert", &"Voice", 42, 650, _seq("breath_exert", 2), -10.5, 0.95, 1.06, true, false, 1, 900.0, [], 0.0, 0.0, 0.6, false)
+	_add_simple(lib, "breath_recover", &"Voice", 38, 10000, _seq("breath_recover", 2), -11.5, 0.94, 1.04, false, false, 1, 0.0, [], 0.0, 0.0, 0.6, false)
+	_add_simple(lib, "breath_lowhp", &"Voice", 56, 1800, _seq("breath_lowhp", 2), -10.5, 0.96, 1.04, false, false, 1, 0.0, [], 0.0, 0.0, 0.6, true)
+
 	# ------------------------------------------------------------------
 	# 15. Pre-Baked Real-World Convolution Tail Tagging (Phase 8)
 	# ------------------------------------------------------------------

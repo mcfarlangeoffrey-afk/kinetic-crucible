@@ -44,6 +44,18 @@ const WORLD_OCC2_BASE_LPF_HZ := 1400.0
 const DOOR_SPILL_DURATION_SEC := 0.28
 const BUS_MUTE_THRESHOLD_DB := -39.9
 
+const COCHLEAR_RESET_DELAY_MS := 6.0
+const VACUUM_ATTACK_TAU_SEC := 0.004
+const VACUUM_RELEASE_TAU_SEC := 0.135
+const VACUUM_DUCK_DB := -7.0
+
+const FATIGUE_TAU_UP_SEC := 45.0
+const FATIGUE_TAU_DOWN_SEC := 25.0
+const SFX_EQ_BAND4_BASE_DB := 0.4
+const SFX_EQ_BAND5_BASE_DB := 0.8
+const FATIGUE_BAND4_MAX_CUT_DB := -2.4
+const FATIGUE_BAND5_MAX_CUT_DB := -1.2
+
 const BUS_SPEC: Array = [
 	["Master", ""],
 	["Music", "Master"],
@@ -493,6 +505,14 @@ var _vacuum_env: float = 0.0
 var _spectral_env: float = 0.0
 var _applied_spec_db: float = -9999.0
 
+var _fatigue_level: float = 0.0
+var _applied_fatigue_b4_db: float = SFX_EQ_BAND4_BASE_DB
+var _applied_fatigue_b5_db: float = SFX_EQ_BAND5_BASE_DB
+
+var _sustained_combat_sec: float = 0.0
+var _last_recover_breath_ms: int = -99999
+var _lowhp_breath_beat_ctr: int = 0
+
 var _low_hp_blend: float = 0.0
 var _heartbeat_cd: float = 0.0
 var _prev_beat_phase: float = 0.0
@@ -744,6 +764,12 @@ func _exit_tree() -> void:
 	_boss_music_id = ""
 	_cur_rev_wet_scale = 1.0
 	_target_rev_wet_scale = 1.0
+	_fatigue_level = 0.0
+	_applied_fatigue_b4_db = SFX_EQ_BAND4_BASE_DB
+	_applied_fatigue_b5_db = SFX_EQ_BAND5_BASE_DB
+	_sustained_combat_sec = 0.0
+	_last_recover_breath_ms = -99999
+	_lowhp_breath_beat_ctr = 0
 	_music_player = null
 	_biome_layer_player = null
 	_occlusion_fn = Callable()
@@ -863,8 +889,8 @@ func _setup_audio_buses() -> void:
 			eq_sfx.set_band_gain_db(1, -0.6)  # 100 Hz light low-mud polish
 			eq_sfx.set_band_gain_db(2, -1.0)  # 320 Hz gentle de-box
 			eq_sfx.set_band_gain_db(3, -0.5)  # 1000 Hz light midrange clarity
-			eq_sfx.set_band_gain_db(4, 0.4)   # 3200 Hz presence touch
-			eq_sfx.set_band_gain_db(5, 0.8)   # 10000 Hz open air polish
+			eq_sfx.set_band_gain_db(4, SFX_EQ_BAND4_BASE_DB)   # 3200 Hz presence touch
+			eq_sfx.set_band_gain_db(5, SFX_EQ_BAND5_BASE_DB)   # 10000 Hz open air polish
 		_sfx_eq = eq_sfx
 		var lp_sfx := _ensure_bus_effect(sfx_idx, "AudioEffectLowPassFilter") as AudioEffectLowPassFilter
 		if lp_sfx != null:
@@ -1429,6 +1455,11 @@ func _build_streams() -> void:
 	_reg_sfx("kael_death_groan")
 	_reg_sfx("powder_flask_prime")
 
+	# 6) A2 TVA biological breath & micro-exertion cues (6 optional WAVs)
+	_reg_opt_seq("breath_exert", 2)
+	_reg_opt_seq("breath_recover", 2)
+	_reg_opt_seq("breath_lowhp", 2)
+
 func _get_or_load_loop(loop_key: String) -> AudioStream:
 	if _loop_streams.has(loop_key):
 		return _loop_streams[loop_key] as AudioStream
@@ -1549,7 +1580,17 @@ func _process(delta: float) -> void:
 
 	# 3. Ducking, pseudo-spectral 1-4 kHz sidechain & hit-stop vacuum envelopes
 	if _combat_duck_timer > 0.0:
+		_sustained_combat_sec += delta
 		_combat_duck_timer = maxf(0.0, _combat_duck_timer - delta)
+	elif _sustained_combat_sec >= 6.0:
+		_sustained_combat_sec = 0.0
+		if enabled and efforts_enabled and not _paused_muffled:
+			var now_ms_br: int = Time.get_ticks_msec()
+			if now_ms_br - _last_recover_breath_ms >= 12000:
+				_last_recover_breath_ms = now_ms_br
+				play_cue("breath_recover", Vector2.ZERO, {"spatial": false, "bus": &"Voice"})
+	else:
+		_sustained_combat_sec = 0.0
 	if _voice_duck_timer > 0.0:
 		_voice_duck_timer = maxf(0.0, _voice_duck_timer - delta)
 	if _heavy_hit_duck_timer > 0.0:
@@ -1565,7 +1606,15 @@ func _process(delta: float) -> void:
 	_voice_env = _step_env(_voice_env, 1.0 if _voice_duck_timer > 0.0 else 0.0, delta, 0.035, 0.28)
 	_heavy_env = _step_env(_heavy_env, 1.0 if _heavy_hit_duck_timer > 0.0 else 0.0, delta, 0.015, 0.22)
 	_telegraph_env = _step_env(_telegraph_env, 1.0 if _telegraph_duck_timer > 0.0 else 0.0, delta, 0.012, 0.18)
-	_vacuum_env = _step_env(_vacuum_env, 1.0 if _vacuum_hold_timer > 0.0 else 0.0, delta, 0.008, 0.140)
+	_vacuum_env = _step_env(_vacuum_env, 1.0 if _vacuum_hold_timer > 0.0 else 0.0, delta, VACUUM_ATTACK_TAU_SEC, VACUUM_RELEASE_TAU_SEC)
+	_fatigue_level = _step_env(_fatigue_level, 1.0 if _combat_env > 0.35 else 0.0, delta, FATIGUE_TAU_UP_SEC, FATIGUE_TAU_DOWN_SEC)
+	var b4_db: float = SFX_EQ_BAND4_BASE_DB + FATIGUE_BAND4_MAX_CUT_DB * _fatigue_level
+	var b5_db: float = SFX_EQ_BAND5_BASE_DB + FATIGUE_BAND5_MAX_CUT_DB * _fatigue_level
+	if _sfx_eq != null and _sfx_eq.get_band_count() >= 6 and (absf(b4_db - _applied_fatigue_b4_db) >= 0.03 or absf(b5_db - _applied_fatigue_b5_db) >= 0.03):
+		_applied_fatigue_b4_db = b4_db
+		_applied_fatigue_b5_db = b5_db
+		_sfx_eq.set_band_gain_db(4, b4_db)
+		_sfx_eq.set_band_gain_db(5, b5_db)
 	var spec_tgt: float = 1.0 if (_spectral_duck_timer > 0.0 or _telegraph_duck_timer > 0.0 or _voice_duck_timer > 0.0) else 0.0
 	_spectral_env = _step_env(_spectral_env, spec_tgt, delta, 0.015, 0.18)
 	var spec_db: float = -4.5 * _spectral_env
@@ -1579,9 +1628,9 @@ func _process(delta: float) -> void:
 			_world_sfx_eq.set_band_gain_db(4, spec_db) # 3200 Hz
 
 	_mach_duck_db = -6.0 * _combat_env
-	_amb_duck_db = -4.5 * _combat_env - 2.5 * _voice_env + 1.5 * _door_spill_env
-	_music_duck_db = -1.5 * _voice_env + minf(-2.0 * _heavy_env, -5.0 * _vacuum_env)
-	_world_duck_db = minf(-5.0 * _vacuum_env, -1.5 * _telegraph_env)
+	_amb_duck_db = -4.5 * _combat_env - 2.5 * _voice_env - 2.5 * _vacuum_env + 1.5 * _door_spill_env
+	_music_duck_db = -1.5 * _voice_env + minf(-2.0 * _heavy_env, VACUUM_DUCK_DB * _vacuum_env)
+	_world_duck_db = minf(VACUUM_DUCK_DB * _vacuum_env, -1.5 * _telegraph_env)
 	_apply_bus_volumes(false)
 
 	# 4. Smooth biome reverb & World_Far slapback delay morph
@@ -1717,6 +1766,13 @@ func _process(delta: float) -> void:
 				"force": true,
 				"focus_exempt": true,
 			})
+			_lowhp_breath_beat_ctr += 1
+			if _low_hp_blend >= 0.42 and efforts_enabled and (_lowhp_breath_beat_ctr % 3) == 0:
+				play_cue("breath_lowhp", Vector2.ZERO, {
+					"spatial": false,
+					"bus": &"Voice",
+					"focus_exempt": true,
+				})
 
 	# 9. Chapter-specific aperiodic 3D detail one-shots (out-of-combat only, 14-26s)
 	if enabled and ambience_enabled and _combat_duck_timer <= 0.0 and _has_listener_wpos:
@@ -1935,6 +1991,13 @@ func notify_telegraph_pulse(duration_sec: float = 0.22) -> void:
 
 func notify_heavy_hit_pulse(duration_sec: float = 0.28) -> void:
 	_heavy_hit_duck_timer = maxf(_heavy_hit_duck_timer, maxf(0.08, duration_sec))
+	_fatigue_level = clampf(_fatigue_level + 0.012, 0.0, 1.0)
+
+func get_acoustic_fatigue_level() -> float:
+	return _fatigue_level
+
+func get_fatigue_eq_cut_db() -> float:
+	return FATIGUE_BAND4_MAX_CUT_DB * _fatigue_level
 
 func trigger_hitstop_vacuum(duration_sec: float = 0.045) -> void:
 	_vacuum_hold_timer = maxf(_vacuum_hold_timer, maxf(0.015, duration_sec))
@@ -2007,8 +2070,10 @@ func set_boss_music(boss_id: String, phase: int = 1) -> void:
 		music_director.call("set_boss_mode", norm, maxi(1, phase))
 	if norm == "kael":
 		_music_state = "BOSS_KAEL"
-	if phase >= 2 and music_director != null and music_director.has_method("trigger_combat_accent"):
-		music_director.call("trigger_combat_accent", "BOSS_PHASE")
+	if phase >= 2:
+		trigger_hitstop_vacuum(0.065)
+		if music_director != null and music_director.has_method("trigger_combat_accent"):
+			music_director.call("trigger_combat_accent", "BOSS_PHASE")
 
 func set_biome_chapter(chapter: int) -> void:
 	var ch_id: int = clampi(chapter, 1, 6)
@@ -2147,6 +2212,15 @@ func set_enabled(val: bool) -> void:
 				tp.stop()
 		stop_all_loops(0.0)
 		waterfall_audible_active = false
+		_fatigue_level = 0.0
+		_applied_fatigue_b4_db = SFX_EQ_BAND4_BASE_DB
+		_applied_fatigue_b5_db = SFX_EQ_BAND5_BASE_DB
+		if _sfx_eq != null and _sfx_eq.get_band_count() >= 6:
+			_sfx_eq.set_band_gain_db(4, SFX_EQ_BAND4_BASE_DB)
+			_sfx_eq.set_band_gain_db(5, SFX_EQ_BAND5_BASE_DB)
+		_sustained_combat_sec = 0.0
+		_last_recover_breath_ms = -99999
+		_lowhp_breath_beat_ctr = 0
 	_sync_bus_mutes()
 
 func toggle_music() -> bool:
@@ -2679,6 +2753,9 @@ func _play_stream_spatial(
 func _fire_scheduled_layer(item: Dictionary) -> void:
 	if not enabled:
 		return
+	if bool(item.get("is_tail", false)):
+		play_tail_preview(str(item.get("tail_fam", "")), -1, float(item.get("db", 0.0)))
+		return
 	var st: AudioStream = item["stream"] as AudioStream
 	var cid: String = str(item["cue_id"])
 	var fdb: float = float(item["db"])
@@ -2736,6 +2813,20 @@ static func _elev_pitch_mult(elev_delta: int) -> float:
 		return 1.0
 	return 1.0 + clampf(float(elev_delta) * 0.025, -0.06, 0.06)
 
+static func compute_tail_dr_gain_db(family: String, dist_px: float) -> float:
+	var d: float = maxf(0.0, dist_px)
+	var d_norm: float = clampf(d / 1200.0, 0.0, 1.0)
+	if family == "early":
+		return -5.5 * d_norm * d_norm
+	var prox_dry: float = -2.2 * (1.0 - clampf(d / 260.0, 0.0, 1.0))
+	var bloom: float = 1.2 * sin(PI * d_norm)
+	return prox_dry + bloom - 1.8 * d_norm
+
+static func compute_tail_predelay_ms(family: String, dist_px: float) -> float:
+	if family == "early":
+		return 0.0
+	return lerpf(18.0, 2.0, clampf(maxf(0.0, dist_px) / 900.0, 0.0, 1.0))
+
 func _trigger_cue_tail(cue_id: String, is_spatial: bool, world_pos: Vector2, gain_offset_db: float = 0.0) -> void:
 	var cue: AudioCueScript = _cues.get(cue_id, null) as AudioCueScript
 	if cue == null or cue.tail_family.is_empty():
@@ -2744,11 +2835,27 @@ func _trigger_cue_tail(cue_id: String, is_spatial: bool, world_pos: Vector2, gai
 	var now_ms: int = Time.get_ticks_msec()
 	if now_ms - int(_last_tail_ms.get(fam, -99999)) < 65:
 		return
-	var dist_att: float = 0.0
-	if is_spatial and _has_listener_wpos:
-		var d: float = get_listener_distance(world_pos)
-		dist_att = -6.0 * clampf(d / 1200.0, 0.0, 1.0)
-	if play_tail_preview(fam, -1, cue.tail_gain_db + gain_offset_db + dist_att):
+	var dist_px: float = get_listener_distance(world_pos) if (is_spatial and _has_listener_wpos) else 0.0
+	var dist_att: float = compute_tail_dr_gain_db(fam, dist_px)
+	var pre_ms: float = compute_tail_predelay_ms(fam, dist_px)
+	if pre_ms >= 3.0 and _sched.size() < MAX_SCHEDULED_LAYERS:
+		_sched.append({
+			"delay_s": pre_ms * 0.001,
+			"is_tail": true,
+			"tail_fam": fam,
+			"db": cue.tail_gain_db + gain_offset_db + dist_att,
+			"stream": null,
+			"cue_id": "",
+			"pitch": 1.0,
+			"prio": 0,
+			"bus": &"Tail_Reverb",
+			"spatial": false,
+			"pos": Vector2.ZERO,
+			"is_mach": false,
+			"is_primary": false,
+		})
+		_last_tail_ms[fam] = now_ms
+	elif play_tail_preview(fam, -1, cue.tail_gain_db + gain_offset_db + dist_att):
 		_last_tail_ms[fam] = now_ms
 
 # ------------------------------------------------------------------
@@ -2802,6 +2909,7 @@ func play_cue(cue_id: String, world_pos: Vector2 = Vector2.ZERO, opts: Dictionar
 	var is_mach: bool = bool(opts.get("is_machinery", cue.bus == &"Machinery"))
 	var base_bus: StringName = StringName(str(opts.get("bus", cue.bus)))
 	var opt_exempt: bool = bool(opts.get("focus_exempt", false))
+	var pre_impact_delay_ms: float = maxf(0.0, float(opts.get("pre_impact_delay_ms", 0.0)))
 
 	var any_fired: bool = false
 	var primary_assigned: bool = false
@@ -2828,7 +2936,7 @@ func play_cue(cue_id: String, world_pos: Vector2 = Vector2.ZERO, opts: Dictionar
 		var p_hi: float = float(layer.get("pitch_hi", 1.0))
 		var rtpc_p: float = 1.0 + float(layer.get("rtpc_pitch", 0.0)) * intensity
 		var l_pitch: float = _compute_pitch(cue_id, p_lo, p_hi, pitch_mult * rtpc_p * _elev_pitch_mult(elev_delta), l_exempt)
-		var delay_ms: float = float(layer.get("delay_ms", 0.0))
+		var delay_ms: float = float(layer.get("delay_ms", 0.0)) + pre_impact_delay_ms
 		var is_prim: bool = not primary_assigned
 		if is_prim:
 			primary_assigned = true
@@ -2952,11 +3060,12 @@ func play_weapon_hit(weapon_cat: String, material: String, world_pos: Vector2, o
 		if intensity >= 0.68 or is_crit or is_kill:
 			var now_ms: int = Time.get_ticks_msec()
 			if now_ms - int(_last_tail_ms.get("early", -99999)) >= 65:
-				var dist_att: float = 0.0
-				if world_pos != Vector2.ZERO and _has_listener_wpos:
-					dist_att = -6.0 * clampf(get_listener_distance(world_pos) / 1200.0, 0.0, 1.0)
+				var dist_px: float = get_listener_distance(world_pos) if (world_pos != Vector2.ZERO and _has_listener_wpos) else 0.0
+				var dist_att: float = compute_tail_dr_gain_db("early", dist_px)
 				if play_tail_preview("early", -1, -10.0 + minf(0.0, hit_gain_db) + dist_att):
 					_last_tail_ms["early"] = now_ms
+		if is_player and (is_kill or (is_crit and intensity >= 0.85)):
+			trigger_hitstop_vacuum(0.030)
 		if is_player and (intensity >= 0.72 or is_crit or is_kill):
 			notify_heavy_hit_pulse(0.28)
 	return played
@@ -3027,6 +3136,11 @@ func play_kick(speed_norm: float, strength: float = 3.0, world_pos: Vector2 = Ve
 		notify_combat_pulse()
 		if heavy:
 			notify_heavy_hit_pulse(0.24)
+			if efforts_enabled:
+				play_cue("breath_exert", world_pos, {
+					"spatial": world_pos != Vector2.ZERO,
+					"bus": &"Voice",
+				})
 	return ok
 
 func play_combo_glint(is_air: bool, hero_id: String = "") -> bool:
@@ -3133,13 +3247,18 @@ func play_combo_finisher(combo_id: String, grade: String, world_pos: Vector2 = V
 	if not _cues.has(cue_id):
 		cue_id = "combo_shunt_punt"
 	var is_perf: bool = (grade.strip_edges().to_upper() == "PERFECT")
-	var ok: bool = play_cue(cue_id, world_pos, {
+	var use_pre_vacuum: bool = (is_perf or cid_u == "COMBO_ANVIL_DROP" or cid_u == "COMBO_SIEGE_BREAKER" or cid_u == "COMBO_SKYHOOK_DUNK" or cid_u == "COMBO_SKYHOOK_METEOR" or cid_u == "COMBO_FURNACE_CYCLONE")
+	trigger_hitstop_vacuum(0.055 if is_perf else 0.036)
+	var cue_opts: Dictionary = {
 		"force": true,
 		"intensity": 1.0 if is_perf else 0.72,
 		"gain_db": 1.5 if is_perf else 0.0,
 		"pitch_mult": 1.0 if is_perf else 0.96,
 		"spatial": world_pos != Vector2.ZERO and (cue_id != "combo_anvil_drop" and cue_id != "combo_skyhook_dunk"),
-	})
+	}
+	if use_pre_vacuum:
+		cue_opts["pre_impact_delay_ms"] = COCHLEAR_RESET_DELAY_MS
+	var ok: bool = play_cue(cue_id, world_pos, cue_opts)
 	if is_perf:
 		play_cue("combo_perfect_ring", Vector2.ZERO, {
 			"force": true,
@@ -3148,7 +3267,11 @@ func play_combo_finisher(combo_id: String, grade: String, world_pos: Vector2 = V
 			"focus_exempt": true,
 			"gain_db": 2.0 if glint_boost_enabled else 0.0,
 		})
-		trigger_hitstop_vacuum(0.055)
+	if efforts_enabled:
+		play_cue("breath_exert", world_pos, {
+			"spatial": world_pos != Vector2.ZERO,
+			"bus": &"Voice",
+		})
 	if cid_u == "COMBO_SHUNT_PUNT" and not spell_id.is_empty():
 		var tail_key: String = _spell_to_element_tail(spell_id)
 		if not tail_key.is_empty() and _streams.has(tail_key) and _sched.size() < MAX_SCHEDULED_LAYERS:
@@ -3233,17 +3356,23 @@ func play_effort(hero_id: String, kind: String, world_pos: Vector2 = Vector2.ZER
 		return false
 	var hk: String = _norm_hero_key(hero_id)
 	var kk: String = kind.strip_edges().to_lower()
-	if kk.begins_with("h"):
-		kk = "hurt" if kk.find("hurt") >= 0 or kk.find("dmg") >= 0 else "hvy"
-	elif kk == "atk" or kk == "attack" or kk == "swing" or kk == "kick":
-		kk = "atk"
+	var cid: String = ""
+	if kk == "exert" or kk == "dash":
+		cid = "breath_exert"
+	elif kk == "recover":
+		cid = "breath_recover"
 	else:
-		kk = "atk"
-	var cid: String = "eff_%s_%s" % [hk, kk]
-	if not _cues.has(cid):
-		cid = "eff_%s_atk" % hk
+		if kk.begins_with("h"):
+			kk = "hurt" if kk.find("hurt") >= 0 or kk.find("dmg") >= 0 else "hvy"
+		elif kk == "atk" or kk == "attack" or kk == "swing" or kk == "kick":
+			kk = "atk"
+		else:
+			kk = "atk"
+		cid = "eff_%s_%s" % [hk, kk]
+		if not _cues.has(cid):
+			cid = "eff_%s_atk" % hk
 	var ok: bool = play_cue(cid, world_pos, {
-		"spatial": world_pos != Vector2.ZERO,
+		"spatial": world_pos != Vector2.ZERO and cid != "breath_recover",
 		"bus": &"Voice",
 		"force": true,
 	})
@@ -3578,6 +3707,7 @@ func play_combat_callout(kind: String, world_pos: Vector2 = Vector2.ZERO, chain_
 			played = _play_callout_layer("hitstop_thump", -5.5, 1.08, true, world_pos, false, &"Hero_Combat") or played
 			played = _play_callout_layer("crit", -6.5, 1.06, true, world_pos, true, &"Hero_Combat") or played
 		"PUNISH":
+			trigger_hitstop_vacuum(0.038)
 			played = _play_callout_layer("hitstop_thump", -5.0, 0.88, true, world_pos, false, &"Hero_Combat") or played
 			played = _play_callout_layer("punish_crush", -5.5, 0.94, true, world_pos, true, &"Hero_Combat") or played
 			played = _play_callout_layer("shield_block", -9.0, 1.05, true, world_pos, false, &"Hero_Combat") or played

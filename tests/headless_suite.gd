@@ -2655,9 +2655,9 @@ func _process(_delta: float) -> bool:
 		failures += _assert_eq(froze_during_hitstop and resumed_after_hitstop, true, "AAA Visuals: Hit-Stop freezes physics for 45ms then resumes cleanly + Acid Etch & Gilded Challenge Toast execute cleanly!")
 
 		# --- Section 21: AAA Sound Design Pass (Waves 1-4) ---
-		# 21a: Every single mastered SFX stream (482 WAV buffers, mono & stereo!) meets peak headroom (<= 0.85) AND exact zero-click taper (<= 0.02)!
+		# 21a: Every single mastered SFX stream (488 WAV buffers, mono & stereo!) meets peak headroom (<= 0.85) AND exact zero-click taper (<= 0.02)!
 		var all_sfx_keys: Array = ma.sfx.get_all_stream_keys()
-		var all_wav_ok: bool = (all_sfx_keys.size() >= 482)
+		var all_wav_ok: bool = (all_sfx_keys.size() >= 488)
 		for sk_v in all_sfx_keys:
 			var sk_s: String = str(sk_v)
 			var swav: AudioStreamWAV = ma.sfx.get_stream(sk_s)
@@ -12140,7 +12140,7 @@ func _process(_delta: float) -> bool:
 			and ResourceLoader.exists("res://audio/sfx/elec_arc_0.wav")
 		)
 		var w1_keys: Array = ma.sfx.get_all_stream_keys()
-		var w1_44k_ok: bool = (w1_keys.size() >= 482)
+		var w1_44k_ok: bool = (w1_keys.size() >= 488)
 		for w1_k in ["forge", "step", "step_metal_0", "slash", "kick_0", "parry_0", "domino", "boom", "elec_arc_0", "cask_shatter_0", "machinery_latch_0"]:
 			var w1_s: AudioStreamWAV = ma.sfx.get_stream(w1_k)
 			if w1_s == null or w1_s.mix_rate != 44100:
@@ -12726,10 +12726,10 @@ func _process(_delta: float) -> bool:
 		ma.walls.erase(Vector2i(4, 4)); ma.walls.erase(Vector2i(6, 4))
 		var y2_md_fb: int = int(y1_sfx.music_director.get("used_raw_file_fallback_count")) if y1_sfx.music_director != null else -1
 		var y2_fb_ok: bool = (y1_sfx.used_raw_file_fallback_count == 0 and y2_md_fb == 0)
-		var y2_all_ok: bool = (y2_filled == AudioFX.NON_SPATIAL_POOL_SIZE and y2_stole and y2_no_steal_hi and y2_cues.size() == 293 and y1_sfx.get_all_stream_keys().size() == 482 and y2_miss_vars.is_empty() and y2_fb_ok and y2_sw and y2_ht and y2_mat_ok and y2_combo_ok and y2_o0 and y2_o1 and y2_o2)
+		var y2_all_ok: bool = (y2_filled == AudioFX.NON_SPATIAL_POOL_SIZE and y2_stole and y2_no_steal_hi and y2_cues.size() == 296 and y1_sfx.get_all_stream_keys().size() == 488 and y2_miss_vars.is_empty() and y2_fb_ok and y2_sw and y2_ht and y2_mat_ok and y2_combo_ok and y2_o0 and y2_o1 and y2_o2)
 		if not y2_all_ok:
 			print("  [30y-2 dbg] fill=%d stole=%s nohi=%s cues=%d wavs=%d miss=%d fb=%s sw=%s ht=%s mat=%s cmb=%s occ=%s/%s/%s" % [y2_filled, str(y2_stole), str(y2_no_steal_hi), y2_cues.size(), y1_sfx.get_all_stream_keys().size(), y2_miss_vars.size(), str(y2_fb_ok), str(y2_sw), str(y2_ht), str(y2_mat_ok), str(y2_combo_ok), str(y2_o0), str(y2_o1), str(y2_o2)])
-		failures += _assert_eq(y2_all_ok, true, "AAA Audio 30y-2: Priority voice stealing, 293 AudioCues / 482 SFX WAVs (0 missing variants, 0 raw fallback), swing-vs-hit separation, 4x6 weapon x material matrix, Torvald combo/chime cues & 0/1/2 wall occlusion verified!")
+		failures += _assert_eq(y2_all_ok, true, "AAA Audio 30y-2: Priority voice stealing, 296 AudioCues / 488 SFX WAVs (0 missing variants, 0 raw fallback), swing-vs-hit separation, 4x6 weapon x material matrix, Torvald combo/chime cues & 0/1/2 wall occlusion verified!")
 
 		# 30y-3: 6-chapter dual stereo .ogg ambience, 12 continuous loops + stale auto-fade, MusicDirector 5-state transitions & 5s combat-tail, real in_combat sync, 11 stingers, voice_manifest.json & SaveManager round-trip
 		var y3_amb_ok: bool = true
@@ -12914,7 +12914,7 @@ func _process(_delta: float) -> bool:
 		# Section 30z: Phase 8 Audio Innovation Pass (30z-1..30z-3)
 		# ======================================================================
 
-		# 30z-1: Tail_Reverb bus (16 buses), 24 pre-baked convolution tails (incl. 6 early ER, raw_fallback == 0), World_Far stereo slapback delay morphing per chapter, spectral 1-4 kHz EQ6 sidechain ducking (<250 Hz untouched), 482/482 PCM16 WAVs (max_pk <= 0.85)
+		# 30z-1: Tail_Reverb bus (16 buses), 24 pre-baked convolution tails (incl. 6 early ER, raw_fallback == 0), World_Far stereo slapback delay morphing per chapter, spectral 1-4 kHz EQ6 sidechain ducking (<250 Hz untouched), 488/488 PCM16 WAVs (max_pk <= 0.85)
 		var z1_sfx: AudioFX = ma.sfx
 		var z1_tail_bi: int = AudioServer.get_bus_index("Tail_Reverb")
 		var z1_bus_ok: bool = (AudioServer.bus_count >= 16 and z1_tail_bi >= 0 and str(AudioServer.get_bus_send(z1_tail_bi)) == "SFX" and AudioServer.get_bus_effect_count(z1_tail_bi) == 0)
@@ -12973,12 +12973,12 @@ func _process(_delta: float) -> bool:
 			if z1_wv != null and z1_wv.format == AudioStreamWAV.FORMAT_16_BITS and z1_wv.mix_rate == 44100:
 				z1_pcm_cnt += 1
 				z1_max_pk = maxf(z1_max_pk, AudioFX.measure_stream_peak(z1_wv))
-		var z1_pcm_ok: bool = (z1_keys.size() == 482 and z1_pcm_cnt == 482 and z1_max_pk <= 0.85)
+		var z1_pcm_ok: bool = (z1_keys.size() == 488 and z1_pcm_cnt == 488 and z1_max_pk <= 0.85)
 		var z1_fb_ok: bool = (z1_sfx.used_raw_file_fallback_count == 0 and (z1_sfx.music_director == null or int(z1_sfx.music_director.get("used_raw_file_fallback_count")) == 0))
 		var z1_all_ok: bool = (z1_bus_ok and z1_tails_loaded == 24 and z1_slap_ok and z1_spec_ok and z1_pcm_ok and z1_fb_ok)
 		if not z1_all_ok:
 			print("  [30z-1 dbg] bus=%s tails=%d(%s) slap=%s spec=%s pcm=%d/%d(max=%.4f) fb=%s" % [str(z1_bus_ok), z1_tails_loaded, str(z1_tail_errs), str(z1_slap_ok), str(z1_spec_ok), z1_pcm_cnt, z1_keys.size(), z1_max_pk, str(z1_fb_ok)])
-		failures += _assert_eq(z1_all_ok, true, "Phase 8 Audio 30z-1: 16 buses (Tail_Reverb), 24 OpenAIR stereo tails (18 late + 6 early, 0 raw fallback), World_Far chapter slapback delay, spectral 1-4 kHz EQ6 sidechain ducking & 482/482 PCM16 WAVs (max_pk=%.4f <= 0.85) verified!" % z1_max_pk)
+		failures += _assert_eq(z1_all_ok, true, "Phase 8 Audio 30z-1: 16 buses (Tail_Reverb), 24 OpenAIR stereo tails (18 late + 6 early, 0 raw fallback), World_Far chapter slapback delay, spectral 1-4 kHz EQ6 sidechain ducking & 488/488 PCM16 WAVs (max_pk=%.4f <= 0.85) verified!" % z1_max_pk)
 
 		# 30z-2: set_low_hp_blend, trigger_time_warp, trigger_door_spill, elev_delta pitch/World_Mid nudge, BPM-synced machinery (cap <= 2), MusicDirector 6 sample-locked explore motifs + transition fills + beat clock
 		z1_sfx.set_enabled(false)
@@ -13475,17 +13475,17 @@ func _process(_delta: float) -> bool:
 		var aa3_intact_ok: bool = (
 			ResourceLoader.load("res://scripts/LivePortrait3D.gd") is Script
 			and aa3_psh.x == aa3_psh.y and aa3_psh.y >= 14
-			and aa3_wav == Vector2i(482, 482)
-			and ma.sfx.get_all_stream_keys().size() == 482
+			and aa3_wav == Vector2i(488, 488)
+			and ma.sfx.get_all_stream_keys().size() == 488
 			and AudioServer.bus_count == 16
-			and ma.sfx.get_all_cue_ids().size() == 293
+			and ma.sfx.get_all_cue_ids().size() == 296
 		)
 		ma.sfx.stop_all_loops(0.0)
 		ma.sfx.set_music_state("SILENT", 0.0)
 		var aa3_all_ok: bool = (aa3_vig_ok and aa3_bp_ok and aa3_fx_ok and aa3_perf_gate_ok and aa3_ui_ok and aa3_intact_ok)
 		if not aa3_all_ok:
 			print("  [30aa-3 dbg] vig=%s bp=%s fx=%s perf_gate=%s ui=%s intact=%s(psh=%s,wav=%s,st=%d,bus=%d,cues=%d)" % [str(aa3_vig_ok), str(aa3_bp_ok), str(aa3_fx_ok), str(aa3_perf_gate_ok), str(aa3_ui_ok), str(aa3_intact_ok), str(aa3_psh), str(aa3_wav), ma.sfx.get_all_stream_keys().size(), AudioServer.bus_count, ma.sfx.get_all_cue_ids().size()])
-		failures += _assert_eq(aa3_all_ok, true, "AAA Visual 30aa-3: vignette.gdshader uniforms & beat_phase fallback, impact/warp triggers, ForegroundFrameLayer & PERFORMANCE gating, Pause toggles, LivePortrait3D & AudioFX (482 PCM16 / 16 buses / 293 cues) intact!")
+		failures += _assert_eq(aa3_all_ok, true, "AAA Visual 30aa-3: vignette.gdshader uniforms & beat_phase fallback, impact/warp triggers, ForegroundFrameLayer & PERFORMANCE gating, Pause toggles, LivePortrait3D & AudioFX (488 PCM16 / 16 buses / 296 cues) intact!")
 
 		if ma.diorama_3d != null:
 			ma.diorama_3d.active = false
@@ -17703,7 +17703,7 @@ func _run_30af_and_finish(arch_scn: PackedScene, failures: int) -> void:
 		if not ak_sfx.play_voice_emblem("Overseer Kael", Vector2(220.0, 200.0)):
 			ak1_bad.append("emblem_kael_route")
 		var ak1_wav_cnt: Vector2i = _count_pcm16_wav_imports("res://audio/sfx")
-		if ak1_wav_cnt != Vector2i(482, 482):
+		if ak1_wav_cnt != Vector2i(488, 488):
 			ak1_bad.append("wav_pcm16=%s" % str(ak1_wav_cnt))
 		if not is_equal_approx(AudioFX.SFX_BUS_TRIM_DB, 0.0) or not is_equal_approx(AudioFX.MUSIC_BUS_TRIM_DB, 0.0):
 			ak1_bad.append("bus_trims")
@@ -17715,7 +17715,7 @@ func _run_30af_and_finish(arch_scn: PackedScene, failures: int) -> void:
 			ak1_bad.append("md_raw_fb=%s" % (str(ak_md.get("used_raw_file_fallback_count")) if ak_md != null else "null"))
 		if not ak1_bad.is_empty():
 			print("  [30ak-1 dbg] bad=%s" % str(ak1_bad))
-		failures += _assert_eq(ak1_bad.is_empty(), true, "Audio Overhaul A9 30ak-1: Foundry grate surface resolution (18 grates -> GRATE vs METAL/STONE, _norm_surface), 12 bespoke play_spell_cast IDs + stack cues, key A9 cues/streams, emblem_kael max_instances=1, 482/482 PCM16, 0.0 dB trims, MAX_MACHINERY_VOICES<=2 & 0 raw fallback verified!")
+		failures += _assert_eq(ak1_bad.is_empty(), true, "Audio Overhaul A9 30ak-1: Foundry grate surface resolution (18 grates -> GRATE vs METAL/STONE, _norm_surface), 12 bespoke play_spell_cast IDs + stack cues, key A9 cues/streams, emblem_kael max_instances=1, 488/488 PCM16, 0.0 dB trims, MAX_MACHINERY_VOICES<=2 & 0 raw fallback verified!")
 
 		# 30ak-2: MusicDirector A9/A10 registry (22 stems, 25 .ogg files, BOSS_KAEL, combat_ch5, combat_lead_b, apex_brass_b, boss_kael_p2_lead_b), chord clock, harmonic chimes, accent & P1->P2->clear no-clobber
 		var ak2_bad: Array[String] = []
@@ -17997,6 +17997,151 @@ func _run_30af_and_finish(arch_scn: PackedScene, failures: int) -> void:
 		if not ak3_bad.is_empty():
 			print("  [30ak-3 dbg] bad=%s" % str(ak3_bad))
 		failures += _assert_eq(ak3_bad.is_empty(), true, "Audio Overhaul A9 30ak-3: AudioListener2D current + pos/yaw tracking, 6 acoustic zones (zero double-scaling), resolve_audio_acoustic_zone (room_meta + Ch.I empty) & ObstacleSystem 3D peek listener sync verified!")
+
+		# 30ak-4: Campaign A2 DSP & TVA Breath (488/488 PCM16, 296 cues, breath cues, 6 ms cochlear-reset vacuum, 3.2 kHz fatigue guard, Zahorik D/R tail scaling, TVA recovery breath)
+		var ak4_bad: Array[String] = []
+		ak_flush_sfx.call()
+		ak_sfx.set_efforts_enabled(true)
+		ak_sfx.set_paused_muffle(false)
+		var ak4_wav_cnt: Vector2i = _count_pcm16_wav_imports("res://audio/sfx")
+		var ak4_all_keys: Array = ak_sfx.get_all_stream_keys()
+		var ak4_all_cues: Array = ak_sfx.get_all_cue_ids()
+		if ak4_wav_cnt != Vector2i(488, 488) or ak4_all_keys.size() != 488:
+			ak4_bad.append("wav=%s/keys=%d" % [str(ak4_wav_cnt), ak4_all_keys.size()])
+		if ak4_all_cues.size() != 296:
+			ak4_bad.append("cues=%d" % ak4_all_cues.size())
+		if ak_sfx.used_raw_file_fallback_count != 0:
+			ak4_bad.append("raw_fb=%d" % ak_sfx.used_raw_file_fallback_count)
+		for ak4_bk in ["breath_exert_0", "breath_exert_1", "breath_recover_0", "breath_recover_1", "breath_lowhp_0", "breath_lowhp_1"]:
+			if not ak_sfx.has_stream(ak4_bk):
+				ak4_bad.append("miss_wav_%s" % ak4_bk)
+		for ak4_bc in ["breath_exert", "breath_recover", "breath_lowhp"]:
+			ak_flush_sfx.call()
+			ak_sfx._last_play_ms.clear()
+			if not ak_sfx.play_cue(ak4_bc, Vector2.ZERO, {"spatial": false, "bus": &"Voice"}):
+				ak4_bad.append("play_cue_%s" % ak4_bc)
+		ak_flush_sfx.call()
+		ak_sfx._last_play_ms.clear()
+		ak_sfx._last_effort_ms = -99999
+		if not ak_sfx.play_effort("torv", "exert", Vector2(180.0, 180.0)):
+			ak4_bad.append("effort_exert")
+		ak_flush_sfx.call()
+		ak_sfx._last_play_ms.clear()
+		ak_sfx._last_effort_ms = -99999
+		if not ak_sfx.play_effort("torv", "recover", Vector2(180.0, 180.0)):
+			ak4_bad.append("effort_recover")
+
+		# 6 ms cochlear-reset vacuum & delayed finisher scheduling
+		ak_flush_sfx.call()
+		ak_sfx._last_play_ms.clear()
+		ak_sfx._sched.clear()
+		ak_sfx._vacuum_hold_timer = 0.0
+		ak_sfx._vacuum_env = 0.0
+		ak_sfx._voice_duck_timer = 0.0
+		ak_sfx._voice_env = 0.0
+		ak_sfx._heavy_hit_duck_timer = 0.0
+		ak_sfx._heavy_env = 0.0
+		ak_sfx._telegraph_duck_timer = 0.0
+		ak_sfx._telegraph_env = 0.0
+		ak_sfx._combat_duck_timer = 0.0
+		ak_sfx._combat_env = 0.0
+		ak_sfx.set_efforts_enabled(false)
+		var ak4_fin_ok: bool = ak_sfx.play_combo_finisher("COMBO_ANVIL_DROP", "PERFECT", Vector2(200.0, 200.0))
+		var ak4_sched_ok: bool = (ak4_fin_ok and ak_sfx._sched.size() >= 1)
+		ak_sfx._process(0.010)
+		var ak4_vac_ok: bool = (ak_sfx._music_duck_db <= -6.0 and ak_sfx._world_duck_db <= -6.0 and ak_sfx._amb_duck_db <= -1.5)
+		if not ak4_sched_ok:
+			ak4_bad.append("fin_sched=%s/%d" % [str(ak4_fin_ok), ak_sfx._sched.size()])
+		if not ak4_vac_ok:
+			ak4_bad.append("vac_db=%.2f/%.2f/%.2f" % [ak_sfx._music_duck_db, ak_sfx._world_duck_db, ak_sfx._amb_duck_db])
+
+		# Rolling 3.2 kHz long-session fatigue guard (ramp up, heavy pulse bump & calm decay)
+		ak_sfx._fatigue_level = 0.0
+		ak_sfx._applied_fatigue_b4_db = AudioFX.SFX_EQ_BAND4_BASE_DB
+		ak_sfx._applied_fatigue_b5_db = AudioFX.SFX_EQ_BAND5_BASE_DB
+		if ak_sfx._sfx_eq != null and ak_sfx._sfx_eq.get_band_count() >= 6:
+			ak_sfx._sfx_eq.set_band_gain_db(4, AudioFX.SFX_EQ_BAND4_BASE_DB)
+			ak_sfx._sfx_eq.set_band_gain_db(5, AudioFX.SFX_EQ_BAND5_BASE_DB)
+		ak_sfx._combat_env = 1.0
+		for _ak4_fu in range(30):
+			ak_sfx._combat_duck_timer = 60.0
+			ak_sfx._process(1.0)
+		var ak4_fat_hi: float = ak_sfx.get_acoustic_fatigue_level()
+		var ak4_fat_cut: float = ak_sfx.get_fatigue_eq_cut_db()
+		var ak4_eq_b4: float = ak_sfx._sfx_eq.get_band_gain_db(4) if (ak_sfx._sfx_eq != null and ak_sfx._sfx_eq.get_band_count() >= 6) else 999.0
+		if ak4_fat_hi <= 0.35 or ak4_fat_cut >= -0.5 or ak4_eq_b4 >= AudioFX.SFX_EQ_BAND4_BASE_DB:
+			ak4_bad.append("fat_up=%.3f/%.3f/%.3f" % [ak4_fat_hi, ak4_fat_cut, ak4_eq_b4])
+		ak_sfx.notify_heavy_hit_pulse(0.20)
+		if ak_sfx.get_acoustic_fatigue_level() <= ak4_fat_hi:
+			ak4_bad.append("fat_hvy_bump")
+		var ak4_fat_pk: float = ak_sfx.get_acoustic_fatigue_level()
+		ak_sfx._combat_duck_timer = 0.0
+		ak_sfx._combat_env = 0.0
+		ak_sfx._sustained_combat_sec = 0.0
+		for _ak4_fd in range(25):
+			ak_sfx._process(1.0)
+		if ak_sfx.get_acoustic_fatigue_level() >= ak4_fat_pk:
+			ak4_bad.append("fat_decay=%.3f>=%.3f" % [ak_sfx.get_acoustic_fatigue_level(), ak4_fat_pk])
+
+		# Zahorik D/R tail scaling & predelay
+		var ak4_er_near: float = AudioFX.compute_tail_dr_gain_db("early", 0.0)
+		var ak4_er_far: float = AudioFX.compute_tail_dr_gain_db("early", 1000.0)
+		var ak4_pd_near: float = AudioFX.compute_tail_predelay_ms("blast", 50.0)
+		var ak4_pd_far: float = AudioFX.compute_tail_predelay_ms("blast", 850.0)
+		var ak4_pd_er: float = AudioFX.compute_tail_predelay_ms("early", 100.0)
+		var ak4_bl_0: float = AudioFX.compute_tail_dr_gain_db("blast", 0.0)
+		var ak4_bl_mid: float = AudioFX.compute_tail_dr_gain_db("blast", 450.0)
+		var ak4_bl_far: float = AudioFX.compute_tail_dr_gain_db("blast", 1200.0)
+		if not (ak4_er_near > ak4_er_far and ak4_pd_near > ak4_pd_far and is_equal_approx(ak4_pd_er, 0.0) and ak4_bl_mid > ak4_bl_0 and ak4_bl_mid > ak4_bl_far):
+			ak4_bad.append("dr_tail=er(%.2f,%.2f)_pd(%.2f,%.2f,%.2f)_bl(%.2f,%.2f,%.2f)" % [ak4_er_near, ak4_er_far, ak4_pd_near, ak4_pd_far, ak4_pd_er, ak4_bl_0, ak4_bl_mid, ak4_bl_far])
+
+		# TVA recovery breath after sustained combat (blocked when efforts_enabled = false, fires when true)
+		ak_flush_sfx.call()
+		ak_sfx._last_play_ms.clear()
+		ak_sfx.set_efforts_enabled(false)
+		ak_sfx._last_recover_breath_ms = -99999
+		ak_sfx._combat_duck_timer = 0.0
+		ak_sfx._sustained_combat_sec = 7.0
+		ak_sfx.last_played_key = ""
+		ak_sfx._process(0.016)
+		if ak_sfx.last_played_key == "breath_recover" or not is_equal_approx(ak_sfx._sustained_combat_sec, 0.0):
+			ak4_bad.append("rec_blocked=%s/%.2f" % [ak_sfx.last_played_key, ak_sfx._sustained_combat_sec])
+		ak_flush_sfx.call()
+		ak_sfx._last_play_ms.clear()
+		ak_sfx.set_efforts_enabled(true)
+		ak_sfx._last_recover_breath_ms = -99999
+		ak_sfx._combat_duck_timer = 0.0
+		ak_sfx._sustained_combat_sec = 7.0
+		ak_sfx.last_played_key = ""
+		ak_sfx._process(0.016)
+		if ak_sfx.last_played_key != "breath_recover":
+			ak4_bad.append("rec_fired=%s" % ak_sfx.last_played_key)
+
+		# Restore clean audio state for subsequent cleanup/teardown
+		ak_flush_sfx.call()
+		ak_sfx.set_efforts_enabled(true)
+		ak_sfx.set_enabled(false)
+		ak_sfx.set_enabled(true)
+		ak_sfx._combat_duck_timer = 0.0
+		ak_sfx._combat_env = 0.0
+		ak_sfx._voice_duck_timer = 0.0
+		ak_sfx._voice_env = 0.0
+		ak_sfx._heavy_hit_duck_timer = 0.0
+		ak_sfx._heavy_env = 0.0
+		ak_sfx._telegraph_duck_timer = 0.0
+		ak_sfx._telegraph_env = 0.0
+		ak_sfx._vacuum_hold_timer = 0.0
+		ak_sfx._vacuum_env = 0.0
+		ak_sfx._spectral_duck_timer = 0.0
+		ak_sfx._spectral_env = 0.0
+		ak_sfx._sustained_combat_sec = 0.0
+		ak_sfx._last_recover_breath_ms = -99999
+		ak_sfx._lowhp_breath_beat_ctr = 0
+		ak_sfx._last_play_ms.clear()
+		ak_sfx._process(0.016)
+		if not ak4_bad.is_empty():
+			print("  [30ak-4 dbg] bad=%s" % str(ak4_bad))
+		failures += _assert_eq(ak4_bad.is_empty(), true, "Campaign A2 Audio 30ak-4: 488/488 PCM16 & 296 cues (0 raw fallback), breath cues & efforts, 6 ms cochlear-reset vacuum (-7 dB), 3.2 kHz acoustic fatigue guard, Zahorik D/R tail scaling & TVA recovery breath verified!")
 
 		if ma.diorama_3d != null:
 			ma.diorama_3d.active = false
