@@ -17717,13 +17717,15 @@ func _run_30af_and_finish(arch_scn: PackedScene, failures: int) -> void:
 			print("  [30ak-1 dbg] bad=%s" % str(ak1_bad))
 		failures += _assert_eq(ak1_bad.is_empty(), true, "Audio Overhaul A9 30ak-1: Foundry grate surface resolution (18 grates -> GRATE vs METAL/STONE, _norm_surface), 12 bespoke play_spell_cast IDs + stack cues, key A9 cues/streams, emblem_kael max_instances=1, 482/482 PCM16, 0.0 dB trims, MAX_MACHINERY_VOICES<=2 & 0 raw fallback verified!")
 
-		# 30ak-2: MusicDirector A9 registry (20 stems, 23 .ogg files, BOSS_KAEL, combat_ch5, combat_lead_b @ 102 BPM), chord clock, accent & P1->P2->clear no-clobber
+		# 30ak-2: MusicDirector A9/A10 registry (22 stems, 25 .ogg files, BOSS_KAEL, combat_ch5, combat_lead_b, apex_brass_b, boss_kael_p2_lead_b), chord clock, harmonic chimes, accent & P1->P2->clear no-clobber
 		var ak2_bad: Array[String] = []
 		if not MusicDirector.VALID_STATES.has("BOSS_KAEL"):
 			ak2_bad.append("no_BOSS_KAEL_state")
 		var ak2_stem_total: int = 0
 		var ak2_has_ch5: bool = false
 		var ak2_has_lead_b: bool = false
+		var ak2_has_apex_brass_b: bool = false
+		var ak2_has_boss_lead_b: bool = false
 		for ak2_gk in MusicDirector.GROUP_CONFIG.keys():
 			var ak2_gcfg: Dictionary = MusicDirector.GROUP_CONFIG[ak2_gk] as Dictionary
 			var ak2_stems: Array = ak2_gcfg.get("stems", []) as Array
@@ -17735,12 +17737,32 @@ func _run_30af_and_finish(arch_scn: PackedScene, failures: int) -> void:
 						ak2_has_ch5 = true
 					if str(ak2_sd.get("key", "")) == "combat_lead_b" and str(ak2_sd.get("path", "")) == "res://audio/music/mus_combat_lead_b.ogg":
 						ak2_has_lead_b = true
-		if ak2_stem_total != 20:
+			elif str(ak2_gk) == "APEX":
+				for ak2_sd_v in ak2_stems:
+					var ak2_sd: Dictionary = ak2_sd_v as Dictionary
+					if str(ak2_sd.get("key", "")) == "apex_brass_b" and str(ak2_sd.get("path", "")) == "res://audio/music/mus_apex_brass_b.ogg":
+						ak2_has_apex_brass_b = true
+			elif str(ak2_gk) == "BOSS_KAEL":
+				for ak2_sd_v in ak2_stems:
+					var ak2_sd: Dictionary = ak2_sd_v as Dictionary
+					if str(ak2_sd.get("key", "")) == "boss_kael_p2_lead_b" and str(ak2_sd.get("path", "")) == "res://audio/music/mus_boss_kael_p2_lead_b.ogg":
+						ak2_has_boss_lead_b = true
+		if ak2_stem_total != 22:
 			ak2_bad.append("group_stems=%d" % ak2_stem_total)
 		if not ak2_has_ch5:
 			ak2_bad.append("missing_combat_ch5_cfg")
 		if not ak2_has_lead_b:
 			ak2_bad.append("missing_combat_lead_b_cfg")
+		if not ak2_has_apex_brass_b:
+			ak2_bad.append("missing_apex_brass_b_cfg")
+		if not ak2_has_boss_lead_b:
+			ak2_bad.append("missing_boss_kael_p2_lead_b_cfg")
+		var ak2_a7_chimes: Array = MusicDirector.CHORD_HARMONIC_CHIMES.get("A7SB9", []) as Array
+		var ak2_eb_chimes: Array = MusicDirector.CHORD_HARMONIC_CHIMES.get("EBM7", []) as Array
+		if ak2_a7_chimes.is_empty() or ak2_a7_chimes.has("chime_c6"):
+			ak2_bad.append("a7sb9_has_c6")
+		if ak2_eb_chimes.is_empty() or ak2_eb_chimes.has("chime_a5"):
+			ak2_bad.append("ebm7_has_a5")
 		var ak2_mus_dir: DirAccess = DirAccess.open("res://audio/music")
 		var ak2_ogg_cnt: int = 0
 		if ak2_mus_dir != null:
@@ -17751,7 +17773,7 @@ func _run_30af_and_finish(arch_scn: PackedScene, failures: int) -> void:
 					ak2_ogg_cnt += 1
 				ak2_fn = ak2_mus_dir.get_next()
 			ak2_mus_dir.list_dir_end()
-		if ak2_ogg_cnt != 23:
+		if ak2_ogg_cnt != 25:
 			ak2_bad.append("music_oggs=%d" % ak2_ogg_cnt)
 		var ak2_cb := ResourceLoader.load("res://audio/music/mus_combat_base.ogg") as AudioStream
 		var ak2_c5 := ResourceLoader.load("res://audio/music/mus_combat_ch5_foundry.ogg") as AudioStream
@@ -17760,10 +17782,15 @@ func _run_30af_and_finish(arch_scn: PackedScene, failures: int) -> void:
 			ak2_bad.append("combat_ch5_len")
 		if not (ak2_cb is AudioStreamOggVorbis) or not (ak2_clb is AudioStreamOggVorbis) or ak2_clb.is_monophonic() or absf(ak2_clb.get_length() - ak2_cb.get_length()) > 0.0005:
 			ak2_bad.append("combat_lead_b_len")
+		var ak2_ab := ResourceLoader.load("res://audio/music/mus_apex_base.ogg") as AudioStream
+		var ak2_abb := ResourceLoader.load("res://audio/music/mus_apex_brass_b.ogg") as AudioStream
+		if not (ak2_ab is AudioStreamOggVorbis) or not (ak2_abb is AudioStreamOggVorbis) or ak2_abb.is_monophonic() or absf(ak2_abb.get_length() - ak2_ab.get_length()) > 0.0005:
+			ak2_bad.append("apex_brass_b_len")
 		var ak2_kb := ResourceLoader.load("res://audio/music/mus_boss_kael_base.ogg") as AudioStream
 		var ak2_kp := ResourceLoader.load("res://audio/music/mus_boss_kael_perc.ogg") as AudioStream
 		var ak2_kl := ResourceLoader.load("res://audio/music/mus_boss_kael_p2_lead.ogg") as AudioStream
-		if not (ak2_kb is AudioStreamOggVorbis) or not (ak2_kp is AudioStreamOggVorbis) or not (ak2_kl is AudioStreamOggVorbis) or ak2_kb.is_monophonic() or ak2_kp.is_monophonic() or ak2_kl.is_monophonic() or absf(ak2_kp.get_length() - ak2_kb.get_length()) > 0.0005 or absf(ak2_kl.get_length() - ak2_kb.get_length()) > 0.0005:
+		var ak2_klb := ResourceLoader.load("res://audio/music/mus_boss_kael_p2_lead_b.ogg") as AudioStream
+		if not (ak2_kb is AudioStreamOggVorbis) or not (ak2_kp is AudioStreamOggVorbis) or not (ak2_kl is AudioStreamOggVorbis) or not (ak2_klb is AudioStreamOggVorbis) or ak2_kb.is_monophonic() or ak2_kp.is_monophonic() or ak2_kl.is_monophonic() or ak2_klb.is_monophonic() or absf(ak2_kp.get_length() - ak2_kb.get_length()) > 0.0005 or absf(ak2_kl.get_length() - ak2_kb.get_length()) > 0.0005 or absf(ak2_klb.get_length() - ak2_kb.get_length()) > 0.0005:
 			ak2_bad.append("boss_kael_lens")
 		if ak_md == null:
 			ak2_bad.append("no_music_director")
@@ -17791,6 +17818,10 @@ func _run_30af_and_finish(arch_scn: PackedScene, failures: int) -> void:
 			var ak2_c_chord: String = str(ak_md.call("get_current_chord_root"))
 			if not MusicDirector.COMBAT_CHORD_CHART.has(ak2_c_chord):
 				ak2_bad.append("combat_chord=%s" % ak2_c_chord)
+			for ak2_hs in range(1, 7):
+				var ak2_hk: String = str(ak_md.call("get_harmonic_chime_key", ak2_hs))
+				if not ak2_hk.begins_with("chime_") or not AudioFX.TUNED_CHIME_KEYS.has(ak2_hk):
+					ak2_bad.append("harm_chime_%d=%s" % [ak2_hs, ak2_hk])
 			var ak2_c_sy1: int = (ak2_c_decks[ak2_c_idx]["sync"] as Object).get_instance_id() if (ak2_c_idx >= 0 and ak2_c_decks[ak2_c_idx]["sync"] != null) else 0
 			ak_md.call("trigger_combat_accent", "PERFECT_PARRY")
 			ak_md._process(0.05)
@@ -17800,6 +17831,20 @@ func _run_30af_and_finish(arch_scn: PackedScene, failures: int) -> void:
 			if str(ak_md.call("get_current_state")) != "COMBAT" or ak2_c_idx2 != ak2_c_idx or ak2_c_sy2 == 0 or ak2_c_sy2 != ak2_c_sy1:
 				ak2_bad.append("combat_accent_clobber=%s/dk=%d->%d" % [str(ak_md.call("get_current_state")), ak2_c_idx, ak2_c_idx2])
 			ak_sfx.set_music_state("SILENT", 0.0)
+			for _ak2sa in range(8):
+				ak_md._process(0.15)
+			ak_sfx.set_music_state("APEX", 0.85)
+			for _ak2a in range(6):
+				ak_md._process(0.1)
+			var ak2_a_idx: int = int(ak_md.get("_active_deck_idx"))
+			var ak2_a_decks: Array = ak_md.get("_decks") as Array
+			var ak2_a_keys: Array = ak2_a_decks[ak2_a_idx].get("keys", []) as Array if ak2_a_idx >= 0 else []
+			if ak2_a_idx < 0 or String(ak2_a_decks[ak2_a_idx].get("group", "")) != "APEX" or not ak2_a_keys.has("apex_brass_b"):
+				ak2_bad.append("apex_deck_missing_brass_b")
+			var ak2_a_chord: String = str(ak_md.call("get_current_chord_root"))
+			if not MusicDirector.APEX_CHORD_CHART.has(ak2_a_chord):
+				ak2_bad.append("apex_chord=%s" % ak2_a_chord)
+			ak_sfx.set_music_state("SILENT", 0.0)
 			for _ak2s2 in range(8):
 				ak_md._process(0.15)
 			ak_sfx.set_boss_music("kael", 1)
@@ -17808,6 +17853,13 @@ func _run_30af_and_finish(arch_scn: PackedScene, failures: int) -> void:
 			if str(ak_md.call("get_current_state")) != "BOSS_KAEL" or int(ak_md.call("get_boss_phase")) != 1:
 				ak2_bad.append("kael_p1=%s/%s" % [str(ak_md.call("get_current_state")), str(ak_md.call("get_boss_phase"))])
 			var ak2_dk1: int = int(ak_md.get("_active_deck_idx"))
+			var ak2_b_decks: Array = ak_md.get("_decks") as Array
+			var ak2_b_keys: Array = ak2_b_decks[ak2_dk1].get("keys", []) as Array if ak2_dk1 >= 0 else []
+			if ak2_dk1 < 0 or String(ak2_b_decks[ak2_dk1].get("group", "")) != "BOSS_KAEL" or not ak2_b_keys.has("boss_kael_p2_lead_b"):
+				ak2_bad.append("boss_deck_missing_p2_lead_b")
+			var ak2_b_chord: String = str(ak_md.call("get_current_chord_root"))
+			if not MusicDirector.BOSS_CHORD_CHART.has(ak2_b_chord):
+				ak2_bad.append("boss_chord=%s" % ak2_b_chord)
 			var ak2_sy1: int = ((ak_md.get("_decks") as Array)[ak2_dk1]["sync"] as Object).get_instance_id() if (ak2_dk1 >= 0 and (ak_md.get("_decks") as Array)[ak2_dk1]["sync"] != null) else 0
 			ak_sfx.set_boss_music("kael", 2)
 			for _ak2b2 in range(6):
@@ -17826,6 +17878,15 @@ func _run_30af_and_finish(arch_scn: PackedScene, failures: int) -> void:
 			ak_sfx.set_boss_music("")
 			if ak_sfx._boss_music_id != "" or int(ak_md.call("get_boss_phase")) != 0 or str(ak_md.call("get_requested_state")) == "BOSS_KAEL":
 				ak2_bad.append("kael_clear=%s/%s/%s" % [ak_sfx._boss_music_id, str(ak_md.call("get_boss_phase")), str(ak_md.call("get_requested_state"))])
+			ak_sfx.set_music_state("SILENT", 0.0)
+			for _ak2se in range(8):
+				ak_md._process(0.15)
+			ak_sfx.set_music_state("EXPLORE", 0.25)
+			for _ak2e in range(6):
+				ak_md._process(0.1)
+			var ak2_e_chord: String = str(ak_md.call("get_current_chord_root"))
+			if not MusicDirector.EXPLORE_CHORD_CHART.has(ak2_e_chord):
+				ak2_bad.append("explore_chord=%s" % ak2_e_chord)
 			if ak_sfx.used_raw_file_fallback_count != 0 or int(ak_md.get("used_raw_file_fallback_count")) != 0:
 				ak2_bad.append("raw_fb=%d/%d" % [ak_sfx.used_raw_file_fallback_count, int(ak_md.get("used_raw_file_fallback_count"))])
 			ak_sfx.set_music_state("SILENT", 0.0)
@@ -17833,7 +17894,7 @@ func _run_30af_and_finish(arch_scn: PackedScene, failures: int) -> void:
 				ak_md._process(0.2)
 		if not ak2_bad.is_empty():
 			print("  [30ak-2 dbg] bad=%s" % str(ak2_bad))
-		failures += _assert_eq(ak2_bad.is_empty(), true, "Audio Overhaul A9 30ak-2: MusicDirector 20 GROUP_CONFIG stems, 23 audio/music .ogg files, sample-locked combat_ch5/combat_lead_b (102 BPM, chord clock, accent) & BOSS_KAEL (P1->P2 zero-restart -> clear, update_listener_context no-clobber) & 0 raw fallback verified!")
+		failures += _assert_eq(ak2_bad.is_empty(), true, "Audio Overhaul A9 30ak-2: MusicDirector 22 GROUP_CONFIG stems, 25 audio/music .ogg files, sample-locked combat_ch5/combat_lead_b/apex_brass_b/boss_kael_p2_lead_b (chord clock across all states, harmonic chimes, accent) & BOSS_KAEL (P1->P2 zero-restart -> clear, update_listener_context no-clobber) & 0 raw fallback verified!")
 
 		# 30ak-3: Spatial AudioListener2D pos/yaw, acoustic zones + resolve_audio_acoustic_zone (zero double-scaling), ObstacleSystem 3D peek sync
 		var ak3_bad: Array[String] = []

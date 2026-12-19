@@ -67,6 +67,7 @@ const GROUP_CONFIG: Dictionary = {
 			{"key": "apex_base", "path": "res://audio/music/mus_apex_base.ogg"},
 			{"key": "apex_perc", "path": "res://audio/music/mus_apex_perc.ogg"},
 			{"key": "apex_brass", "path": "res://audio/music/mus_apex_brass.ogg"},
+			{"key": "apex_brass_b", "path": "res://audio/music/mus_apex_brass_b.ogg"},
 		],
 	},
 	"BOSS_KAEL": {
@@ -76,6 +77,7 @@ const GROUP_CONFIG: Dictionary = {
 			{"key": "boss_kael_base", "path": "res://audio/music/mus_boss_kael_base.ogg"},
 			{"key": "boss_kael_perc", "path": "res://audio/music/mus_boss_kael_perc.ogg"},
 			{"key": "boss_kael_p2_lead", "path": "res://audio/music/mus_boss_kael_p2_lead.ogg"},
+			{"key": "boss_kael_p2_lead_b", "path": "res://audio/music/mus_boss_kael_p2_lead_b.ogg"},
 		],
 	},
 }
@@ -98,6 +100,22 @@ const FOCUS_UPPER_DIP_DB := -3.5
 const FOCUS_BASE_DIP_DB := -0.8
 const ACCENT_DECAY_TAU_SEC := 0.08
 const COMBAT_CHORD_CHART: Array[String] = ["DM", "DM9", "BBM7", "GM9", "DM", "BBM7", "GM9", "A7SB9", "DM", "DM9", "BBM7", "GM9", "EBM7", "C_E", "GM9", "A7SB9"]
+const TITLE_CHORD_CHART: Array[String] = ["DM", "DM", "DM9", "DM9", "BBM7", "BBM7", "GM9", "GM9", "DM", "DM", "BBM7", "BBM7", "GM9", "GM9", "DM9", "DM"]
+const EXPLORE_CHORD_CHART: Array[String] = ["DM", "DM9", "BBM7", "GM9", "DM", "DM9", "BBM7", "GM9", "DM", "DM9", "BBM7", "GM9", "DM", "DM9", "BBM7", "GM9"]
+const TENSION_CHORD_CHART: Array[String] = ["DM9", "A7SUS", "BBM7", "EBM7", "DM9", "A7SUS", "BBM7", "EBM7", "DM9", "A7SUS", "BBM7", "EBM7", "DM9", "A7SUS", "BBM7", "EBM7"]
+const APEX_CHORD_CHART: Array[String] = ["DM", "C", "BBM7", "A7SB9", "DM", "EBM7", "BBM7", "A7SB9", "GM9", "DM", "EBM7", "A7SB9", "DM", "C", "BBM7", "A7SB9"]
+const BOSS_CHORD_CHART: Array[String] = ["DM", "EBM7", "GM9", "A7SB9", "BBM7", "EBM7", "C_E", "A7SB9", "DM", "DM9", "EBM7", "GM9", "BBM7", "EBM7", "C_E", "A7SB9"]
+const CHORD_HARMONIC_CHIMES: Dictionary = {
+	"DM": ["chime_d5", "chime_f5", "chime_a5", "chime_c6", "chime_d6", "chime_d6"],
+	"DM9": ["chime_d5", "chime_f5", "chime_a5", "chime_c6", "chime_d6", "chime_d6"],
+	"BBM7": ["chime_f5", "chime_a5", "chime_c6", "chime_d6", "chime_d6", "chime_d6"],
+	"GM9": ["chime_g5", "chime_a5", "chime_c6", "chime_d6", "chime_d6", "chime_d6"],
+	"A7SUS": ["chime_d5", "chime_g5", "chime_a5", "chime_d6", "chime_d6", "chime_d6"],
+	"A7SB9": ["chime_g5", "chime_a5", "chime_d6", "chime_d6", "chime_d6", "chime_d6"],
+	"EBM7": ["chime_d5", "chime_f5", "chime_g5", "chime_d6", "chime_d6", "chime_d6"],
+	"C": ["chime_g5", "chime_a5", "chime_c6", "chime_d6", "chime_d6", "chime_d6"],
+	"C_E": ["chime_g5", "chime_a5", "chime_c6", "chime_d6", "chime_d6", "chime_d6"],
+}
 
 var used_raw_file_fallback_count: int = 0
 
@@ -115,6 +133,10 @@ var _focus_blend: float = 0.0
 var _combat_tail_timer: float = 0.0
 var _combat_lead_alt: bool = false
 var _last_combat_pos_sec: float = 0.0
+var _apex_lead_alt: bool = false
+var _last_apex_pos_sec: float = 0.0
+var _boss_lead_alt: bool = false
+var _last_boss_pos_sec: float = 0.0
 var _accent_duck_env: float = 0.0
 var _boss_id: String = ""
 var _boss_phase: int = 0
@@ -205,6 +227,10 @@ func set_enabled(on: bool) -> void:
 		_combat_tail_timer = 0.0
 		_combat_lead_alt = false
 		_last_combat_pos_sec = 0.0
+		_apex_lead_alt = false
+		_last_apex_pos_sec = 0.0
+		_boss_lead_alt = false
+		_last_boss_pos_sec = 0.0
 		_accent_duck_env = 0.0
 		if is_instance_valid(_trans_player) and _trans_player.playing:
 			_trans_player.stop()
@@ -349,14 +375,37 @@ func get_beat_phase() -> float:
 
 
 func get_current_chord_root() -> String:
-	if _active_deck_idx >= 0 and _active_deck_idx < _decks.size():
+	if _enabled and _active_deck_idx >= 0 and _active_deck_idx < _decks.size():
 		var d: Dictionary = _decks[_active_deck_idx]
-		if String(d["group"]) == "COMBAT":
-			var p: AudioStreamPlayer = d["player"]
-			if _enabled and is_instance_valid(p) and p.playing:
+		var p: AudioStreamPlayer = d["player"]
+		if is_instance_valid(p) and p.playing:
+			var grp := String(d["group"])
+			var chart: Array[String] = []
+			match grp:
+				"TITLE":
+					chart = TITLE_CHORD_CHART
+				"EXPLORE":
+					chart = TENSION_CHORD_CHART if _active_state == "TENSION" else EXPLORE_CHORD_CHART
+				"COMBAT":
+					chart = COMBAT_CHORD_CHART
+				"APEX":
+					chart = APEX_CHORD_CHART
+				"BOSS_KAEL":
+					chart = BOSS_CHORD_CHART
+			if not chart.is_empty():
 				var bar_sec := 240.0 / maxf(get_bpm(), 30.0)
-				return COMBAT_CHORD_CHART[int(floor(_get_active_musical_pos_sec() / bar_sec)) % COMBAT_CHORD_CHART.size()]
+				return chart[int(floor(_get_active_musical_pos_sec() / bar_sec)) % chart.size()]
 	return "DM"
+
+
+func get_harmonic_chime_key(step_idx: int = 1) -> String:
+	var root := get_current_chord_root()
+	if CHORD_HARMONIC_CHIMES.has(root):
+		var chimes: Array = CHORD_HARMONIC_CHIMES[root] as Array
+		if not chimes.is_empty():
+			var idx := clampi(step_idx - 1, 0, mini(5, chimes.size() - 1))
+			return String(chimes[idx])
+	return "chime_d5"
 
 
 func trigger_combat_accent(kind: String = "PERFECT_PARRY") -> void:
@@ -420,16 +469,26 @@ func _process(delta: float) -> void:
 	# 2b. If a state was set before entering the SceneTree, start playback now that we're in the tree.
 	_ensure_active_deck_started()
 
-	# 2c. Seamless 32-bar anti-habituation lead rotation on COMBAT loop wrap.
+	# 2c. Seamless 32-bar anti-habituation lead rotation on COMBAT/APEX/BOSS_KAEL loop wrap.
 	if _enabled and _active_deck_idx >= 0 and _active_deck_idx < _decks.size():
 		var act_d: Dictionary = _decks[_active_deck_idx]
-		if String(act_d["group"]) == "COMBAT":
+		var act_grp := String(act_d["group"])
+		if act_grp == "COMBAT" or act_grp == "APEX" or act_grp == "BOSS_KAEL":
 			var act_p: AudioStreamPlayer = act_d["player"]
 			if is_instance_valid(act_p) and act_p.playing:
 				var cur_pos := _get_active_musical_pos_sec()
-				if cur_pos + 1.0 < _last_combat_pos_sec:
-					_combat_lead_alt = not _combat_lead_alt
-				_last_combat_pos_sec = cur_pos
+				if act_grp == "COMBAT":
+					if cur_pos + 1.0 < _last_combat_pos_sec:
+						_combat_lead_alt = not _combat_lead_alt
+					_last_combat_pos_sec = cur_pos
+				elif act_grp == "APEX":
+					if cur_pos + 1.0 < _last_apex_pos_sec:
+						_apex_lead_alt = not _apex_lead_alt
+					_last_apex_pos_sec = cur_pos
+				else:
+					if cur_pos + 1.0 < _last_boss_pos_sec:
+						_boss_lead_alt = not _boss_lead_alt
+					_last_boss_pos_sec = cur_pos
 
 	# 2d. Decay micro-ITPRA combat accent ducking envelope.
 	if _accent_duck_env > 0.0:
@@ -574,6 +633,12 @@ func _start_group_crossfade(group_name: String, xfade_sec: float) -> void:
 	if group_name == "COMBAT":
 		_combat_lead_alt = false
 		_last_combat_pos_sec = 0.0
+	elif group_name == "APEX":
+		_apex_lead_alt = false
+		_last_apex_pos_sec = 0.0
+	elif group_name == "BOSS_KAEL":
+		_boss_lead_alt = false
+		_last_boss_pos_sec = 0.0
 
 	var init_gains := PackedFloat32Array()
 	init_gains.resize(keys.size())
@@ -767,7 +832,10 @@ func _compute_stem_target_linear(state_name: String, stem_key: String, active_mo
 					base = lerpf(0.88, 1.0, _intensity)
 					is_perc = true
 				"apex_brass":
-					base = lerpf(0.62, 1.0, clampf(_intensity * 1.15, 0.0, 1.0))
+					base = lerpf(0.62, 1.0, clampf(_intensity * 1.15, 0.0, 1.0)) if not _apex_lead_alt else 0.0
+					is_upper = true
+				"apex_brass_b":
+					base = lerpf(0.62, 1.0, clampf(_intensity * 1.15, 0.0, 1.0)) if _apex_lead_alt else 0.0
 					is_upper = true
 		"BOSS_KAEL":
 			match stem_key:
@@ -777,7 +845,10 @@ func _compute_stem_target_linear(state_name: String, stem_key: String, active_mo
 					base = lerpf(0.86, 1.0, _intensity)
 					is_perc = true
 				"boss_kael_p2_lead":
-					base = 1.0 if _boss_phase >= 2 else 0.0
+					base = 1.0 if (_boss_phase >= 2 and not _boss_lead_alt) else 0.0
+					is_upper = true
+				"boss_kael_p2_lead_b":
+					base = 1.0 if (_boss_phase >= 2 and _boss_lead_alt) else 0.0
 					is_upper = true
 
 	if base <= 0.0001:
@@ -862,4 +933,8 @@ func _exit_tree() -> void:
 	_boss_phase = 0
 	_combat_lead_alt = false
 	_last_combat_pos_sec = 0.0
+	_apex_lead_alt = false
+	_last_apex_pos_sec = 0.0
+	_boss_lead_alt = false
+	_last_boss_pos_sec = 0.0
 	_accent_duck_env = 0.0

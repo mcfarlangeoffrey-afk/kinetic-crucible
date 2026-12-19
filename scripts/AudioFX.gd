@@ -3038,6 +3038,7 @@ func play_combo_glint(is_air: bool, hero_id: String = "") -> bool:
 			"nyx": hero_cue = "glint_nyx"
 			"vesp": hero_cue = "glint_vesper"
 			"sera": hero_cue = "glint_seraphina"
+	var ok: bool = false
 	if not hero_cue.is_empty() and _streams.has(hero_cue):
 		var ok_base: bool = play_cue(cid, Vector2.ZERO, {
 			"spatial": false,
@@ -3054,14 +3055,27 @@ func play_combo_glint(is_air: bool, hero_id: String = "") -> bool:
 			"pitch_mult": 1.12 if is_air else 1.0,
 			"gain_db": boost,
 		})
-		return ok_hero or ok_base
-	return play_cue(cid, Vector2.ZERO, {
-		"spatial": false,
-		"force": true,
-		"bus": &"Telegraphs",
-		"focus_exempt": true,
-		"gain_db": boost,
-	})
+		ok = ok_hero or ok_base
+	else:
+		ok = play_cue(cid, Vector2.ZERO, {
+			"spatial": false,
+			"force": true,
+			"bus": &"Telegraphs",
+			"focus_exempt": true,
+			"gain_db": boost,
+		})
+	if music_director != null and is_instance_valid(music_director) and music_director.has_method("is_playing") and bool(music_director.call("is_playing")):
+		var harm_key: String = _resolve_harmonic_chime_key(3 if is_air else 1)
+		if _streams.has(harm_key):
+			play_cue(harm_key, Vector2.ZERO, {
+				"pitch_mult": 1.0,
+				"spatial": false,
+				"bus": &"Telegraphs",
+				"focus_exempt": true,
+				"force": false,
+				"gain_db": -11.0 + boost,
+			})
+	return ok
 
 static func _resolve_spell_cue(ability_id: String) -> String:
 	var key_u: String = ability_id.strip_edges().to_upper()
@@ -3251,11 +3265,17 @@ func play_enemy_bark(archetype: String, _kind: String, world_pos: Vector2) -> bo
 		"bus": &"Voice",
 	})
 
+func _resolve_harmonic_chime_key(step_1based: int) -> String:
+	if music_director != null and is_instance_valid(music_director) and music_director.has_method("get_harmonic_chime_key") and music_director.has_method("is_playing") and bool(music_director.call("is_playing")):
+		var hk: String = str(music_director.call("get_harmonic_chime_key", step_1based))
+		if _streams.has(hk):
+			return hk
+	return TUNED_CHIME_KEYS[clampi(step_1based - 1, 0, TUNED_CHIME_KEYS.size() - 1)]
+
 func play_combo_chime(chain_count: int) -> bool:
 	if not enabled or chain_count < 2:
 		return false
-	var note_idx: int = clampi(chain_count - 2, 0, TUNED_CHIME_KEYS.size() - 1)
-	var note_key: String = TUNED_CHIME_KEYS[note_idx]
+	var note_key: String = _resolve_harmonic_chime_key(chain_count - 1)
 	if _streams.has(note_key):
 		return play_cue(note_key, Vector2.ZERO, {
 			"pitch_mult": 1.0,
@@ -3302,8 +3322,7 @@ func play_chain_escalation(chain_count: int, world_pos: Vector2 = Vector2.ZERO, 
 	if not enabled or chain_count < 2:
 		return false
 	var en: float = clampf(energy_norm, 0.0, 1.0)
-	var note_idx: int = clampi(chain_count - 2, 0, TUNED_CHIME_KEYS.size() - 1)
-	var note_key: String = TUNED_CHIME_KEYS[note_idx]
+	var note_key: String = _resolve_harmonic_chime_key(chain_count - 1)
 	var played: bool = false
 	if _streams.has(note_key):
 		played = play_cue(note_key, Vector2.ZERO, {
@@ -3545,10 +3564,13 @@ func play_combat_callout(kind: String, world_pos: Vector2 = Vector2.ZERO, chain_
 	var played: bool = false
 	match k:
 		"PERFECT_PARRY":
-			var p_idx: int = clampi(chain_idx - 1, 0, PARRY_CHAIN_PITCH_STEPS.size() - 1)
-			var p_step: float = PARRY_CHAIN_PITCH_STEPS[p_idx]
+			var p_step: float = 1.0 + float(clampi(chain_idx - 1, 0, 4)) * 0.025
 			played = _play_callout_layer("parry_perfect", -4.0, p_step, true, world_pos, true, &"Hero_Combat") or played
-			played = _play_callout_layer("combo_chime", -8.5, p_step, false, world_pos, true, &"Telegraphs") or played
+			var harm_key: String = _resolve_harmonic_chime_key(chain_idx)
+			if _streams.has(harm_key):
+				played = _play_callout_layer(harm_key, -6.5, 1.0, false, world_pos, true, &"Telegraphs") or played
+			else:
+				played = _play_callout_layer("combo_chime", -8.5, p_step, false, world_pos, true, &"Telegraphs") or played
 			notify_telegraph_pulse(0.18)
 			if music_director != null and music_director.has_method("trigger_combat_accent"):
 				music_director.call("trigger_combat_accent", k)
