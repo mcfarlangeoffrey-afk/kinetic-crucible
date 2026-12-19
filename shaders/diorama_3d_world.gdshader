@@ -136,6 +136,8 @@ void fragment() {
 	alb *= biome_tint * temp_shift * mix(0.76, 1.20, patch_n) * v_vert_col;
 
 	// 3a. 0-tap, SFU-free per-slab discrete value, mineral warmth & roughness jitter (breaks 3x3 square tile repetition!)
+	float fm = clamp(foundry_mode, 0.0, 1.0);
+	float bp_pulse = clamp(bellows_pulse, 0.0, 1.0);
 	float slab_rough_off = 0.0;
 	bool is_open_floor = (!use_mesh_uv && !is_cliff_surface && !is_wall_surface && v_world_norm.y > 0.5);
 	if (is_open_floor) {
@@ -147,11 +149,13 @@ void fragment() {
 		vec3 slab_warm = mix(vec3(0.93, 0.96, 1.05), vec3(1.07, 1.00, 0.93), slab_h2);
 		alb *= mix(0.84, 1.14, slab_h) * slab_warm;
 		slab_rough_off = (slab_h - 0.5) * 0.14;
+		if (foundry_mode > 0.5) {
+			// Deepen resting Ch. V open-floor basalt flagstones into cool dark volcanic soot-slate (Y ~ 0.11-0.15; Ch. I-IV untouched)
+			alb *= mix(1.0, 0.76, fm) * mix(vec3(1.0), vec3(0.92, 0.94, 1.02), fm);
+		}
 	}
 
 	// 3b. Overhead Shadow Gobos: 1-tap chapter gobo_atlas cookie when active, else zero-tap procedural fallback
-	float fm = clamp(foundry_mode, 0.0, 1.0);
-	float bp_pulse = clamp(bellows_pulse, 0.0, 1.0);
 	float gobo_w_sum = gobo_weights.r + gobo_weights.g + gobo_weights.b + gobo_weights.a;
 	float gobo_caustic_lift = 0.0;
 	if (!is_cliff_surface && gobo_strength > 0.001 && gobo_w_sum > 0.001) {
@@ -161,7 +165,8 @@ void fragment() {
 		float inv_gw = 1.0 / max(gobo_w_sum, 0.001);
 		float g_val = clamp(dot(gs, gobo_weights) * inv_gw, 0.0, 1.0);
 		// Centered around neutral brightness so gobos sculpt contrast decisively without compounding shadow crush
-		alb *= mix(1.0, mix(0.68, 1.24, g_val), gobo_strength);
+		float gobo_curve = (foundry_mode > 0.5) ? mix(0.62, 1.26, g_val) : mix(0.68, 1.24, g_val);
+		alb *= mix(1.0, gobo_curve, gobo_strength);
 		if (gobo_weights.b > 0.01) {
 			gobo_caustic_lift = smoothstep(0.56, 0.94, gs.b) * (gobo_weights.b * inv_gw) * gobo_strength;
 		}
@@ -218,6 +223,10 @@ void fragment() {
 	float spec_val = 0.50;
 	float ash_drift = is_open_floor ? smoothstep(0.38, 0.78, m1) * smoothstep(0.20, 0.72, m2) : 0.0;
 	float seam_bury = ash_drift * mix(0.24, 0.50, fm);
+	if (foundry_mode > 0.5 && is_open_floor) {
+		// Deepen Ch. V basalt mortar groove cavities (1.0 - mortar_cav) for crisp flagstone relief
+		alb *= mix(1.0, mix(0.72, 1.04, mortar_cav), fm * 0.65);
+	}
 	if (parallax_depth > 0.001) {
 		float eff_cav = mix(mortar_cav, 0.72, seam_bury);
 		float bevel_lip = smoothstep(0.54, 0.84, h_stone) * (1.0 - smoothstep(0.84, 0.99, h_stone)) * (1.0 - seam_bury);
@@ -370,6 +379,11 @@ void fragment() {
 	// Live FOV = 1.0, Explored out-of-FOV = 0.38 cool readable memory, Blueprint = cobalt draft, Unexplored = 0.04 ink shadow
 	float vis_mult = mix(0.04, mix(0.38, 1.0, smoothstep(0.05, 0.60, vis)), smoothstep(0.02, 0.42, expl));
 	vec3 final_alb = alb * vis_mult;
+	if (foundry_mode > 0.5) {
+		// Gently trim Ch. V resting floor/wall albedo saturation (~14%) so heroes, runes & VFX pop (Ch. I-IV untouched)
+		float al_l = dot(final_alb, vec3(0.2126, 0.7152, 0.0722));
+		final_alb = mix(final_alb, vec3(al_l), 0.14);
+	}
 	if (expl > 0.05 && vis < 0.85) {
 		float mem_w = smoothstep(0.05, 0.45, expl) * (1.0 - smoothstep(0.15, 0.80, vis));
 		float ml = dot(final_alb, vec3(0.299, 0.587, 0.114));
@@ -394,13 +408,17 @@ void fragment() {
 			? (1.0 - smoothstep(-3.0, 1.8, v_world_pos.y)) * 0.82
 			: (is_wall_surface ? (1.0 - smoothstep(0.0, 2.8, d_floor_all)) * 0.90 + 0.10 : 1.0);
 		if (foundry_mode > 0.5) {
-			// Gently boost 8-room chromatic mood readability while keeping deep obsidian shadows rich & 0% blown white.
-			// Apply gantry truss attenuation after max(..., 0.085) and soft-knee so the shadow reads clearly on dark stone.
+			// High-contrast Diablo IV GI S-curve: low-GI ambient troughs stay cool dark charcoal-indigo
+			// while active hearth/furnace/channel/grate pools (gi_l > 0.25) bloom with rich incandescent forge bounce; Ch. I-IV untouched.
 			float gi_l = dot(gi_col, vec3(0.2126, 0.7152, 0.0722));
-			vec3 gi_mood = max(vec3(gi_l) + (gi_col - vec3(gi_l)) * 1.26, vec3(0.0));
-			vec3 bounce_alb = max(final_alb, vec3(0.085) * vis_mult * mix(0.52, 1.0, gi_ao));
-			vec3 gi_emit = gi_mood * bounce_alb * pulse_mod * vert_fall * vis_mult * 1.18;
-			final_emit += (gi_emit / (vec3(1.0) + gi_emit * 0.48)) * (1.0 - gantry_dark_w * 0.85);
+			float gi_toe = smoothstep(0.04, 0.42, gi_l);
+			float gi_sat = mix(0.72, 0.96, gi_toe);
+			vec3 gi_mood = max(vec3(gi_l) + (gi_col - vec3(gi_l)) * gi_sat, vec3(0.0));
+			vec3 bounce_alb = max(final_alb, vec3(0.076) * vis_mult * mix(0.52, 1.0, gi_ao));
+			vec3 gi_emit = gi_mood * bounce_alb * pulse_mod * vert_fall * vis_mult * 1.12;
+			gi_emit *= mix(0.62, 1.24, gi_toe);
+			vec3 gi_cool_trough = vec3(0.010, 0.013, 0.020) * (1.0 - gi_toe) * vert_fall * mix(0.56, 1.0, gi_ao) * vis_mult;
+			final_emit += (gi_emit / (vec3(1.0) + gi_emit * 0.48) + gi_cool_trough) * (1.0 - gantry_dark_w * 0.85);
 		} else {
 			vec3 bounce_alb = max(final_alb, vec3(0.07) * vis_mult);
 			final_emit += gi_col * bounce_alb * pulse_mod * vert_fall * vis_mult * 0.95;

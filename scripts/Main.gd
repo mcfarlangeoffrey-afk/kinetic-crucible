@@ -176,6 +176,7 @@ var aqueduct_flowing: bool = false         # True once a WATER_GRATE Endless Aqu
 var furnace_overstoked: bool = false       # True once a Blast Furnace BELLOWS_DAMPER Over-Stoke has triggered on this floor!
 var thermal_shock_triggered: bool = false  # True once Aqueduct + Furnace Over-Stoke have collided into the Thermal Shock Cataclysm!
 var grate_steam_count: int = 0      # Active ambient grate steam emitters (capped <= 4 per floor for 60 FPS Iris Xe!)
+var floor_grate_tiles: Dictionary = {} # Vector2i -> true (walkable hollow cast-iron sub-floor grates for Foley & tests)
 var entry_pos: Vector2i = Vector2i(-1, -1) # Arrival gatehouse ascending stair anchor!
 var floor_nodes: Dictionary = {}    # Vector2i -> Array[Node2D]
 var wall_nodes: Dictionary = {}     # Vector2i -> Node2D
@@ -1796,6 +1797,8 @@ func _start_new_run() -> void:
 	_generate_and_build_floor()
 	_last_mm_editing_audio = -1
 	if sfx != null:
+		if sfx.has_method("set_boss_music"):
+			sfx.set_boss_music("")
 		sfx.stop_all_loops(0.1)
 		sfx.set_low_hp_blend(0.0)
 		if _boot_init_done:
@@ -2060,6 +2063,8 @@ func start_map_maker_mode(load_slug: String = "", start_in_playtest: bool = fals
 			map_maker.toggle_playtest()
 	_last_mm_editing_audio = 1 if (map_maker == null or map_maker.is_editing) else 0
 	if sfx != null:
+		if sfx.has_method("set_boss_music"):
+			sfx.set_boss_music("")
 		sfx.stop_all_loops(0.15)
 		sfx.set_low_hp_blend(0.0)
 		sfx.set_music_state("TITLE" if _last_mm_editing_audio == 1 else "EXPLORE", 0.0)
@@ -2444,7 +2449,10 @@ func _descend_stairs() -> void:
 			if sfx != null: sfx.play("exit_sealed_rattle", -7.0)
 			_spawn_popup(stairs_pos, "⚠ CONTESTED — CLEAR OR SEAL OUT PURSUERS!", Color("#f43f5e"))
 			return
-		if sfx != null: sfx.play_stinger("floor_cleared")
+		if sfx != null:
+			if sfx.has_method("set_boss_music"):
+				sfx.set_boss_music("")
+			sfx.play_stinger("floor_cleared")
 		shake_strength = 4.5
 		var d_nm: String = str(MapSchemaScript.get_difficulty_cfg(map_maker.active_difficulty)["name"])
 		_spawn_popup(stairs_pos, "🏆 MAP CLEARED (%s)!" % d_nm, Color("#fde047"))
@@ -2453,7 +2461,10 @@ func _descend_stairs() -> void:
 			map_maker.call("on_playtest_cleared")
 		return
 	if is_puzzle_mode:
-		if sfx != null: sfx.play_stinger("floor_cleared")
+		if sfx != null:
+			if sfx.has_method("set_boss_music"):
+				sfx.set_boss_music("")
+			sfx.play_stinger("floor_cleared")
 		shake_strength = 4.2
 		_spawn_popup(stairs_pos, "🎉 TRIAL COMPLETE! (%d Turns)" % turn_num, Color("#fde047"))
 		_play_hero_voice("crit_kill", "Clean through! Did you see that?")
@@ -2526,6 +2537,8 @@ func _descend_stairs() -> void:
 	ability_cooldowns.clear()
 	refill_belt_for_floor(true)
 	if sfx != null:
+		if sfx.has_method("set_boss_music"):
+			sfx.set_boss_music("")
 		sfx.play_stinger("floor_cleared", -2.0)
 	_play_hero_voice("descend_floor", "Deeper into the Crucible. Stay sharp.")
 	_generate_and_build_floor()
@@ -2620,6 +2633,7 @@ func _generate_and_build_floor() -> void:
 	thermal_shock_triggered = false
 	_secret_alcove_announced = false
 	grate_steam_count = 0
+	floor_grate_tiles.clear()
 	entry_pos = Vector2i(-1, -1)
 	floor_nodes.clear()
 	wall_nodes.clear()
@@ -2661,6 +2675,8 @@ func _generate_and_build_floor() -> void:
 
 	current_biome = BiomeSystem.get_biome_for_depth(depth)
 	if sfx != null:
+		if sfx.has_method("set_boss_music"):
+			sfx.set_boss_music("")
 		sfx.stop_all_loops(0.15)
 		sfx.set_biome_chapter(int(current_biome.get("chapter", 1)))
 	if ambient_darkness != null:
@@ -3062,6 +3078,8 @@ func _generate_and_build_floor() -> void:
 	var gen_grates: Dictionary = gen.get("floor_grates", {})
 	var g_idx: int = 0
 	for grp in gen_grates.keys():
+		if grp is Vector2i:
+			floor_grate_tiles[grp] = true
 		var want_steam: bool = (gen_grates[grp] is Dictionary and bool((gen_grates[grp] as Dictionary).get("steam", false))) or (g_idx % 2 == 0)
 		arch.spawn_floor_grate(grp, want_steam)
 		g_idx += 1
@@ -4887,6 +4905,71 @@ func is_foundry_metal_plate_at(p: Vector2i) -> bool:
 		return true
 	return false
 
+func is_foundry_floor_grate_at(p: Vector2i) -> bool:
+	if floor_grate_tiles.has(p):
+		return true
+	if diorama_3d != null and diorama_3d.has_method("has_floor_grate_at") and diorama_3d.has_floor_grate_at(p):
+		return true
+	return false
+
+func resolve_audio_acoustic_zone(tile: Vector2i) -> String:
+	for rm_v in room_meta:
+		if not (rm_v is Dictionary):
+			continue
+		var rm: Dictionary = rm_v as Dictionary
+		var raw_r: Variant = rm.get("rect")
+		if not (raw_r is Rect2i) or not (raw_r as Rect2i).has_point(tile):
+			continue
+		var z_exp: String = str(rm.get("acoustic_zone", rm.get("zone", ""))).strip_edges().to_upper()
+		if z_exp == "OPEN_CALDERA" or z_exp == "TIGHT_GROTTO" or z_exp == "WET_CISTERN" or z_exp == "CATHEDRAL_NAVE" or z_exp == "STONE_CHAMBER":
+			return z_exp
+		var rname: String = str(rm.get("name", rm.get("title", "")))
+		var rtag: String = str(rm.get("tag", rm.get("tags", "")))
+		if rname.findn("caldera") >= 0 or rname.findn("overlook") >= 0 or rname.findn("parapet") >= 0 or rtag.findn("caldera") >= 0 or rtag.findn("overlook") >= 0:
+			return "OPEN_CALDERA"
+		if rname.findn("grotto") >= 0 or rname.findn("alcove") >= 0 or rname.findn("cave") >= 0 or rname.findn("tunnel") >= 0 or rtag.findn("grotto") >= 0:
+			return "TIGHT_GROTTO"
+		if rname.findn("aqueduct") >= 0 or rname.findn("cistern") >= 0 or rname.findn("quench") >= 0 or rname.findn("sump") >= 0 or rname.findn("basin") >= 0 or rtag.findn("aqueduct") >= 0 or rtag.findn("cistern") >= 0:
+			return "WET_CISTERN"
+		if rname.findn("nave") >= 0 or rname.findn("cathedral") >= 0 or rname.findn("crucible") >= 0 or rname.findn("arena") >= 0 or rname.findn("pouring") >= 0 or rname.findn("foundry") >= 0 or rtag.findn("nave") >= 0:
+			return "CATHEDRAL_NAVE"
+		if rname.findn("lockhouse") >= 0 or rname.findn("vault") >= 0 or rname.findn("chamber") >= 0 or rname.findn("shrine") >= 0 or rtag.findn("lockhouse") >= 0:
+			return "STONE_CHAMBER"
+		break
+	var is_foundry_ctx: bool = is_foundry_chapter() \
+		or int(current_biome.get("chapter", 1)) >= 5 \
+		or current_diorama_title.findn("foundry") >= 0 \
+		or current_diorama_title.findn("crucible works") >= 0 \
+		or (living != null and living.is_active_foundry())
+	if not is_foundry_ctx:
+		return ""
+	var chasm_n: int = 0
+	var wall_n: int = 0
+	var wet_n: int = 0
+	for dy in range(-3, 4):
+		var ady: int = absi(dy)
+		for dx in range(-3, 4):
+			var adx: int = absi(dx)
+			if adx == 0 and ady == 0:
+				continue
+			var tp := Vector2i(tile.x + dx, tile.y + dy)
+			if chasms.has(tp):
+				chasm_n += 1
+				if chasm_n >= 5:
+					return "OPEN_CALDERA"
+			elif adx <= 2 and ady <= 2:
+				if walls.has(tp):
+					wall_n += 1
+				elif str(surfaces.get(tp, "")) == "WET":
+					wet_n += 1
+	if wet_n >= 4:
+		return "WET_CISTERN"
+	if wall_n >= 10:
+		return "TIGHT_GROTTO"
+	if wall_n <= 4:
+		return "CATHEDRAL_NAVE"
+	return "STONE_CHAMBER"
+
 func is_flammable_carpet_at(p: Vector2i) -> bool:
 	if is_foundry_chapter():
 		return false
@@ -5164,7 +5247,8 @@ func quench_casting_bed(p: Vector2i) -> bool:
 		_refresh_surface_neighbors(p)
 		steam_spawned = 1
 	if sfx != null:
-		sfx.play_at("splash", _grid_to_world(p), -5.0, 1.35)
+		var p_ref_q: Vector2i = player_ent.get("pos", p) if not player_ent.is_empty() else p
+		sfx.play_cue("casting_bed_quench_blast", _grid_to_world(p), {"spatial": true, "elev_delta": _get_elev(p) - _get_elev(p_ref_q)})
 	_spawn_hit_sparks(p, Color("#e2e8f0"), 14)
 	if combo != null:
 		combo.register_link("QUENCH STEAM")
@@ -6143,7 +6227,12 @@ func _execute_targeted_ability(gp: Vector2i) -> void:
 						else:
 							ability_cooldowns[ok] = nr_g
 	spells_cast += 1
-	sfx.play("cast")
+	if sfx != null:
+		var kkind_c: String = str(ab.get("kinetic_kind", ""))
+		var sp_key_c: String = kkind_c if (is_belt and not kkind_c.is_empty()) else (aid if not aid.is_empty() else kkind_c)
+		var is_resp_c: bool = not spell_stack.is_empty()
+		var s_depth_c: int = spell_stack.size() + (1 if (hold_priority or is_resp_c) else 0)
+		sfx.play_spell_cast(sp_key_c, _grid_to_world(gp), is_resp_c, s_depth_c)
 	var acol: Color = ab.get("color", Color("#38bdf8"))
 	if hold_priority or not spell_stack.is_empty():
 		var was_response: bool = not spell_stack.is_empty()
@@ -6901,7 +6990,8 @@ func _run_kinetic_kind(kkind: String, gp: Vector2i) -> void:
 						_tween_entity_pos(player_ent, e_pp, e_tp)
 					cam.position = t_w_old
 					_spawn_beam_vfx([pp, tp_old], Color("#e879f9"))
-					sfx.play("prism")
+					if sfx != null and unwinding_stack:
+						sfx.play_cue("spell_phase_swap", t_w_old, {"spatial": true, "bus": &"Hero_Combat"})
 					_spawn_popup(tp_old, "⇄ PHASE SWAP!", Color("#e879f9"))
 					_check_trap_trigger(tp_old, player_ent)
 					_check_trap_trigger(pp, target_ent)
@@ -8055,6 +8145,8 @@ func _update_alert_badge(ent: Dictionary) -> void:
 	enemy_ai.update_alert_badge(ent)
 	if living != null and living.is_active_foundry() and str(ent.get("alert", "UNWARY")) == "HOSTILE":
 		living.on_overseer_aggro(ent)
+	if ui != null and bool(ent.get("is_overseer", false)) and str(ent.get("alert", "UNWARY")) == "HOSTILE" and (boss_bar_panel == null or not boss_bar_panel.visible):
+		ui.refresh_boss_bar()
 
 func _damage_player_hazard(raw_dmg: int, col: Color, label_fmt: String, is_fire: bool = false) -> void:
 	if int(player_ent.get("hp", 0)) <= 0:
@@ -8468,6 +8560,8 @@ func _sync_map_maker_music_state() -> void:
 		return
 	_last_mm_editing_audio = ed_i
 	if sfx != null:
+		if sfx.has_method("set_boss_music"):
+			sfx.set_boss_music("")
 		if ed_i == 1:
 			sfx.stop_all_loops(0.15)
 			sfx.set_low_hp_blend(0.0)
@@ -8666,6 +8760,8 @@ func _load_saved_run() -> void:
 
 func _show_chronicle_modal(victory: bool) -> void:
 	if sfx != null:
+		if sfx.has_method("set_boss_music"):
+			sfx.set_boss_music("")
 		sfx.set_low_hp_blend(0.0)
 		if victory:
 			sfx.play_stinger("floor_cleared")

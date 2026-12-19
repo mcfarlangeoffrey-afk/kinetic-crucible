@@ -38,6 +38,10 @@ const PUFF_SPARK: float = 1.0
 const CROWN_GLB_PATH: String = "res://models/gear/overseer_crown.glb"
 const COLOSSUS_GLB_PATH: String = "res://models/foundry/colossus_bust.glb"
 const GROUNDED_PBR_SHADER_PATH: String = "res://shaders/diorama_3d_grounded_pbr.gdshader"
+const TRIM_ALBEDO_PATH: String = "res://art/pbr3d/foundry_trim_albedo.png"
+const TRIM_NORMAL_PATH: String = "res://art/pbr3d/foundry_trim_normal.png"
+const TRIM_ORM_PATH: String = "res://art/pbr3d/foundry_trim_orm.png"
+const TRIM_EMIT_PATH: String = "res://art/pbr3d/foundry_trim_emit.png"
 
 static var _glb_mesh_cache: Dictionary = {}
 static var _shared_critter_shader: Shader = null
@@ -94,6 +98,8 @@ var _colossus_mi: MeshInstance3D = null
 
 var _crown_mesh_ready: bool = false
 var _colossus_mesh_ready: bool = false
+var _colossus_mats: Array[ShaderMaterial] = []
+var _pbr_tex_cache: Dictionary = {}
 
 # Simulation pools
 var _critters: Array = []
@@ -166,6 +172,18 @@ func _ready() -> void:
 
 
 func _exit_tree() -> void:
+	for cm in _colossus_mats:
+		if is_instance_valid(cm):
+			cm.set_shader_parameter("gi_tex", null)
+			cm.set_shader_parameter("gi_strength", 0.0)
+			cm.set_shader_parameter("albedo_tex", null)
+			cm.set_shader_parameter("normal_tex", null)
+			cm.set_shader_parameter("rough_tex", null)
+			cm.set_shader_parameter("metal_tex", null)
+			cm.set_shader_parameter("ao_tex", null)
+			cm.set_shader_parameter("emission_tex", null)
+	_colossus_mats.clear()
+	_pbr_tex_cache.clear()
 	if is_instance_valid(_colossus_mi) and _colossus_mi.mesh != null:
 		for si in range(_colossus_mi.mesh.get_surface_count()):
 			_colossus_mi.set_surface_override_material(si, null)
@@ -701,10 +719,10 @@ func tip_quench_bucket(bucket_idx: int, tip_dir: Vector3) -> void:
 	var tipped_origin: Vector3 = bxf.origin + Vector3(0.0, 0.16, 0.0) + dir_xz * 0.12
 	_safe_set_mmi_xform(e.get("mmi", null), int(e.get("idx", -1)), Transform3D(tipped_basis, tipped_origin))
 
-	# Cool steam & splash spill along dir_xz
+	# Cool steam & splash spill along dir_xz (softened aerated-water contrast)
 	var spill_p := bxf.origin + dir_xz * 0.48 + Vector3(0.0, 0.06, 0.0)
-	_spawn_ripple(spill_p, 0.35, 1.95, 0.90, 0.0, Color(0.24, 0.62, 0.88, 0.30), RIPPLE_PUDDLE, 0.48)
-	_spawn_ripple(spill_p + dir_xz * 0.55, 0.28, 1.55, 0.85, 0.14, Color(0.22, 0.58, 0.86, 0.24), RIPPLE_PUDDLE, 0.45)
+	_spawn_ripple(spill_p, 0.35, 1.95, 0.90, 0.0, Color(0.26, 0.50, 0.64, 0.22), RIPPLE_PUDDLE, 0.34)
+	_spawn_ripple(spill_p + dir_xz * 0.55, 0.28, 1.55, 0.85, 0.14, Color(0.24, 0.48, 0.62, 0.17), RIPPLE_PUDDLE, 0.30)
 
 	var steam_n: int = 4 if _is_perf_mode else 6
 	for _i in range(steam_n):
@@ -935,7 +953,7 @@ func spawn_puddle_ripples(world_positions: Array, origin_3d: Vector3) -> void:
 		_spawn_ripple(
 			wp + jitter_xz,
 			r0, r1, _rng.randf_range(0.78, 1.18),
-			delay, Color(0.24, 0.62, 0.88, _rng.randf_range(0.17, 0.24)), RIPPLE_PUDDLE, _rng.randf_range(0.32, 0.46)
+			delay, Color(0.26, 0.50, 0.64, _rng.randf_range(0.13, 0.19)), RIPPLE_PUDDLE, _rng.randf_range(0.22, 0.34)
 		)
 		spawned += 1
 		if spawned >= cap:
@@ -961,13 +979,14 @@ func spawn_bell_ring(world_pos_3d: Vector3, color: Color = Color(1.0, 0.85, 0.45
 	var lin_raw: Color = color.srgb_to_linear()
 	var lin_c := Color(
 		clampf(lin_raw.r * 0.94, 0.0, 0.94),
-		clampf(lin_raw.g * 0.94, 0.0, 0.92),
-		clampf(lin_raw.b * 0.94, 0.0, 0.92),
-		clampf(color.a * 0.72, 0.15, 0.64)
+		clampf(lin_raw.g * 0.92, 0.0, 0.88),
+		clampf(lin_raw.b * 0.90, 0.0, 0.86),
+		clampf(color.a * 0.54, 0.12, 0.46)
 	)
-	_spawn_ripple(world_pos_3d + Vector3(0.0, 0.36, 0.0), 0.55, 5.2, 0.88, 0.0, lin_c, RIPPLE_BELL, 0.86)
-	var inner_c := Color(lin_c.r, lin_c.g * 0.92, lin_c.b * 0.85, lin_c.a * 0.78)
-	_spawn_ripple(world_pos_3d + Vector3(0.0, 0.42, 0.0), 0.40, 3.6, 0.72, 0.12, inner_c, RIPPLE_BELL, 0.82)
+	_spawn_ripple(world_pos_3d + Vector3(0.0, 0.30, 0.0), 0.72, 5.2, 0.88, 0.0, lin_c, RIPPLE_BELL, 0.78)
+	# Restrained, wider-staggered trailing fracture echo so Kael's etched brass dread ring stays the hero focal ring
+	var inner_c := Color(lin_c.r * 0.96, lin_c.g * 0.86, lin_c.b * 0.78, lin_c.a * 0.52)
+	_spawn_ripple(world_pos_3d + Vector3(0.0, 0.34, 0.0), 0.85, 4.1, 0.70, 0.20, inner_c, RIPPLE_BELL, 0.72)
 	spawn_spark_burst(world_pos_3d + Vector3(0.0, 0.65, 0.0), Vector3.UP, 6, color)
 
 
@@ -2591,7 +2610,7 @@ func _ensure_colossus_mesh() -> void:
 	var use_vcol: bool = (mesh != null)
 	var mat_obsidian: Material = _make_colossus_obsidian_mat(use_vcol)
 	var mat_brass: Material = _make_colossus_brass_mat(use_vcol)
-	var mat_molten: Material = _make_colossus_molten_mat()
+	var mat_molten: Material = _make_colossus_molten_mat(use_vcol)
 	if mesh != null:
 		_colossus_mi.mesh = mesh
 		_colossus_mi.material_override = null
@@ -2700,25 +2719,80 @@ func _load_grounded_pbr_shader() -> Shader:
 	return null
 
 
+func _load_pbr_tex_safe(path: String, is_srgb: bool) -> Texture2D:
+	if _pbr_tex_cache.has(path):
+		var cv: Variant = _pbr_tex_cache[path]
+		return cv as Texture2D if cv is Texture2D else null
+	if not (ResourceLoader.exists(path) or FileAccess.file_exists(path)):
+		return null
+	var tex: Texture2D = null
+	if is_instance_valid(_renderer) and _renderer.has_method("_load_pbr_tex"):
+		var rv: Variant = _renderer.call("_load_pbr_tex", path, is_srgb)
+		if rv is Texture2D:
+			tex = rv as Texture2D
+	if tex == null and ResourceLoader.exists(path):
+		tex = ResourceLoader.load(path) as Texture2D
+	if tex != null:
+		_pbr_tex_cache[path] = tex
+	return tex
+
+
+func _bind_trim_pbr(sm: ShaderMaterial, nrm_scale: float = 0.95) -> bool:
+	var alb: Texture2D = _load_pbr_tex_safe(TRIM_ALBEDO_PATH, true)
+	var nrm: Texture2D = _load_pbr_tex_safe(TRIM_NORMAL_PATH, false)
+	var orm: Texture2D = _load_pbr_tex_safe(TRIM_ORM_PATH, false)
+	if alb != null:
+		sm.set_shader_parameter("albedo_tex", alb)
+		sm.set_shader_parameter("has_albedo_tex", true)
+	if nrm != null:
+		sm.set_shader_parameter("normal_tex", nrm)
+		sm.set_shader_parameter("has_normal_tex", true)
+		sm.set_shader_parameter("normal_scale", nrm_scale)
+	if orm != null:
+		sm.set_shader_parameter("ao_tex", orm)
+		sm.set_shader_parameter("use_ao_tex", true)
+		sm.set_shader_parameter("ao_strength", 0.85)
+		sm.set_shader_parameter("rough_tex", orm)
+		sm.set_shader_parameter("has_rough_tex", true)
+		sm.set_shader_parameter("metal_tex", orm)
+		sm.set_shader_parameter("has_metal_tex", true)
+	return alb != null
+
+
 func _make_colossus_obsidian_mat(use_vcol: bool = true) -> Material:
 	var sh: Shader = _load_grounded_pbr_shader()
 	if sh != null:
 		var sm := ShaderMaterial.new()
 		sm.shader = sh
-		sm.set_shader_parameter("albedo_color", Color(0.12, 0.12, 0.15, 1.0))
 		sm.set_shader_parameter("has_albedo_tex", false)
-		sm.set_shader_parameter("roughness_val", 0.34)
-		sm.set_shader_parameter("metallic_val", 0.84)
+		sm.set_shader_parameter("has_normal_tex", false)
+		sm.set_shader_parameter("has_rough_tex", false)
+		sm.set_shader_parameter("has_metal_tex", false)
+		sm.set_shader_parameter("use_ao_tex", false)
+		var has_trim: bool = use_vcol and _bind_trim_pbr(sm, 0.95)
+		if has_trim:
+			sm.set_shader_parameter("albedo_color", Color(1.0, 1.0, 1.0, 1.0))
+			sm.set_shader_parameter("roughness_val", 1.0)
+			sm.set_shader_parameter("metallic_val", 1.0)
+			sm.set_shader_parameter("edge_wear_strength", 0.28)
+			sm.set_shader_parameter("grime_strength", 0.30)
+			sm.set_shader_parameter("rim_strength", 0.20)
+		else:
+			sm.set_shader_parameter("albedo_color", Color(0.12, 0.12, 0.15, 1.0))
+			sm.set_shader_parameter("roughness_val", 0.34)
+			sm.set_shader_parameter("metallic_val", 0.84)
+			sm.set_shader_parameter("edge_wear_strength", 0.38)
+			sm.set_shader_parameter("grime_strength", 0.34)
+			sm.set_shader_parameter("rim_strength", 0.26)
 		sm.set_shader_parameter("has_vcol_wear", use_vcol)
-		sm.set_shader_parameter("edge_wear_strength", 0.38)
 		sm.set_shader_parameter("dust_strength", 0.16)
 		sm.set_shader_parameter("dust_tint", Color(0.28, 0.22, 0.18))
 		sm.set_shader_parameter("grime_tint", Color(0.05, 0.04, 0.045))
-		sm.set_shader_parameter("grime_strength", 0.34)
+		sm.set_shader_parameter("contact_ao_boost", 0.55)
 		sm.set_shader_parameter("use_world_base_y", false)
-		sm.set_shader_parameter("rim_strength", 0.26)
 		sm.set_shader_parameter("rim_color", Color(1.0, 0.56, 0.20))
 		sm.set_shader_parameter("gi_strength", 0.0)
+		_colossus_mats.append(sm)
 		return sm
 	var std := StandardMaterial3D.new()
 	std.albedo_color = Color(0.14, 0.14, 0.17)
@@ -2733,23 +2807,70 @@ func _make_colossus_brass_mat(use_vcol: bool = true) -> Material:
 	if sh != null:
 		var sm := ShaderMaterial.new()
 		sm.shader = sh
-		sm.set_shader_parameter("albedo_color", Color(0.86, 0.66, 0.28, 1.0))
 		sm.set_shader_parameter("has_albedo_tex", false)
-		sm.set_shader_parameter("roughness_val", 0.26)
-		sm.set_shader_parameter("metallic_val", 0.92)
+		sm.set_shader_parameter("has_normal_tex", false)
+		sm.set_shader_parameter("has_rough_tex", false)
+		sm.set_shader_parameter("has_metal_tex", false)
+		sm.set_shader_parameter("use_ao_tex", false)
+		var has_trim: bool = use_vcol and _bind_trim_pbr(sm, 0.95)
+		if has_trim:
+			sm.set_shader_parameter("albedo_color", Color(1.0, 1.0, 1.0, 1.0))
+			sm.set_shader_parameter("roughness_val", 1.0)
+			sm.set_shader_parameter("metallic_val", 1.0)
+			sm.set_shader_parameter("edge_wear_strength", 0.14)
+			sm.set_shader_parameter("grime_strength", 0.20)
+			sm.set_shader_parameter("rim_strength", 0.12)
+		else:
+			sm.set_shader_parameter("albedo_color", Color(0.86, 0.66, 0.28, 1.0))
+			sm.set_shader_parameter("roughness_val", 0.26)
+			sm.set_shader_parameter("metallic_val", 0.92)
+			sm.set_shader_parameter("edge_wear_strength", 0.34)
+			sm.set_shader_parameter("grime_strength", 0.22)
+			sm.set_shader_parameter("rim_strength", 0.28)
 		sm.set_shader_parameter("has_vcol_wear", use_vcol)
-		sm.set_shader_parameter("edge_wear_strength", 0.34)
-		sm.set_shader_parameter("dust_strength", 0.10)
-		sm.set_shader_parameter("grime_strength", 0.22)
+		sm.set_shader_parameter("dust_strength", 0.12)
+		sm.set_shader_parameter("contact_ao_boost", 0.55)
 		sm.set_shader_parameter("use_world_base_y", false)
-		sm.set_shader_parameter("rim_strength", 0.28)
-		sm.set_shader_parameter("rim_color", Color(1.0, 0.78, 0.36))
+		sm.set_shader_parameter("rim_color", Color(0.82, 0.60, 0.26))
 		sm.set_shader_parameter("gi_strength", 0.0)
+		_colossus_mats.append(sm)
 		return sm
 	return _make_gilded_fallback_mat()
 
 
-func _make_colossus_molten_mat() -> Material:
+func _make_colossus_molten_mat(use_vcol: bool = true) -> Material:
+	var sh: Shader = _load_grounded_pbr_shader()
+	if sh != null and use_vcol:
+		var emit_tex: Texture2D = _load_pbr_tex_safe(TRIM_EMIT_PATH, false)
+		if emit_tex != null:
+			var sm := ShaderMaterial.new()
+			sm.shader = sh
+			sm.set_shader_parameter("has_albedo_tex", false)
+			sm.set_shader_parameter("has_normal_tex", false)
+			sm.set_shader_parameter("has_rough_tex", false)
+			sm.set_shader_parameter("has_metal_tex", false)
+			sm.set_shader_parameter("use_ao_tex", false)
+			_bind_trim_pbr(sm, 0.95)
+			sm.set_shader_parameter("albedo_color", Color(1.0, 1.0, 1.0, 1.0))
+			sm.set_shader_parameter("roughness_val", 1.0)
+			sm.set_shader_parameter("metallic_val", 1.0)
+			sm.set_shader_parameter("has_vcol_wear", true)
+			sm.set_shader_parameter("edge_wear_strength", 0.20)
+			sm.set_shader_parameter("dust_strength", 0.10)
+			sm.set_shader_parameter("grime_strength", 0.20)
+			sm.set_shader_parameter("contact_ao_boost", 0.35)
+			sm.set_shader_parameter("use_world_base_y", false)
+			sm.set_shader_parameter("rim_strength", 0.14)
+			sm.set_shader_parameter("rim_color", Color(0.96, 0.44, 0.12))
+			sm.set_shader_parameter("emission_tex", emit_tex)
+			sm.set_shader_parameter("has_emission_tex", true)
+			sm.set_shader_parameter("emission_blackbody", true)
+			sm.set_shader_parameter("emission_energy", 1.25)
+			sm.set_shader_parameter("emission_pulse_speed", 1.8)
+			sm.set_shader_parameter("emission_pulse_amp", 0.14)
+			sm.set_shader_parameter("gi_strength", 0.0)
+			_colossus_mats.append(sm)
+			return sm
 	var rmats: Dictionary = _get_renderer_mats()
 	var raw_mh: Variant = rmats.get("molten_hearth_core", null)
 	if raw_mh is ShaderMaterial:
@@ -3135,8 +3256,25 @@ varying vec4 v_col;
 varying vec4 v_custom;
 
 float ring_band(float rw, float rad, float hw) {
-	float u = clamp(1.0 - abs(rw - rad) / hw, 0.0, 1.0);
+	float u = clamp(1.0 - abs(rw - rad) / max(hw, 0.001), 0.0, 1.0);
 	return u * u * (3.0 - 2.0 * u);
+}
+
+float rip_hash21(vec2 p) {
+	p = fract(p * vec2(127.1, 311.7));
+	p += dot(p, p + 34.23);
+	return fract(p.x * p.y);
+}
+
+float rip_vnoise(vec2 p) {
+	vec2 i = floor(p);
+	vec2 f = fract(p);
+	vec2 u = f * f * (3.0 - 2.0 * f);
+	return mix(
+		mix(rip_hash21(i), rip_hash21(i + vec2(1.0, 0.0)), u.x),
+		mix(rip_hash21(i + vec2(0.0, 1.0)), rip_hash21(i + vec2(1.0, 1.0)), u.x),
+		u.y
+	);
 }
 
 void vertex() {
@@ -3147,51 +3285,141 @@ void vertex() {
 void fragment() {
 	vec2 p = (UV - 0.5) * 2.0;
 	float r = length(p);
+	vec2 dir = p / max(r, 0.0001);
+	float ang = atan(p.y, p.x + 0.00001);
 	float prog = clamp(v_custom.x, 0.0, 1.0);
 	float mode = v_custom.y;
 	float ph = v_custom.z;
 	float add_mix = clamp(v_custom.w, 0.0, 1.0);
 
-	// Organic multi-harmonic radial distortion so adjacent puddle ripples never read as identical bullseyes
-	float ang = atan(p.y, p.x + 0.00001);
-	float wob_amp = (mode > 1.5) ? 0.028 : ((mode > 0.5) ? 0.010 : 0.044);
-	float wob = (
-		sin(ang * 2.0 + ph + TIME * 1.15) * 0.48
-		+ cos(ang * 3.0 - ph * 1.37 - TIME * 0.90) * 0.34
-		+ sin(ang * 5.0 + ph * 2.13 + TIME * 1.55) * 0.18
-	) * wob_amp;
-	float rw = max(0.0, r + wob);
-	float rw_in = max(0.0, r - wob * ((mode < 0.5) ? 0.65 : 0.0));
+	vec3 out_rgb = vec3(0.0);
+	float out_a = 0.0;
 
-	float outer_w = mix(0.105, 0.062, prog);
-	float inner_r = 0.56;
-	float outer_r = 0.82;
-	float in_weight = 0.30;
-	if (mode > 1.5) {
-		outer_w = mix(0.15, 0.09, prog);
-		inner_r = 0.50;
-		in_weight = 0.58;
-	} else if (mode > 0.5) {
-		outer_w = mix(0.085, 0.048, prog);
-		inner_r = 0.62;
-		in_weight = 0.55;
+	if (mode < 0.5) {
+		// 0.0 RIPPLE_PUDDLE: organic disturbed-water caustic shimmer (no closed cyan wire hoops)
+		float t = TIME * 1.15;
+		float wob_scale = mix(0.038, 0.072, smoothstep(0.10, 0.85, r));
+		float wob_a = (
+			sin(ang * 2.0 + ph + t * 1.45) * 0.40
+			+ cos(ang * 3.0 - ph * 1.37 - t * 1.10) * 0.28
+			+ sin(ang * 5.0 + ph * 2.13 + t * 1.85 + r * 3.0) * 0.20
+			+ cos(ang * 7.0 - ph * 0.81 - t * 1.35) * 0.12
+		) * wob_scale;
+		float wob_b = (
+			cos(ang * 2.0 - ph * 1.15 - t * 1.20) * 0.38
+			+ sin(ang * 4.0 + ph * 1.71 + t * 1.55) * 0.34
+			+ cos(ang * 6.0 - ph * 0.93 - t * 1.75 + r * 2.6) * 0.28
+		) * (wob_scale * 0.92);
+
+		float outer_w = mix(0.155, 0.105, prog);
+		float b0 = ring_band(max(0.0, r + wob_a), 0.78, outer_w);
+		b0 *= b0;
+		float b1 = ring_band(max(0.0, r + wob_b), 0.52, outer_w * 0.92);
+		b1 *= b1 * 0.20;
+
+		// Crossed trig caustic filaments & broken integer-harmonic arc segments (zero seam)
+		vec2 q = p * 4.4 + vec2(ph * 0.7, -ph * 0.5);
+		float c1 = sin(q.x * 1.30 + cos(q.y * 1.50 - t * 1.9)) * cos(q.y * 1.20 - sin(q.x * 1.40 + t * 1.6));
+		float c2 = sin((q.x + q.y) * 1.10 - t * 2.3 + ang * 2.0);
+		float caustic = smoothstep(-0.32, 0.78, c1 * 0.62 + c2 * 0.38);
+		float arc0 = smoothstep(-0.38, 0.62, sin(ang * 3.0 + ph * 1.4 + t * 0.9) * 0.56 + cos(ang * 5.0 - ph * 1.9 - t * 1.2) * 0.44);
+		float arc1 = smoothstep(-0.35, 0.68, cos(ang * 3.0 - ph * 1.7 + 1.5) * 0.54 + sin(ang * 6.0 + ph * 1.1 + t * 1.1) * 0.46);
+		float brk0 = mix(0.16, 1.0, arc0) * (0.38 + 0.62 * caustic);
+		float brk1 = mix(0.12, 0.88, arc1) * (0.34 + 0.66 * caustic);
+
+		float inner_churn = (1.0 - smoothstep(0.06, 0.48, r + wob_a * 0.6)) * mix(0.03, 0.09, caustic) * (1.0 - prog);
+		float edge_fade = 1.0 - smoothstep(0.58, 0.96, r);
+		float env = smoothstep(0.0, 0.22, prog) * (1.0 - smoothstep(0.40, 1.0, prog));
+
+		float a = clamp((b0 * brk0 + b1 * brk1 + inner_churn) * edge_fade * env * v_col.a, 0.0, 0.32);
+		vec3 deep_c = v_col.rgb * vec3(0.56, 0.70, 0.80);
+		vec3 crest_c = min(v_col.rgb * vec3(0.86, 0.92, 0.96), vec3(0.68, 0.80, 0.86));
+		vec3 col = mix(deep_c, crest_c, clamp((b0 + b1) * 0.68 + caustic * 0.32, 0.0, 1.0));
+		out_rgb = min(col * a, vec3(0.48, 0.60, 0.66));
+		out_a = a * (1.0 - add_mix) * smoothstep(0.0, 0.012, a);
+	} else if (mode < 1.5) {
+		// 1.0 RIPPLE_BELL: jagged cracked-ember pressure-front arcs + broken fracture segments + smoky dust wake
+		float rad = 0.78;
+		float jag_harm = (
+			sin(ang * 3.0 + ph * 1.13) * 0.40
+			+ cos(ang * 5.0 - ph * 1.71 + prog * 1.4) * 0.30
+			+ sin(ang * 9.0 + ph * 2.37 - prog * 2.2) * 0.18
+			+ cos(ang * 13.0 - ph * 0.91) * 0.12
+		);
+		float n_lo = rip_vnoise(dir * 4.2 + vec2(ph, prog * 0.85)) - 0.5;
+		float n_hi = rip_vnoise(dir * 12.5 + vec2(-ph * 1.3, r * 6.4 - prog * 2.6)) - 0.5;
+		float jag_amp = mix(0.070, 0.112, prog);
+		float rw = max(0.0, r + (jag_harm * 0.56 + n_lo * 0.64 + n_hi * 0.34) * jag_amp);
+
+		// Discontinuous broken angular arc mask (~40% perimeter gaps -> no flat target hoop)
+		float seg_harm = sin(ang * 4.0 + ph * 0.83) * 0.42 + cos(ang * 7.0 - ph * 1.47) * 0.33 + sin(ang * 2.0 + ph * 2.11) * 0.25;
+		float seg_n = rip_vnoise(dir * 5.4 + vec2(ph * 0.65, -prog * 0.48));
+		float arc_mask = smoothstep(0.30, 0.76, seg_n * 0.68 + (seg_harm * 0.5 + 0.5) * 0.42);
+		float crack_ridge = 1.0 - abs(rip_vnoise(dir * 15.0 + vec2(r * 10.5 - prog * 3.4, ph * 1.9)) * 2.0 - 1.0);
+		float c2 = crack_ridge * crack_ridge;
+		float c4 = c2 * c2;
+
+		// Primary serrated cracked-ember pressure front (single broken front, no inner concentric echo)
+		float hw = mix(0.056, 0.028, prog);
+		float d_front = abs(rw - rad);
+		float crest = smoothstep(hw * 1.45, 0.0, d_front) * arc_mask * (0.62 + 0.52 * (n_hi + 0.5));
+		float razor = smoothstep(hw * 0.38, 0.0, d_front) * arc_mask * (0.45 + 0.55 * crack_ridge);
+
+		// Broken angular fracture segments just behind the leading edge (staggered, heavily gapped)
+		float frag_gate = smoothstep(0.56, 0.86, rip_vnoise(dir * 6.8 + vec2(-ph * 1.1, prog * 0.35))) * smoothstep(0.18, 0.72, arc_mask + 0.22);
+		float rw_frag = max(0.0, r - (jag_harm * 0.38 - n_hi * 0.45) * 0.085);
+		float frag_band = ring_band(rw_frag, rad - mix(0.11, 0.16, prog), hw * 0.58) * frag_gate * (0.38 + 0.62 * c2) * 0.58;
+
+		// Subtle radial splinter streaks skidding across and slightly ahead of the front
+		float spl_env = smoothstep(rad - 0.14, rad - 0.01, r) * (1.0 - smoothstep(rad + 0.01, rad + 0.095, r));
+		float spl_gate = smoothstep(0.52, 0.88, rip_vnoise(dir * 21.0 + vec2(ph * 1.4, prog * 1.7)));
+		float splinters = c4 * spl_env * spl_gate * (0.35 + 0.65 * arc_mask) * 0.92;
+
+		// Faint warm smoky dust wake trailing behind the fractured arcs (chiaroscuro premul darkening)
+		float wake_env = smoothstep(rad - 0.28, rad - 0.02, rw) * (1.0 - smoothstep(rad - 0.005, rad + 0.03, rw));
+		float wake_wisp = smoothstep(0.28, 0.82, rip_vnoise(p * 6.8 - dir * (prog * 3.1) + vec2(ph, -ph * 0.7)));
+		float wake_a = wake_env * wake_wisp * (0.22 + 0.78 * arc_mask) * 0.46;
+
+		float edge_fade = 1.0 - smoothstep(0.84, 0.99, r);
+		float env = smoothstep(0.0, 0.10, prog) * (1.0 - smoothstep(0.34, 1.0, prog)) * edge_fade;
+
+		float ember_w = clamp((crest * 0.88 + frag_band + splinters) * env * v_col.a, 0.0, 0.58);
+		float smoke_a = clamp(wake_a * env * v_col.a, 0.0, 0.28);
+
+		vec3 base_c = v_col.rgb;
+		vec3 hot_c = mix(base_c, vec3(0.98, 0.72, 0.30), 0.44);
+		vec3 ember_c = mix(base_c * 0.48, base_c, smoothstep(0.06, 0.58, crest + frag_band));
+		ember_c = mix(ember_c, hot_c, clamp(razor * 0.58 + splinters * 0.80, 0.0, 0.82));
+		vec3 smoke_c = vec3(0.055, 0.032, 0.022) + base_c * 0.10;
+
+		vec3 raw_rgb = smoke_c * smoke_a + ember_c * ember_w * 1.12;
+		out_rgb = min(raw_rgb, vec3(0.92, 0.72, 0.42));
+		out_a = clamp(smoke_a + ember_w * (1.0 - add_mix), 0.0, 0.68);
+	} else {
+		// 2.0 RIPPLE_MAGMA: heavy fractured molten shock surge
+		float jag = (
+			sin(ang * 3.0 + ph * 1.2) * 0.42
+			+ cos(ang * 5.0 - ph * 1.6 - TIME * 1.1) * 0.32
+			+ sin(ang * 8.0 + ph * 2.1 + TIME * 1.5) * 0.26
+		) * 0.062;
+		float n_m = rip_vnoise(dir * 5.0 + vec2(ph, -prog * 0.9)) - 0.5;
+		float rw = max(0.0, r + jag + n_m * 0.048);
+		float arc_m = smoothstep(0.20, 0.76, rip_vnoise(dir * 4.6 + vec2(-ph * 0.8, prog * 0.6)) * 0.72 + 0.28 * (0.5 + 0.5 * sin(ang * 5.0 + ph)));
+		float outer_w = mix(0.145, 0.082, prog);
+		float b_out = ring_band(rw, 0.80, outer_w) * (0.24 + 0.76 * arc_m);
+		float wake = smoothstep(0.44, 0.78, rw) * (1.0 - smoothstep(0.78, 0.88, rw)) * smoothstep(0.32, 0.84, rip_vnoise(p * 6.0 + vec2(ph))) * 0.38 * arc_m;
+		float inner_glow = (1.0 - smoothstep(0.05, 0.44, rw)) * 0.24 * (1.0 - prog);
+		float edge_fade = 1.0 - smoothstep(0.78, 0.98, r);
+		float env = smoothstep(0.0, 0.14, prog) * (1.0 - smoothstep(0.42, 1.0, prog));
+
+		float a = clamp((b_out + wake + inner_glow) * edge_fade * env * v_col.a, 0.0, 0.64);
+		vec3 col = mix(v_col.rgb, vec3(0.98, 0.62, 0.16), clamp(b_out * 0.45 * (1.0 - prog), 0.0, 0.5));
+		out_rgb = min(col * a, vec3(0.94, 0.72, 0.32));
+		out_a = a * (1.0 - add_mix);
 	}
 
-	float b_out = ring_band(rw, outer_r, outer_w);
-	float b_in = ring_band(rw_in, inner_r, outer_w * 0.82) * in_weight;
-	float crest_mod = (mode < 0.5) ? (0.76 + 0.24 * sin(ang * 2.0 - ph * 1.9 + prog * 2.2)) : 1.0;
-	float inner_glow = (1.0 - smoothstep(0.05, 0.46, rw)) * ((mode > 1.5) ? 0.28 * (1.0 - prog) : 0.07 * (1.0 - prog));
-	float edge_fade = 1.0 - smoothstep(0.76, 0.98, r);
-	float env = smoothstep(0.0, 0.14, prog) * (1.0 - smoothstep(0.42, 1.0, prog));
-
-	float max_ra = (mode < 0.5) ? 0.46 : 0.68;
-	float a = clamp(((b_out + b_in) * crest_mod + inner_glow) * edge_fade * env * v_col.a, 0.0, max_ra);
-	vec3 col = v_col.rgb;
-	if (mode > 1.5) {
-		col = mix(col, vec3(0.98, 0.66, 0.18), clamp(b_out * 0.45 * (1.0 - prog), 0.0, 0.5));
-	}
-	ALBEDO = min(col * a, vec3(0.94, 0.90, 0.90));
-	ALPHA = a * (1.0 - add_mix);
+	ALBEDO = out_rgb;
+	ALPHA = out_a;
 }
 """
 	_shared_ripple_shader = sh

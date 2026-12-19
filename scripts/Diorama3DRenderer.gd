@@ -571,10 +571,19 @@ func _exit_tree() -> void:
 	var m_water_c: ShaderMaterial = _mats.get("water") as ShaderMaterial
 	if m_water_c != null:
 		m_water_c.set_shader_parameter("gi_tex", null)
+	var m_abyss_c: ShaderMaterial = _mats.get("abyss") as ShaderMaterial
+	if m_abyss_c != null:
+		m_abyss_c.set_shader_parameter("jitter_lut", null)
+		m_abyss_c.set_shader_parameter("has_jitter_lut", false)
 	_elec_water_mi = null
 	_elec_water_hash = -1
 	if _oil_cask_merged_mat is ShaderMaterial:
 		(_oil_cask_merged_mat as ShaderMaterial).set_shader_parameter("gi_tex", null)
+	for mv_fc in _mats.values():
+		if mv_fc is ShaderMaterial and (mv_fc as ShaderMaterial).has_meta("_d3_foundry_gi_str"):
+			var sm_fc := mv_fc as ShaderMaterial
+			sm_fc.set_shader_parameter("gi_tex", null)
+			sm_fc.set_shader_parameter("gi_strength", 0.0)
 	_rebind_gi_on_grounded_tree(clutter_root, null, Vector2(88.0, 56.0))
 	_rebind_gi_on_grounded_tree(props_root, null, Vector2(88.0, 56.0))
 	for eid_c in _mounted_actors.keys():
@@ -2202,6 +2211,10 @@ void fragment() {
 
 	var m_abyss := ShaderMaterial.new()
 	m_abyss.shader = sh_abyss
+	var jlut_init: Texture2D = AAAVisualAssets.get_voronoi_jitter_lut()
+	if jlut_init != null:
+		m_abyss.set_shader_parameter("jitter_lut", jlut_init)
+		m_abyss.set_shader_parameter("has_jitter_lut", true)
 	_mats["abyss"] = m_abyss
 
 	# Soft Gaussian Contact Shadow Decal (rich occluded boot-contact core grounding every hero, enemy & prop!)
@@ -2493,20 +2506,95 @@ void fragment() {
 	_mats["waterfall_mist"] = m_wf_mist
 	_gas_shader_mats.append(m_wf_mist)
 
-	# Dedicated cool camera-facing spray mist for non-molten SCENIC_WATERFALL plunges (keeps molten ember mist strictly on waterfall_mist!)
-	var m_wf_mist_cool: ShaderMaterial = m_wf_mist.duplicate() as ShaderMaterial
-	m_wf_mist_cool.set_shader_parameter("core_color", Color(0.84, 0.93, 0.99))
-	m_wf_mist_cool.set_shader_parameter("rim_color", Color(0.42, 0.60, 0.74))
-	m_wf_mist_cool.set_shader_parameter("shadow_color", Color(0.18, 0.28, 0.40))
-	m_wf_mist_cool.set_shader_parameter("density", 0.30)
-	m_wf_mist_cool.set_shader_parameter("glow_boost", 0.06)
-	m_wf_mist_cool.set_shader_parameter("soft_depth", 0.62)
+	# Dedicated cool camera-facing wispy aerosol spray mist for non-molten SCENIC_WATERFALL plunges (max_alpha <= 0.34, zero opaque cotton balls!)
+	var m_wf_mist_cool := ShaderMaterial.new()
+	m_wf_mist_cool.shader = _get_waterfall_mist_shader()
+	m_wf_mist_cool.render_priority = 5
+	m_wf_mist_cool.set_shader_parameter("core_color", Color(0.66, 0.78, 0.86))
+	m_wf_mist_cool.set_shader_parameter("rim_color", Color(0.32, 0.46, 0.58))
+	m_wf_mist_cool.set_shader_parameter("shadow_color", Color(0.14, 0.22, 0.32))
+	m_wf_mist_cool.set_shader_parameter("density", 0.22)
+	m_wf_mist_cool.set_shader_parameter("max_alpha", 0.28)
+	m_wf_mist_cool.set_shader_parameter("glow_boost", 0.02)
+	m_wf_mist_cool.set_shader_parameter("soft_depth", 0.90)
+	m_wf_mist_cool.set_shader_parameter("swirl_speed", 1.35)
+	m_wf_mist_cool.set_shader_parameter("rise_speed", 0.52)
 	m_wf_mist_cool.set_shader_parameter("billboard_tilt", 1.0)
 	m_wf_mist_cool.set_shader_parameter("warm_light_energy", 0.0)
 	_mats["waterfall_mist_cool"] = m_wf_mist_cool
 
 	# Preload & cache all Pillar #2 sculpted Gothic architectural & CC0 dressing meshes for MultiMesh GPU instancing!
 	_init_arch_meshes()
+
+func _get_waterfall_mist_shader() -> Shader:
+	if _mats.has("_sh_waterfall_mist_cool") and _mats["_sh_waterfall_mist_cool"] is Shader:
+		return _mats["_sh_waterfall_mist_cool"] as Shader
+	var sh := Shader.new()
+	sh.code = """shader_type spatial;
+render_mode blend_mix, depth_draw_never, cull_disabled, unshaded;
+uniform vec4 core_color : source_color = vec4(0.66, 0.78, 0.86, 1.0);
+uniform vec4 rim_color : source_color = vec4(0.32, 0.46, 0.58, 1.0);
+uniform vec4 shadow_color : source_color = vec4(0.14, 0.22, 0.32, 1.0);
+uniform float density : hint_range(0.0, 1.0) = 0.22;
+uniform float max_alpha : hint_range(0.0, 0.34) = 0.28;
+uniform float glow_boost : hint_range(0.0, 1.0) = 0.02;
+uniform float soft_depth : hint_range(0.05, 3.0) = 0.90;
+uniform float swirl_speed : hint_range(0.0, 4.0) = 1.35;
+uniform float rise_speed : hint_range(0.0, 3.0) = 0.52;
+uniform float billboard_tilt : hint_range(0.0, 1.0) = 1.0;
+uniform float warm_light_energy : hint_range(0.0, 4.0) = 0.0;
+uniform sampler2D depth_tex : hint_depth_texture, repeat_disable, filter_nearest;
+
+float hash21(vec2 p) {
+	p = fract(p * vec2(123.34, 456.21));
+	p += dot(p, p + 45.32);
+	return fract(p.x * p.y);
+}
+float vnoise(vec2 p) {
+	vec2 i = floor(p);
+	vec2 f = fract(p);
+	vec2 u = f * f * (3.0 - 2.0 * f);
+	return mix(mix(hash21(i), hash21(i + vec2(1.0, 0.0)), u.x), mix(hash21(i + vec2(0.0, 1.0)), hash21(i + vec2(1.0, 1.0)), u.x), u.y);
+}
+void vertex() {
+	if (billboard_tilt > 0.5) {
+		vec3 sc = vec3(length(MODEL_MATRIX[0].xyz), length(MODEL_MATRIX[1].xyz), max(0.001, length(MODEL_MATRIX[2].xyz)));
+		MODELVIEW_MATRIX = VIEW_MATRIX * mat4(
+			vec4(normalize(INV_VIEW_MATRIX[0].xyz) * sc.x, 0.0),
+			vec4(normalize(INV_VIEW_MATRIX[1].xyz) * sc.y, 0.0),
+			vec4(normalize(INV_VIEW_MATRIX[2].xyz) * sc.z, 0.0),
+			MODEL_MATRIX[3]
+		);
+	}
+}
+void fragment() {
+	vec2 p = UV * 2.0 - vec2(1.0);
+	float rad = length(p * vec2(0.92, 1.08));
+	float env_mask = smoothstep(1.0, 0.18, rad);
+	float t = TIME * swirl_speed;
+	vec2 q = UV * vec2(3.2, 2.6) + vec2(sin(t * 0.28) * 0.18, t * rise_speed * 0.55);
+	float n1 = vnoise(q);
+	float n2 = vnoise(q * 2.15 + vec2(n1 * 1.35 - t * 0.22, n1 * 0.85 + t * 0.36));
+	float n3 = vnoise(q * 4.60 - vec2(n2 * 1.10, t * 0.64));
+	float wisp = n1 * 0.44 + n2 * 0.34 + n3 * 0.22;
+	float tendril = smoothstep(0.30, 0.86, wisp) * (0.55 + 0.45 * sin((UV.x * 5.4 + wisp * 3.2) + t * 0.6));
+	float aerosol = env_mask * mix(smoothstep(0.24, 0.82, wisp), tendril, 0.52);
+
+	float raw_d = textureLod(depth_tex, SCREEN_UV, 0.0).r;
+	vec4 upos = INV_PROJECTION_MATRIX * vec4(SCREEN_UV * 2.0 - 1.0, raw_d, 1.0);
+	float scene_z = -upos.z / max(0.0001, upos.w);
+	float frag_z = -VERTEX.z;
+	float depth_fade = clamp((scene_z - frag_z) / max(0.08, soft_depth), 0.0, 1.0);
+
+	vec3 col = mix(shadow_color.rgb, rim_color.rgb, smoothstep(0.18, 0.62, wisp));
+	col = mix(col, core_color.rgb, smoothstep(0.54, 0.94, wisp) * (1.0 - rad * 0.45));
+	col += core_color.rgb * (glow_boost + warm_light_energy * 0.04);
+	ALBEDO = clamp(col, vec3(0.0), vec3(0.88));
+	ALPHA = min(aerosol * density * 1.35 * depth_fade, min(max_alpha, 0.34));
+}
+"""
+	_mats["_sh_waterfall_mist_cool"] = sh
+	return sh
 
 func _build_gas_shader_mat(sh_gas: Shader, smoke_vol_tex: Texture2D, cfg: Dictionary) -> ShaderMaterial:
 	var mat := ShaderMaterial.new()
@@ -3603,7 +3691,14 @@ func apply_biome(biome: Dictionary) -> void:
 			sm.set_shader_parameter("moss_amount", 0.0)
 			sm.set_shader_parameter("wet_sheen", 0.0)
 		elif sm == m_wcap_b:
-			sm.set_shader_parameter("biome_tint", Vector3(st_c.r * 0.88, st_c.g * 0.90, st_c.b * 0.96))
+			if chap >= 5:
+				sm.set_shader_parameter("biome_tint", Vector3(st_c.r * 1.12, st_c.g * 1.15, st_c.b * 1.22))
+				sm.set_shader_parameter("rough_bias", 0.48)
+				sm.set_shader_parameter("normal_depth", 0.90)
+			else:
+				sm.set_shader_parameter("biome_tint", Vector3(st_c.r * 0.88, st_c.g * 0.90, st_c.b * 0.96))
+				sm.set_shader_parameter("rough_bias", 0.48)
+				sm.set_shader_parameter("normal_depth", 1.15)
 			sm.set_shader_parameter("moss_tint", Vector3(ms_c.r, ms_c.g, ms_c.b))
 			sm.set_shader_parameter("moss_amount", 0.0)
 			sm.set_shader_parameter("wet_sheen", 0.0)
@@ -3671,13 +3766,19 @@ func apply_biome(biome: Dictionary) -> void:
 	if _mats.has("iron") and _mats["iron"] is ShaderMaterial:
 		var m_ir := _mats["iron"] as ShaderMaterial
 		m_ir.set_shader_parameter("foundry_mode", f_mode)
+		m_ir.set_shader_parameter("base_tint", Color(0.18, 0.19, 0.22) if chap >= 5 else Color(0.22, 0.24, 0.28))
 		m_ir.set_shader_parameter("soot_tint", Color(0.036, 0.032, 0.034) if chap >= 5 else Color(0.060, 0.068, 0.078))
-		m_ir.set_shader_parameter("edge_tint", Color(0.68, 0.52, 0.42) if chap >= 5 else Color(0.56, 0.60, 0.68))
+		m_ir.set_shader_parameter("edge_tint", Color(0.46, 0.44, 0.42) if chap >= 5 else Color(0.56, 0.60, 0.68))
+		m_ir.set_shader_parameter("roughness_base", 0.58 if chap >= 5 else 0.36)
+		m_ir.set_shader_parameter("metallic_val", 0.60 if chap >= 5 else 0.88)
 	if _mats.has("brass") and _mats["brass"] is ShaderMaterial:
 		var m_br := _mats["brass"] as ShaderMaterial
 		m_br.set_shader_parameter("foundry_mode", f_mode)
+		m_br.set_shader_parameter("base_tint", Color(0.38, 0.28, 0.14) if chap >= 5 else Color(0.52, 0.40, 0.21))
 		m_br.set_shader_parameter("soot_tint", Color(0.048, 0.036, 0.030) if chap >= 5 else Color(0.080, 0.068, 0.055))
-		m_br.set_shader_parameter("edge_tint", Color(0.96, 0.78, 0.44) if chap >= 5 else Color(0.86, 0.74, 0.48))
+		m_br.set_shader_parameter("edge_tint", Color(0.72, 0.58, 0.32) if chap >= 5 else Color(0.86, 0.74, 0.48))
+		m_br.set_shader_parameter("roughness_base", 0.50 if chap >= 5 else 0.34)
+		m_br.set_shader_parameter("metallic_val", 0.68 if chap >= 5 else 0.82)
 
 	if _mats.has("mote"):
 		if chap >= 5:
@@ -3757,6 +3858,27 @@ func has_door_runner_at(p: Vector2i) -> bool:
 	if drt is Dictionary:
 		return (drt as Dictionary).has(p)
 	return false
+
+func has_floor_grate_at(p: Vector2i) -> bool:
+	var gs: Variant = _level_data.get("grate_set")
+	if gs is Dictionary and (gs as Dictionary).has(p):
+		return true
+	var gt: Variant = _level_data.get("grate_tiles")
+	if gt is Dictionary and (gt as Dictionary).has(p):
+		return true
+	var am: Variant = _level_data.get("_arch_meta")
+	if am is Dictionary:
+		var am_gs: Variant = (am as Dictionary).get("grate_set")
+		if am_gs is Dictionary and (am_gs as Dictionary).has(p):
+			return true
+	return false
+
+func get_audio_listener_focus_2d_and_yaw() -> Dictionary:
+	return {
+		"wpos": Vector2(_cam_focus_3d.x, _cam_focus_3d.z) / SCALE_2D_TO_3D,
+		"yaw_deg": _cam_yaw_deg,
+		"active": active and is_instance_valid(cam3d),
+	}
 
 func sync_carpet_burn_texture() -> void:
 	_carpet_burn_dirty = false
@@ -4223,6 +4345,29 @@ func _collect_mesh_xfs_recursive(node: Node, parent_xf: Transform3D, out: Array)
 		_collect_mesh_xfs_recursive(ch, cur_xf, out)
 
 func _consolidate_oil_cask_prop(prop_root_n: Node3D, tint: Color, grime_str: float) -> bool:
+	var is_f_oc: bool = _current_chapter() >= 5
+	if is_f_oc:
+		# Ch. V+ Foundry swap: riveted dark-iron/charred-stave foundry_pitch_cask.glb (1 surf ["cask"], Ch. I-IV oil_cask.glb untouched!).
+		var pitch_mesh: ArrayMesh = _mats.get("_mesh_foundry_oil_cask_prop") as ArrayMesh
+		if pitch_mesh == null:
+			pitch_mesh = Builder._load_foundry_glb_mesh("res://models/foundry/foundry_pitch_cask.glb")
+			if pitch_mesh != null:
+				_mats["_mesh_foundry_oil_cask_prop"] = pitch_mesh
+		if pitch_mesh != null:
+			if _oil_cask_merged_mat == null or not _oil_cask_merged_chap_foundry:
+				_oil_cask_merged_chap_foundry = true
+				_oil_cask_merged_mat = Builder._make_foundry_trim_mat(_mats, "_fmat_foundry_trim_oil_cask", 0.62, 0.44)
+			for old_ch_f in prop_root_n.get_children():
+				prop_root_n.remove_child(old_ch_f)
+				old_ch_f.queue_free()
+			var pitch_mi := MeshInstance3D.new()
+			pitch_mi.name = "OilCaskConsolidatedMesh"
+			pitch_mi.mesh = pitch_mesh
+			pitch_mi.material_override = _oil_cask_merged_mat
+			pitch_mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+			pitch_mi.lod_bias = 0.45
+			prop_root_n.add_child(pitch_mi)
+			return true
 	# oil_cask.glb ships as 4 child MeshInstance3Ds all sharing the exact same single wine_barrel_01 material!
 	# Consolidating once into 1 cached single-surface ArrayMesh + 1 shared grounded PBR ShaderMaterial cuts 28 -> 7 draws!
 	var entries: Array = []
@@ -4258,9 +4403,8 @@ func _consolidate_oil_cask_prop(prop_root_n: Node3D, tint: Color, grime_str: flo
 			for si in range(mi.mesh.get_surface_count()):
 				st_oc.append_from(mi.mesh, si, xf)
 		_oil_cask_merged_mesh = st_oc.commit()
-	var is_f_oc: bool = _current_chapter() >= 5
-	if _oil_cask_merged_mat == null or _oil_cask_merged_chap_foundry != is_f_oc:
-		_oil_cask_merged_chap_foundry = is_f_oc
+	if _oil_cask_merged_mat == null or _oil_cask_merged_chap_foundry != false:
+		_oil_cask_merged_chap_foundry = false
 		if _grounded_pbr_shader != null:
 			var oc_has_vc: bool = (_oil_cask_merged_mesh != null and _oil_cask_merged_mesh.get_surface_count() > 0 and (_oil_cask_merged_mesh.surface_get_format(0) & Mesh.ARRAY_FORMAT_COLOR) != 0)
 			_oil_cask_merged_mat = _make_grounded_shader_mat(first_std, tint, grime_str, false, 0.0, oc_has_vc)
@@ -4441,69 +4585,105 @@ func _ensure_entity_mounted(e: Dictionary) -> void:
 	if is_instance_valid(raw_prig):
 		var prig: SubViewport = raw_prig as SubViewport
 		if not _mounted_props.has(eid):
-			var pr: Variant = prig.get("prop_root")
-			if is_instance_valid(pr):
-				var prop_root_n: Node3D = pr as Node3D
-				var mount_p := Node3D.new()
-				mount_p.name = "Prop_%s" % eid
-				props_root.add_child(mount_p)
-				var orig_psc: Vector3 = prop_root_n.scale
-				prop_root_n.reparent(mount_p, false)
-				prop_root_n.position = Vector3.ZERO
-				var pkind: String = str(e.get("prop_kind", ""))
-				var psc: float = 1.24 if pkind == "CRUMBLING_PILLAR" else (1.04 if pkind == "BRAZIER" else 0.96)
-				prop_root_n.scale = orig_psc * psc
-				# Batched radial contact shadow rendered via shared EntityContactShadowsMM3D (Layer 2, 0 extra MIs!)
-				var p_sh_r: float = 0.95 if pkind == "CRUMBLING_PILLAR" else (0.78 if pkind in ["BOULDER", "BRAZIER", "ANVIL"] else 0.66)
-				# Apply unified dark-fantasy grounded PBR shader (bottom-up damp grime + cohesive rim)
-				# calibrated directly to cathedral masonry exposure, while preserving crystal_mesh interactive hooks!
-				var skip_c: Variant = prig.get("crystal_mesh")
-				var skip_n: Node = (skip_c as Node) if is_instance_valid(skip_c) else null
-				var p_tint := Color(0.84, 0.82, 0.84)
-				var p_grime: float = 0.54
-				var consolidated_cask: bool = false
-				if pkind == "OIL_CASK":
-					p_tint = Color(1.14, 1.04, 0.95)
-					p_grime = 0.56
-					consolidated_cask = _consolidate_oil_cask_prop(prop_root_n, p_tint, p_grime)
-				elif pkind == "BOULDER":
-					p_tint = Color(1.06, 1.06, 1.10)
-					p_grime = 0.0 # Rolling spherical boulder -> unified rim only, no frozen bottom stripe!
-				elif pkind == "CRUMBLING_PILLAR":
-					p_tint = Color(0.56, 0.55, 0.59) # Matches weathered dark cathedral pilasters & ashlar walls!
-					p_grime = 0.64
-				elif pkind == "FORGE_ANVIL":
-					p_tint = Color(0.76, 0.74, 0.78)
-					p_grime = 0.58
-				elif pkind in ["PRISM", "ARC_PYLON"]:
-					p_tint = Color(0.72, 0.70, 0.74)
-					p_grime = 0.56
-					# Tune Gothic Prism sapphire mirror crystal so AgX exposure preserves deep royal sapphire facets (zero washed-out silver glare!)
-					if pkind == "PRISM" and skip_n != null:
-						_tune_prism_mirror_material(skip_n)
-				if not consolidated_cask:
-					_apply_grounded_pbr_to_tree(prop_root_n, p_tint, p_grime, false, 0.0, skip_n)
-				# Activate Godot LOD1/LOD2 on high-poly sculpted props for massive main+shadow triangle savings!
-				if pkind in ["CRUMBLING_PILLAR", "BRAZIER", "OIL_CASK", "PRISM", "BOULDER"]:
-					_set_lod_bias_recursive(prop_root_n, 0.45)
-				# Macro-only shadow hygiene: keep shadows strictly on tall/heavy silhouettes (Pillar & Boulder); small grounded props use contact_shadow!
-				if pkind not in ["CRUMBLING_PILLAR", "BOULDER"]:
-					_disable_shadows_recursive(prop_root_n)
-				if prig.has_method("set_mounted_in_3d"):
-					prig.call("set_mounted_in_3d", true)
-				else:
-					prig.render_target_update_mode = SubViewport.UPDATE_DISABLED
-					_set_subviewport_lights_visible(prig, false)
+			var pkind_pre: String = str(e.get("prop_kind", ""))
+			var braz_mesh_f: Mesh = _load_foundry_glb_mesh("res://models/foundry/foundry_brazier.glb") if (pkind_pre in ["BRAZIER", "SNUFFED_BRAZIER"] and _current_chapter() >= 5) else null
+			if braz_mesh_f != null:
+				# Ch. V+ Foundry brazier swap: sculpted forged-iron rib basket + blackbody coal bed (1 MI vs 2, preserves BrazierFlamesMM3D & 30s-3!).
+				var mount_b := Node3D.new()
+				mount_b.name = "Prop_%s" % eid
+				props_root.add_child(mount_b)
+				var body_b := Node3D.new()
+				var bsc_f := Vector3(1.12, 1.15, 1.12)
+				body_b.scale = bsc_f
+				mount_b.add_child(body_b)
+				var bz_mi := MeshInstance3D.new()
+				bz_mi.name = "FoundryBrazierMesh"
+				bz_mi.mesh = braz_mesh_f
+				bz_mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+				bz_mi.layers = 2
+				var bz_trim_m: Material = Builder._make_foundry_trim_mat(_mats, "_fmat_foundry_trim_prop", 0.62, 0.44)
+				var bz_emit_m: Material = Builder._make_foundry_trim_emit_mat(_mats, "_fmat_foundry_trim_emit", 1.25, 0.45)
+				var is_bz_lit: bool = (pkind_pre == "BRAZIER" and bool(e.get("lit", true)) and not bool(e.get("tipped", false)))
+				_apply_foundry_slot_mats(bz_mi, {"iron": bz_trim_m, "ember": bz_emit_m if is_bz_lit else bz_trim_m}, [bz_trim_m, bz_emit_m if is_bz_lit else bz_trim_m])
+				body_b.add_child(bz_mi)
+				prig.render_target_update_mode = SubViewport.UPDATE_DISABLED
+				_set_subviewport_lights_visible(prig, false)
 				_mounted_props[eid] = {
-					"mount": mount_p,
-					"prop_rig3d": prig,
-					"prop_root": prop_root_n,
+					"mount": mount_b,
+					"prop_rig3d": null,
+					"prop_root": body_b,
 					"shadow_disc": null,
-					"shadow_radius": p_sh_r,
-					"orig_scale": orig_psc,
+					"shadow_radius": 0.78,
+					"orig_scale": bsc_f,
 					"braz_flame": null,
-					"is_brazier": (pkind == "BRAZIER"),
+					"is_brazier": true,
+					"foundry_brazier_mi": bz_mi,
+					"foundry_brazier_lit": is_bz_lit,
 				}
+			else:
+				var pr: Variant = prig.get("prop_root")
+				if is_instance_valid(pr):
+					var prop_root_n: Node3D = pr as Node3D
+					var mount_p := Node3D.new()
+					mount_p.name = "Prop_%s" % eid
+					props_root.add_child(mount_p)
+					var orig_psc: Vector3 = prop_root_n.scale
+					prop_root_n.reparent(mount_p, false)
+					prop_root_n.position = Vector3.ZERO
+					var pkind: String = str(e.get("prop_kind", ""))
+					var psc: float = 1.24 if pkind == "CRUMBLING_PILLAR" else (1.04 if pkind == "BRAZIER" else 0.96)
+					prop_root_n.scale = orig_psc * psc
+					# Batched radial contact shadow rendered via shared EntityContactShadowsMM3D (Layer 2, 0 extra MIs!)
+					var p_sh_r: float = 0.95 if pkind == "CRUMBLING_PILLAR" else (0.78 if pkind in ["BOULDER", "BRAZIER", "ANVIL"] else 0.66)
+					# Apply unified dark-fantasy grounded PBR shader (bottom-up damp grime + cohesive rim)
+					# calibrated directly to cathedral masonry exposure, while preserving crystal_mesh interactive hooks!
+					var skip_c: Variant = prig.get("crystal_mesh")
+					var skip_n: Node = (skip_c as Node) if is_instance_valid(skip_c) else null
+					var p_tint := Color(0.84, 0.82, 0.84)
+					var p_grime: float = 0.54
+					var consolidated_cask: bool = false
+					if pkind == "OIL_CASK":
+						p_tint = Color(1.14, 1.04, 0.95)
+						p_grime = 0.56
+						consolidated_cask = _consolidate_oil_cask_prop(prop_root_n, p_tint, p_grime)
+					elif pkind == "BOULDER":
+						p_tint = Color(1.06, 1.06, 1.10)
+						p_grime = 0.0 # Rolling spherical boulder -> unified rim only, no frozen bottom stripe!
+					elif pkind == "CRUMBLING_PILLAR":
+						p_tint = Color(0.56, 0.55, 0.59) # Matches weathered dark cathedral pilasters & ashlar walls!
+						p_grime = 0.64
+					elif pkind == "FORGE_ANVIL":
+						p_tint = Color(0.76, 0.74, 0.78)
+						p_grime = 0.58
+					elif pkind in ["PRISM", "ARC_PYLON"]:
+						p_tint = Color(0.72, 0.70, 0.74)
+						p_grime = 0.56
+						# Tune Gothic Prism sapphire mirror crystal so AgX exposure preserves deep royal sapphire facets (zero washed-out silver glare!)
+						if pkind == "PRISM" and skip_n != null:
+							_tune_prism_mirror_material(skip_n)
+					if not consolidated_cask:
+						_apply_grounded_pbr_to_tree(prop_root_n, p_tint, p_grime, false, 0.0, skip_n)
+					# Activate Godot LOD1/LOD2 on high-poly sculpted props for massive main+shadow triangle savings!
+					if pkind in ["CRUMBLING_PILLAR", "BRAZIER", "OIL_CASK", "PRISM", "BOULDER"]:
+						_set_lod_bias_recursive(prop_root_n, 0.45)
+					# Macro-only shadow hygiene: keep shadows strictly on tall/heavy silhouettes (Pillar & Boulder); small grounded props use contact_shadow!
+					if pkind not in ["CRUMBLING_PILLAR", "BOULDER"]:
+						_disable_shadows_recursive(prop_root_n)
+					if prig.has_method("set_mounted_in_3d"):
+						prig.call("set_mounted_in_3d", true)
+					else:
+						prig.render_target_update_mode = SubViewport.UPDATE_DISABLED
+						_set_subviewport_lights_visible(prig, false)
+					_mounted_props[eid] = {
+						"mount": mount_p,
+						"prop_rig3d": prig,
+						"prop_root": prop_root_n,
+						"shadow_disc": null,
+						"shadow_radius": p_sh_r,
+						"orig_scale": orig_psc,
+						"braz_flame": null,
+						"is_brazier": (pkind == "BRAZIER"),
+					}
 	elif e.get("kind") == "PROP" and str(e.get("prop_kind", "")) in ["SHRINE", "CROWN"] and not _mounted_props.has(eid):
 		# 3. Sculpted Multi-Tier Gothic Reliquary Leyline Shrine & Ornate Gilded Victory Crown (Ch. 5+ uses foundry_shrine.glb + foundry_shrine_crystal.glb!)
 		var pk_sp: String = str(e.get("prop_kind", ""))
@@ -4522,18 +4702,26 @@ func _ensure_entity_mounted(e: Dictionary) -> void:
 		var crystal_mesh_f: Mesh = _load_foundry_glb_mesh("res://models/foundry/foundry_shrine_crystal.glb") if shrine_mesh_f != null else null
 		if shrine_mesh_f != null and crystal_mesh_f != null:
 			is_foundry_shrine = true
-			var basalt_s: Material = _get_foundry_basalt_mat()
+			var shrine_trim_m: Material = Builder._make_foundry_trim_mat(_mats, "_fmat_foundry_trim_prop", 0.62, 0.44)
 			ped_s.name = "FoundryShrinePedestal"
 			ped_s.mesh = shrine_mesh_f
-			_apply_foundry_slot_mats(ped_s, {"stone": basalt_s, "iron": _mats.get("iron"), "brass": _mats.get("brass")}, [basalt_s, _mats.get("iron"), _mats.get("brass")])
+			_apply_foundry_slot_mats(ped_s, {"stone": shrine_trim_m, "iron": shrine_trim_m, "brass": shrine_trim_m}, [shrine_trim_m, shrine_trim_m, shrine_trim_m])
 			ped_s.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 			body_s.add_child(ped_s)
-			orb_mat.albedo_color = Color(0.56, 0.24, 0.92)
+			orb_mat.albedo_color = Color(0.28, 0.10, 0.38)
 			orb_mat.emission_enabled = true
-			orb_mat.emission = Color(0.62, 0.26, 0.98)
-			orb_mat.emission_energy_multiplier = 1.15
-			orb_mat.roughness = 0.14
-			orb_mat.metallic = 0.18
+			orb_mat.emission = Color(0.36, 0.06, 0.72)
+			orb_mat.emission_energy_multiplier = 0.38
+			orb_mat.roughness = 0.18
+			orb_mat.metallic = 0.35
+			orb_mat.metallic_specular = 0.90
+			orb_mat.clearcoat_enabled = true
+			orb_mat.clearcoat = 0.65
+			orb_mat.clearcoat_roughness = 0.12
+			orb_mat.rim_enabled = true
+			orb_mat.rim = 0.32
+			orb_mat.rim_tint = 0.50
+			orb_mat.backlight_enabled = false
 			orb_mat.vertex_color_use_as_albedo = false
 			orb_mi.name = "ShrineCrystalPivot"
 			orb_mi.mesh = crystal_mesh_f
@@ -4794,12 +4982,13 @@ func _build_chandeliers_3d() -> void:
 			static_rig_mi.layers = 2
 			root.add_child(static_rig_mi)
 
-			# 1b. Sculpted Overhead Gantry Trolley (creeping child of LadleCarriage; 1 MI, COLOR_0 preserved via shader overrides!)
+			# 1b. Sculpted Overhead Gantry Trolley (creeping child of LadleCarriage; 1 MI, 2 surfaces preserved for 30ae-2, unified foundry_trim PBR!)
+			var ladle_trim_m: Material = Builder._make_foundry_trim_mat(_mats, "_fmat_foundry_trim_hang", 0.0, 0.44, 0.0, 0.38, 0.14, 0.22)
 			if trolley_glb != null and carriage != null:
 				var trolley_mi := MeshInstance3D.new()
 				trolley_mi.name = "LadleTrolley"
 				trolley_mi.mesh = trolley_glb
-				_apply_foundry_slot_mats(trolley_mi, {"iron": ladle_rig_iron, "brass": _mats["brass"]}, [ladle_rig_iron, _mats["brass"]])
+				_apply_foundry_slot_mats(trolley_mi, {"iron": ladle_trim_m, "brass": ladle_trim_m}, [ladle_trim_m, ladle_trim_m])
 				trolley_mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 				trolley_mi.layers = 2
 				carriage.add_child(trolley_mi)
@@ -4834,8 +5023,8 @@ func _build_chandeliers_3d() -> void:
 				ladle_mi.mesh = ladle_glb
 				_apply_foundry_slot_mats(
 					ladle_mi,
-					{"iron": ladle_rig_iron, "stone": basalt_m, "molten": ladle_molten_mat, "brass": _mats["brass"]},
-					[ladle_rig_iron, basalt_m, ladle_molten_mat, _mats["brass"]]
+					{"iron": ladle_trim_m, "stone": ladle_trim_m, "molten": ladle_molten_mat, "brass": ladle_trim_m},
+					[ladle_trim_m, ladle_trim_m, ladle_molten_mat, ladle_trim_m]
 				)
 			else:
 				var st_pot_i := SurfaceTool.new(); st_pot_i.begin(Mesh.PRIMITIVE_TRIANGLES)
@@ -5550,7 +5739,8 @@ func _sync_entities_3d(_delta: float) -> void:
 			if is_instance_valid(pr_n):
 				var pn3 := pr_n as Node3D
 				var tip_dy: float = float(e.get("tipped_drop_y", 0.0)) if bool(e.get("tipped", false)) else 0.0
-				pn3.position.y = hz_3d + tip_dy
+				var seat_dy: float = -0.18 if (pk_p == "BOULDER" and not over_chasm and _current_chapter() >= 5) else 0.0
+				pn3.position.y = hz_3d + tip_dy + seat_dy
 				if pk_p != "BOULDER":
 					pn3.rotation.x = t_pitch
 					pn3.rotation.z = t_roll
@@ -5571,6 +5761,16 @@ func _sync_entities_3d(_delta: float) -> void:
 				var prad_p: float = float(pd.get("shadow_radius", 0.66)) * pssc_p
 				mm_sh.set_instance_transform(sh_idx, Transform3D(Basis.from_scale(Vector3(prad_p, 1.0, prad_p)), Vector3(pos3.x, psh_y, pos3.z)))
 				sh_idx += 1
+			if pd.has("foundry_brazier_mi"):
+				var bz_lit_now: bool = (pk_p == "BRAZIER" and bool(e.get("lit", true)) and not bool(e.get("tipped", false)))
+				if bz_lit_now != bool(pd.get("foundry_brazier_lit", true)):
+					pd["foundry_brazier_lit"] = bz_lit_now
+					var bz_mi_u := pd.get("foundry_brazier_mi") as MeshInstance3D
+					if is_instance_valid(bz_mi_u) and bz_mi_u.mesh != null:
+						var bz_m_new: Material = Builder._make_foundry_trim_emit_mat(_mats, "_fmat_foundry_trim_emit", 1.25, 0.45) if bz_lit_now else Builder._make_foundry_trim_mat(_mats, "_fmat_foundry_trim_prop", 0.62, 0.44)
+						for bsi_u in range(bz_mi_u.mesh.get_surface_count()):
+							if bz_mi_u.mesh.surface_get_name(bsi_u).strip_edges().to_lower() == "ember":
+								bz_mi_u.set_surface_override_material(bsi_u, bz_m_new)
 			if bool(pd.get("is_brazier", false)) and vis_alive_p and bool(e.get("lit", true)) and not bool(e.get("tipped", false)):
 				var bfp := Vector3(pos3.x, pos3.y + 0.78 + hz_3d, pos3.z)
 				var bf_flare: float = _get_wow_brazier_flare_weight()
@@ -5595,11 +5795,15 @@ func _sync_entities_3d(_delta: float) -> void:
 					orb_n.set_meta("used", is_used_sh)
 					if is_used_sh:
 						orb_n.position.y = 1.12
-						smat_o.albedo_color = Color(0.24, 0.25, 0.30)
+						smat_o.albedo_color = Color(0.18, 0.18, 0.22)
 						smat_o.emission_enabled = false
+						smat_o.rim_enabled = false
+						smat_o.backlight_enabled = false
 					else:
-						smat_o.albedo_color = Color(0.56, 0.24, 0.92)
+						smat_o.albedo_color = Color(0.28, 0.10, 0.38)
 						smat_o.emission_enabled = true
+						smat_o.rim_enabled = true
+						smat_o.backlight_enabled = false
 				elif is_used_sh:
 					orb_n.position.y = 1.16
 					smat_o.albedo_color = Color(0.24, 0.25, 0.30)
@@ -6890,8 +7094,8 @@ func _sync_dynamic_architecture_3d(delta: float) -> void:
 		var cb_pos: Vector2i = cb_i.get("pos", Vector2i(-1, -1))
 		var is_quenched: bool = has_q_beds and (q_beds as Dictionary).has(cb_pos)
 		var is_colossus_cb: bool = bool(cb_i.get("is_colossus_mold", false))
-		var tgt_cool: float = 1.0 if is_quenched else ((0.02 if is_overstoking else 0.20) if is_colossus_cb else 0.0)
-		var prev_cool: float = float(cb_i.get("cool_t", tgt_cool if delta <= 0.0 else (0.20 if is_colossus_cb else 0.0)))
+		var tgt_cool: float = 1.0 if is_quenched else ((0.10 if is_overstoking else 0.28) if is_colossus_cb else 0.0)
+		var prev_cool: float = float(cb_i.get("cool_t", tgt_cool if delta <= 0.0 else (0.28 if is_colossus_cb else 0.0)))
 		var cool_t: float = tgt_cool if delta <= 0.0 else lerpf(prev_cool, tgt_cool, minf(1.0, delta * 2.2))
 		if (prev_cool < 0.75) != (cool_t < 0.75):
 			_mote_plume_anchors_dirty = true
@@ -6900,7 +7104,7 @@ func _sync_dynamic_architecture_3d(delta: float) -> void:
 		if cb_mat is ShaderMaterial:
 			(cb_mat as ShaderMaterial).set_shader_parameter("cool_blend", cool_t)
 			if is_colossus_cb:
-				(cb_mat as ShaderMaterial).set_shader_parameter("bellows_pulse", lerpf(0.92, 1.16, _bellows_pulse) if is_overstoking else lerpf(0.46, 0.78, _bellows_pulse))
+				(cb_mat as ShaderMaterial).set_shader_parameter("bellows_pulse", lerpf(0.68, 0.88, _bellows_pulse) if is_overstoking else lerpf(0.24, 0.44, _bellows_pulse))
 			else:
 				(cb_mat as ShaderMaterial).set_shader_parameter("bellows_pulse", lerpf(0.95, 1.40, _bellows_pulse) if is_overstoking else lerpf(0.42, 0.92, _bellows_pulse))
 		var haze_n: Variant = cb_i.get("haze_node")
@@ -6963,13 +7167,14 @@ func _sync_dynamic_architecture_3d(delta: float) -> void:
 		var sc_pos: Vector2i = sc_d.get("pos", Vector2i(-1, -1))
 		(sc_root as Node3D).visible = m.intro_pan_active or m.is_tile_known(sc_pos) or m.is_tile_known(m.stairs_pos)
 		var pulse_sl: float = 0.85 + 0.15 * sin(_time * (4.6 if is_sl_open else 2.6) + float(int(sc_d.get("idx", 0))) * 1.4)
+		var is_f_sc_d: bool = (_current_chapter() >= 5)
 		if is_sl_open:
-			sc_mat.albedo_color = Color(0.24, 0.90, 0.80)
-			sc_mat.emission = Color(0.20, 0.88, 0.78)
-			sc_mat.emission_energy_multiplier = 2.45 * pulse_sl
+			sc_mat.albedo_color = Color(0.14, 0.78, 0.68) if is_f_sc_d else Color(0.24, 0.90, 0.80)
+			sc_mat.emission = Color(0.12, 0.90, 0.78) if is_f_sc_d else Color(0.20, 0.88, 0.78)
+			sc_mat.emission_energy_multiplier = (1.85 if is_f_sc_d else 2.45) * pulse_sl
 		else:
-			sc_mat.albedo_color = Color(0.76, 0.22, 0.10)
-			sc_mat.emission = Color(0.92, 0.24, 0.10)
+			sc_mat.albedo_color = Color(0.36, 0.09, 0.02) if is_f_sc_d else Color(0.76, 0.22, 0.10)
+			sc_mat.emission = Color(0.98, 0.28, 0.025) if is_f_sc_d else Color(0.92, 0.24, 0.10)
 			sc_mat.emission_energy_multiplier = 1.15 * pulse_sl
 		var bgem: Variant = sc_d.get("beacon_gem")
 		if is_instance_valid(bgem):
@@ -9172,6 +9377,15 @@ func _draw_micro_hud() -> void:
 	var excl_w: float = disp_font.get_string_size("!", HORIZONTAL_ALIGNMENT_LEFT, -1, 9).x
 	var quest_w: float = disp_font.get_string_size("?", HORIZONTAL_ALIGNMENT_LEFT, -1, 9).x
 	var ov_pulse: float = 0.5 + 0.5 * sin(_time * 6.5)
+	var banner_active: bool = false
+	var banner_rect := Rect2()
+	var wow_ui_ref: Variant = m.get("wow_ui")
+	if is_instance_valid(wow_ui_ref) and wow_ui_ref is Control:
+		var wow_ctrl: Control = wow_ui_ref as Control
+		if wow_ctrl.has_method("is_boss_banner_active") and bool(wow_ctrl.call("is_boss_banner_active")):
+			banner_active = true
+			if wow_ctrl.has_method("get_boss_banner_rect"):
+				banner_rect = wow_ctrl.call("get_boss_banner_rect", 8.0) as Rect2
 	for e in m.entities:
 		var hp: int = int(e.get("hp", 0))
 		var max_hp: int = maxi(1, int(e.get("max_hp", 1)))
@@ -9205,6 +9419,12 @@ func _draw_micro_hud() -> void:
 
 		var bx: float = sp.x - bar_w * 0.5
 		var by: float = sp.y - 9.0
+		if banner_active:
+			var plate_top: float = by - (21.0 if is_ov else 18.0)
+			var plate_w: float = maxf(bar_w + 10.0, ((15.0 if crown_tex != null else 0.0) + ov_lbl_w + 26.0) if is_ov else bar_w + 10.0)
+			var plate_rect := Rect2(sp.x - plate_w * 0.5, plate_top, plate_w, (by + bar_h + 6.0) - plate_top)
+			if (is_ov and str(e.get("alert", "UNWARY")) == "HOSTILE") or (banner_rect.size.x > 0.0 and banner_rect.intersects(plate_rect)):
+				continue
 		var rim_col: Color = Color(0.86, 0.68, 0.28, 0.94) if (is_ov or sz_t >= 2) else Color(0.50, 0.41, 0.31, 0.90)
 		# 2-pass soft drop shadow separating bars cleanly from both obsidian stone and furnace glare
 		_overlay_ctrl.draw_rect(Rect2(bx - 3.5, by - 2.0, bar_w + 7.0, bar_h + 7.5), Color(0.0, 0.0, 0.0, 0.26))
@@ -9370,7 +9590,7 @@ func _draw_micro_hud() -> void:
 		var pop_boost: float = 1.0 + (1.0 - smoothstep(0.0, 0.16, t_p)) * (0.42 if is_big else 0.24)
 		var fsz: int = clampi(int(round((17.0 if is_big else 15.0) * pop_boost)), 14, 24)
 		var tw_p: float = pop_font.get_string_size(txt_p, HORIZONTAL_ALIGNMENT_LEFT, -1, fsz).x
-		var draw_p := Vector2(sp_p.x - tw_p * 0.5, sp_p.y)
+		var draw_p := Vector2(sp_p.x - tw_p * 0.5, sp_p.y - float(pd.get("y_off_px", 0.0)))
 		# Crisp 4-way dark outline + bright vibrant popup fill
 		var sh_c := Color(0.0, 0.0, 0.0, alpha_p * 0.94)
 		_overlay_ctrl.draw_string(pop_font, draw_p + Vector2(1.5, 1.5), txt_p, HORIZONTAL_ALIGNMENT_LEFT, -1, fsz, sh_c)
@@ -9613,14 +9833,15 @@ func _seed_obstacle_pbr_mats() -> void:
 	if m == null or m.obstacles_sys == null or not (m.obstacles_sys._shared_mats_3d is Dictionary):
 		return
 	var om: Dictionary = m.obstacles_sys._shared_mats_3d
+	var is_f_om: bool = (_current_chapter() >= 5)
 	var specs: Array = [
 		["throttle_crimson", Color(0.24, 0.16, 0.16), 0.76, 0.42, Color(0.28, 0.08, 0.05), 0.14],
-		["damper_idle", Color(0.42, 0.22, 0.10), 0.28, 0.34, Color(0.92, 0.40, 0.10), 0.62],
+		["damper_idle", Color(0.32, 0.16, 0.06) if is_f_om else Color(0.42, 0.22, 0.10), 0.30 if is_f_om else 0.28, 0.45 if is_f_om else 0.34, Color(0.88, 0.34, 0.08) if is_f_om else Color(0.92, 0.40, 0.10), 0.55 if is_f_om else 0.62],
 		["damper_overstoke", Color(0.98, 0.50, 0.14), 0.15, 0.24, Color(1.0, 0.48, 0.10), 2.15],
 		["damper_choked", Color(0.24, 0.62, 0.78), 0.20, 0.28, Color(0.28, 0.74, 0.94), 1.35],
-		["seal_locked", Color(0.56, 0.16, 0.14), 0.42, 0.32, Color(0.88, 0.22, 0.12), 1.15],
+		["seal_locked", Color(0.36, 0.14, 0.04) if is_f_om else Color(0.56, 0.16, 0.14), 0.35 if is_f_om else 0.42, 0.45 if is_f_om else 0.32, Color(0.96, 0.36, 0.06) if is_f_om else Color(0.88, 0.22, 0.12), 0.95 if is_f_om else 1.15],
 		["seal_crank", Color(0.86, 0.66, 0.22), 0.32, 0.28, Color(0.96, 0.72, 0.18), 1.65],
-		["seal_open", Color(0.18, 0.72, 0.48), 0.28, 0.28, Color(0.22, 0.86, 0.56), 1.35],
+		["seal_open", Color(0.14, 0.68, 0.52) if is_f_om else Color(0.18, 0.72, 0.48), 0.28, 0.38 if is_f_om else 0.28, Color(0.16, 0.84, 0.62) if is_f_om else Color(0.22, 0.86, 0.56), 1.35],
 		["shock_idle", Color(0.16, 0.48, 0.72), 0.18, 0.22, Color(0.28, 0.78, 1.0), 1.05],
 		["slag_crust_dark", Color(0.09, 0.07, 0.07), 0.22, 0.86, Color(0.24, 0.06, 0.02), 0.22],
 		["slag_crust_crack", Color(0.96, 0.40, 0.06), 0.08, 0.28, Color(1.0, 0.42, 0.06), 2.35],
@@ -9638,6 +9859,17 @@ func _seed_obstacle_pbr_mats() -> void:
 		sm.emission_enabled = true
 		sm.emission = sp[4] as Color
 		sm.emission_energy_multiplier = float(sp[5])
+	var sb_sm: StandardMaterial3D = om.get("shock_beam") as StandardMaterial3D
+	if sb_sm == null:
+		sb_sm = StandardMaterial3D.new()
+		om["shock_beam"] = sb_sm
+	sb_sm.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	sb_sm.albedo_color = Color(0.18, 0.62, 0.95, 0.24)
+	sb_sm.metallic = 0.0
+	sb_sm.roughness = 0.25
+	sb_sm.emission_enabled = true
+	sb_sm.emission = Color(0.16, 0.60, 0.94)
+	sb_sm.emission_energy_multiplier = 1.15
 
 func _push_foundry_fx_entry(entry: Dictionary) -> void:
 	while _active_foundry_fx.size() >= 64:
@@ -10483,39 +10715,62 @@ func _get_flume_plunge_shader() -> Shader:
 	sh.code = """shader_type spatial;
 render_mode blend_mix, depth_draw_never, cull_disabled, unshaded, fog_disabled;
 
-uniform vec3 ring_color : source_color = vec3(0.72, 0.90, 0.98);
+uniform vec3 ring_color : source_color = vec3(0.56, 0.74, 0.84);
 uniform float speed : hint_range(0.1, 2.0) = 0.48;
-uniform float max_alpha : hint_range(0.0, 0.4) = 0.26;
+uniform float max_alpha : hint_range(0.0, 0.4) = 0.18;
 
-float ripple_ring(float rw, float ph) {
-	float rad = mix(0.16, 0.90, 1.0 - (1.0 - ph) * (1.0 - ph));
-	float half_w = mix(0.095, 0.062, ph);
+float ripple_ring(float rw, float ph, float breakup) {
+	float rad = mix(0.14, 0.88, 1.0 - (1.0 - ph) * (1.0 - ph));
+	float half_w = mix(0.145, 0.098, ph);
 	float u = clamp(1.0 - abs(rw - rad) / half_w, 0.0, 1.0);
 	float crest = u * u * (3.0 - 2.0 * u);
-	float env = smoothstep(0.0, 0.18, ph) * (1.0 - smoothstep(0.48, 1.0, ph));
-	return crest * env;
+	crest *= crest;
+	float env = smoothstep(0.0, 0.24, ph) * (1.0 - smoothstep(0.42, 1.0, ph));
+	return crest * env * breakup;
 }
 
 void fragment() {
 	vec2 p = (UV - 0.5) * 2.0;
 	float r = length(p);
-	if (r >= 0.98) {
-		discard;
-	}
-	float ang = atan(p.y, p.x);
-	float wobble = (sin(ang * 2.0 + TIME * 1.05) * 0.55 + cos(ang * 3.0 - TIME * 0.80) * 0.45) * 0.016;
-	float rw = max(0.0, r + wobble);
-	float ph0 = fract(TIME * speed);
-	float ph1 = fract(TIME * speed + 0.5);
-	float sum_ring = ripple_ring(rw, ph0) + ripple_ring(rw, ph1);
-	float edge_fade = 1.0 - smoothstep(0.70, 0.96, r);
-	float inner_soft = (1.0 - smoothstep(0.08, 0.40, rw)) * 0.20;
-	float a = clamp((sum_ring * 0.84 + inner_soft) * edge_fade * max_alpha, 0.0, max_alpha);
-	if (a < 0.004) {
-		discard;
-	}
-	ALBEDO = ring_color;
-	ALPHA = a;
+	float ang = atan(p.y, p.x + 0.00001);
+	float t = TIME * max(0.1, speed);
+
+	// Multi-harmonic organic radial wobble so plunge rings read as broken ripples, not rigid circles
+	float wob_scale = mix(0.032, 0.068, smoothstep(0.10, 0.85, r));
+	float wob_a = (
+		sin(ang * 2.0 + t * 2.15) * 0.42
+		+ cos(ang * 3.0 - t * 1.65) * 0.30
+		+ sin(ang * 5.0 + t * 2.85 + r * 3.2) * 0.18
+		+ cos(ang * 7.0 - t * 2.10) * 0.10
+	) * wob_scale;
+	float wob_b = (
+		cos(ang * 2.0 - t * 1.90 + 1.4) * 0.40
+		+ sin(ang * 4.0 + t * 2.35 - 0.8) * 0.34
+		+ cos(ang * 6.0 - t * 2.60 + r * 2.8) * 0.26
+	) * (wob_scale * 0.94);
+
+	// Seamless caustic arc breakup (integer angular harmonics -> zero seam)
+	vec2 q = p * 4.6;
+	float c1 = sin(q.x * 1.35 + cos(q.y * 1.55 - t * 2.4)) * cos(q.y * 1.25 - sin(q.x * 1.45 + t * 2.0));
+	float c2 = sin((q.x + q.y) * 1.15 - t * 2.9 + ang * 2.0);
+	float caustic = smoothstep(-0.35, 0.78, c1 * 0.62 + c2 * 0.38);
+	float arc0 = mix(0.30, 1.0, smoothstep(-0.45, 0.65, sin(ang * 3.0 + t * 1.5) * 0.55 + cos(ang * 5.0 - t * 2.2) * 0.45));
+	float arc1 = mix(0.26, 1.0, smoothstep(-0.45, 0.65, cos(ang * 3.0 - t * 1.7 + 1.9) * 0.55 + sin(ang * 6.0 + t * 1.9) * 0.45));
+	float brk0 = mix(arc0, arc0 * (0.42 + 0.58 * caustic), 0.72);
+	float brk1 = mix(arc1, arc1 * (0.42 + 0.58 * caustic), 0.72);
+
+	float ph0 = fract(t);
+	float ph1 = fract(t + 0.5);
+	float sum_ring = ripple_ring(max(0.0, r + wob_a), ph0, brk0) + ripple_ring(max(0.0, r + wob_b), ph1, brk1) * 0.82;
+
+	float edge_fade = 1.0 - smoothstep(0.56, 0.96, r);
+	float inner_churn = (1.0 - smoothstep(0.04, 0.44, r + wob_a * 0.6)) * mix(0.14, 0.32, caustic);
+	float a = clamp((sum_ring * 0.62 + inner_churn) * edge_fade * max_alpha, 0.0, max_alpha);
+
+	vec3 deep_tint = ring_color * vec3(0.56, 0.70, 0.80);
+	vec3 crest_tint = min(ring_color * vec3(0.90, 0.95, 1.0), vec3(0.68, 0.82, 0.88));
+	ALBEDO = mix(deep_tint, crest_tint, clamp(sum_ring * 0.72 + caustic * 0.28, 0.0, 1.0));
+	ALPHA = a * smoothstep(0.0, 0.015, a);
 }
 """
 	_flume_plunge_shader = sh
@@ -10670,9 +10925,9 @@ func _build_foundry_flume_atmosphere() -> void:
 		var r_mat := ShaderMaterial.new()
 		r_mat.shader = _get_flume_plunge_shader()
 		r_mat.render_priority = 4
-		r_mat.set_shader_parameter("ring_color", Vector3(0.72, 0.90, 0.98))
+		r_mat.set_shader_parameter("ring_color", Vector3(0.56, 0.74, 0.84))
 		r_mat.set_shader_parameter("speed", 0.48)
-		r_mat.set_shader_parameter("max_alpha", 0.26)
+		r_mat.set_shader_parameter("max_alpha", 0.18)
 		_flume_plunge_mat = r_mat
 		var mm_p := MultiMesh.new()
 		mm_p.transform_format = MultiMesh.TRANSFORM_3D
@@ -12846,7 +13101,15 @@ func spawn_popup_3d(grid_pos: Vector2i, text: String, col: Color) -> void:
 	if not active or m == null:
 		return
 	var p3 := Builder.grid_to_3d_center(grid_pos, int(m.elevation.get(grid_pos, 1))) + Vector3(randf_range(-0.35, 0.35), 2.15, randf_range(-0.25, 0.25))
-	_popups_3d.append({"pos3": p3, "text": text, "col": col, "t": 0.0, "dur": 0.96})
+	var near_n: int = 0
+	for epd in _popups_3d:
+		if epd is Dictionary and float((epd as Dictionary).get("t", 1.0)) < 0.8:
+			var ep3: Vector3 = (epd as Dictionary).get("pos3", Vector3.ZERO) as Vector3
+			var dx_p: float = ep3.x - p3.x
+			var dz_p: float = ep3.z - p3.z
+			if dx_p * dx_p + dz_p * dz_p <= 9.0:
+				near_n += 1
+	_popups_3d.append({"pos3": p3, "text": text, "col": col, "t": 0.0, "dur": 0.96, "y_off_px": float(mini(near_n, 6)) * 28.0})
 
 # ==============================================================================
 # Hero Apex Diegetic 3D Timing Halos, Flask Tethers, Convergence Lines & VFX
@@ -13340,7 +13603,7 @@ func _sync_chapter_pbr_textures(chap: int) -> void:
 		var has_ff: bool = _asset_exists("res://art/pbr3d/foundry_floor_albedo.png")
 		if has_fw or has_ff:
 			if has_fw:
-				for wk in ["wall_cathedral", "trim_stone"]:
+				for wk in ["wall_cathedral", "trim_stone", "wall_cap"]:
 					var wm: ShaderMaterial = _mats.get(wk) as ShaderMaterial
 					if wm != null:
 						wm.set_shader_parameter("albedo_tex", _load_pbr_tex("res://art/pbr3d/foundry_wall_albedo.png", true))
@@ -13359,6 +13622,7 @@ func _sync_chapter_pbr_textures(chap: int) -> void:
 		var restore_map := {
 			"wall_cathedral": "wall_cathedral",
 			"trim_stone": "wall_cathedral",
+			"wall_cap": "cliff_basalt",
 			"floor_mid": "floor_mid",
 			"floor_high": "floor_high",
 			"floor_sunken": "floor_sunken",
@@ -13475,6 +13739,13 @@ func _sync_world_visual_uniforms(chap_override: int = -1) -> void:
 	var pc_v: Variant = _cat_data.get("parallax_chains_mmi")
 	if is_instance_valid(pc_v) and pc_v is Node3D:
 		(pc_v as Node3D).visible = not is_perf
+	if is_instance_valid(level_root):
+		var smk_v := level_root.get_node_or_null("AbyssBackdrop3D/FoundryAbyssSmokeStrataMI") as Node3D
+		if smk_v != null:
+			smk_v.visible = not is_perf
+	var m_abyss_u: ShaderMaterial = _mats.get("abyss") as ShaderMaterial
+	if m_abyss_u != null:
+		m_abyss_u.set_shader_parameter("low_quality", is_perf)
 
 	var m_water: ShaderMaterial = _mats.get("water") as ShaderMaterial
 	if m_water != null:
@@ -13571,6 +13842,16 @@ func _rebind_gi_on_mounted_actors_and_props(force: bool = false) -> void:
 		(_oil_cask_merged_mat as ShaderMaterial).set_shader_parameter("map_size_3d", map_sz_3d)
 		(_oil_cask_merged_mat as ShaderMaterial).set_shader_parameter("gi_tex", gi_tex)
 		(_oil_cask_merged_mat as ShaderMaterial).set_shader_parameter("gi_strength", 0.85)
+	for mv_fg in _mats.values():
+		if mv_fg is ShaderMaterial and (mv_fg as ShaderMaterial).has_meta("_d3_foundry_gi_str"):
+			var sm_fg := mv_fg as ShaderMaterial
+			sm_fg.set_shader_parameter("map_size_3d", map_sz_3d)
+			if gi_tex != null:
+				sm_fg.set_shader_parameter("gi_tex", gi_tex)
+				sm_fg.set_shader_parameter("gi_strength", float(sm_fg.get_meta("_d3_foundry_gi_str")))
+			else:
+				sm_fg.set_shader_parameter("gi_tex", null)
+				sm_fg.set_shader_parameter("gi_strength", 0.0)
 	_rebind_gi_on_grounded_tree(clutter_root, gi_tex, map_sz_3d)
 	_rebind_gi_on_grounded_tree(props_root, gi_tex, map_sz_3d)
 

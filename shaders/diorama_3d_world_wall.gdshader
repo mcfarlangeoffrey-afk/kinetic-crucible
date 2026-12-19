@@ -284,15 +284,18 @@ void fragment() {
 			vec2 key_xz = key_light_dir.xz;
 			float key_xz_len = max(length(key_xz), 0.001);
 			float bevel_key = clamp(dot(edge_dir, key_xz / key_xz_len) * 0.5 + 0.5, 0.25, 1.0);
-			vec3 cap_base = final_alb * mix(0.68, 0.42, is_interior) * (0.86 + 0.14 * outer_drop) * (1.0 - inner_groove * 0.34);
-			vec3 iron_core = vec3(0.024, 0.028, 0.036) * (0.78 + 0.22 * m2) * cap_bevel;
-			vec3 bevel_steel = vec3(0.16, 0.19, 0.24) * (0.65 + 0.55 * bevel_key) * (0.72 + 0.28 * m2);
-			final_alb = mix(max(cap_base, iron_core * vis_mult), bevel_steel * vis_mult, rim_bevel * 0.65);
-			final_emit += (vec3(0.026, 0.031, 0.040) * (0.22 + 0.55 * cap_f2) * is_interior + vec3(0.10, 0.12, 0.16) * rim_bevel * bevel_key * (0.45 + 0.65 * cap_f2)) * cap_bevel * vis_mult * 0.52;
-			rough = mix(min(rough, 0.48), 0.28, rim_bevel);
-			metal = max(metal, mix(0.42, 0.78, rim_bevel));
-			spec_val = mix(0.56, 0.82, rim_bevel);
-			ao *= mix(0.88, 1.0, rim_bevel) * (1.0 - inner_groove * 0.28);
+			// Matte weathered dark basalt/slate cutaway cap (no glossy metallic mirror or orange specular veins!)
+			vec3 cap_base = final_alb * mix(0.92, 0.68, is_interior) * (0.86 + 0.14 * outer_drop) * (1.0 - inner_groove * 0.30);
+			float cb_l = dot(cap_base, vec3(0.2126, 0.7152, 0.0722));
+			cap_base = mix(vec3(cb_l) * vec3(0.94, 0.96, 1.04), cap_base, 0.40);
+			vec3 stone_core = vec3(0.036, 0.039, 0.046) * (0.76 + 0.28 * m2) * cap_bevel;
+			vec3 bevel_stone = vec3(0.095, 0.102, 0.118) * (0.68 + 0.44 * bevel_key) * (0.76 + 0.24 * m2);
+			final_alb = mix(max(cap_base, stone_core * vis_mult), bevel_stone * vis_mult, rim_bevel * 0.48);
+			final_emit += (vec3(0.018, 0.020, 0.026) * (0.20 + 0.40 * cap_f2) * is_interior + vec3(0.038, 0.042, 0.052) * rim_bevel * bevel_key * (0.35 + 0.45 * cap_f2)) * cap_bevel * vis_mult * 0.45;
+			rough = max(rough, mix(0.92, 0.88, rim_bevel));
+			metal = min(metal, 0.05);
+			spec_val = min(spec_val, mix(0.18, 0.22, rim_bevel));
+			ao *= mix(0.90, 1.0, rim_bevel) * (1.0 - inner_groove * 0.28);
 		} else {
 			vec3 cap_tint = mix(vec3(0.058, 0.072, 0.094), vec3(0.064, 0.070, 0.080), fm);
 			final_alb = max(final_alb, cap_tint * cap_bevel * vis_mult);
@@ -312,9 +315,9 @@ void fragment() {
 			float lower_wall = (1.0 - smoothstep(0.0, 2.8, d_floor_all)) * 0.82 + 0.18;
 			if (foundry_mode > 0.5) {
 				float gi_l = dot(gi_col, vec3(0.2126, 0.7152, 0.0722));
-				vec3 gi_mood = max(vec3(gi_l) + (gi_col - vec3(gi_l)) * 1.22, vec3(0.0));
+				vec3 gi_mood = max(vec3(gi_l) + (gi_col - vec3(gi_l)) * 0.94, vec3(0.0));
 				vec3 bounce_alb = max(final_alb, vec3(0.085) * vis_mult * mix(0.55, 1.0, gi_ao));
-				vec3 gi_emit = gi_mood * bounce_alb * lower_wall * pulse_mod * vis_mult * 1.12;
+				vec3 gi_emit = gi_mood * bounce_alb * lower_wall * pulse_mod * vis_mult * 1.08;
 				final_emit += gi_emit / (vec3(1.0) + gi_emit * 0.48);
 			} else {
 				vec3 bounce_alb = max(final_alb, vec3(0.075) * vis_mult);

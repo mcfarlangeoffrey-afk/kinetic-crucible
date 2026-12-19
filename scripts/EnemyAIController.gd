@@ -270,6 +270,8 @@ func resolve_enemy_stack_spell(entry: Dictionary) -> void:
 	if caster.is_empty() or int(caster.get("hp", 0)) <= 0 or int(caster.get("brittle_turns", 0)) > 0 or caster["pos"] != origin:
 		if origin != Vector2i(-1, -1) and m.visible_tiles.has(origin):
 			m.combo.register_link("STACK SPELL COUNTERED")
+			if m.sfx != null:
+				m.sfx.play_cue("stack_spell_fizzle", m._grid_to_world(origin), {"spatial": true})
 			m._spawn_popup(origin, "✨ SPELL COUNTERED!", Color("#38bdf8"))
 			m._log("✨ Countered %s on the LIFO Stack!" % str(entry.get("label", "Enemy Spell")))
 		return
@@ -609,6 +611,8 @@ func _plan_powder_bearer_turn(e: Dictionary, ep: Vector2i, pp: Vector2i, diff: V
 				t_pos = pp
 		e["intent"] = {"kind": "POWDER_TOSS", "target_pos": t_pos, "label": "💣 OIL+GAS FLASK"}
 		e["oil_dribbles"] = int(e.get("oil_dribbles", 1)) - 1
+		if m.sfx != null:
+			m.sfx.play_cue("powder_flask_prime", m._grid_to_world(ep), {"spatial": true, "elev_delta": _elev_delta_from_player(ep)})
 		m._spawn_popup(ep, "💣 PRIMING FLASK!", Color("#bef264"))
 		return true
 	if already_acted:

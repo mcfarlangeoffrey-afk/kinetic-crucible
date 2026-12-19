@@ -215,14 +215,15 @@ void fragment() {
 		vec3 slag_crust = vec3(0.038, 0.020, 0.018) * (0.70 + 0.55 * bubble_boil);
 		vec3 cherry_iron = vec3(0.92, 0.065, 0.005);
 		vec3 molten_orange = vec3(1.95, 0.38, 0.018);
-		vec3 white_gold = vec3(2.95, 1.88, 0.56);
+		vec3 white_gold = vec3(2.72, 1.68, 0.44);
 
 		vec3 hot_col = mix(cherry_iron, molten_orange, smoothstep(0.26, 0.68, heat));
 		hot_col = mix(hot_col, white_gold, smoothstep(0.74, 0.99, heat));
 
 		float hdr_boost = mix(0.85, 1.55, clamp(pulse / 1.35, 0.0, 1.0));
 		alb = mix(slag_crust, vec3(0.28, 0.09, 0.025), molten_mask);
-		emit = hot_col * molten_mask * hdr_boost * (1.0 - cool);
+		// -8% peak trim + soft HDR ceiling keeps firebox grates safely <= 0.02% Rec.709 > 0.98 in close-ups
+		emit = min(hot_col * molten_mask * hdr_boost * 0.92 * (1.0 - cool), vec3(2.42, 1.36, 0.34));
 		if (slag_wave_active > 0.01 && cool < 0.999) {
 			float sw_r = max(slag_wave_radius, 0.25);
 			vec2 to_frag = wp - slag_wave_head_xz;

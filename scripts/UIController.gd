@@ -34,6 +34,7 @@ var _flume_flash_panel: PanelContainer = null
 var _boss_rim: ColorRect = null
 var _boss_bg: ColorRect = null
 var _boss_bar_fill_max_w: float = 416.0
+var _updating_boss_bar: bool = false
 const _HP_BAR_INNER_W: float = 280.0
 const _FOCUS_BAR_INNER_W: float = 180.0
 const _DASH_BAR_INNER_W: float = 90.0
@@ -820,6 +821,7 @@ func build_hud() -> void:
 	m.boss_bar_panel.add_child(b_box)
 	m.hud.add_child(m.boss_bar_panel)
 	layout_boss_bar()
+	m.boss_bar_panel.visibility_changed.connect(_on_boss_bar_visibility_changed)
 	if not _boss_vp_connected and m.is_inside_tree() and m.get_viewport() != null:
 		_boss_vp_connected = true
 		m.get_viewport().size_changed.connect(func(): layout_boss_bar())
@@ -836,10 +838,18 @@ func build_hud() -> void:
 	m.chain_status_panel.visible = false
 	m.chain_status_label = Label.new()
 	m.chain_status_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	m.chain_status_label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	m.chain_status_label.clip_text = true
+	m.chain_status_label.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
 	m.chain_status_label.add_theme_font_size_override("font_size", 12)
 	m.chain_status_label.add_theme_color_override("font_color", Color("#fef08a"))
 	m.chain_status_panel.add_child(m.chain_status_label)
 	m.hud.add_child(m.chain_status_panel)
+	layout_chain_status_panel()
+	m.chain_status_panel.visibility_changed.connect(func():
+		if m != null and m.chain_status_panel != null and is_instance_valid(m.chain_status_panel) and m.chain_status_panel.visible:
+			layout_chain_status_panel()
+	)
 
 	m.combo_banner = Label.new()
 	m.combo_banner.theme = aaa_theme
@@ -1079,6 +1089,172 @@ func layout_boss_bar(vp_w_override: float = -1.0) -> void:
 		m.boss_bar_fill.size.x = minf(m.boss_bar_fill.size.x, _boss_bar_fill_max_w)
 	if _boss_trail_fill != null and is_instance_valid(_boss_trail_fill):
 		_boss_trail_fill.size.x = minf(_boss_trail_fill.size.x, _boss_bar_fill_max_w)
+	layout_chain_status_panel(vp_w)
+
+func layout_chain_status_panel(vp_w_override: float = -1.0) -> void:
+	if m == null or m.chain_status_panel == null or not is_instance_valid(m.chain_status_panel):
+		return
+	var vp_w: float = vp_w_override
+	if vp_w <= 64.0 and m.is_inside_tree():
+		vp_w = m.get_viewport_rect().size.x
+	if vp_w <= 64.0:
+		vp_w = 1280.0
+	var top_y: float = 16.0
+	var hide_for_mm_edit: bool = (bool(m.get("is_map_maker_mode")) and m.map_maker != null and bool(m.map_maker.is_editing))
+	if bool(m.get("is_map_maker_mode")) and not hide_for_mm_edit and m.map_maker_ui != null and is_instance_valid(m.map_maker_ui):
+		var mm_root: Control = m.map_maker_ui.root_ctrl as Control
+		var mm_tb: Control = m.map_maker_ui.top_bar as Control
+		if mm_tb != null and is_instance_valid(mm_tb) and mm_tb.visible and (mm_root == null or mm_root.visible):
+			top_y = maxf(top_y, mm_tb.offset_bottom + 8.0)
+	if m.boss_bar_panel != null and is_instance_valid(m.boss_bar_panel) and m.boss_bar_panel.visible:
+		var bb: Control = m.boss_bar_panel as Control
+		var bb_top: float = bb.offset_top if is_zero_approx(bb.anchor_top) else bb.position.y
+		var bb_min_h: float = bb.get_combined_minimum_size().y
+		var bb_h: float = maxf(bb.offset_bottom - bb.offset_top, maxf(bb.size.y, bb_min_h))
+		top_y = maxf(top_y, bb_top + bb_h + 10.0)
+	var desired_w: float = 420.0 if vp_w < 1440.0 else 480.0
+	if m.chain_status_label != null and is_instance_valid(m.chain_status_label):
+		var lbl_txt: String = m.chain_status_label.text
+		var lbl_font: Font = m.chain_status_label.get_theme_font("font")
+		if lbl_font != null and not lbl_txt.is_empty():
+			var txt_w: float = lbl_font.get_string_size(lbl_txt, HORIZONTAL_ALIGNMENT_CENTER, -1, 12).x
+			desired_w = maxf(desired_w, ceilf(txt_w) + 32.0)
+	var panel_h: float = maxf(32.0, m.chain_status_panel.get_combined_minimum_size().y)
+	if vp_w < 1440.0:
+		var clear_left: float = 504.0
+		var clear_right: float = vp_w - 276.0
+		if m.relic_bar != null and is_instance_valid(m.relic_bar):
+			var tl_c := m.relic_bar.get_parent() as Control
+			if tl_c != null and is_instance_valid(tl_c) and tl_c.visible and tl_c.offset_right > 100.0:
+				clear_left = maxf(clear_left, tl_c.offset_right + 8.0)
+		if m.obj_panel != null and is_instance_valid(m.obj_panel) and m.obj_panel.visible and is_equal_approx(m.obj_panel.anchor_right, 1.0):
+			clear_right = minf(clear_right, vp_w + m.obj_panel.offset_left - 8.0)
+		var gap_w: float = maxf(240.0, clear_right - clear_left)
+		var panel_w: float = clampf(desired_w, 240.0, gap_w)
+		var min_cx: float = clear_left + panel_w * 0.5
+		var max_cx: float = maxf(min_cx, clear_right - panel_w * 0.5)
+		var cx: float = clampf(vp_w * 0.5, min_cx, max_cx)
+		m.chain_status_panel.set_anchors_preset(Control.PRESET_TOP_LEFT)
+		m.chain_status_panel.offset_left = roundf(cx - panel_w * 0.5)
+		m.chain_status_panel.offset_right = roundf(cx + panel_w * 0.5)
+		m.chain_status_panel.offset_top = top_y
+		m.chain_status_panel.offset_bottom = top_y + panel_h
+		m.chain_status_panel.size = Vector2(panel_w, panel_h)
+	else:
+		var panel_w_w: float = clampf(desired_w, 448.0, minf(680.0, maxf(448.0, vp_w - 780.0)))
+		m.chain_status_panel.set_anchors_preset(Control.PRESET_CENTER_TOP)
+		m.chain_status_panel.offset_left = -roundf(panel_w_w * 0.5)
+		m.chain_status_panel.offset_right = roundf(panel_w_w * 0.5)
+		m.chain_status_panel.offset_top = top_y
+		m.chain_status_panel.offset_bottom = top_y + panel_h
+		m.chain_status_panel.size = Vector2(panel_w_w, panel_h)
+
+func _pick_boss_bar_entity(include_unengaged_fallback: bool = false) -> Dictionary:
+	if m == null:
+		return {}
+	var raw_ents: Variant = m.get("entities")
+	if not (raw_ents is Array):
+		return {}
+	var engaged_ov: Dictionary = {}
+	var fallback_boss: Dictionary = {}
+	var fallback_ov: Dictionary = {}
+	for raw_e in raw_ents as Array:
+		if not (raw_e is Dictionary):
+			continue
+		var e: Dictionary = raw_e as Dictionary
+		var hp: int = int(e.get("hp", 0))
+		if hp <= 0:
+			continue
+		var is_boss: bool = (str(e.get("archetype", "")) == "BOSS")
+		var is_ov: bool = bool(e.get("is_overseer", false))
+		if not is_boss and not is_ov:
+			continue
+		var in_fov: bool = m.has_method("is_entity_in_fov") and bool(m.is_entity_in_fov(e))
+		if is_boss and in_fov:
+			return e
+		if is_ov and in_fov and engaged_ov.is_empty():
+			var max_hp: int = maxi(1, int(e.get("max_hp", hp)))
+			var is_engaged: bool = (str(e.get("alert", "UNWARY")) == "HOSTILE") or (hp < max_hp)
+			if is_engaged:
+				engaged_ov = e
+		if include_unengaged_fallback:
+			if is_boss and fallback_boss.is_empty():
+				fallback_boss = e
+			elif is_ov and fallback_ov.is_empty():
+				fallback_ov = e
+	if not engaged_ov.is_empty():
+		return engaged_ov
+	if include_unengaged_fallback:
+		if not fallback_boss.is_empty():
+			return fallback_boss
+		return fallback_ov
+	return {}
+
+static func _format_boss_bar_title(ent: Dictionary) -> String:
+	var raw_name: String = str(ent.get("name", "")).strip_edges()
+	if raw_name.is_empty():
+		raw_name = "OVERSEER" if bool(ent.get("is_overseer", false)) else "BOSS"
+	var bhp: int = int(ent.get("hp", 0))
+	var bmax: int = maxi(1, int(ent.get("max_hp", maxi(1, bhp))))
+	return "%s  —  %d / %d HP" % [raw_name.to_upper(), bhp, bmax]
+
+func _apply_boss_bar_entity(ent: Dictionary, snap_trail: bool = false) -> void:
+	if m == null or m.boss_bar_label == null or not is_instance_valid(m.boss_bar_label):
+		return
+	if ent.is_empty():
+		if m.boss_bar_label.text.strip_edges().is_empty():
+			m.boss_bar_label.text = "OVERSEER"
+		return
+	var bhp: int = int(ent.get("hp", 0))
+	var bmax: int = maxi(1, int(ent.get("max_hp", maxi(1, bhp))))
+	var bratio: float = clampf(float(bhp) / float(bmax), 0.0, 1.0)
+	var bw_now: float = _boss_bar_fill_max_w * bratio
+	m.boss_bar_label.text = _format_boss_bar_title(ent)
+	if m.boss_bar_fill != null and is_instance_valid(m.boss_bar_fill):
+		m.boss_bar_fill.size.x = bw_now
+	if _boss_trail_fill != null and is_instance_valid(_boss_trail_fill):
+		var cur_tw: float = minf(_boss_trail_fill.size.x, _boss_bar_fill_max_w)
+		if snap_trail or cur_tw < bw_now:
+			_boss_trail_fill.size.x = bw_now
+		else:
+			_boss_trail_fill.size.x = minf(lerpf(cur_tw, bw_now, 0.22), _boss_bar_fill_max_w)
+
+func _on_boss_bar_visibility_changed() -> void:
+	if _updating_boss_bar or m == null or m.boss_bar_panel == null or not is_instance_valid(m.boss_bar_panel):
+		return
+	if m.boss_bar_panel.visible:
+		layout_boss_bar()
+		var ent: Dictionary = _pick_boss_bar_entity(true)
+		_apply_boss_bar_entity(ent, true)
+		if m.chain_status_panel != null and is_instance_valid(m.chain_status_panel) and m.chain_status_panel.visible:
+			layout_chain_status_panel()
+	elif m.chain_status_panel != null and is_instance_valid(m.chain_status_panel) and m.chain_status_panel.visible:
+		layout_chain_status_panel()
+
+func refresh_boss_bar() -> void:
+	if m == null or m.boss_bar_panel == null or not is_instance_valid(m.boss_bar_panel):
+		return
+	var hide_for_mm_edit: bool = (bool(m.get("is_map_maker_mode")) and m.map_maker != null and bool(m.map_maker.is_editing))
+	var allow_show: bool = (not hide_for_mm_edit) and (not bool(m.get("clip_mode"))) and (not bool(m.get("intro_pan_active")))
+	var visible_boss: Dictionary = _pick_boss_bar_entity(false) if allow_show else {}
+	var was_visible: bool = m.boss_bar_panel.visible
+	var want_visible: bool = allow_show and (not visible_boss.is_empty())
+	_updating_boss_bar = true
+	m.boss_bar_panel.visible = want_visible
+	_updating_boss_bar = false
+	if want_visible:
+		layout_boss_bar()
+		_apply_boss_bar_entity(visible_boss, not was_visible)
+		if m.chain_status_panel != null and is_instance_valid(m.chain_status_panel) and m.chain_status_panel.visible:
+			layout_chain_status_panel()
+	else:
+		var fallback_ent: Dictionary = _pick_boss_bar_entity(true)
+		if not fallback_ent.is_empty():
+			_apply_boss_bar_entity(fallback_ent, true)
+		elif m.boss_bar_label != null and is_instance_valid(m.boss_bar_label):
+			m.boss_bar_label.text = ""
+		if was_visible and m.chain_status_panel != null and is_instance_valid(m.chain_status_panel) and m.chain_status_panel.visible:
+			layout_chain_status_panel()
 
 func _make_verb_chip(vd: Dictionary) -> Button:
 	var col: Color = vd["col"]
@@ -1512,27 +1688,9 @@ func refresh_hud() -> void:
 
 	# Hide combat HUD chrome cleanly during Map Maker Edit Mode (restored automatically in Playtest & Gameplay!)
 	var hide_for_mm_edit: bool = (m.is_map_maker_mode and m.map_maker != null and m.map_maker.is_editing)
-	var visible_boss: Dictionary = {}
-	if (not hide_for_mm_edit) and (not m.clip_mode) and (not m.intro_pan_active):
-		for e in m.entities:
-			if str(e.get("archetype", "")) == "BOSS" and int(e.get("hp", 0)) > 0 and m.is_entity_in_fov(e):
-				visible_boss = e
-				break
-	m.boss_bar_panel.visible = (not visible_boss.is_empty()) and (not hide_for_mm_edit) and (not m.clip_mode) and (not m.intro_pan_active)
-	if m.boss_bar_panel.visible:
-		layout_boss_bar()
-		var bhp: int = int(visible_boss["hp"])
-		var bmax: int = int(visible_boss["max_hp"])
-		var bratio: float = clampf(float(bhp) / maxf(1.0, float(bmax)), 0.0, 1.0)
-		var bw_now: float = _boss_bar_fill_max_w * bratio
-		m.boss_bar_label.text = "%s  —  %d / %d HP" % [str(visible_boss["name"]).to_upper(), bhp, bmax]
-		m.boss_bar_fill.size.x = bw_now
-		if _boss_trail_fill != null and is_instance_valid(_boss_trail_fill):
-			var cur_tw: float = minf(_boss_trail_fill.size.x, _boss_bar_fill_max_w)
-			if cur_tw < bw_now:
-				_boss_trail_fill.size.x = bw_now
-			else:
-				_boss_trail_fill.size.x = minf(lerpf(cur_tw, bw_now, 0.22), _boss_bar_fill_max_w)
+	refresh_boss_bar()
+	if m.chain_status_panel != null and is_instance_valid(m.chain_status_panel) and m.chain_status_panel.visible:
+		layout_chain_status_panel()
 
 	for hc_mm in m.hud_chrome_nodes:
 		if hc_mm != null and is_instance_valid(hc_mm):

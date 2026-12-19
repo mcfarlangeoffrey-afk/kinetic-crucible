@@ -203,6 +203,19 @@ const PRIORITY_KEYS := {
 	"shield_shatter": true,
 	"enemy_kill": true,
 	"parry_perfect": true,
+	"glint_nyx": true,
+	"glint_vesper": true,
+	"glint_seraphina": true,
+	"pour_valve_telegraph": true,
+	"bridge_groan_telegraph": true,
+	"powder_flask_prime": true,
+	"stack_counter_snap": true,
+	"kael_phase2_roar": true,
+	"kael_death_groan": true,
+	"act2_overstoke_surge": true,
+	"act3_crucible_breath": true,
+	"ore_cart_crash": true,
+	"casting_bed_quench_blast": true,
 }
 
 const COMBAT_PULSE_KEYS := {
@@ -265,6 +278,19 @@ const NON_FOCUS_PITCH_KEYS := {
 	"lockdown_alarm": true,
 	"brute_horn": true,
 	"test_tone": true,
+	"glint_nyx": true,
+	"glint_vesper": true,
+	"glint_seraphina": true,
+	"pour_valve_telegraph": true,
+	"bridge_groan_telegraph": true,
+	"powder_flask_prime": true,
+	"stack_push_lock": true,
+	"stack_counter_snap": true,
+	"stack_spell_fizzle": true,
+	"kael_phase2_roar": true,
+	"kael_death_groan": true,
+	"act2_overstoke_surge": true,
+	"act3_crucible_breath": true,
 }
 
 const TUNED_CHIME_KEYS: Array[String] = [
@@ -297,6 +323,15 @@ const BIOME_SLAPBACK_PRESETS := {
 	4: {"t1": 20.0, "t2": 36.0}, # Medium shimmering hall
 	5: {"t1": 32.0, "t2": 54.0}, # Grand obsidian foundry
 	6: {"t1": 32.0, "t2": 54.0}, # Grand cathedral sanctum
+}
+
+# A9 sub-room acoustic zone presets (wet_scale multiplies each tier bus's base wet)
+const ACOUSTIC_ZONE_PRESETS := {
+	"CATHEDRAL_NAVE": {"size": 0.78, "damp": 0.48, "wet_scale": 1.10, "t1": 34.0, "t2": 58.0},
+	"TIGHT_GROTTO": {"size": 0.34, "damp": 0.52, "wet_scale": 0.90, "t1": 12.0, "t2": 22.0},
+	"WET_CISTERN": {"size": 0.68, "damp": 0.30, "wet_scale": 1.15, "t1": 24.0, "t2": 44.0},
+	"OPEN_CALDERA": {"size": 0.24, "damp": 0.86, "wet_scale": 0.38, "t1": 46.0, "t2": 82.0},
+	"STONE_CHAMBER": {"size": 0.50, "damp": 0.60, "wet_scale": 1.00, "t1": 22.0, "t2": 40.0},
 }
 
 const BIOME_DETAIL_KEYS := {
@@ -374,6 +409,7 @@ var _world_far_delay: AudioEffectDelay = null
 var _occ1_lp: AudioEffectLowPassFilter = null
 var _occ2_lp: AudioEffectLowPassFilter = null
 var _biome_reverbs: Array[AudioEffectReverb] = []
+var _biome_reverb_base_wet: PackedFloat32Array = PackedFloat32Array()
 
 # 16 non-spatial + 24 spatial voice pools (parallel typed arrays for zero-alloc lookup)
 var _players: Array[AudioStreamPlayer] = []
@@ -430,10 +466,13 @@ var _focus_blend: float = 0.0
 var _paused_muffled: bool = false
 var _pause_blend: float = 0.0
 var _active_biome_chap: int = -1
+var _acoustic_zone: String = ""
 var _cur_rev_size: float = 0.42
 var _cur_rev_damp: float = 0.68
+var _cur_rev_wet_scale: float = 1.0
 var _target_rev_size: float = 0.42
 var _target_rev_damp: float = 0.68
+var _target_rev_wet_scale: float = 1.0
 var _cur_slap_t1: float = 20.0
 var _cur_slap_t2: float = 36.0
 var _target_slap_t1: float = 20.0
@@ -475,6 +514,7 @@ var _music_duck_db: float = 0.0
 var _world_duck_db: float = 0.0
 
 # Spatial listener, occlusion & adaptive music tracking
+var _listener_2d: AudioListener2D = null
 var _listener_wpos: Vector2 = Vector2.ZERO
 var _has_listener_wpos: bool = false
 var _waterfall_dist_px: float = 99999.0
@@ -483,16 +523,21 @@ var _occlusion_fn: Callable = Callable()
 var _detail_timer: float = 16.0
 var _music_state: String = "EXPLORE"
 var _music_intensity: float = 0.0
+var _boss_music_id: String = ""
 var _was_in_combat: bool = false
 
 # ------------------------------------------------------------------
 # Lifecycle
 # ------------------------------------------------------------------
+func _enter_tree() -> void:
+	_ensure_listener_2d()
+
 func _ready() -> void:
 	process_mode = Node.PROCESS_MODE_ALWAYS
 	_setup_audio_buses()
 	_cues = AudioCueScript.build_default_library()
 	_init_voice_pools()
+	_ensure_listener_2d()
 	_init_ambience_decks()
 	_build_streams()
 	_init_music_director()
@@ -507,6 +552,14 @@ func _ready() -> void:
 		load_settings()
 
 	set_process(true)
+
+func _ensure_listener_2d() -> void:
+	if _listener_2d == null or not is_instance_valid(_listener_2d):
+		_listener_2d = AudioListener2D.new()
+		_listener_2d.name = "AudioListener2D"
+		add_child(_listener_2d)
+	if is_inside_tree() and _listener_2d.is_inside_tree():
+		_listener_2d.make_current()
 
 func _should_auto_load_settings() -> bool:
 	if DisplayServer.get_name() == "headless":
@@ -554,7 +607,7 @@ func _init_voice_pools() -> void:
 		p2.volume_db = -10.0
 		p2.max_distance = 1350.0
 		p2.attenuation = 1.15
-		p2.panning_strength = 1.05
+		p2.panning_strength = 0.90
 		add_child(p2)
 		_players_2d.append(p2)
 		_p2d_prio[j] = 0
@@ -580,7 +633,7 @@ func _init_voice_pools() -> void:
 		lp2.volume_db = -60.0
 		lp2.max_distance = 1350.0
 		lp2.attenuation = 1.15
-		lp2.panning_strength = 1.05
+		lp2.panning_strength = 0.90
 		add_child(lp2)
 
 		var lp1 := AudioStreamPlayer.new()
@@ -682,11 +735,21 @@ func _exit_tree() -> void:
 		if tp != null and is_instance_valid(tp):
 			tp.stop()
 			tp.stream = null
+	if _listener_2d != null and is_instance_valid(_listener_2d):
+		if _listener_2d.is_inside_tree() and _listener_2d.is_current():
+			_listener_2d.clear_current()
+		_listener_2d.queue_free()
+	_listener_2d = null
+	_acoustic_zone = ""
+	_boss_music_id = ""
+	_cur_rev_wet_scale = 1.0
+	_target_rev_wet_scale = 1.0
 	_music_player = null
 	_biome_layer_player = null
 	_occlusion_fn = Callable()
 	_cues.clear()
 	_biome_reverbs.clear()
+	_biome_reverb_base_wet.clear()
 	_tail_streams.clear()
 	_last_tail_ms.clear()
 	_bus_idx.clear()
@@ -829,6 +892,7 @@ func _setup_audio_buses() -> void:
 
 	# 6-10. Spatial distance / occlusion & Foley biome-reverb sub-buses
 	_biome_reverbs.clear()
+	_biome_reverb_base_wet.clear()
 	_occ1_lp = null
 	_occ2_lp = null
 	_setup_tier_bus("World_Mid", 9500.0, 0.14, 0.96, 0.36)
@@ -898,8 +962,10 @@ func _setup_tier_bus(bname: String, lpf_hz: float, wet: float, dry: float, hipas
 		rev.spread = 0.72
 		rev.hipass = hipass
 		rev.dry = dry
-		rev.wet = wet
+		# Record literal tier base wet (never rev.wet) so repeated zone morphs never double-scale.
+		rev.wet = clampf(wet * _cur_rev_wet_scale, 0.0, 1.0)
 		_biome_reverbs.append(rev)
+		_biome_reverb_base_wet.append(wet)
 
 func _find_bus_effect(bus_idx: int, effect_cls: String) -> AudioEffect:
 	if bus_idx < 0:
@@ -1305,6 +1371,64 @@ func _build_streams() -> void:
 	_reg_sfx("door_spill_close")
 	_reg_sfx("heartbeat_low_hp")
 
+	# 5) A9 Crucible Acoustics & Orchestration SFX (91 new optional WAVs)
+	_reg_sfx("glint_nyx")
+	_reg_sfx("glint_vesper")
+	_reg_sfx("glint_seraphina")
+
+	_reg_opt_seq("scatter_gore", 4)
+	_reg_opt_seq("scatter_plate_sparks", 4)
+	_reg_opt_seq("scatter_stone_chips", 4)
+	_reg_opt_seq("scatter_wood_splinters", 4)
+	_reg_opt_seq("scatter_ice_shards", 3)
+
+	_reg_opt_seq("step_grate", 6)
+	_reg_opt_seq("land_grate", 3)
+
+	for spk in [
+		"spell_spark_snap", "spell_riptide_surge", "spell_gale_thrust", "spell_arc_conduit",
+		"spell_seismic_stomp", "spell_lodestone_surge", "spell_phase_swap", "spell_kinetic_tether",
+		"spell_catalyst_boil", "spell_vacuum_implosion", "spell_glacial_runway", "spell_ricochet_ward",
+		"stack_push_lock", "stack_counter_snap", "stack_spell_fizzle",
+	]:
+		_reg_sfx(spk)
+
+	_reg_opt_seq("thrall_shovel", 2)
+	_reg_opt_seq("thrall_hammer", 2)
+	_reg_sfx("thrall_haul_0")
+	_reg_sfx("thrall_sweep_0")
+	_reg_sfx("stockade_chain_rattle")
+	_reg_sfx("stockade_chain_snap")
+	_reg_opt_seq("thrall_gasp", 2)
+	_reg_opt_seq("thrall_relief", 2)
+	_reg_sfx("pour_valve_telegraph")
+	_reg_sfx("slag_encase_lock")
+	_reg_sfx("bridge_groan_telegraph")
+	_reg_opt_seq("bridge_plank_snap", 2)
+	_reg_sfx("crane_hook_latch")
+	_reg_sfx("crane_swing_arc")
+	_reg_sfx("crane_drop_slam")
+	_reg_sfx("zipline_pulley_whine")
+	_reg_sfx("ore_cart_crash")
+	_reg_sfx("warplate_bell_toll")
+	_reg_sfx("warplate_topple_crash")
+	_reg_sfx("ingot_stack_scatter")
+	_reg_sfx("ingot_magnet_zip")
+	_reg_sfx("casting_bed_quench_blast")
+	_reg_sfx("quench_crack_shatter")
+	_reg_opt_seq("kael_crown_bounce", 3)
+	_reg_sfx("act2_overstoke_surge")
+	_reg_sfx("act3_crucible_breath")
+	_reg_sfx("guard_gauge_tap")
+	_reg_sfx("guard_keg_heft")
+
+	_reg_opt_seq("eff_vesp_hurt", 2)
+	_reg_opt_seq("eff_sera_hurt", 2)
+	_reg_opt_seq("emblem_kael", 3)
+	_reg_sfx("kael_phase2_roar")
+	_reg_sfx("kael_death_groan")
+	_reg_sfx("powder_flask_prime")
+
 func _get_or_load_loop(loop_key: String) -> AudioStream:
 	if _loop_streams.has(loop_key):
 		return _loop_streams[loop_key] as AudioStream
@@ -1320,7 +1444,7 @@ func _get_or_load_loop(loop_key: String) -> AudioStream:
 
 func _get_or_load_tail(family: String, chapter: int) -> AudioStream:
 	var fam: String = family.strip_edges().to_lower()
-	if fam != "blast" and fam != "steel" and fam != "horn":
+	if fam != "blast" and fam != "steel" and fam != "horn" and fam != "early":
 		return null
 	var ch: int = clampi(chapter, 1, 6)
 	var cache_key: String = "%s_ch%d" % [fam, ch]
@@ -1461,13 +1585,23 @@ func _process(delta: float) -> void:
 	_apply_bus_volumes(false)
 
 	# 4. Smooth biome reverb & World_Far slapback delay morph
-	if absf(_cur_rev_size - _target_rev_size) > 0.001 or absf(_cur_rev_damp - _target_rev_damp) > 0.001:
+	if absf(_cur_rev_size - _target_rev_size) > 0.001 or absf(_cur_rev_damp - _target_rev_damp) > 0.001 or absf(_cur_rev_wet_scale - _target_rev_wet_scale) > 0.001:
 		var rt: float = minf(1.0, delta * 1.4)
 		_cur_rev_size = lerpf(_cur_rev_size, _target_rev_size, rt)
 		_cur_rev_damp = lerpf(_cur_rev_damp, _target_rev_damp, rt)
-		for rev in _biome_reverbs:
+		_cur_rev_wet_scale = lerpf(_cur_rev_wet_scale, _target_rev_wet_scale, rt)
+		if absf(_cur_rev_size - _target_rev_size) <= 0.001:
+			_cur_rev_size = _target_rev_size
+		if absf(_cur_rev_damp - _target_rev_damp) <= 0.001:
+			_cur_rev_damp = _target_rev_damp
+		if absf(_cur_rev_wet_scale - _target_rev_wet_scale) <= 0.001:
+			_cur_rev_wet_scale = _target_rev_wet_scale
+		for ri in range(_biome_reverbs.size()):
+			var rev: AudioEffectReverb = _biome_reverbs[ri]
 			rev.room_size = _cur_rev_size
 			rev.damping = _cur_rev_damp
+			if ri < _biome_reverb_base_wet.size():
+				rev.wet = clampf(_biome_reverb_base_wet[ri] * _cur_rev_wet_scale, 0.0, 1.0)
 	if _world_far_delay != null and (absf(_cur_slap_t1 - _target_slap_t1) > 0.05 or absf(_cur_slap_t2 - _target_slap_t2) > 0.05):
 		var st_m: float = minf(1.0, delta * 1.6)
 		_cur_slap_t1 = lerpf(_cur_slap_t1, _target_slap_t1, st_m)
@@ -1713,10 +1847,20 @@ func update_listener_context(
 	in_combat: bool = false,
 	threat_intensity: float = 0.0,
 	is_apex: bool = false,
-	waterfall_wpos: Vector2 = Vector2.INF
+	waterfall_wpos: Vector2 = Vector2.INF,
+	cam_yaw_deg: float = 0.0,
+	acoustic_zone: String = ""
 ) -> void:
 	_listener_wpos = listener_wpos
 	_has_listener_wpos = true
+	if _listener_2d != null and is_instance_valid(_listener_2d):
+		if _listener_2d.global_position != listener_wpos:
+			_listener_2d.global_position = listener_wpos
+		var tgt_rot: float = -deg_to_rad(cam_yaw_deg)
+		if absf(_listener_2d.global_rotation - tgt_rot) > 0.0001:
+			_listener_2d.global_rotation = tgt_rot
+	if acoustic_zone != _acoustic_zone:
+		set_acoustic_zone(acoustic_zone)
 	_waterfall_dist_px = waterfall_dist_px
 	_waterfall_wpos = waterfall_wpos
 	var inten: float = clampf(threat_intensity, 0.0, 1.0)
@@ -1724,7 +1868,12 @@ func update_listener_context(
 		_combat_duck_timer = maxf(_combat_duck_timer, 1.8)
 	_was_in_combat = in_combat
 
-	if _music_state != "TITLE" and _music_state != "SILENT":
+	if _boss_music_id == "kael":
+		if absf(inten - _music_intensity) > 0.02:
+			_music_intensity = inten
+			if music_director != null and music_director.has_method("set_intensity"):
+				music_director.call("set_intensity", _music_intensity)
+	elif _music_state != "TITLE" and _music_state != "SILENT":
 		var tgt_state: String = "EXPLORE"
 		var tgt_inten: float = inten
 		if is_apex:
@@ -1740,6 +1889,36 @@ func update_listener_context(
 			_music_intensity = tgt_inten
 			if music_director != null and music_director.has_method("set_intensity"):
 				music_director.call("set_intensity", _music_intensity)
+
+func set_acoustic_zone(zone_name: String) -> void:
+	var norm: String = zone_name.strip_edges().to_upper().replace(" ", "_")
+	if not norm.is_empty() and not ACOUSTIC_ZONE_PRESETS.has(norm):
+		norm = ""
+	if norm == _acoustic_zone:
+		return
+	_acoustic_zone = norm
+	if norm.is_empty():
+		var ch_id: int = clampi(_active_biome_chap if _active_biome_chap >= 1 else 1, 1, 6)
+		var preset: Dictionary = BIOME_REVERB_PRESETS.get(ch_id, BIOME_REVERB_PRESETS[1]) as Dictionary
+		var slap: Dictionary = BIOME_SLAPBACK_PRESETS.get(ch_id, BIOME_SLAPBACK_PRESETS[1]) as Dictionary
+		_target_rev_size = float(preset["size"])
+		_target_rev_damp = float(preset["damp"])
+		_target_rev_wet_scale = 1.0
+		_target_slap_t1 = float(slap["t1"])
+		_target_slap_t2 = float(slap["t2"])
+		return
+	var zp: Dictionary = ACOUSTIC_ZONE_PRESETS[norm] as Dictionary
+	_target_rev_size = float(zp["size"])
+	_target_rev_damp = float(zp["damp"])
+	_target_rev_wet_scale = float(zp["wet_scale"])
+	_target_slap_t1 = float(zp["t1"])
+	_target_slap_t2 = float(zp["t2"])
+
+func get_acoustic_zone() -> String:
+	return _acoustic_zone
+
+func get_listener_2d() -> AudioListener2D:
+	return _listener_2d
 
 func notify_combat_pulse() -> void:
 	_combat_duck_timer = maxf(_combat_duck_timer, 2.2)
@@ -1802,26 +1981,54 @@ func set_music_state(state_name: String, intensity: float = 0.0) -> void:
 	var st: String = state_name.strip_edges().to_upper()
 	if st.is_empty():
 		return
+	if st == "TITLE" or st == "SILENT":
+		_boss_music_id = ""
+		if music_director != null and music_director.has_method("set_boss_mode"):
+			music_director.call("set_boss_mode", "", 0)
 	_music_state = st
 	_music_intensity = clampf(intensity, 0.0, 1.0)
 	if music_director != null and music_director.has_method("set_state"):
 		music_director.call("set_state", _music_state, _music_intensity)
+
+func set_boss_music(boss_id: String, phase: int = 1) -> void:
+	var norm: String = boss_id.strip_edges().to_lower()
+	if norm.is_empty():
+		_boss_music_id = ""
+		if music_director != null and music_director.has_method("set_boss_mode"):
+			music_director.call("set_boss_mode", "", 0)
+		if _music_state == "BOSS_KAEL":
+			var fallback_st: String = "COMBAT" if _was_in_combat else ("TENSION" if _music_intensity >= 0.25 else "EXPLORE")
+			set_music_state(fallback_st, _music_intensity)
+		return
+	if norm.find("kael") >= 0:
+		norm = "kael"
+	_boss_music_id = norm
+	if music_director != null and music_director.has_method("set_boss_mode"):
+		music_director.call("set_boss_mode", norm, maxi(1, phase))
+	if norm == "kael":
+		_music_state = "BOSS_KAEL"
 
 func set_biome_chapter(chapter: int) -> void:
 	var ch_id: int = clampi(chapter, 1, 6)
 	var preset: Dictionary = BIOME_REVERB_PRESETS.get(ch_id, BIOME_REVERB_PRESETS[1]) as Dictionary
 	var slap: Dictionary = BIOME_SLAPBACK_PRESETS.get(ch_id, BIOME_SLAPBACK_PRESETS[1]) as Dictionary
 	var first_init: bool = (_active_biome_chap < 0)
+	_acoustic_zone = ""
 	_target_rev_size = float(preset["size"])
 	_target_rev_damp = float(preset["damp"])
+	_target_rev_wet_scale = 1.0
 	_target_slap_t1 = float(slap["t1"])
 	_target_slap_t2 = float(slap["t2"])
 	if first_init:
 		_cur_rev_size = _target_rev_size
 		_cur_rev_damp = _target_rev_damp
-		for rev in _biome_reverbs:
+		_cur_rev_wet_scale = 1.0
+		for ri in range(_biome_reverbs.size()):
+			var rev: AudioEffectReverb = _biome_reverbs[ri]
 			rev.room_size = _cur_rev_size
 			rev.damping = _cur_rev_damp
+			if ri < _biome_reverb_base_wet.size():
+				rev.wet = _biome_reverb_base_wet[ri]
 		_cur_slap_t1 = _target_slap_t1
 		_cur_slap_t2 = _target_slap_t2
 		if _world_far_delay != null:
@@ -2678,6 +2885,7 @@ static func _norm_surface(surface: String) -> String:
 	var s: String = surface.strip_edges().to_upper()
 	match s:
 		"METAL", "METAL_DECK", "IRON": return "metal"
+		"GRATE", "FLOOR_GRATE", "SLAG_GRATE": return "grate"
 		"WOOD", "TIMBER", "PLANK": return "wood"
 		"ICE", "FROST": return "ice"
 		"WATER", "WET", "WATER_WADE": return "water"
@@ -2716,13 +2924,14 @@ func play_weapon_hit(weapon_cat: String, material: String, world_pos: Vector2, o
 	var off_balance: bool = bool(opts.get("off_balance", false))
 	var is_player: bool = bool(opts.get("is_player", true))
 	var hit_bus: StringName = &"Hero_Combat" if is_player else &"World_SFX"
+	var hit_gain_db: float = 0.0 if is_player else -2.5
 
 	var played: bool = play_cue("weapon_hit_%s_%s" % [cat, mat], world_pos, {
 		"intensity": intensity,
 		"bus": hit_bus,
 		"spatial": world_pos != Vector2.ZERO,
 		"force": is_crit or is_kill,
-		"gain_db": 0.0 if is_player else -2.5,
+		"gain_db": hit_gain_db,
 	})
 	if is_crit:
 		played = play_cue("crit", world_pos, {"force": true, "gain_db": -1.5, "bus": hit_bus, "spatial": world_pos != Vector2.ZERO}) or played
@@ -2738,6 +2947,14 @@ func play_weapon_hit(weapon_cat: String, material: String, world_pos: Vector2, o
 		play_cue("footing_slip", world_pos, {"gain_db": -2.5, "spatial": world_pos != Vector2.ZERO})
 	if played:
 		notify_combat_pulse()
+		if intensity >= 0.68 or is_crit or is_kill:
+			var now_ms: int = Time.get_ticks_msec()
+			if now_ms - int(_last_tail_ms.get("early", -99999)) >= 65:
+				var dist_att: float = 0.0
+				if world_pos != Vector2.ZERO and _has_listener_wpos:
+					dist_att = -6.0 * clampf(get_listener_distance(world_pos) / 1200.0, 0.0, 1.0)
+				if play_tail_preview("early", -1, -10.0 + minf(0.0, hit_gain_db) + dist_att):
+					_last_tail_ms["early"] = now_ms
 		if is_player and (intensity >= 0.72 or is_crit or is_kill):
 			notify_heavy_hit_pulse(0.28)
 	return played
@@ -2777,6 +2994,7 @@ func play_landing(surface: String, hero_id: String, fall_height: float, world_po
 		"water": land_cue = "land_water"
 		"wood": land_cue = "land_wood"
 		"metal": land_cue = "iron_land"
+		"grate": land_cue = "land_grate"
 		"stone", "rubble": land_cue = "land_heavy" if inten >= 0.72 else "land_stone"
 	var ok: bool = play_cue(land_cue, world_pos, {
 		"intensity": inten,
@@ -2809,15 +3027,87 @@ func play_kick(speed_norm: float, strength: float = 3.0, world_pos: Vector2 = Ve
 			notify_heavy_hit_pulse(0.24)
 	return ok
 
-func play_combo_glint(is_air: bool) -> bool:
+func play_combo_glint(is_air: bool, hero_id: String = "") -> bool:
 	var cid: String = "combo_glint_air" if is_air else "combo_glint_pause"
+	var boost: float = 3.0 if glint_boost_enabled else 0.0
+	var hero_cue: String = ""
+	if not hero_id.is_empty():
+		match _norm_hero_key(hero_id):
+			"nyx": hero_cue = "glint_nyx"
+			"vesp": hero_cue = "glint_vesper"
+			"sera": hero_cue = "glint_seraphina"
+	if not hero_cue.is_empty() and _streams.has(hero_cue):
+		var ok_base: bool = play_cue(cid, Vector2.ZERO, {
+			"spatial": false,
+			"force": true,
+			"bus": &"Telegraphs",
+			"focus_exempt": true,
+			"gain_db": -7.5 + boost,
+		})
+		var ok_hero: bool = play_cue(hero_cue, Vector2.ZERO, {
+			"spatial": false,
+			"force": true,
+			"bus": &"Telegraphs",
+			"focus_exempt": true,
+			"pitch_mult": 1.12 if is_air else 1.0,
+			"gain_db": boost,
+		})
+		return ok_hero or ok_base
 	return play_cue(cid, Vector2.ZERO, {
 		"spatial": false,
 		"force": true,
 		"bus": &"Telegraphs",
 		"focus_exempt": true,
-		"gain_db": 3.0 if glint_boost_enabled else 0.0,
+		"gain_db": boost,
 	})
+
+static func _resolve_spell_cue(ability_id: String) -> String:
+	var key_u: String = ability_id.strip_edges().to_upper()
+	match key_u:
+		"ELEM_FIRE", "IGNITE_TILE", "SPARK_SNAP": return "spell_spark_snap"
+		"ELEM_WATER", "COAT_WET", "RIPTIDE_SURGE": return "spell_riptide_surge"
+		"ELEM_AIR", "PUSH_TARGET", "GALE_THRUST": return "spell_gale_thrust"
+		"ELEM_ELEC", "BEAM_LIGHTNING", "ARC_CONDUIT": return "spell_arc_conduit"
+		"H_TORV_2", "RADIAL_PUSH", "SEISMIC_STOMP": return "spell_seismic_stomp"
+		"H_TORV_3", "MAGNET_PULSE", "LODESTONE_SURGE": return "spell_lodestone_surge"
+		"H_NYX_2", "PHASE_SWAP": return "spell_phase_swap"
+		"H_NYX_TETHER", "KINETIC_TETHER": return "spell_kinetic_tether"
+		"H_VESP_BOIL", "CATALYST_BOIL": return "spell_catalyst_boil"
+		"H_VESP_VAC", "VACUUM_IMPLOSION": return "spell_vacuum_implosion"
+		"H_SERA_3", "FREEZE_LINE", "GLACIAL_RUNWAY": return "spell_glacial_runway"
+		"H_SERA_WARD", "RICOCHET_WARD": return "spell_ricochet_ward"
+	var key_l: String = key_u.to_lower()
+	if key_l.begins_with("spell_"):
+		return key_l
+	return "cast"
+
+func play_spell_cast(ability_id: String, world_pos: Vector2 = Vector2.ZERO, is_stack_response: bool = false, stack_depth: int = 0) -> bool:
+	if not enabled:
+		return false
+	var cue_id: String = _resolve_spell_cue(ability_id)
+	if not _cues.has(cue_id):
+		cue_id = "cast"
+	var ok: bool = play_cue(cue_id, world_pos, {
+		"spatial": world_pos != Vector2.ZERO,
+		"bus": &"Hero_Combat",
+	})
+	var stack_pitch: float = 1.0 + clampf(float(stack_depth), 0.0, 5.0) * 0.04
+	if is_stack_response:
+		ok = play_cue("stack_counter_snap", Vector2.ZERO, {
+			"spatial": false,
+			"bus": &"Telegraphs",
+			"focus_exempt": true,
+			"pitch_mult": stack_pitch,
+			"force": true,
+		}) or ok
+	elif stack_depth > 0:
+		ok = play_cue("stack_push_lock", Vector2.ZERO, {
+			"spatial": false,
+			"bus": &"Hero_Combat",
+			"focus_exempt": true,
+			"pitch_mult": stack_pitch,
+		}) or ok
+	return ok
 
 func play_combo_finisher(combo_id: String, grade: String, world_pos: Vector2 = Vector2.ZERO, spell_id: String = "") -> bool:
 	if not enabled:
@@ -2989,9 +3279,15 @@ func play_voice_emblem(speaker_id: String, world_pos: Vector2 = Vector2.ZERO) ->
 	if now_ms - _last_emblem_ms < EMBLEM_COOLDOWN_MS:
 		return false
 	var sp: String = speaker_id.strip_edges().to_lower()
-	var cid: String = "emblem_malakor" if (sp.find("malakor") >= 0 or sp == "boss" or sp.find("overseer") >= 0) else ("emblem_" + _norm_hero_key(sp))
+	var cid: String = ""
+	if sp.find("kael") >= 0:
+		cid = "emblem_kael"
+	elif sp.find("malakor") >= 0 or sp == "boss" or sp.find("overseer") >= 0:
+		cid = "emblem_malakor"
+	else:
+		cid = "emblem_" + _norm_hero_key(sp)
 	var ok: bool = play_cue(cid, world_pos, {
-		"spatial": world_pos != Vector2.ZERO and cid != "emblem_malakor",
+		"spatial": world_pos != Vector2.ZERO and cid != "emblem_malakor" and cid != "emblem_kael",
 		"bus": &"Voice",
 		"focus_exempt": true,
 	})
@@ -3402,6 +3698,8 @@ func get_active_voice_stats() -> Dictionary:
 		"voice_steal_count": voice_steal_count,
 		"raw_file_fallback_count": used_raw_file_fallback_count,
 		"music_state": cur_mus_state,
+		"boss_music_id": _boss_music_id,
+		"acoustic_zone": _acoustic_zone,
 		"dynamic_range": dynamic_range_preset,
 		"biome_chapter": _active_biome_chap,
 		"low_hp_blend": _low_hp_blend,

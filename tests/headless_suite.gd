@@ -2655,9 +2655,9 @@ func _process(_delta: float) -> bool:
 		failures += _assert_eq(froze_during_hitstop and resumed_after_hitstop, true, "AAA Visuals: Hit-Stop freezes physics for 45ms then resumes cleanly + Acid Etch & Gilded Challenge Toast execute cleanly!")
 
 		# --- Section 21: AAA Sound Design Pass (Waves 1-4) ---
-		# 21a: Every single mastered SFX stream (391 WAV buffers, mono & stereo!) meets peak headroom (<= 0.85) AND exact zero-click taper (<= 0.02)!
+		# 21a: Every single mastered SFX stream (482 WAV buffers, mono & stereo!) meets peak headroom (<= 0.85) AND exact zero-click taper (<= 0.02)!
 		var all_sfx_keys: Array = ma.sfx.get_all_stream_keys()
-		var all_wav_ok: bool = (all_sfx_keys.size() >= 391)
+		var all_wav_ok: bool = (all_sfx_keys.size() >= 482)
 		for sk_v in all_sfx_keys:
 			var sk_s: String = str(sk_v)
 			var swav: AudioStreamWAV = ma.sfx.get_stream(sk_s)
@@ -2714,13 +2714,15 @@ func _process(_delta: float) -> bool:
 		var focus_off_ok: bool = (fx_lp != null and fx_rev != null and fx_mlp != null and fx_alp != null and fx_lp.cutoff_hz >= 14000.0 and fx_rev.wet <= 0.16 and fx_mlp.cutoff_hz >= 14000.0 and fx_alp.cutoff_hz >= 14000.0)
 		failures += _assert_eq(focus_on_ok and focus_off_ok and exempt_21b, true, "AAA Audio: Open full-band idle LPFs (>=14 kHz), Crucible Focus sweep & Telegraphs/UI exemption verified!")
 
-		# 21c: Spatial AudioStreamPlayer2D pool (play_at + cooldown + force + mute), AudioListener2D on Camera2D & Pentatonic Combo Chimes!
-		var listener_node := ma.get_node_or_null("Camera2D/AudioListener2D") as AudioListener2D
+		# 21c: Spatial AudioStreamPlayer2D pool (play_at + cooldown + force + mute), AudioFX AudioListener2D (current + pos/yaw) & Pentatonic Combo Chimes!
+		var listener_node: AudioListener2D = ma.sfx.get_listener_2d()
 		var listener_ok: bool = (listener_node != null and listener_node.is_current())
 		# Flush voices left playing by earlier synchronous tests inside this single headless _process() tick
 		ma.sfx.set_enabled(false)
 		ma.sfx.set_enabled(true)
 		ma.sfx._last_play_ms.clear()
+		ma.sfx.update_listener_context(Vector2(240.0, 120.0), 99999.0, false, 0.0, false, Vector2.INF, 30.0)
+		listener_ok = (listener_ok and listener_node.global_position.is_equal_approx(Vector2(240.0, 120.0)) and absf(listener_node.global_rotation - (-deg_to_rad(30.0))) < 0.001)
 		ma.sfx.update_listener_context(Vector2(240.0, 120.0), 99999.0, false)
 		var p2d_first: bool = ma.sfx.play_at("coin_clink", Vector2(240.0, 120.0), -7.5, 1.0, true)
 		var p2d_throttled: bool = (not ma.sfx.play_at("coin_clink", Vector2(240.0, 120.0), -7.5, 1.0, false))
@@ -2731,7 +2733,7 @@ func _process(_delta: float) -> bool:
 		var chime_ok: bool = ma.sfx.play_combo_chime(2) and (not ma.sfx.play_combo_chime(1))
 		if not (listener_ok and p2d_first and p2d_throttled and p2d_forced and p2d_muted and chime_ok):
 			print("  [21c dbg] lst=%s p1=%s thr=%s frc=%s mut=%s ch=%s" % [str(listener_ok), str(p2d_first), str(p2d_throttled), str(p2d_forced), str(p2d_muted), str(chime_ok)])
-		failures += _assert_eq(listener_ok and p2d_first and p2d_throttled and p2d_forced and p2d_muted and chime_ok, true, "AAA Audio: Camera2D AudioListener2D, spatial play_at() throttling/mute & pentatonic combo chime work cleanly!")
+		failures += _assert_eq(listener_ok and p2d_first and p2d_throttled and p2d_forced and p2d_muted and chime_ok, true, "AAA Audio: AudioFX AudioListener2D (current + pos/yaw), spatial play_at() throttling/mute & pentatonic combo chime work cleanly!")
 
 		# 21d: Biome Chapter stereo .ogg ambience beds (all 6 chapters!) loop seamlessly without clicks + Pause Menu 5-slider mixer works!
 		var biome_beds_ok: bool = true
@@ -7657,6 +7659,8 @@ func _process(_delta: float) -> bool:
 		(sab_v3["walls"] as Dictionary).erase(Vector2i(20, 5))
 		sab_v3["elevation"][Vector2i(20, 5)] = 4
 		for bx_g1 in [23, 24, 25]:
+			(sab_v3["chasms"] as Dictionary).erase(Vector2i(bx_g1, 7))
+			sab_v3["elevation"][Vector2i(bx_g1, 7)] = 4
 			(sab_v3["chasms"] as Dictionary).erase(Vector2i(bx_g1, 8))
 			sab_v3["elevation"][Vector2i(bx_g1, 8)] = 4
 		for bx_br in [19, 20, 21, 22, 23]:
@@ -7668,7 +7672,7 @@ func _process(_delta: float) -> bool:
 		sab_v3["elevation"][Vector2i(29, 21)] = 1
 		(sab_v3["ramps"] as Dictionary)[Vector2i(29, 21)] = Vector2i(0, -1)
 		sab_v3["elevation"][Vector2i(29, 20)] = 2
-		for bx_lk in [34, 35, 36]:
+		for bx_lk in [34, 35, 36, 37]:
 			(sab_v3["chasms"] as Dictionary).erase(Vector2i(bx_lk, 14))
 			sab_v3["elevation"][Vector2i(bx_lk, 14)] = 2
 		# Seal gallery_marksman (37,7) z=3 inside a blind walled box (0 open overlook rim tiles)!
@@ -7833,6 +7837,10 @@ func _process(_delta: float) -> bool:
 		for p_dr in sc_d_red.get("penalties", []):
 			if str(p_dr.get("id", "")) == "redundant_or_dead_door": red_caught = true
 		var sab_d_brick: Dictionary = grand_doc.duplicate(true)
+		(sab_d_brick["chasms"] as Dictionary).erase(Vector2i(12, 1))
+		(sab_d_brick["chasms"] as Dictionary).erase(Vector2i(11, 2))
+		sab_d_brick["walls"][Vector2i(12, 1)] = "SOLID_STONE"
+		sab_d_brick["walls"][Vector2i(11, 2)] = "SOLID_STONE"
 		sab_d_brick["walls"][Vector2i(12, 2)] = "PORTCULLIS_GATE" # bricked into row 1 bedrock!
 		var sc_d_brick: Dictionary = MapSchema.score_map(sab_d_brick)
 		var brick_caught: bool = false
@@ -10587,9 +10595,15 @@ func _process(_delta: float) -> bool:
 				var r2_cry := r2_sroot.get_node_or_null("ShrineCrystalPivot") as MeshInstance3D
 				if bool(r2_shrine_pd.get("is_foundry_shrine", false)) and r2_ped != null and r2_ped.mesh != null and r2_cry != null and r2_cry.mesh != null:
 					var r2_has_brass: bool = false
+					var r2_brass_mat: Material = ma.diorama_3d._mats.get("brass")
+					var r2_trim_mat: Material = ma.diorama_3d._mats.get("_fmat_foundry_trim_prop")
 					if r2_ped.mesh.get_surface_count() == 3:
 						for r2_psi in range(3):
-							if r2_ped.get_active_material(r2_psi) == ma.diorama_3d._mats.get("brass"):
+							var r2_pm: Material = r2_ped.get_active_material(r2_psi)
+							var r2_psn: String = r2_ped.mesh.surface_get_name(r2_psi).strip_edges().to_lower()
+							if r2_psn == "" and r2_ped.mesh.surface_get_material(r2_psi) != null:
+								r2_psn = r2_ped.mesh.surface_get_material(r2_psi).resource_name.strip_edges().to_lower()
+							if r2_pm == r2_brass_mat or (r2_trim_mat != null and r2_pm == r2_trim_mat and r2_psn == "brass"):
 								r2_has_brass = true
 					var r2_cm: Material = r2_cry.get_active_material(0) if r2_cry.mesh.get_surface_count() >= 1 else null
 					if r2_has_brass and r2_cm is StandardMaterial3D:
@@ -10651,10 +10665,11 @@ func _process(_delta: float) -> bool:
 			r3_gantry_ok = (r3_gantry_cnt >= 1 and r3_gantry_bad == 0)
 			var r3_crates_mm := ma.diorama_3d.level_root.get_node_or_null("FoundryCratesMM3D") as MultiMeshInstance3D
 			var r3_buckets_mm := ma.diorama_3d.level_root.get_node_or_null("FoundryBucketsMM3D") as MultiMeshInstance3D
+			var r3_casks_mm := ma.diorama_3d.level_root.get_node_or_null("FoundryPitchCasksMM3D") as MultiMeshInstance3D
 			var r3_ore_mm := ma.diorama_3d.level_root.get_node_or_null("FoundryOreBouldersMM3D") as MultiMeshInstance3D
 			var r3_ham_mm := ma.diorama_3d.level_root.get_node_or_null("FoundryHammersMM3D") as MultiMeshInstance3D
 			var r3_cr_n: int = r3_crates_mm.multimesh.instance_count if (r3_crates_mm != null and r3_crates_mm.multimesh != null) else 0
-			var r3_bk_n: int = r3_buckets_mm.multimesh.instance_count if (r3_buckets_mm != null and r3_buckets_mm.multimesh != null) else 0
+			var r3_bk_n: int = (r3_buckets_mm.multimesh.instance_count if (r3_buckets_mm != null and r3_buckets_mm.multimesh != null) else 0) + (r3_casks_mm.multimesh.instance_count if (r3_casks_mm != null and r3_casks_mm.multimesh != null) else 0)
 			var r3_or_n: int = r3_ore_mm.multimesh.instance_count if (r3_ore_mm != null and r3_ore_mm.multimesh != null) else 0
 			var r3_hm_n: int = r3_ham_mm.multimesh.instance_count if (r3_ham_mm != null and r3_ham_mm.multimesh != null) else 0
 			r3_mm_ok = (r3_cr_n >= 10 and r3_bk_n >= 10 and r3_or_n >= 20 and r3_hm_n >= 10)
@@ -12125,7 +12140,7 @@ func _process(_delta: float) -> bool:
 			and ResourceLoader.exists("res://audio/sfx/elec_arc_0.wav")
 		)
 		var w1_keys: Array = ma.sfx.get_all_stream_keys()
-		var w1_44k_ok: bool = (w1_keys.size() >= 391)
+		var w1_44k_ok: bool = (w1_keys.size() >= 482)
 		for w1_k in ["forge", "step", "step_metal_0", "slash", "kick_0", "parry_0", "domino", "boom", "elec_arc_0", "cask_shatter_0", "machinery_latch_0"]:
 			var w1_s: AudioStreamWAV = ma.sfx.get_stream(w1_k)
 			if w1_s == null or w1_s.mix_rate != 44100:
@@ -12256,7 +12271,15 @@ func _process(_delta: float) -> bool:
 			ma.sfx.update_listener_context(ma.player_ent["wpos"], 99999.0, false)
 			ma.elemental.trigger_wet_conduction(w4_plate_tp, 6, {}, {}, true, false)
 		var w4_elec_last: String = ma.sfx.last_played_key
-		var w4_elec_ok: bool = (w4_elec_last == "elec_arc")
+		# A9 FoundryLivingSystem thrall flee reaction may emit thrall_gasp immediately after elec_arc on shock damage,
+		# overwriting single-slot last_played_key; assert elec_arc actually fired and no prism cue was played.
+		var w4_elec_ok: bool = (
+			ma.sfx._last_play_ms.has("elec_arc")
+			and ma.sfx._count_cue_instances("elec_arc") >= 1
+			and (not ma.sfx._last_play_ms.has("prism"))
+			and (not ma.sfx._last_play_ms.has("prism_bounce"))
+			and ma.sfx._count_cue_instances("prism") == 0
+		)
 		ma.sfx.music_enabled = true
 		ma.sfx.set_ambience_enabled(true)
 		ma.sfx.set_enabled(true)
@@ -12283,7 +12306,7 @@ func _process(_delta: float) -> bool:
 		ma.map_maker.toggle_playtest()
 		var w4_all_ok: bool = (w4_streams_ok and w4_elec_ok and w4_wf_on and w4_wf_spatial and w4_wf_off and w4_wf_inf_ok)
 		if not w4_all_ok:
-			print("  [30w-4 dbg] str=%s elec=%s(last=%s) wf_on=%s sp=%s wf_off=%s inf=%s" % [str(w4_streams_ok), str(w4_elec_ok), w4_elec_last, str(w4_wf_on), str(w4_wf_spatial), str(w4_wf_off), str(w4_wf_inf_ok)])
+			print("  [30w-4 dbg] str=%s elec=%s(last=%s keys=%s inst=%d) wf_on=%s sp=%s wf_off=%s inf=%s" % [str(w4_streams_ok), str(w4_elec_ok), w4_elec_last, str(ma.sfx._last_play_ms.keys()), ma.sfx._count_cue_instances("elec_arc"), str(w4_wf_on), str(w4_wf_spatial), str(w4_wf_off), str(w4_wf_inf_ok)])
 		failures += _assert_eq(w4_all_ok, true, "Damped Iron Footsteps, Spatial Electric Arcs & Proximity Waterfall 30w-4: step_metal/elec_arc/cask_shatter/brute_horn active, Foundry iron-plate shocks play elec_arc (never prism), and spatialized waterfall pans at 140px, supports Vector2.INF fallback & stops cleanly off-screen!")
 
 		# ======================================================================
@@ -12703,10 +12726,10 @@ func _process(_delta: float) -> bool:
 		ma.walls.erase(Vector2i(4, 4)); ma.walls.erase(Vector2i(6, 4))
 		var y2_md_fb: int = int(y1_sfx.music_director.get("used_raw_file_fallback_count")) if y1_sfx.music_director != null else -1
 		var y2_fb_ok: bool = (y1_sfx.used_raw_file_fallback_count == 0 and y2_md_fb == 0)
-		var y2_all_ok: bool = (y2_filled == AudioFX.NON_SPATIAL_POOL_SIZE and y2_stole and y2_no_steal_hi and y2_cues.size() == 234 and y1_sfx.get_all_stream_keys().size() == 391 and y2_miss_vars.is_empty() and y2_fb_ok and y2_sw and y2_ht and y2_mat_ok and y2_combo_ok and y2_o0 and y2_o1 and y2_o2)
+		var y2_all_ok: bool = (y2_filled == AudioFX.NON_SPATIAL_POOL_SIZE and y2_stole and y2_no_steal_hi and y2_cues.size() == 293 and y1_sfx.get_all_stream_keys().size() == 482 and y2_miss_vars.is_empty() and y2_fb_ok and y2_sw and y2_ht and y2_mat_ok and y2_combo_ok and y2_o0 and y2_o1 and y2_o2)
 		if not y2_all_ok:
 			print("  [30y-2 dbg] fill=%d stole=%s nohi=%s cues=%d wavs=%d miss=%d fb=%s sw=%s ht=%s mat=%s cmb=%s occ=%s/%s/%s" % [y2_filled, str(y2_stole), str(y2_no_steal_hi), y2_cues.size(), y1_sfx.get_all_stream_keys().size(), y2_miss_vars.size(), str(y2_fb_ok), str(y2_sw), str(y2_ht), str(y2_mat_ok), str(y2_combo_ok), str(y2_o0), str(y2_o1), str(y2_o2)])
-		failures += _assert_eq(y2_all_ok, true, "AAA Audio 30y-2: Priority voice stealing, 234 AudioCues / 391 SFX WAVs (0 missing variants, 0 raw fallback), swing-vs-hit separation, 4x6 weapon x material matrix, Torvald combo/chime cues & 0/1/2 wall occlusion verified!")
+		failures += _assert_eq(y2_all_ok, true, "AAA Audio 30y-2: Priority voice stealing, 293 AudioCues / 482 SFX WAVs (0 missing variants, 0 raw fallback), swing-vs-hit separation, 4x6 weapon x material matrix, Torvald combo/chime cues & 0/1/2 wall occlusion verified!")
 
 		# 30y-3: 6-chapter dual stereo .ogg ambience, 12 continuous loops + stale auto-fade, MusicDirector 5-state transitions & 5s combat-tail, real in_combat sync, 11 stingers, voice_manifest.json & SaveManager round-trip
 		var y3_amb_ok: bool = true
@@ -12717,7 +12740,7 @@ func _process(_delta: float) -> bool:
 			if not (y3_a is AudioStreamOggVorbis) or y3_a.is_monophonic() or not (y3_b is AudioStreamOggVorbis) or y3_b.is_monophonic():
 				y3_amb_ok = false
 		var y3_loops_ok: bool = true
-		for y3_lk in ["loop_waterfall", "loop_waterwheel", "loop_saw_track", "loop_molten", "loop_fire_burn", "loop_elec_hum", "loop_boulder_roll", "loop_boulder_stone", "loop_boulder_ice", "loop_boulder_metal", "loop_boulder_water", "loop_valve_crank", "loop_hatch_crank", "loop_combo_coil", "loop_flume_ride", "loop_anvil_plunge"]:
+		for y3_lk in ["loop_waterfall", "loop_waterwheel", "loop_saw_track", "loop_molten", "loop_fire_burn", "loop_elec_hum", "loop_boulder_roll", "loop_boulder_stone", "loop_boulder_ice", "loop_boulder_metal", "loop_boulder_water", "loop_valve_crank", "loop_hatch_crank", "loop_combo_coil", "loop_flume_ride", "loop_anvil_plunge", "loop_molten_pour", "loop_ore_cart_rail"]:
 			var y3_ls: AudioStream = y1_sfx._get_or_load_loop(y3_lk)
 			if not (y3_ls is AudioStreamOggVorbis) or y3_ls.get_length() < 4.0:
 				y3_loops_ok = false
@@ -12833,7 +12856,7 @@ func _process(_delta: float) -> bool:
 		var y3_all_ok: bool = (y3_amb_ok and y3_loops_ok and y3_lp_stop and y3_lp_clr and y3_md_ok and y3_st_ok and y3_calm and y3_combat and y3_vm_ok and y3_vo_off and y3_rt_ok)
 		if not y3_all_ok:
 			print("  [30y-3 dbg] amb=%s lp=%s/%s/%s md=%s st=%s cmbt=%s/%s vm=%s vo=%s rt=%s" % [str(y3_amb_ok), str(y3_loops_ok), str(y3_lp_stop), str(y3_lp_clr), str(y3_md_ok), str(y3_st_ok), str(y3_calm), str(y3_combat), str(y3_vm_ok), str(y3_vo_off), str(y3_rt_ok)])
-		failures += _assert_eq(y3_all_ok, true, "AAA Audio 30y-3: 6-chapter dual stereo .ogg ambience, 16 loops + stale auto-fade, MusicDirector 5-state + 5s tail, real in_combat sync, 11 stingers, voice_manifest.json & SaveManager round-trip verified!")
+		failures += _assert_eq(y3_all_ok, true, "AAA Audio 30y-3: 6-chapter dual stereo .ogg ambience, 18 loops + stale auto-fade, MusicDirector 5-state + 5s tail, real in_combat sync, 11 stingers, voice_manifest.json & SaveManager round-trip verified!")
 
 		# 30y-4: 5-slider Pause mixer + accessibility controls + AudioAuditionUI open/close + < 0.5 ms Foundry audio perf
 		ma.ui.show_pause_menu_modal()
@@ -12891,16 +12914,18 @@ func _process(_delta: float) -> bool:
 		# Section 30z: Phase 8 Audio Innovation Pass (30z-1..30z-3)
 		# ======================================================================
 
-		# 30z-1: Tail_Reverb bus (16 buses), 18 pre-baked convolution tails (raw_fallback == 0), World_Far stereo slapback delay morphing per chapter, spectral 1-4 kHz EQ6 sidechain ducking (<250 Hz untouched), 391/391 PCM16 WAVs (max_pk <= 0.85)
+		# 30z-1: Tail_Reverb bus (16 buses), 24 pre-baked convolution tails (incl. 6 early ER, raw_fallback == 0), World_Far stereo slapback delay morphing per chapter, spectral 1-4 kHz EQ6 sidechain ducking (<250 Hz untouched), 482/482 PCM16 WAVs (max_pk <= 0.85)
 		var z1_sfx: AudioFX = ma.sfx
 		var z1_tail_bi: int = AudioServer.get_bus_index("Tail_Reverb")
 		var z1_bus_ok: bool = (AudioServer.bus_count >= 16 and z1_tail_bi >= 0 and str(AudioServer.get_bus_send(z1_tail_bi)) == "SFX" and AudioServer.get_bus_effect_count(z1_tail_bi) == 0)
 		var z1_tails_loaded: int = 0
 		var z1_tail_errs: Array[String] = []
-		for z1_fam in ["blast", "steel", "horn"]:
+		for z1_fam in ["blast", "steel", "horn", "early"]:
 			for z1_ch in range(1, 7):
 				var z1_ts: AudioStream = z1_sfx._get_or_load_tail(z1_fam, z1_ch)
-				if z1_ts is AudioStreamOggVorbis and (not z1_ts.is_monophonic()) and z1_ts.get_length() >= 0.8:
+				var z1_len: float = z1_ts.get_length() if z1_ts != null else 0.0
+				var z1_len_ok: bool = (z1_len >= 0.18 and z1_len <= 0.50) if z1_fam == "early" else (z1_len >= 0.8)
+				if z1_ts is AudioStreamOggVorbis and (not z1_ts.is_monophonic()) and z1_len_ok:
 					z1_tails_loaded += 1
 				else:
 					z1_tail_errs.append("%s_ch%d" % [z1_fam, z1_ch])
@@ -12948,12 +12973,12 @@ func _process(_delta: float) -> bool:
 			if z1_wv != null and z1_wv.format == AudioStreamWAV.FORMAT_16_BITS and z1_wv.mix_rate == 44100:
 				z1_pcm_cnt += 1
 				z1_max_pk = maxf(z1_max_pk, AudioFX.measure_stream_peak(z1_wv))
-		var z1_pcm_ok: bool = (z1_keys.size() == 391 and z1_pcm_cnt == 391 and z1_max_pk <= 0.85)
+		var z1_pcm_ok: bool = (z1_keys.size() == 482 and z1_pcm_cnt == 482 and z1_max_pk <= 0.85)
 		var z1_fb_ok: bool = (z1_sfx.used_raw_file_fallback_count == 0 and (z1_sfx.music_director == null or int(z1_sfx.music_director.get("used_raw_file_fallback_count")) == 0))
-		var z1_all_ok: bool = (z1_bus_ok and z1_tails_loaded == 18 and z1_slap_ok and z1_spec_ok and z1_pcm_ok and z1_fb_ok)
+		var z1_all_ok: bool = (z1_bus_ok and z1_tails_loaded == 24 and z1_slap_ok and z1_spec_ok and z1_pcm_ok and z1_fb_ok)
 		if not z1_all_ok:
 			print("  [30z-1 dbg] bus=%s tails=%d(%s) slap=%s spec=%s pcm=%d/%d(max=%.4f) fb=%s" % [str(z1_bus_ok), z1_tails_loaded, str(z1_tail_errs), str(z1_slap_ok), str(z1_spec_ok), z1_pcm_cnt, z1_keys.size(), z1_max_pk, str(z1_fb_ok)])
-		failures += _assert_eq(z1_all_ok, true, "Phase 8 Audio 30z-1: 16 buses (Tail_Reverb), 18 OpenAIR stereo tails (0 raw fallback), World_Far chapter slapback delay, spectral 1-4 kHz EQ6 sidechain ducking & 391/391 PCM16 WAVs (max_pk=%.4f <= 0.85) verified!" % z1_max_pk)
+		failures += _assert_eq(z1_all_ok, true, "Phase 8 Audio 30z-1: 16 buses (Tail_Reverb), 24 OpenAIR stereo tails (18 late + 6 early, 0 raw fallback), World_Far chapter slapback delay, spectral 1-4 kHz EQ6 sidechain ducking & 482/482 PCM16 WAVs (max_pk=%.4f <= 0.85) verified!" % z1_max_pk)
 
 		# 30z-2: set_low_hp_blend, trigger_time_warp, trigger_door_spill, elev_delta pitch/World_Mid nudge, BPM-synced machinery (cap <= 2), MusicDirector 6 sample-locked explore motifs + transition fills + beat clock
 		z1_sfx.set_enabled(false)
@@ -13450,17 +13475,43 @@ func _process(_delta: float) -> bool:
 		var aa3_intact_ok: bool = (
 			ResourceLoader.load("res://scripts/LivePortrait3D.gd") is Script
 			and aa3_psh.x == aa3_psh.y and aa3_psh.y >= 14
-			and aa3_wav == Vector2i(391, 391)
-			and ma.sfx.get_all_stream_keys().size() == 391
+			and aa3_wav == Vector2i(482, 482)
+			and ma.sfx.get_all_stream_keys().size() == 482
 			and AudioServer.bus_count == 16
-			and ma.sfx.get_all_cue_ids().size() == 234
+			and ma.sfx.get_all_cue_ids().size() == 293
 		)
 		ma.sfx.stop_all_loops(0.0)
 		ma.sfx.set_music_state("SILENT", 0.0)
 		var aa3_all_ok: bool = (aa3_vig_ok and aa3_bp_ok and aa3_fx_ok and aa3_perf_gate_ok and aa3_ui_ok and aa3_intact_ok)
 		if not aa3_all_ok:
 			print("  [30aa-3 dbg] vig=%s bp=%s fx=%s perf_gate=%s ui=%s intact=%s(psh=%s,wav=%s,st=%d,bus=%d,cues=%d)" % [str(aa3_vig_ok), str(aa3_bp_ok), str(aa3_fx_ok), str(aa3_perf_gate_ok), str(aa3_ui_ok), str(aa3_intact_ok), str(aa3_psh), str(aa3_wav), ma.sfx.get_all_stream_keys().size(), AudioServer.bus_count, ma.sfx.get_all_cue_ids().size()])
-		failures += _assert_eq(aa3_all_ok, true, "AAA Visual 30aa-3: vignette.gdshader uniforms & beat_phase fallback, impact/warp triggers, ForegroundFrameLayer & PERFORMANCE gating, Pause toggles, LivePortrait3D & AudioFX (391 PCM16 / 16 buses / 234 cues) intact!")
+		failures += _assert_eq(aa3_all_ok, true, "AAA Visual 30aa-3: vignette.gdshader uniforms & beat_phase fallback, impact/warp triggers, ForegroundFrameLayer & PERFORMANCE gating, Pause toggles, LivePortrait3D & AudioFX (482 PCM16 / 16 buses / 293 cues) intact!")
+
+		if ma.diorama_3d != null:
+			ma.diorama_3d.active = false
+		Engine.time_scale = 1.0
+		ma.free()
+		_run_30ab_to_30ae(arch_scn, failures)
+		return false
+
+	if failures == 0:
+		print("=== ALL HEADLESS TESTS PASSED (0 FAILURES) ===")
+		quit(0)
+	else:
+		print("=== HEADLESS SUITE FAILED (%d FAILURES) ===" % failures)
+		quit(1)
+	return true
+
+func _run_30ab_to_30ae(arch_scn: PackedScene, failures: int) -> void:
+	# Flush accumulated single-frame MessageQueue & delete_queue from tests 1..30aa-3
+	# before running 30ab..30ae map-maker & 3D rebuilds.
+	await process_frame
+	await process_frame
+	if arch_scn != null:
+		var ma = arch_scn.instantiate()
+		ma.realtime_mode = false
+		root.add_child(ma)
+		ma.modal_overlay.visible = false
 
 		# ======================================================================
 		# Section 30ab: AAA Map Maker Innovation Pass (30ab-1..30ab-4)
@@ -14125,10 +14176,15 @@ func _process(_delta: float) -> bool:
 			])
 		failures += _assert_eq(ad3_all_ok, true, "Rubric v6.0 30ad-3: Live Foundry baseline (%d[S], 0 pen, e4=%.3f, sq=%d, surf=%.3f, frame-0 waterfall primed WET, uphill waterfall conduction blocked at (15,3)) beats all untouched maps & raw draft by >=20 pts (min +%d) while plain box fails (%d<55)!" % [ad3_gt, ad3_e4, ad3_sq, ad3_sp, ad3_worst_margin, int(ac3_box.get("total", -1))])
 
+		ma.process_mode = Node.PROCESS_MODE_DISABLED
+		await process_frame
+		await process_frame
+		ma.process_mode = Node.PROCESS_MODE_INHERIT
+
 		# ======================================================================
 		# 30ae: FOUNDRY PACKAGES A/B/C (ASSETS/ANIMS/SHADERS, 3D BUDGETS, LIVE MECHANICS)
 		# ======================================================================
-		# 30ae-1: All 32 models/foundry/*.glb (17 A/B/C + 2 Wow-Factor + 10 Cathedral + 3 Living Crucible; 1 mesh + COLOR_0), saboteur_blueprint.png BC7+mips, foundry_aaa_anims.glb merged (49+8=57), world shader 0 discard, piston_pad & heat_shimmer shaders load cleanly
+		# 30ae-1: All 46 models/foundry/*.glb (17 A/B/C + 2 Wow-Factor + 10 Cathedral + 3 Living Crucible + 10 Obsidian Monument + 4 Forge of the Titan; 1 mesh + COLOR_0 + 0 embedded PNGs), foundry_thrall_anims.glb exists, saboteur_blueprint.png BC7+mips, foundry_aaa_anims.glb merged (49+8=57), world shader 0 discard, piston_pad & heat_shimmer shaders load cleanly
 		var ae1_expected_glbs := [
 			"forge_piston_frame.glb", "forge_piston_ram.glb", "molten_ladle.glb", "ladle_trolley.glb",
 			"blast_furnace.glb", "bellows_base.glb", "bellows_paddle.glb", "foundry_exit_gate.glb",
@@ -14141,30 +14197,60 @@ func _process(_delta: float) -> bool:
 			"foundry_corner_finial.glb", "abyss_colossus_blade.glb", "abyss_colossus_gauntlet.glb",
 			"abyss_colossus_titan.glb",
 			"foundry_thrall.glb", "foundry_stockade.glb", "foundry_crane_hook.glb",
+			"foundry_workbench.glb", "foundry_brazier.glb", "foundry_cavern_shell.glb",
+			"foundry_cliff_rock_a.glb", "foundry_cliff_rock_b.glb", "foundry_rubble_skirt.glb",
+			"foundry_parapet_cap.glb", "foundry_corner_buttress.glb", "foundry_thrall_rigged.glb",
+			"foundry_thrall_shovel.glb",
+			"foundry_cathedral_column.glb", "foundry_pitch_cask.glb",
+			"foundry_shrine_guardian.glb", "foundry_subfloor_grate.glb",
 		]
 		var ae1_dir_cnt: int = 0
+		var ae1_png_cnt: int = 0
 		var ae1_da := DirAccess.open("res://models/foundry")
 		if ae1_da != null:
 			ae1_da.list_dir_begin()
 			var ae1_dfn: String = ae1_da.get_next()
 			while ae1_dfn != "":
-				if not ae1_da.current_is_dir() and ae1_dfn.to_lower().ends_with(".glb"):
-					ae1_dir_cnt += 1
+				if not ae1_da.current_is_dir():
+					var ae1_dlo: String = ae1_dfn.to_lower()
+					if ae1_dlo.ends_with(".glb"):
+						ae1_dir_cnt += 1
+					elif ae1_dlo.ends_with(".png"):
+						ae1_png_cnt += 1
 				ae1_dfn = ae1_da.get_next()
 			ae1_da.list_dir_end()
 		var ae1_glb_ok_cnt: int = 0
 		var ae1_bad: Array[String] = []
 		if ae1_dir_cnt != ae1_expected_glbs.size():
 			ae1_bad.append("glb_dir_cnt=%d" % ae1_dir_cnt)
+		if ae1_png_cnt != 0:
+			ae1_bad.append("extracted_pngs=%d" % ae1_png_cnt)
 		var ae1_base_dir: String = ProjectSettings.globalize_path("res://models/foundry")
 		for ae1_fn in ae1_expected_glbs:
 			var ae1_res_p: String = "res://models/foundry/" + ae1_fn
 			if not FileAccess.file_exists(ae1_res_p):
 				ae1_bad.append("missing:" + ae1_fn)
 				continue
+			var ae1_abs_p: String = ae1_base_dir.path_join(ae1_fn)
+			var ae1_emb_ok: bool = false
+			var ae1_gf := FileAccess.open(ae1_abs_p, FileAccess.READ)
+			if ae1_gf != null and ae1_gf.get_length() >= 20:
+				ae1_gf.seek(12)
+				var ae1_clen: int = ae1_gf.get_32()
+				var ae1_ctyp: int = ae1_gf.get_32()
+				if ae1_ctyp == 0x4E4F534A and ae1_clen > 0 and ae1_gf.get_length() >= 20 + ae1_clen:
+					var ae1_jp: Variant = JSON.parse_string(ae1_gf.get_buffer(ae1_clen).get_string_from_utf8())
+					if ae1_jp is Dictionary:
+						var ae1_imgs: Array = (ae1_jp as Dictionary).get("images", []) as Array
+						ae1_emb_ok = ae1_imgs.is_empty()
+						if not ae1_emb_ok:
+							ae1_bad.append("emb_img:%s=%d" % [ae1_fn, ae1_imgs.size()])
+				ae1_gf.close()
+			if not ae1_emb_ok and not ae1_bad.any(func(s: String) -> bool: return s.begins_with("emb_img:" + ae1_fn)):
+				ae1_bad.append("glb_hdr:" + ae1_fn)
 			var ae1_gdoc := GLTFDocument.new()
 			var ae1_gst := GLTFState.new()
-			var ae1_gerr: Error = ae1_gdoc.append_from_file(ae1_base_dir.path_join(ae1_fn), ae1_gst)
+			var ae1_gerr: Error = ae1_gdoc.append_from_file(ae1_abs_p, ae1_gst)
 			if ae1_gerr != OK:
 				ae1_bad.append("err:%s=%d" % [ae1_fn, ae1_gerr])
 				continue
@@ -14192,9 +14278,12 @@ func _process(_delta: float) -> bool:
 						ae1_bad.append("c0:%s#s%d" % [ae1_fn, ae1_si])
 			else:
 				ae1_bad.append("meshes:%s=%d" % [ae1_fn, ae1_mis.size()])
-			if ae1_c0_ok:
+			if ae1_c0_ok and ae1_emb_ok:
 				ae1_glb_ok_cnt += 1
 			ae1_groot.free()
+		var ae1_tanim_ok: bool = FileAccess.file_exists("res://models/animations/foundry_thrall_anims.glb")
+		if not ae1_tanim_ok:
+			ae1_bad.append("missing:foundry_thrall_anims.glb")
 		var ae1_bp_exists: bool = FileAccess.file_exists("res://art/pbr3d/saboteur_blueprint.png")
 		var ae1_bp_imp: String = FileAccess.get_file_as_string("res://art/pbr3d/saboteur_blueprint.png.import") if FileAccess.file_exists("res://art/pbr3d/saboteur_blueprint.png.import") else ""
 		var ae1_bp_ok: bool = (
@@ -14268,12 +14357,12 @@ func _process(_delta: float) -> bool:
 		var ae1_sh_ok: bool = (ae1_world_nodisc and ae1_pad_sh_ok and ae1_hs_sh_ok)
 		if not ae1_sh_ok:
 			ae1_bad.append("sh(nodisc=%s,pad=%s,hs=%s)" % [str(ae1_world_nodisc), str(ae1_pad_sh_ok), str(ae1_hs_sh_ok)])
-		var ae1_all_ok: bool = (ae1_dir_cnt == ae1_expected_glbs.size() and ae1_glb_ok_cnt == ae1_expected_glbs.size() and ae1_bp_ok and ae1_anim_ok and ae1_sh_ok)
+		var ae1_all_ok: bool = (ae1_dir_cnt == ae1_expected_glbs.size() and ae1_png_cnt == 0 and ae1_glb_ok_cnt == ae1_expected_glbs.size() and ae1_tanim_ok and ae1_bp_ok and ae1_anim_ok and ae1_sh_ok)
 		if not ae1_all_ok:
 			print("  [30ae-1 dbg] glb=%d/%d bp=%s anim=%s(%d->%d) sh=%s bad=%s" % [
 				ae1_glb_ok_cnt, ae1_dir_cnt, str(ae1_bp_ok), str(ae1_anim_ok), ae1_ref_cnt, ae1_aaa_cnt, str(ae1_sh_ok), str(ae1_bad),
 			])
-		failures += _assert_eq(ae1_all_ok, true, "Foundry A/B/C 30ae-1: 32/32 GLBs (17 A/B/C + 2 Wow-Factor + 10 Cathedral + 3 Living Crucible, 1 mesh + COLOR_0), saboteur_blueprint.png (BC7+mips), foundry_aaa_anims.glb merged (%d+8=%d, all 49 intact), world shader 0 discard & piston_pad/heat_shimmer shaders verified!" % [ae1_ref_cnt, ae1_aaa_cnt])
+		failures += _assert_eq(ae1_all_ok, true, "Foundry A/B/C 30ae-1: 46/46 GLBs (17 A/B/C + 2 Wow-Factor + 10 Cathedral + 3 Living Crucible + 10 Obsidian Monument + 4 Forge of the Titan, 1 mesh + COLOR_0 + 0 embedded PNGs), foundry_thrall_anims.glb, saboteur_blueprint.png (BC7+mips), foundry_aaa_anims.glb merged (%d+8=%d, all 49 intact), world shader 0 discard & piston_pad/heat_shimmer shaders verified!" % [ae1_ref_cnt, ae1_aaa_cnt])
 
 		# 30ae-2: Live Foundry A/B/C 3D integration & budgets + Ch. I Abbey zero bleed
 		ma.start_map_maker_mode("crucible_foundry_grand_01", true)
@@ -14396,7 +14485,9 @@ func _process(_delta: float) -> bool:
 			if ae2_mi > 290 or ae2_mi <= 0: ae2_bad.append("mi=%d" % ae2_mi)
 			if ae2_omni > 10: ae2_bad.append("omni=%d" % ae2_omni)
 			if ae2_chan_mi <= 0 or ae2_chan_mi > 12: ae2_bad.append("chan_mi=%d" % ae2_chan_mi)
-			if ae2_abyss_root == null or ae2_abyss_mi != 6 or not ae2_abyss_static or ae2_abyss_fw != 2: ae2_bad.append("abyss(mi=%d,st=%s,fw=%d)" % [ae2_abyss_mi, str(ae2_abyss_static), ae2_abyss_fw])
+			var ae2_has_cav: bool = (ae2_abyss_root != null and ae2_abyss_root.get_node_or_null("FoundryAbyssCavernShellMI") is MeshInstance3D)
+			var ae2_has_smk: bool = (ae2_abyss_root != null and ae2_abyss_root.get_node_or_null("FoundryAbyssSmokeStrataMI") is MeshInstance3D)
+			if ae2_abyss_root == null or ae2_abyss_mi != 8 or not ae2_abyss_static or ae2_abyss_fw != 2 or not ae2_has_cav or not ae2_has_smk: ae2_bad.append("abyss(mi=%d,st=%s,fw=%d,cav=%s,smk=%s)" % [ae2_abyss_mi, str(ae2_abyss_static), ae2_abyss_fw, str(ae2_has_cav), str(ae2_has_smk)])
 			if not ae2_avp_ok: ae2_bad.append("avp(y=%.2f,sz=%s)" % [ae2_avp_y, str(ae2_avp_pm.size if ae2_avp_pm != null else Vector2.ZERO)])
 			if not ae2_ban_ok: ae2_bad.append("banners(cnt=%d,vr=%.1f)" % [ae2_ban_cnt, ae2_fban.visibility_range_end if ae2_fban != null else -1.0])
 			if not ae2_bolts_ok: ae2_bad.append("bolts(%.2f->%.2f,%.2f->%.2f)" % [ae2_bl0, ae2_bl1, ae2_br0, ae2_br1])
@@ -14432,7 +14523,12 @@ func _process(_delta: float) -> bool:
 			ae2_bad.append("diorama_3d_null")
 		if not ae2_all_ok:
 			print("  [30ae-2 dbg] bad=%s" % str(ae2_bad))
-		failures += _assert_eq(ae2_all_ok, true, "Foundry A/B/C 30ae-2: Live 3D budgets (MI=%d<=290, omni=%d<=10, chan=%d<=12), AbyssBackdrop3D (6 MIs), AbyssalVoidPlane3D (y=-18.5, 460x424), FoundryBannersMM (4, vr=0), ExitBoltL/R (+/-0.54->+/-1.38), HeatShimmer preset gating, 3/3 PistonPad FoW, 5 valves, 2 shrines, bellows sync, ladle/trolley GLBs & Ch. I zero bleed verified!" % [ae2_mi, ae2_omni, ae2_chan_mi])
+		failures += _assert_eq(ae2_all_ok, true, "Foundry A/B/C 30ae-2: Live 3D budgets (MI=%d<=290, omni=%d<=10, chan=%d<=12), AbyssBackdrop3D (8 MIs), AbyssalVoidPlane3D (y=-18.5, 460x424), FoundryBannersMM (4, vr=0), ExitBoltL/R (+/-0.54->+/-1.38), HeatShimmer preset gating, 3/3 PistonPad FoW, 5 valves, 2 shrines, bellows sync, ladle/trolley GLBs & Ch. I zero bleed verified!" % [ae2_mi, ae2_omni, ae2_chan_mi])
+
+		ma.process_mode = Node.PROCESS_MODE_DISABLED
+		await process_frame
+		await process_frame
+		ma.process_mode = Node.PROCESS_MODE_INHERIT
 
 		# 30ae-3: Live Foundry A/B/C mechanics, conduction parity, Over-Stoke wave/melt, far shake & 6 renderer hooks
 		ma.start_map_maker_mode("crucible_foundry_grand_01", true)
@@ -14570,9 +14666,12 @@ func _process(_delta: float) -> bool:
 			print("  [30ae-3 dbg] bad=%s" % str(ae3_bad))
 		failures += _assert_eq(ae3_all_ok, true, "Foundry A/B/C 30ae-3: Conduction excludes uphill (15,3)/(15,13) unless allow_uphill_waterfall=true, Over-Stoke wave deals 12 dmg once (CAST IN IRON, 0 self-dmg at (28,5)), slag_vault_gate melts (SlagCrust visible mid-melt then hidden), time_scale=1.0, far shake=0.000 & all 6 renderer hooks callable!")
 
+		if ma.diorama_3d != null:
+			ma.diorama_3d.active = false
+		Engine.time_scale = 1.0
 		ma.free()
 		_run_30af_and_finish(arch_scn, failures)
-		return false
+		return
 
 	if failures == 0:
 		print("=== ALL HEADLESS TESTS PASSED (0 FAILURES) ===")
@@ -14580,7 +14679,6 @@ func _process(_delta: float) -> bool:
 	else:
 		print("=== HEADLESS SUITE FAILED (%d FAILURES) ===" % failures)
 		quit(1)
-	return true
 
 func _run_30af_and_finish(arch_scn: PackedScene, failures: int) -> void:
 	# Flush accumulated single-frame MessageQueue & delete_queue from tests 1..30ae-3
@@ -15883,21 +15981,26 @@ func _run_30af_and_finish(arch_scn: PackedScene, failures: int) -> void:
 						ah1_bm_ok = false
 			if not (ah1_bt_ok and ah1_sj_ok and ah1_pv_ok and ah1_bm_ok):
 				ah1_bad.append("living_data(bt=%s,sj=%s,pv=%s[%s],bm=%s)" % [str(ah1_bt_ok), str(ah1_sj_ok), str(ah1_pv_ok), str(ah1_pv_map), str(ah1_bm_ok)])
-			# AbyssColossus* monument iron emission <= 0.20 while chains remain brighter
+			# AbyssColossus* monument iron emission <= 0.20 while chains remain brighter (Titan uses dedicated _fmat_abyss_titan_iron)
 			var ah1_mmat := ah1_d3._mats.get("_fmat_abyss_monument_iron") as StandardMaterial3D
+			var ah1_tmat := ah1_d3._mats.get("_fmat_abyss_titan_iron") as StandardMaterial3D
 			var ah1_cmat := ah1_d3._mats.get("_fmat_abyss_iron") as StandardMaterial3D
+			var ah1_titan_emit: float = -1.0
 			if ah1_mmat != null:
 				ah1_mon_emit = ah1_mmat.emission_energy_multiplier
+			if ah1_tmat != null:
+				ah1_titan_emit = ah1_tmat.emission_energy_multiplier
 			if ah1_cmat != null:
 				ah1_chain_emit = ah1_cmat.emission_energy_multiplier
-			var ah1_col_ok: bool = (ah1_mmat != null and ah1_cmat != null and ah1_mon_emit <= 0.20 and ah1_chain_emit > ah1_mon_emit and ah1_chain_emit >= 0.35)
+			var ah1_col_ok: bool = (ah1_mmat != null and ah1_tmat != null and ah1_cmat != null and ah1_mon_emit <= 0.20 and ah1_titan_emit <= 0.20 and ah1_chain_emit > ah1_mon_emit and ah1_chain_emit > ah1_titan_emit and ah1_chain_emit >= 0.35)
 			for ah1_cnm in ["AbyssColossusBlade_0", "AbyssColossusGauntlet_1", "AbyssColossusTitan_2"]:
 				var ah1_cmi := ag_find_live.call(ah1_d3.level_root, ah1_cnm) as MeshInstance3D
 				var ah1_uses_mon: bool = false
 				if ah1_cmi != null and ah1_cmi.mesh != null:
 					for ah1_csi in range(ah1_cmi.mesh.get_surface_count()):
 						var ah1_smat := ah1_cmi.get_active_material(ah1_csi) as StandardMaterial3D
-						if ah1_smat != null and ah1_smat == ah1_mmat and ah1_smat.emission_energy_multiplier <= 0.20:
+						var ah1_match_iron: bool = (ah1_smat == ah1_mmat) or (ah1_cnm == "AbyssColossusTitan_2" and ah1_smat == ah1_tmat)
+						if ah1_smat != null and ah1_match_iron and ah1_smat.emission_energy_multiplier <= 0.20:
 							ah1_uses_mon = true
 				if not ah1_uses_mon:
 					ah1_col_ok = false
@@ -15909,7 +16012,7 @@ func _run_30af_and_finish(arch_scn: PackedScene, failures: int) -> void:
 					if ah1_asm.get_active_material(ah1_asi) == ah1_cmat:
 						ah1_uses_ch = true
 			if not ah1_col_ok or not ah1_uses_ch:
-				ah1_bad.append("abyss_iron(mon=%.2f,ch=%.2f,asm=%s)" % [ah1_mon_emit, ah1_chain_emit, str(ah1_uses_ch)])
+				ah1_bad.append("abyss_iron(mon=%.2f,tit=%.2f,ch=%.2f,asm=%s)" % [ah1_mon_emit, ah1_titan_emit, ah1_chain_emit, str(ah1_uses_ch)])
 		# Blast smoke shader deepened smoke_lit & 0 pow/exp/exp2 in light()
 		var ah1_bs_path: String = "res://shaders/diorama_3d_blast_smoke.gdshader"
 		var ah1_bs_sh: Variant = ResourceLoader.load(ah1_bs_path)
@@ -16459,12 +16562,37 @@ func _run_30af_and_finish(arch_scn: PackedScene, failures: int) -> void:
 			else:
 				var ah4_lvs: Dictionary = ah4_lv_vfx.call("get_debug_stats") as Dictionary
 				var ah4_lv_omni: int = _count_live_omnis(ah4_lv_vfx)
-				if int(ah4_lvs.get("mi_count", -1)) != 1 or int(ah4_lvs.get("mmi_count", -1)) != 4 or ah4_lv_omni != 0 or not bool(ah4_lvs.get("active_foundry", false)):
+				if int(ah4_lvs.get("mi_count", -1)) != 9 or int(ah4_lvs.get("direct_mi_count", -1)) != 3 or int(ah4_lvs.get("mmi_count", -1)) != 5 or int(ah4_lvs.get("rigged_thrall_count", -1)) != 6 or int(ah4_lvs.get("tool_count", -1)) != 4 or ah4_lv_omni != 0 or not bool(ah4_lvs.get("active_foundry", false)):
 					ah4_bad.append("thralls3d_stats(st=%s,omni=%d)" % [str(ah4_lvs), ah4_lv_omni])
-				for ah4_tnm in ["FoundryKaelDreadRingMI", "FoundryThrallsMM3D", "FoundryStockadesMM3D", "FoundryCraneHooksMM3D", "FoundryPourCurtainMM3D"]:
+				for ah4_tnm in [
+					"FoundryKaelDreadRingMI", "FoundryStockadeMI_0", "FoundryStockadeMI_1",
+					"FoundryThrallMesh_0", "FoundryThrallMesh_1", "FoundryThrallMesh_2",
+					"FoundryThrallMesh_3", "FoundryThrallMesh_4", "FoundryThrallMesh_5",
+					"FoundryThrallsMM3D", "FoundryStockadesMM3D", "FoundryCraneHooksMM3D",
+					"FoundryPourCurtainMM3D", "FoundryThrallToolsMM3D",
+				]:
 					var ah4_gi := ag_find_live.call(ah4_lv_vfx, ah4_tnm) as GeometryInstance3D
 					if ah4_gi == null or not is_zero_approx(ah4_gi.visibility_range_end) or ah4_gi.layers != 2 or ah4_gi.cast_shadow != GeometryInstance3D.SHADOW_CASTING_SETTING_OFF:
 						ah4_bad.append("thralls3d_node:" + ah4_tnm)
+				for ah4_hm in ["FoundryThrallsMM3D", "FoundryStockadesMM3D"]:
+					var ah4_hgi := ag_find_live.call(ah4_lv_vfx, ah4_hm) as GeometryInstance3D
+					if ah4_hgi != null and ah4_hgi.visible:
+						ah4_bad.append("thralls3d_should_hide:" + ah4_hm)
+				var ah4_gcnt: int = 0
+				var ah4_gstk: Array[Node] = [ah4_lv_vfx]
+				while not ah4_gstk.is_empty():
+					var ah4_gn: Node = ah4_gstk.pop_back()
+					if ah4_gn.is_queued_for_deletion():
+						continue
+					if ah4_gn is GeometryInstance3D:
+						ah4_gcnt += 1
+						var ah4_ggi := ah4_gn as GeometryInstance3D
+						if not is_zero_approx(ah4_ggi.visibility_range_end) or ah4_ggi.layers != 2 or ah4_ggi.cast_shadow != GeometryInstance3D.SHADOW_CASTING_SETTING_OFF:
+							ah4_bad.append("thralls3d_geom:" + String(ah4_ggi.name))
+					for ah4_gc in ah4_gn.get_children():
+						ah4_gstk.append(ah4_gc)
+				if ah4_gcnt != 14:
+					ah4_bad.append("thralls3d_gcnt=%d" % ah4_gcnt)
 			var ah4_vfx_mi: int = int(ah4_vfx.get_active_stats().get("mi_count", -1))
 			if ah4_vfx_mi != 2 or not (ah4_vfx.has_method("set_overstoke_steam_jets") and ah4_vfx.has_method("set_act2_ash_boost") and ah4_vfx.has_method("emit_kael_cinders")):
 				ah4_bad.append("wow_vfx(mi=%d)" % ah4_vfx_mi)
@@ -16538,9 +16666,1251 @@ func _run_30af_and_finish(arch_scn: PackedScene, failures: int) -> void:
 					ma.ladle_molten_timers.erase(ah4_bt)
 				if ah4_was_hot or not ah4_now_hot:
 					ah4_bad.append("wow_bed(was=%s,now=%s)" % [str(ah4_was_hot), str(ah4_now_hot)])
+			# Post-Ch. V -> Ch. I return: FoundryThralls3D hides all rigs/tools/stockades
+			ma.is_map_maker_mode = false
+			ma.depth = 1
+			ma.current_biome = BiomeSystem.get_biome_for_depth(1)
+			ma.scenic_landmarks.clear()
+			ma.obstacles.clear()
+			ma.chandeliers.clear()
+			ma.wooden_bridges.clear()
+			ma.wow.reset_floor({})
+			ma.living.reset_floor({})
+			for ah4_pn1 in [ah4_d3.level_root, ah4_d3.clutter_root, ah4_d3.chandeliers_root, ah4_d3.obstacles_root, ah4_d3.vfx_root]:
+				if ah4_pn1 != null:
+					for ah4_old1 in ah4_pn1.get_children():
+						ah4_pn1.remove_child(ah4_old1)
+						ah4_old1.free()
+			ah4_d3.rebuild_for_current_floor()
+			var ah4_lv1: Node3D = ah4_d3.get_living_vfx()
+			if ah4_lv1 != null:
+				var ah4_lvs1: Dictionary = ah4_lv1.call("get_debug_stats") as Dictionary
+				var ah4_mi1: int = int(ah4_lvs1.get("mi_count", -1))
+				if (ah4_mi1 != 9 and ah4_mi1 != 3) or int(ah4_lvs1.get("thralls_vis", -1)) != 0 or int(ah4_lvs1.get("tools_vis", -1)) != 0 or bool(ah4_lvs1.get("active_foundry", true)):
+					ah4_bad.append("thralls3d_ch1(st=%s)" % str(ah4_lvs1))
+				for ah4_rnm in ["FoundryThrallMesh_0", "FoundryThrallMesh_1", "FoundryThrallMesh_2", "FoundryThrallMesh_3", "FoundryThrallMesh_4", "FoundryThrallMesh_5", "FoundryStockadeMI_0", "FoundryStockadeMI_1", "FoundryThrallToolsMM3D"]:
+					var ah4_rn := ag_find_live.call(ah4_lv1, ah4_rnm) as Node3D
+					if ah4_rn != null and ah4_rn.is_visible_in_tree():
+						ah4_bad.append("thralls3d_ch1_vis:" + ah4_rnm)
+			else:
+				ah4_bad.append("thralls3d_ch1_null")
+			Engine.time_scale = 1.0
 		if not ah4_bad.is_empty():
 			print("  [30ah-4 dbg] bad=%s" % str(ah4_bad))
-		failures += _assert_eq(ah4_bad.is_empty(), true, "Living Crucible 30ah-4: FoundryThralls3D (mi=1, mmi=4, 0 omni, vr=0, layers=2, SHADOW_OFF), FoundryWowVFX3D mi=2, world_omni=%d<=10, MI=%d<=290, 0 culled MMIs, 0 @MultiMeshInstance3D (init=%d/re=%d/fl=%d), 9 Diorama3DRenderer methods, FoundryWowUI thrall tone & boss banner API, FoundryWowSystem casting bed helpers verified!" % [ah4_omni, ah4_mi, ah4_at_mmi, ah4_at_re, ah4_at_fl])
+		failures += _assert_eq(ah4_bad.is_empty(), true, "Living Crucible 30ah-4: FoundryThralls3D (mi=9[3 dir+6 rigged], mmi=5, tool=4, 0 omni, 14/14 vr=0/layers=2/SHADOW_OFF, Ch. I return hidden), FoundryWowVFX3D mi=2, world_omni=%d<=10, MI=%d<=290, 0 culled MMIs, 0 @MultiMeshInstance3D (init=%d/re=%d/fl=%d), 9 Diorama3DRenderer methods, FoundryWowUI thrall tone & boss banner API, FoundryWowSystem casting bed helpers verified!" % [ah4_omni, ah4_mi, ah4_at_mmi, ah4_at_re, ah4_at_fl])
+
+		# ======================================================================
+		# 30ai: FOUNDRY CAMPAIGN 3 ("OBSIDIAN MONUMENT") — PBR/RIG, SHADER/ABYSS & HUD/VFX
+		# ======================================================================
+		# 30ai-1: 17/17 BC7+mips PBR sidecars, 41-bone rigged thrall matching ally.glb, 4 thrall anim clips & organic tri caps
+		ma.process_mode = Node.PROCESS_MODE_DISABLED
+		await process_frame
+		await process_frame
+		ma.process_mode = Node.PROCESS_MODE_INHERIT
+		var ai1_bad: Array[String] = []
+		var ai1_has_kv := func(txt: String, kv: String) -> bool:
+			for ln in txt.split("\n"):
+				if ln.strip_edges() == kv:
+					return true
+			return false
+		var ai1_pngs := [
+			"foundry_trim_albedo.png", "foundry_trim_normal.png", "foundry_trim_orm.png", "foundry_trim_emit.png",
+			"foundry_rock_skirt_albedo.png", "foundry_rock_skirt_normal.png", "foundry_rock_skirt_orm.png",
+			"foundry_thrall_albedo.png", "foundry_thrall_normal.png", "foundry_thrall_orm.png",
+			"foundry_rocks_baked_albedo.png", "foundry_rocks_baked_normal.png", "foundry_rocks_baked_orm.png",
+			"foundry_titan_albedo.png", "foundry_titan_normal.png", "foundry_titan_orm.png", "foundry_titan_emit.png",
+		]
+		var ai1_png_ok: int = 0
+		for ai1_pf in ai1_pngs:
+			var ai1_pp: String = "res://art/pbr3d/" + ai1_pf
+			var ai1_ip: String = ai1_pp + ".import"
+			if not FileAccess.file_exists(ai1_pp) or not FileAccess.file_exists(ai1_ip):
+				ai1_bad.append("png_miss:" + ai1_pf)
+				continue
+			var ai1_it: String = FileAccess.get_file_as_string(ai1_ip)
+			var ai1_ok: bool = (
+				ai1_has_kv.call(ai1_it, "compress/mode=2")
+				and ai1_has_kv.call(ai1_it, "compress/high_quality=true")
+				and ai1_has_kv.call(ai1_it, "mipmaps/generate=true")
+			)
+			var ai1_want_nrm: String = "compress/normal_map=1" if ai1_pf.ends_with("_normal.png") else "compress/normal_map=0"
+			if not ai1_has_kv.call(ai1_it, ai1_want_nrm):
+				ai1_ok = false
+			if ai1_pf.ends_with("_orm.png") and not ai1_has_kv.call(ai1_it, "process/fix_alpha_border=false"):
+				ai1_ok = false
+			if ai1_ok:
+				ai1_png_ok += 1
+			else:
+				ai1_bad.append("png_imp:" + ai1_pf)
+		var ai1_extract_skel_map := func(root_n: Node) -> Dictionary:
+			var out: Dictionary = {}
+			var stk: Array[Node] = [root_n]
+			while not stk.is_empty():
+				var cur: Node = stk.pop_back()
+				if cur is Skeleton3D:
+					var sk := cur as Skeleton3D
+					for bi in range(sk.get_bone_count()):
+						var pi: int = sk.get_bone_parent(bi)
+						var pn: String = sk.get_bone_name(pi) if pi >= 0 else ""
+						out[sk.get_bone_name(bi)] = pn
+					return out
+				for ch in cur.get_children():
+					stk.append(ch)
+			return out
+		var ai1_ally_pk := ResourceLoader.load("res://models/ally.glb") as PackedScene
+		var ai1_thr_pk := ResourceLoader.load("res://models/foundry/foundry_thrall_rigged.glb") as PackedScene
+		var ai1_bones_ok: bool = false
+		var ai1_surf_ok: bool = false
+		var ai1_bone_cnt: int = 0
+		if ai1_ally_pk != null and ai1_thr_pk != null:
+			var ai1_ally_i: Node = ai1_ally_pk.instantiate()
+			var ai1_thr_i: Node = ai1_thr_pk.instantiate()
+			var ai1_amap: Dictionary = ai1_extract_skel_map.call(ai1_ally_i)
+			var ai1_tmap: Dictionary = ai1_extract_skel_map.call(ai1_thr_i)
+			ai1_bone_cnt = ai1_tmap.size()
+			ai1_bones_ok = (ai1_amap.size() == 41 and ai1_tmap == ai1_amap)
+			if not ai1_bones_ok:
+				ai1_bad.append("thrall_bones(got=%d,ally=%d)" % [ai1_tmap.size(), ai1_amap.size()])
+			var ai1_tmis: Array[MeshInstance3D] = []
+			var ai1_tstk: Array[Node] = [ai1_thr_i]
+			while not ai1_tstk.is_empty():
+				var ai1_tn: Node = ai1_tstk.pop_back()
+				if ai1_tn is MeshInstance3D and (ai1_tn as MeshInstance3D).mesh != null:
+					ai1_tmis.append(ai1_tn as MeshInstance3D)
+				for ai1_tc in ai1_tn.get_children():
+					ai1_tstk.append(ai1_tc)
+			if ai1_tmis.size() == 1 and ai1_tmis[0].mesh.get_surface_count() == 1:
+				var ai1_tm: Mesh = ai1_tmis[0].mesh
+				var ai1_sn: String = ai1_tm.surface_get_name(0).strip_edges().to_lower()
+				if ai1_sn == "" and ai1_tm.surface_get_material(0) != null:
+					ai1_sn = ai1_tm.surface_get_material(0).resource_name.strip_edges().to_lower()
+				ai1_surf_ok = (ai1_sn == "thrall")
+				if not ai1_surf_ok:
+					ai1_bad.append("thrall_surf=" + ai1_sn)
+			else:
+				ai1_bad.append("thrall_mesh(n=%d)" % ai1_tmis.size())
+			ai1_ally_i.free()
+			ai1_thr_i.free()
+		else:
+			ai1_bad.append("rig_load(ally=%s,thr=%s)" % [str(ai1_ally_pk != null), str(ai1_thr_pk != null)])
+		var ai1_ta_pk := ResourceLoader.load("res://models/animations/foundry_thrall_anims.glb") as PackedScene
+		var ai1_want_clips := ["Thrall_Work_Shovel", "Thrall_Cower", "Thrall_Cheer", "Thrall_Shackled_Idle"]
+		var ai1_clips_ok: int = 0
+		if ai1_ta_pk != null:
+			var ai1_ta_i: Node = ai1_ta_pk.instantiate()
+			var ai1_ap: AnimationPlayer = null
+			var ai1_astk: Array[Node] = [ai1_ta_i]
+			while not ai1_astk.is_empty():
+				var ai1_an: Node = ai1_astk.pop_back()
+				if ai1_an is AnimationPlayer:
+					ai1_ap = ai1_an as AnimationPlayer
+					break
+				for ai1_ac in ai1_an.get_children():
+					ai1_astk.append(ai1_ac)
+			if ai1_ap != null and ai1_ap.get_animation_library("") != null:
+				var ai1_lib: AnimationLibrary = ai1_ap.get_animation_library("")
+				for ai1_cn in ai1_want_clips:
+					if ai1_lib.has_animation(ai1_cn) and ai1_lib.get_animation(ai1_cn).length > 0.0:
+						ai1_clips_ok += 1
+					else:
+						ai1_bad.append("clip_miss:" + ai1_cn)
+			else:
+				ai1_bad.append("thrall_anims_no_ap")
+			ai1_ta_i.free()
+		else:
+			ai1_bad.append("thrall_anims_load")
+		var ai1_tri_caps := {
+			"foundry_cliff_rock_a.glb": 240,
+			"foundry_cliff_rock_b.glb": 240,
+			"foundry_rubble_skirt.glb": 180,
+			"foundry_parapet_cap.glb": 140,
+			"foundry_corner_buttress.glb": 180,
+			"foundry_thrall_shovel.glb": 96,
+		}
+		var ai1_base_dir: String = ProjectSettings.globalize_path("res://models/foundry")
+		for ai1_gf_k in ai1_tri_caps.keys():
+			var ai1_cap: int = int(ai1_tri_caps[ai1_gf_k])
+			var ai1_gd := GLTFDocument.new()
+			var ai1_gs := GLTFState.new()
+			if ai1_gd.append_from_file(ai1_base_dir.path_join(str(ai1_gf_k)), ai1_gs) != OK:
+				ai1_bad.append("tri_load:" + str(ai1_gf_k))
+				continue
+			var ai1_gr: Node = ai1_gd.generate_scene(ai1_gs)
+			var ai1_tris: int = 0
+			if ai1_gr != null:
+				var ai1_stk: Array[Node] = [ai1_gr]
+				while not ai1_stk.is_empty():
+					var ai1_n: Node = ai1_stk.pop_back()
+					if ai1_n is MeshInstance3D and (ai1_n as MeshInstance3D).mesh != null:
+						var ai1_m: Mesh = (ai1_n as MeshInstance3D).mesh
+						for ai1_si in range(ai1_m.get_surface_count()):
+							var ai1_arr: Array = ai1_m.surface_get_arrays(ai1_si)
+							var ai1_idx: Variant = ai1_arr[Mesh.ARRAY_INDEX]
+							var ai1_vtx: PackedVector3Array = ai1_arr[Mesh.ARRAY_VERTEX]
+							var ai1_cnt: int = (ai1_idx as PackedInt32Array).size() if (ai1_idx is PackedInt32Array and (ai1_idx as PackedInt32Array).size() > 0) else ai1_vtx.size()
+							ai1_tris += int(ai1_cnt / 3)
+					for ai1_c in ai1_n.get_children():
+						ai1_stk.append(ai1_c)
+				ai1_gr.free()
+			if ai1_tris <= 0 or ai1_tris > ai1_cap:
+				ai1_bad.append("tris:%s=%d>%d" % [str(ai1_gf_k), ai1_tris, ai1_cap])
+		if not ai1_bad.is_empty():
+			print("  [30ai-1 dbg] bad=%s" % str(ai1_bad))
+		failures += _assert_eq(ai1_bad.is_empty(), true, "Obsidian Monument 30ai-1: %d/17 BC7+mips PBR sidecars (normal_map=1 on 5 normals, fix_alpha_border=false on 5 ORMs), foundry_thrall_rigged.glb (%d bones matching ally.glb, 1 surf [thrall]), foundry_thrall_anims.glb (%d/4 clips) & 6 organic/tool tri caps verified!" % [ai1_png_ok, ai1_bone_cnt, ai1_clips_ok])
+
+		# 30ai-2: Shader & live abyss hygiene + PERFORMANCE preset gating + Ch. I zero bleed
+		ma.process_mode = Node.PROCESS_MODE_DISABLED
+		await process_frame
+		ma.process_mode = Node.PROCESS_MODE_INHERIT
+		var ai2_bad: Array[String] = []
+		var ai2_strip_comments := func(src: String) -> String:
+			var re_b := RegEx.new()
+			re_b.compile("/\\*[\\s\\S]*?\\*/")
+			var s1: String = re_b.sub(src, " ", true)
+			var re_l := RegEx.new()
+			re_l.compile("//[^\\r\\n]*")
+			return re_l.sub(s1, " ", true)
+		var ai2_shaders := [
+			"res://shaders/diorama_3d_grounded_pbr.gdshader",
+			"res://shaders/diorama_3d_abyss.gdshader",
+			"res://shaders/diorama_3d_abyss_cavern.gdshader",
+			"res://shaders/diorama_3d_world.gdshader",
+			"res://shaders/diorama_3d_molten_hearth.gdshader",
+			"res://shaders/diorama_3d_abyss_smoke.gdshader",
+			"res://shaders/diorama_3d_molten_cascade.gdshader",
+		]
+		for ai2_sp in ai2_shaders:
+			if not FileAccess.file_exists(ai2_sp):
+				ai2_bad.append("sh_miss:" + ai2_sp.get_file())
+				continue
+			if _shader_has_discard(ai2_sp):
+				ai2_bad.append("discard:" + ai2_sp.get_file())
+			if _shader_light_has_pow_exp(ai2_sp):
+				ai2_bad.append("light_pow_exp:" + ai2_sp.get_file())
+		var ai2_abyss_raw: String = FileAccess.get_file_as_string("res://shaders/diorama_3d_abyss.gdshader") if FileAccess.file_exists("res://shaders/diorama_3d_abyss.gdshader") else ""
+		var ai2_abyss_clean: String = ai2_strip_comments.call(ai2_abyss_raw)
+		var ai2_re_vw := RegEx.new()
+		ai2_re_vw.compile("if\\s*\\(\\s*vol_w\\s*>\\s*0\\.01\\s*\\)\\s*\\{")
+		var ai2_vw_m: RegExMatch = ai2_re_vw.search(ai2_abyss_clean)
+		if ai2_vw_m == null:
+			ai2_bad.append("abyss_vol_w_missing")
+		else:
+			var ai2_vi: int = ai2_vw_m.get_end()
+			var ai2_vd: int = 1
+			while ai2_vi < ai2_abyss_clean.length() and ai2_vd > 0:
+				var ai2_ch: String = ai2_abyss_clean.substr(ai2_vi, 1)
+				if ai2_ch == "{":
+					ai2_vd += 1
+				elif ai2_ch == "}":
+					ai2_vd -= 1
+				ai2_vi += 1
+			var ai2_vw_body: String = ai2_abyss_clean.substr(ai2_vw_m.get_end(), maxi(0, ai2_vi - 1 - ai2_vw_m.get_end()))
+			var ai2_re_fn := RegEx.new()
+			ai2_re_fn.compile("\\b(vnoise|fbm2|hash21)\\b")
+			var ai2_fm: RegExMatch = ai2_re_fn.search(ai2_vw_body)
+			if ai2_fm != null or ai2_vw_body.strip_edges().is_empty():
+				ai2_bad.append("abyss_vol_w_noise:" + (ai2_fm.get_string(1) if ai2_fm != null else "empty"))
+		for ai2_nsp in ["res://shaders/diorama_3d_molten_cascade.gdshader", "res://shaders/diorama_3d_abyss_smoke.gdshader"]:
+			var ai2_ns_raw: String = FileAccess.get_file_as_string(ai2_nsp) if FileAccess.file_exists(ai2_nsp) else ""
+			if ai2_ns_raw.contains("hint_screen_texture"):
+				ai2_bad.append("screen_tex:" + ai2_nsp.get_file())
+		var ai2_mc_raw: String = FileAccess.get_file_as_string("res://shaders/diorama_3d_molten_cascade.gdshader") if FileAccess.file_exists("res://shaders/diorama_3d_molten_cascade.gdshader") else ""
+		if ai2_mc_raw.count("render_mode blend_mix,") != 1 or ai2_mc_raw.contains("fog_disabled"):
+			ai2_bad.append("molten_cascade_raw(bm=%d,fog=%s)" % [ai2_mc_raw.count("render_mode blend_mix,"), str(ai2_mc_raw.contains("fog_disabled"))])
+		af_setup_foundry.call()
+		var ai2_d3: Diorama3DRenderer = ma.diorama_3d
+		var ai2_titan_pos := Vector3.ZERO
+		if ai2_d3 == null:
+			ai2_bad.append("d3_null")
+		else:
+			var ai2_prev_preset: String = ai2_d3.atmosphere_preset
+			var ai2_ab: Node = ai2_d3.level_root.get_node_or_null("AbyssBackdrop3D")
+			var ai2_tit := (ai2_ab.get_node_or_null("AbyssColossusTitan_2") if ai2_ab != null else null) as MeshInstance3D
+			var ai2_cav := (ai2_ab.get_node_or_null("FoundryAbyssCavernShellMI") if ai2_ab != null else null) as MeshInstance3D
+			var ai2_smk := (ai2_ab.get_node_or_null("FoundryAbyssSmokeStrataMI") if ai2_ab != null else null) as MeshInstance3D
+			if ai2_tit == null:
+				ai2_bad.append("titan_missing")
+			else:
+				ai2_titan_pos = ai2_tit.global_position
+				var ai2_tsc: Vector3 = ai2_tit.scale
+				if ai2_titan_pos.distance_to(Vector3(79.0, -19.4, -21.0)) > 0.5 or ai2_tsc.distance_to(Vector3(1.04, 1.04, 1.04)) > 0.05:
+					ai2_bad.append("titan_xf(pos=%s,sc=%s)" % [str(ai2_titan_pos), str(ai2_tsc)])
+			if ai2_cav == null:
+				ai2_bad.append("cavern_shell_missing")
+			if ai2_smk == null:
+				ai2_bad.append("smoke_strata_missing")
+			var ai2_amat := ai2_d3._mats.get("abyss") as ShaderMaterial
+			ai2_d3.set_atmosphere_preset("PERFORMANCE")
+			var ai2_p_smk: bool = (ai2_smk != null and not ai2_smk.visible)
+			var ai2_p_lq: bool = (ai2_amat != null and bool(ai2_amat.get_shader_parameter("low_quality")))
+			ai2_d3.set_atmosphere_preset("CINEMATIC")
+			var ai2_c_smk: bool = (ai2_smk != null and ai2_smk.visible)
+			var ai2_c_lq: bool = (ai2_amat != null and not bool(ai2_amat.get_shader_parameter("low_quality")))
+			ai2_d3.set_atmosphere_preset(ai2_prev_preset)
+			if not (ai2_p_smk and ai2_p_lq and ai2_c_smk and ai2_c_lq):
+				ai2_bad.append("perf_gate(ps=%s,pl=%s,cs=%s,cl=%s)" % [str(ai2_p_smk), str(ai2_p_lq), str(ai2_c_smk), str(ai2_c_lq)])
+			# Ch. I zero bleed
+			ma.is_map_maker_mode = false
+			ma.depth = 1
+			ma.current_biome = BiomeSystem.get_biome_for_depth(1)
+			ma.scenic_landmarks.clear()
+			ma.obstacles.clear()
+			ma.chandeliers.clear()
+			ma.wooden_bridges.clear()
+			ma.wow.reset_floor({})
+			ma.living.reset_floor({})
+			for ai2_pn1 in [ai2_d3.level_root, ai2_d3.clutter_root, ai2_d3.chandeliers_root, ai2_d3.obstacles_root, ai2_d3.vfx_root]:
+				if ai2_pn1 != null:
+					for ai2_old1 in ai2_pn1.get_children():
+						ai2_pn1.remove_child(ai2_old1)
+						ai2_old1.free()
+			ai2_d3.rebuild_for_current_floor()
+			var ai2_avp1 := ai2_d3.level_root.get_node_or_null("AbyssalVoidPlane3D") as MeshInstance3D
+			var ai2_ch1_y: float = (ai2_avp1.global_position.y + ai2_avp1.mesh.get_aabb().position.y) if (ai2_avp1 != null and ai2_avp1.mesh != null) else 0.0
+			var ai2_ab1: Node = ai2_d3.level_root.get_node_or_null("AbyssBackdrop3D")
+			var ai2_org1: Dictionary = FoundryAtmosphere.compute_organic_breakup_placements(ma, false)
+			var ai2_org_cnt: int = 0
+			for ai2_ov in ai2_org1.values():
+				if ai2_ov is Array:
+					ai2_org_cnt += (ai2_ov as Array).size()
+				elif ai2_ov is Dictionary:
+					ai2_org_cnt += (ai2_ov as Dictionary).size()
+			var ai2_quad1: Node = ai2_d3.level_root.get_node_or_null("FoundryStaticQuad_0_0")
+			if ai2_ab1 != null or ai2_quad1 != null or ai2_org_cnt != 0 or (ai2_avp1 != null and absf(ai2_ch1_y + 11.05) >= 0.05):
+				ai2_bad.append("ch1(ab=%s,q=%s,org=%d,y=%.2f)" % [str(ai2_ab1 != null), str(ai2_quad1 != null), ai2_org_cnt, ai2_ch1_y])
+		if not ai2_bad.is_empty():
+			print("  [30ai-2 dbg] bad=%s" % str(ai2_bad))
+		failures += _assert_eq(ai2_bad.is_empty(), true, "Obsidian Monument 30ai-2: Shader hygiene (7/7 0 discard, 0 light() exp/pow, 0 vnoise/fbm2/hash21 in abyss vol_w, 0 hint_screen_texture in cascade/smoke, molten_cascade 1 blend_mix / 0 raw fog_disabled), Titan at %s (scale~1.04), cavern+smoke MIs, PERFORMANCE preset gating & Ch. I zero bleed (avp_y=-11.05, AbyssBackdrop3D=null, org=0) verified!" % str(ai2_titan_pos.snapped(Vector3(0.1, 0.1, 0.1))))
+
+		# 30ai-3: Live HUD & VFX checks (boss banner, boss bar overseer, 28px popup stagger, shovel tool hide, gi_tex null, ore tris & MI cap)
+		ma.process_mode = Node.PROCESS_MODE_DISABLED
+		await process_frame
+		await process_frame
+		ma.process_mode = Node.PROCESS_MODE_INHERIT
+		af_setup_foundry.call()
+		var ai3_bad: Array[String] = []
+		var ai3_d3: Diorama3DRenderer = ma.diorama_3d
+		var ai3_ui: FoundryWowUI = ma.wow_ui
+		var ai3_mi: int = 0
+		var ai3_ore_tris: int = 0
+		if ai3_d3 == null or ai3_ui == null or ma.ui == null:
+			ai3_bad.append("missing_nodes")
+		else:
+			# Boss banner active & rect
+			var ai3_prev_clip: bool = bool(ma.get("clip_mode"))
+			ma.set("clip_mode", false)
+			ai3_ui.visible = true
+			ai3_ui.reset_floor()
+			var ai3_b_pre: bool = (not ai3_ui.is_boss_banner_active() and ai3_ui.get_boss_banner_rect().size == Vector2.ZERO)
+			ai3_ui.show_boss_banner("OVERSEER KAEL", "IRON-KILN", 2.0)
+			ai3_ui._process(0.5)
+			var ai3_b_act: bool = ai3_ui.is_boss_banner_active()
+			var ai3_br: Rect2 = ai3_ui.get_boss_banner_rect()
+			var ai3_brp: Rect2 = ai3_ui.get_boss_banner_rect(8.0)
+			var ai3_b_rect_ok: bool = (ai3_br.size.x > 10.0 and ai3_br.size.y > 10.0 and ai3_brp.position.is_equal_approx(ai3_br.position - Vector2(8.0, 8.0)) and ai3_brp.size.is_equal_approx(ai3_br.size + Vector2(16.0, 16.0)))
+			ai3_ui.hide_boss_banner()
+			var ai3_b_post: bool = (not ai3_ui.is_boss_banner_active() and ai3_ui.get_boss_banner_rect().size == Vector2.ZERO)
+			if not (ai3_b_pre and ai3_b_act and ai3_b_rect_ok and ai3_b_post):
+				ai3_bad.append("boss_banner(pre=%s,act=%s,rect=%s[%s],post=%s)" % [str(ai3_b_pre), str(ai3_b_act), str(ai3_b_rect_ok), str(ai3_br), str(ai3_b_post)])
+			# UIController.refresh_boss_bar() for engaged is_overseer
+			var ai3_ov: Dictionary = {}
+			for ai3_re in ma.entities:
+				if ai3_re is Dictionary and bool((ai3_re as Dictionary).get("is_overseer", false)) and int((ai3_re as Dictionary).get("hp", 0)) > 0:
+					ai3_ov = ai3_re as Dictionary
+					break
+			if ai3_ov.is_empty():
+				ai3_bad.append("overseer_missing")
+			else:
+				var ai3_prev_alert: String = str(ai3_ov.get("alert", "UNWARY"))
+				var ai3_prev_hp: int = int(ai3_ov.get("hp", 1))
+				var ai3_ov_pos: Vector2i = ai3_ov.get("pos", Vector2i.ZERO) as Vector2i
+				var ai3_had_vis: bool = ma.visible_tiles.has(ai3_ov_pos)
+				ma.visible_tiles[ai3_ov_pos] = true
+				ai3_ov["alert"] = "HOSTILE"
+				ai3_ov["hp"] = maxi(1, int(ai3_ov.get("max_hp", ai3_prev_hp)) - 1)
+				if ma.boss_bar_label != null:
+					ma.boss_bar_label.text = ""
+				ma.intro_pan_active = false
+				ma.ui.refresh_boss_bar()
+				var ai3_bbl: String = ma.boss_bar_label.text.strip_edges() if ma.boss_bar_label != null else ""
+				var ai3_bb_vis: bool = (ma.boss_bar_panel != null and ma.boss_bar_panel.visible)
+				if not ai3_bb_vis or ai3_bbl.is_empty() or not ai3_bbl.to_upper().contains("OVERSEER"):
+					ai3_bad.append("boss_bar(vis=%s,txt=%s)" % [str(ai3_bb_vis), ai3_bbl])
+				ai3_ov["alert"] = ai3_prev_alert
+				ai3_ov["hp"] = ai3_prev_hp
+				if not ai3_had_vis:
+					ma.visible_tiles.erase(ai3_ov_pos)
+				ma.ui.refresh_boss_bar()
+			ma.set("clip_mode", ai3_prev_clip)
+			# spawn_popup_3d vertical stagger 28.0 px
+			ai3_d3._popups_3d.clear()
+			ai3_d3.active = true
+			ai3_d3.spawn_popup_3d(Vector2i(13, 5), "P0", Color.WHITE)
+			ai3_d3.spawn_popup_3d(Vector2i(13, 5), "P1", Color.ORANGE)
+			ai3_d3.spawn_popup_3d(Vector2i(13, 5), "P2", Color.YELLOW)
+			var ai3_poffs: Array[float] = []
+			for ai3_pd in ai3_d3._popups_3d:
+				if ai3_pd is Dictionary:
+					ai3_poffs.append(float((ai3_pd as Dictionary).get("y_off_px", -1.0)))
+			if ai3_poffs.size() != 3 or absf(ai3_poffs[0] - 0.0) > 0.01 or absf(ai3_poffs[1] - 28.0) > 0.01 or absf(ai3_poffs[2] - 56.0) > 0.01:
+				ai3_bad.append("popup_stagger=%s" % str(ai3_poffs))
+			ai3_d3._popups_3d.clear()
+			# FoundryOreBouldersMM3D <= 256 tris & Diorama3D MI <= 290
+			var ai3_stk: Array[Node] = [ai3_d3]
+			while not ai3_stk.is_empty():
+				var ai3_nd: Node = ai3_stk.pop_back()
+				if ai3_nd.is_queued_for_deletion():
+					continue
+				if ai3_nd is MeshInstance3D:
+					ai3_mi += 1
+				elif ai3_nd is MultiMeshInstance3D and String(ai3_nd.name) == "FoundryOreBouldersMM3D":
+					var ai3_om: MultiMesh = (ai3_nd as MultiMeshInstance3D).multimesh
+					if ai3_om != null and ai3_om.mesh != null:
+						ai3_ore_tris = int(ai3_om.mesh.get_faces().size() / 3)
+				for ai3_ch in ai3_nd.get_children():
+					ai3_stk.append(ai3_ch)
+			if ai3_ore_tris <= 0 or ai3_ore_tris > 256:
+				ai3_bad.append("ore_tris=%d" % ai3_ore_tris)
+			if ai3_mi <= 0 or ai3_mi > 290:
+				ai3_bad.append("d3_mi=%d" % ai3_mi)
+			# FoundryThrallToolsMM3D hides on COWER/FLEE/CHEER/SHACKLED & clear_all() nulls gi_tex
+			var ai3_ft: Node3D = ai3_d3.get_living_vfx()
+			var ai3_tmmi: MultiMeshInstance3D = ag_find_live.call(ai3_ft, "FoundryThrallToolsMM3D") as MultiMeshInstance3D if ai3_ft != null else null
+			if ai3_ft == null or ai3_tmmi == null:
+				ai3_bad.append("thrall_tools_missing")
+			else:
+				ai3_ft.call("sync_thralls", [{"active": true, "world_3d": Vector3(16.0, 4.6, 12.0), "role": "shovel", "state": "WORK"}], 0.5)
+				var ai3_tw: int = int((ai3_ft.call("get_debug_stats") as Dictionary).get("tools_vis", -1))
+				if ai3_tw != 1 or not ai3_tmmi.visible:
+					ai3_bad.append("tool_work(vis=%d,m=%s)" % [ai3_tw, str(ai3_tmmi.visible)])
+				var ai3_hide_cases := [
+					{"label": "COWER", "td": {"active": true, "world_3d": Vector3(16.0, 4.6, 12.0), "role": "shovel", "state": "COWER"}},
+					{"label": "FLEE", "td": {"active": true, "world_3d": Vector3(16.0, 4.6, 12.0), "role": "shovel", "state": "FLEE"}},
+					{"label": "CHEER", "td": {"active": true, "world_3d": Vector3(16.0, 4.6, 12.0), "role": "shovel", "state": "CHEER"}},
+					{"label": "SHACKLED_ROLE", "td": {"active": true, "world_3d": Vector3(16.0, 4.6, 12.0), "role": "shackled", "state": "WORK"}},
+					{"label": "SHACKLED_FLAG", "td": {"active": true, "world_3d": Vector3(16.0, 4.6, 12.0), "role": "shovel", "state": "WORK", "shackled": true}},
+				]
+				for ai3_hc in ai3_hide_cases:
+					ai3_ft.call("sync_thralls", [ai3_hc["td"]], 0.6)
+					var ai3_hv: int = int((ai3_ft.call("get_debug_stats") as Dictionary).get("tools_vis", -1))
+					if ai3_hv != 0 or ai3_tmmi.visible:
+						ai3_bad.append("tool_hide:%s(vis=%d,m=%s)" % [str(ai3_hc["label"]), ai3_hv, str(ai3_tmmi.visible)])
+				ai3_ft.call("clear_all")
+				var ai3_bgi: Variant = ai3_ft.get("_bound_gi_tex")
+				var ai3_pmats_v: Variant = ai3_ft.get("_pbr_mat_by_key")
+				var ai3_pmat_chk: int = 0
+				if ai3_bgi != null or ai3_tmmi.visible:
+					ai3_bad.append("clear_gi_bound(gi=%s,tvis=%s)" % [str(ai3_bgi != null), str(ai3_tmmi.visible)])
+				if ai3_pmats_v is Dictionary and not (ai3_pmats_v as Dictionary).is_empty():
+					for ai3_mk in (ai3_pmats_v as Dictionary).keys():
+						var ai3_mv: Variant = (ai3_pmats_v as Dictionary)[ai3_mk]
+						if ai3_mv is ShaderMaterial:
+							ai3_pmat_chk += 1
+							if (ai3_mv as ShaderMaterial).get_shader_parameter("gi_tex") != null:
+								ai3_bad.append("clear_gi_mat:" + str(ai3_mk))
+				if ai3_pmat_chk == 0:
+					ai3_bad.append("clear_gi_no_mats")
+		if not ai3_bad.is_empty():
+			print("  [30ai-3 dbg] bad=%s" % str(ai3_bad))
+		failures += _assert_eq(ai3_bad.is_empty(), true, "Obsidian Monument 30ai-3: FoundryWowUI boss banner active/rect, UIController.refresh_boss_bar() engaged OVERSEER label, spawn_popup_3d 28.0 px stagger, FoundryThrallToolsMM3D hide on COWER/FLEE/CHEER/SHACKLED, FoundryThralls3D clear_all() nulls gi_tex, FoundryOreBouldersMM3D (%d<=256 tris) & Diorama3D MI (%d<=290) verified!" % [ai3_ore_tris, ai3_mi])
+
+		# ======================================================================
+		# 30aj: FOUNDRY CAMPAIGN 4 ("FORGE OF THE TITAN") — 7 GLBS/LUT, NON-VOXEL SHELL & V4 BLUEPRINT
+		# ======================================================================
+		# 30aj-1: 7 Campaign 4 GLBs (tri caps, surface slots, 1 MI, valid COLOR_0, 0 embedded PNGs) + Voronoi jitter LUT (64x64 FORMAT_RG8 cached)
+		ma.process_mode = Node.PROCESS_MODE_DISABLED
+		await process_frame
+		await process_frame
+		ma.process_mode = Node.PROCESS_MODE_INHERIT
+		var aj1_bad: Array[String] = []
+		var aj1_specs := [
+			{"fn": "foundry_cathedral_column.glb", "cap": 440, "surfs": ["column"]},
+			{"fn": "foundry_pitch_cask.glb", "cap": 340, "surfs": ["cask"]},
+			{"fn": "foundry_shrine_guardian.glb", "cap": 520, "surfs": ["guardian"]},
+			{"fn": "foundry_subfloor_grate.glb", "cap": 180, "surfs": ["grate"]},
+			{"fn": "slag_gate_crust.glb", "cap": 780, "surfs": ["stone", "molten"]},
+			{"fn": "foundry_ingot_stack.glb", "cap": 360, "surfs": ["iron"]},
+			{"fn": "foundry_vault_arch.glb", "cap": 960, "surfs": ["iron", "stone"]},
+		]
+		var aj1_base_dir: String = ProjectSettings.globalize_path("res://models/foundry")
+		var aj1_ok_cnt: int = 0
+		for aj1_sp in aj1_specs:
+			var aj1_fn: String = str(aj1_sp["fn"])
+			var aj1_cap: int = int(aj1_sp["cap"])
+			var aj1_want_surfs: Array = aj1_sp["surfs"] as Array
+			var aj1_res_p: String = "res://models/foundry/" + aj1_fn
+			if not FileAccess.file_exists(aj1_res_p) or not FileAccess.file_exists(aj1_res_p + ".import"):
+				aj1_bad.append("miss:" + aj1_fn)
+				continue
+			var aj1_abs_p: String = aj1_base_dir.path_join(aj1_fn)
+			var aj1_emb_ok: bool = false
+			var aj1_gf := FileAccess.open(aj1_abs_p, FileAccess.READ)
+			if aj1_gf != null and aj1_gf.get_length() >= 20:
+				aj1_gf.seek(12)
+				var aj1_clen: int = aj1_gf.get_32()
+				var aj1_ctyp: int = aj1_gf.get_32()
+				if aj1_ctyp == 0x4E4F534A and aj1_clen > 0 and aj1_gf.get_length() >= 20 + aj1_clen:
+					var aj1_jp: Variant = JSON.parse_string(aj1_gf.get_buffer(aj1_clen).get_string_from_utf8())
+					if aj1_jp is Dictionary:
+						aj1_emb_ok = ((aj1_jp as Dictionary).get("images", []) as Array).is_empty()
+				aj1_gf.close()
+			if not aj1_emb_ok:
+				aj1_bad.append("emb_png:" + aj1_fn)
+			var aj1_gd := GLTFDocument.new()
+			var aj1_gs := GLTFState.new()
+			if aj1_gd.append_from_file(aj1_abs_p, aj1_gs) != OK:
+				aj1_bad.append("load:" + aj1_fn)
+				continue
+			var aj1_gr: Node = aj1_gd.generate_scene(aj1_gs)
+			var aj1_mis: Array[MeshInstance3D] = []
+			if aj1_gr != null:
+				var aj1_stk: Array[Node] = [aj1_gr]
+				while not aj1_stk.is_empty():
+					var aj1_n: Node = aj1_stk.pop_back()
+					if aj1_n is MeshInstance3D and (aj1_n as MeshInstance3D).mesh != null:
+						aj1_mis.append(aj1_n as MeshInstance3D)
+					for aj1_c in aj1_n.get_children():
+						aj1_stk.append(aj1_c)
+			var aj1_item_ok: bool = aj1_emb_ok and (aj1_mis.size() == 1)
+			if aj1_mis.size() != 1:
+				aj1_bad.append("mi_cnt:%s=%d" % [aj1_fn, aj1_mis.size()])
+			else:
+				var aj1_m: Mesh = aj1_mis[0].mesh
+				var aj1_tris: int = 0
+				var aj1_got_surfs: Array[String] = []
+				for aj1_si in range(aj1_m.get_surface_count()):
+					var aj1_sn: String = aj1_m.surface_get_name(aj1_si).strip_edges().to_lower()
+					if aj1_sn == "" and aj1_m.surface_get_material(aj1_si) != null:
+						aj1_sn = aj1_m.surface_get_material(aj1_si).resource_name.strip_edges().to_lower()
+					aj1_got_surfs.append(aj1_sn)
+					var aj1_arr: Array = aj1_m.surface_get_arrays(aj1_si)
+					var aj1_va: PackedVector3Array = aj1_arr[Mesh.ARRAY_VERTEX]
+					var aj1_ca: Variant = aj1_arr[Mesh.ARRAY_COLOR]
+					var aj1_ia: Variant = aj1_arr[Mesh.ARRAY_INDEX]
+					var aj1_icnt: int = (aj1_ia as PackedInt32Array).size() if (aj1_ia is PackedInt32Array and (aj1_ia as PackedInt32Array).size() > 0) else aj1_va.size()
+					aj1_tris += int(aj1_icnt / 3)
+					if aj1_va.is_empty() or not (aj1_ca is PackedColorArray) or (aj1_ca as PackedColorArray).size() != aj1_va.size():
+						aj1_item_ok = false
+						aj1_bad.append("c0:%s#s%d" % [aj1_fn, aj1_si])
+				if aj1_tris <= 0 or aj1_tris > aj1_cap:
+					aj1_item_ok = false
+					aj1_bad.append("tris:%s=%d>%d" % [aj1_fn, aj1_tris, aj1_cap])
+				var aj1_surf_match: bool = (aj1_got_surfs.size() == aj1_want_surfs.size())
+				if aj1_surf_match:
+					for aj1_ws in aj1_want_surfs:
+						if not aj1_got_surfs.has(str(aj1_ws)):
+							aj1_surf_match = false
+				if not aj1_surf_match:
+					aj1_item_ok = false
+					aj1_bad.append("surfs:%s=%s!=%s" % [aj1_fn, str(aj1_got_surfs), str(aj1_want_surfs)])
+			if aj1_gr != null:
+				aj1_gr.free()
+			if aj1_item_ok:
+				aj1_ok_cnt += 1
+		var aj1_lut1: ImageTexture = AAAVisualAssets.get_voronoi_jitter_lut()
+		var aj1_lut2: ImageTexture = AAAVisualAssets.get_voronoi_jitter_lut()
+		var aj1_lut_img: Image = aj1_lut1.get_image() if aj1_lut1 != null else null
+		var aj1_lut_ok: bool = (
+			aj1_lut1 != null
+			and aj1_lut1 == aj1_lut2
+			and aj1_lut1.get_width() == 64
+			and aj1_lut1.get_height() == 64
+			and aj1_lut_img != null
+			and aj1_lut_img.get_format() == Image.FORMAT_RG8
+		)
+		if not aj1_lut_ok:
+			aj1_bad.append("voronoi_lut")
+		if not aj1_bad.is_empty():
+			print("  [30aj-1 dbg] bad=%s" % str(aj1_bad))
+		failures += _assert_eq(aj1_bad.is_empty(), true, "Forge of the Titan 30aj-1: %d/7 Campaign 4 GLBs (cathedral_column<=440, pitch_cask<=340, shrine_guardian<=520, subfloor_grate<=180, slag_gate_crust<=780 [stone/molten], ingot_stack<=360 [1 surf iron], vault_arch<=960 [iron/stone]; 1 MI, valid COLOR_0, 0 embedded PNGs) & cached 64x64 RG8 Voronoi jitter LUT verified!" % aj1_ok_cnt)
+
+		# 30aj-2: FoundryShellCompiler non-voxel shell (11 isolated columns, 0 floating parapets, 45-deg chamfers, 18 clean grates, vault_arch ORM, <1.5ms fast chunk breach parity & jitter_lut teardown)
+		var aj2_setup_foundry := func() -> void:
+			ma.start_map_maker_mode("crucible_foundry_grand_01", true)
+			ma.map_maker.set_difficulty(1)
+			ma.map_maker.god_mode = false
+			if ma.map_maker.is_editing:
+				ma.map_maker.toggle_playtest()
+			ma.realtime_mode = true
+			ma.intro_pan_active = false
+			ma.player_acted_on_floor = true
+			ma.player_altered_tiles.clear()
+			ma.shake_strength = 0.0
+			if ma.diorama_3d != null:
+				var aj_d3n: Diorama3DRenderer = ma.diorama_3d
+				aj_d3n.active = true
+				for aj_pn in [aj_d3n.level_root, aj_d3n.clutter_root, aj_d3n.chandeliers_root, aj_d3n.obstacles_root, aj_d3n.vfx_root]:
+					if aj_pn != null:
+						for aj_oc in aj_pn.get_children():
+							aj_pn.remove_child(aj_oc)
+							aj_oc.free()
+				aj_d3n.rebuild_for_current_floor()
+				aj_d3n._sync_entities_3d(0.016)
+				aj_d3n._crane_glide_done_for_floor = true
+				aj_d3n._crane_glide_active = false
+				aj_d3n._update_camera_3d(1.0)
+				aj_d3n.step(0.016)
+			if ma.combo != null:
+				ma.combo.chain_events.clear()
+
+		var aj2_chunk_sig := func(chunk_n: Node3D) -> Dictionary:
+			var sig_out := {"mi_cnt": 0, "surfs": 0, "verts": 0}
+			if chunk_n != null:
+				for ch_s in chunk_n.get_children():
+					if ch_s is MeshInstance3D and not ch_s.is_queued_for_deletion():
+						sig_out["mi_cnt"] = int(sig_out["mi_cnt"]) + 1
+						var ms_c: Mesh = (ch_s as MeshInstance3D).mesh
+						if ms_c != null:
+							sig_out["surfs"] = int(sig_out["surfs"]) + ms_c.get_surface_count()
+							for si_c in range(ms_c.get_surface_count()):
+								var ar_c: Array = ms_c.surface_get_arrays(si_c)
+								if ar_c.size() > Mesh.ARRAY_VERTEX and ar_c[Mesh.ARRAY_VERTEX] is PackedVector3Array:
+									sig_out["verts"] = int(sig_out["verts"]) + (ar_c[Mesh.ARRAY_VERTEX] as PackedVector3Array).size()
+			return sig_out
+
+		aj2_setup_foundry.call()
+		ma.process_mode = Node.PROCESS_MODE_DISABLED
+		await process_frame
+		await process_frame
+		ma.process_mode = Node.PROCESS_MODE_INHERIT
+		var aj2_bad: Array[String] = []
+		var aj2_d3: Diorama3DRenderer = ma.diorama_3d
+		var aj2_col_cnt: int = 0
+		var aj2_grate_cnt: int = 0
+		var aj2_breach_min_ms: float = 999.0
+		if aj2_d3 == null or aj2_d3.level_root == null:
+			aj2_bad.append("no_diorama_3d")
+		else:
+			var aj2_meta: Dictionary = aj2_d3._level_data.get("_arch_meta", {}) as Dictionary
+			var aj2_scache: Dictionary = aj2_meta.get("shell_grid_cache", {}) as Dictionary
+			var aj2_cols: Dictionary = aj2_scache.get("isolated_col_set", {}) as Dictionary
+			var aj2_grates: Dictionary = aj2_meta.get("grate_set", {}) as Dictionary
+			var aj2_lm_walls: Dictionary = aj2_meta.get("shell_lm_wall_set", {}) as Dictionary
+			aj2_col_cnt = aj2_cols.size()
+			aj2_grate_cnt = aj2_grates.size()
+			if aj2_col_cnt != 11 or not aj2_cols.has(Vector2i(28, 9)) or not aj2_cols.has(Vector2i(30, 9)):
+				aj2_bad.append("cols(cnt=%d,28_9=%s,30_9=%s)" % [aj2_col_cnt, str(aj2_cols.has(Vector2i(28, 9))), str(aj2_cols.has(Vector2i(30, 9)))])
+			var aj2_cp: Dictionary = FoundryAtmosphere.compute_cathedral_placements(ma, true)
+			var aj2_org: Dictionary = FoundryAtmosphere.compute_organic_breakup_placements(ma, true, aj2_cp)
+			var aj2_par_caps: Array = aj2_org.get("parapet_caps", []) as Array
+			var aj2_par_edges: Dictionary = aj2_org.get("parapet_edges", {}) as Dictionary
+			var aj2_float_par: int = 0
+			for aj2_pxf_v in aj2_par_caps:
+				var aj2_pxf: Transform3D = aj2_pxf_v as Transform3D
+				var aj2_pt := Vector2i(int(floor(aj2_pxf.origin.x / 2.0)), int(floor(aj2_pxf.origin.z / 2.0)))
+				if aj2_cols.has(aj2_pt):
+					aj2_float_par += 1
+			for aj2_ek in aj2_par_edges.keys():
+				var aj2_eparts: PackedStringArray = str(aj2_ek).split("_")
+				if aj2_eparts.size() >= 2 and aj2_cols.has(Vector2i(int(aj2_eparts[0]), int(aj2_eparts[1]))):
+					aj2_float_par += 1
+			if aj2_float_par != 0:
+				aj2_bad.append("float_col_parapets=%d" % aj2_float_par)
+			var aj2_wcham_cnt: int = 0
+			for aj2_wk in ma.walls.keys():
+				var aj2_wp := aj2_wk as Vector2i
+				if not aj2_cols.has(aj2_wp) and FoundryShellCompiler.get_wall_corner_chamfers(aj2_wp, ma.map_w, ma.map_h, true, ma.walls, ma.doors, ma.wall_hazards, aj2_lm_walls) != 0:
+					aj2_wcham_cnt += 1
+			var aj2_fpack: PackedByteArray = aj2_scache.get("floor_pack", PackedByteArray()) as PackedByteArray
+			var aj2_ccham_cnt: int = 0
+			for aj2_fb in aj2_fpack:
+				if (int(aj2_fb) & 0x0F) != 0:
+					aj2_ccham_cnt += 1
+			if aj2_wcham_cnt <= 0 or aj2_ccham_cnt <= 0:
+				aj2_bad.append("chamfers(wall=%d,cliff=%d)" % [aj2_wcham_cnt, aj2_ccham_cnt])
+			if aj2_grate_cnt != 18 or not aj2_grates.has(Vector2i(26, 11)):
+				aj2_bad.append("grate_cnt=%d" % aj2_grate_cnt)
+			var aj2_carp: Dictionary = aj2_d3._level_data.get("carpet_tiles", {}) as Dictionary
+			var aj2_run: Dictionary = aj2_d3._level_data.get("door_runner_tiles", {}) as Dictionary
+			var aj2_grate_ov: Array[Vector2i] = []
+			for _aj2_cs in range(20):
+				ma.realtime._step_world_chemistry(0.05)
+			for aj2_gk in aj2_grates.keys():
+				var aj2_gp := aj2_gk as Vector2i
+				var aj2_walk: bool = (not ma.walls.has(aj2_gp) and not ma.chasms.has(aj2_gp))
+				var aj2_deck_ov: bool = (aj2_carp.has(aj2_gp) or aj2_run.has(aj2_gp))
+				var aj2_surf_ov: bool = (
+					ma.surfaces.has(aj2_gp)
+					or float(ma.oil_film.get(aj2_gp, 0.0)) > 0.0
+					or float(ma.oil_slick.get(aj2_gp, 0.0)) > 0.0
+					or float(ma.wet_film.get(aj2_gp, 0.0)) > 0.0
+				)
+				if not aj2_walk or aj2_deck_ov or aj2_surf_ov:
+					aj2_grate_ov.append(aj2_gp)
+			if not aj2_grate_ov.is_empty():
+				aj2_bad.append("grate_overlap=%s" % str(aj2_grate_ov))
+			for aj2_shp in [
+				"res://shaders/diorama_3d_world.gdshader",
+				"res://shaders/diorama_3d_abyss.gdshader",
+				"res://shaders/diorama_3d_abyss_cavern.gdshader",
+				"res://shaders/diorama_3d_grounded_pbr.gdshader",
+			]:
+				if _shader_has_discard(aj2_shp):
+					aj2_bad.append("discard:" + aj2_shp.get_file())
+			var aj2_va_mmi := _find_node_by_name(aj2_d3.level_root, "FoundryVaultArchesMM3D") as MultiMeshInstance3D
+			var aj2_va_mats: Array = aj2_d3._cat_data.get("vault_arch_mats", []) as Array
+			var aj2_va_ok: bool = (
+				aj2_va_mmi != null
+				and not aj2_va_mmi.is_queued_for_deletion()
+				and aj2_va_mmi.multimesh != null
+				and aj2_va_mmi.multimesh.instance_count == 4
+				and aj2_va_mmi.multimesh.mesh != null
+				and aj2_va_mmi.multimesh.mesh.get_surface_count() == 2
+				and aj2_va_mats.size() == 2
+			)
+			if aj2_va_ok:
+				for aj2_vm in aj2_va_mats:
+					var aj2_vsm := aj2_vm as ShaderMaterial
+					if aj2_vsm == null or aj2_vsm.shader == null or not aj2_vsm.shader.resource_path.ends_with("diorama_3d_vault_arch.gdshader") or not bool(aj2_vsm.get_shader_parameter("has_orm_tex")) or aj2_vsm.get_shader_parameter("orm_tex") == null:
+						aj2_va_ok = false
+				for aj2_vsi in range(2):
+					var aj2_msm := aj2_va_mmi.multimesh.mesh.surface_get_material(aj2_vsi) as ShaderMaterial
+					if aj2_msm == null or not bool(aj2_msm.get_shader_parameter("has_orm_tex")) or aj2_msm.get_shader_parameter("orm_tex") == null:
+						aj2_va_ok = false
+			if not aj2_va_ok:
+				aj2_bad.append("vault_arch_orm")
+			# Incremental _rebuild_arch_shell_chunk_fast pre-breach & post-breach bit-exact parity
+			var aj2_chunks_root := aj2_d3.level_root.get_node_or_null("ArchShellChunks3D") as Node3D
+			var aj2_wtop: Dictionary = aj2_meta.get("wall_top_y_map", {}) as Dictionary
+			if aj2_chunks_root == null:
+				aj2_bad.append("no_arch_chunks")
+			else:
+				for aj2_cy in range(int(aj2_meta.get("chunks_y", 2))):
+					for aj2_cx in range(int(aj2_meta.get("chunks_x", 4))):
+						var aj2_oc := aj2_chunks_root.get_node_or_null("Chunk_%d_%d" % [aj2_cx, aj2_cy]) as Node3D
+						var aj2_fc: Node3D = Diorama3DBuilder._rebuild_arch_shell_chunk_fast(ma, aj2_cx, aj2_cy, aj2_d3._mats, aj2_meta, aj2_wtop)
+						var aj2_so: Dictionary = aj2_chunk_sig.call(aj2_oc)
+						var aj2_sf: Dictionary = aj2_chunk_sig.call(aj2_fc)
+						aj2_fc.free()
+						if aj2_so != aj2_sf:
+							aj2_bad.append("pre_parity_%d_%d(%s!=%s)" % [aj2_cx, aj2_cy, str(aj2_so), str(aj2_sf)])
+				var aj2_bp := Vector2i(26, 8)
+				if not ma.walls.has(aj2_bp):
+					for aj2_wk2 in ma.walls.keys():
+						var aj2_wc := aj2_wk2 as Vector2i
+						if aj2_wc.x > 4 and aj2_wc.y > 4 and aj2_wc.x < ma.map_w - 4 and aj2_wc.y < ma.map_h - 4 and str(ma.walls[aj2_wc]) == "SOLID_STONE":
+							aj2_bp = aj2_wc
+							break
+				ma.walls.erase(aj2_bp)
+				var aj2_bcx: int = aj2_bp.x / Diorama3DBuilder.ARCH_CHUNK_SIZE
+				var aj2_bcy: int = aj2_bp.y / Diorama3DBuilder.ARCH_CHUNK_SIZE
+				var aj2_warm: float = 0.0
+				for aj2_wi in range(20000):
+					aj2_warm += sqrt(float(aj2_wi + 1))
+				if aj2_warm < 0.0:
+					print(aj2_warm)
+				Diorama3DBuilder._update_wall_top_y_around(ma, aj2_wtop, aj2_bp)
+				FoundryShellCompiler.update_shell_grid_cache_rect(
+					aj2_scache,
+					aj2_bp.x, aj2_bp.y, aj2_bp.x + 1, aj2_bp.y + 1,
+					aj2_wtop, ma.walls, ma.chasms, ma.elevation, ma.ramps, ma.weak_ledges, ma.doors, ma.wooden_bridges, ma.wall_hazards,
+					aj2_meta["shell_lm_wall_set"] as Dictionary,
+					aj2_meta["dynamic_void_set"] as Dictionary,
+					aj2_meta["obs_boarding_set"] as Dictionary,
+					aj2_grates
+				)
+				for aj2_bi in range(24):
+					Diorama3DBuilder._mark_foundry_shell_tile_mutated(aj2_meta, aj2_bp, aj2_wtop, ma.map_w, ma.map_h)
+					var aj2_t0: int = Time.get_ticks_usec()
+					var aj2_rc: Node3D = Diorama3DBuilder._rebuild_arch_shell_chunk_fast(ma, aj2_bcx, aj2_bcy, aj2_d3._mats, aj2_meta, aj2_wtop)
+					var aj2_dt: float = float(Time.get_ticks_usec() - aj2_t0) / 1000.0
+					aj2_rc.free()
+					if aj2_bi >= 4:
+						aj2_breach_min_ms = minf(aj2_breach_min_ms, aj2_dt)
+				if aj2_breach_min_ms >= 2.0:
+					aj2_bad.append("breach_ms=%.3f" % aj2_breach_min_ms)
+				Diorama3DBuilder._mark_foundry_shell_tile_mutated(aj2_meta, aj2_bp, aj2_wtop, ma.map_w, ma.map_h)
+				var aj2_pinc: Node3D = Diorama3DBuilder._rebuild_arch_shell_chunk_fast(ma, aj2_bcx, aj2_bcy, aj2_d3._mats, aj2_meta, aj2_wtop)
+				var aj2_sinc: Dictionary = aj2_chunk_sig.call(aj2_pinc)
+				aj2_pinc.free()
+				var aj2_sd: PackedByteArray = aj2_meta["sub_quad_dirty"] as PackedByteArray
+				aj2_sd.fill(1)
+				aj2_meta["sub_quad_dirty"] = aj2_sd
+				var aj2_pref: Node3D = Diorama3DBuilder._build_arch_shell_chunk(ma, aj2_bcx, aj2_bcy, aj2_d3._mats, aj2_meta, aj2_wtop, false)
+				var aj2_sref: Dictionary = aj2_chunk_sig.call(aj2_pref)
+				aj2_pref.free()
+				if aj2_sinc != aj2_sref:
+					aj2_bad.append("post_parity(%s!=%s)" % [str(aj2_sinc), str(aj2_sref)])
+				Diorama3DBuilder.rebuild_arch_chunks_for_tiles(ma, aj2_d3.level_root, aj2_d3._mats, aj2_d3._level_data, [aj2_bp])
+				ma.process_mode = Node.PROCESS_MODE_DISABLED
+				await process_frame
+				ma.process_mode = Node.PROCESS_MODE_INHERIT
+			# jitter_lut bound on _mats["abyss"] & nulled on _exit_tree()
+			var aj2_ab_mat := aj2_d3._mats.get("abyss") as ShaderMaterial
+			var aj2_jlut: Texture2D = aj2_ab_mat.get_shader_parameter("jitter_lut") as Texture2D if aj2_ab_mat != null else null
+			var aj2_jlut_ok: bool = (
+				aj2_ab_mat != null
+				and bool(aj2_ab_mat.get_shader_parameter("has_jitter_lut"))
+				and aj2_jlut != null
+				and aj2_jlut.get_width() == 64
+				and aj2_jlut.get_height() == 64
+			)
+			if not aj2_jlut_ok:
+				aj2_bad.append("abyss_jitter_lut_bind")
+			var aj2_teardown_ok: bool = false
+			if aj2_ab_mat != null:
+				var aj2_dup_ab := aj2_ab_mat.duplicate() as ShaderMaterial
+				aj2_dup_ab.set_shader_parameter("jitter_lut", AAAVisualAssets.get_voronoi_jitter_lut())
+				aj2_dup_ab.set_shader_parameter("has_jitter_lut", true)
+				var aj2_td_d3 := Diorama3DRenderer.new()
+				ma.add_child(aj2_td_d3)
+				aj2_td_d3._mats["abyss"] = aj2_dup_ab
+				ma.remove_child(aj2_td_d3)
+				aj2_teardown_ok = (aj2_dup_ab.get_shader_parameter("jitter_lut") == null and not bool(aj2_dup_ab.get_shader_parameter("has_jitter_lut")))
+				aj2_td_d3.free()
+			if not aj2_teardown_ok:
+				aj2_bad.append("abyss_jitter_lut_teardown")
+		if not aj2_bad.is_empty():
+			print("  [30aj-2 dbg] bad=%s" % str(aj2_bad))
+		failures += _assert_eq(aj2_bad.is_empty(), true, "Forge of the Titan 30aj-2: FoundryShellCompiler (%d isolated octagonal columns incl. (28,9)&(30,9) with 0 floating parapets, 45-deg wall/cliff chamfers, %d clean walkable grates with 0 deck/fluid overlap, 0 shader discard), vault_arch ORM bound, fast chunk breach parity (%.2f ms) & jitter_lut _exit_tree() teardown verified!" % [aj2_col_cnt, aj2_grate_cnt, aj2_breach_min_ms])
+
+		# 30aj-3: Flagship v4 Blueprint 94 [S] (100 base, 0 pen, 46 beauty, opened_fill<=0.72), 17-tile unreachable asymmetric Grotto, flushed 3D budgets & Ch. I zero bleed
+		aj2_setup_foundry.call()
+		ma.process_mode = Node.PROCESS_MODE_DISABLED
+		await process_frame
+		await process_frame
+		ma.process_mode = Node.PROCESS_MODE_INHERIT
+		var aj3_bad: Array[String] = []
+		var aj3_doc: Dictionary = MapSchema.load_map_json("crucible_foundry_grand_01")
+		var aj3_sc: Dictionary = MapSchema.score_map(aj3_doc)
+		var aj3_met: Dictionary = aj3_sc.get("metrics", {}) as Dictionary
+		var aj3_tot: int = int(aj3_sc.get("total", 0))
+		var aj3_base: int = int(aj3_sc.get("base_total", 0))
+		var aj3_pen: int = int(aj3_sc.get("penalty_total", 99))
+		var aj3_bl: int = int(aj3_sc.get("beauty_layout_score", 0))
+		var aj3_grd: String = str(aj3_sc.get("grade", ""))
+		var aj3_ofill: float = float(aj3_met.get("opened_fill_ratio", 1.0))
+		if aj3_tot < 94 or aj3_grd != "S" or aj3_base != 100 or aj3_pen != 0 or aj3_bl != 46 or aj3_ofill > 0.72:
+			aj3_bad.append("score(%d[%s],base=%d,pen=%d,bl=%d,ofill=%.4f)" % [aj3_tot, aj3_grd, aj3_base, aj3_pen, aj3_bl, aj3_ofill])
+		var aj3_grotto: Array[Vector2i] = FoundryAtmosphere._collect_island_tiles(Vector2i(23, 14), aj3_doc["walls"], aj3_doc["chasms"], 50, 32, 10, 42)
+		var aj3_gcnt: int = aj3_grotto.size()
+		var aj3_gx0: int = 99; var aj3_gx1: int = -1; var aj3_gy0: int = 99; var aj3_gy1: int = -1
+		for aj3_gt in aj3_grotto:
+			aj3_gx0 = mini(aj3_gx0, aj3_gt.x); aj3_gx1 = maxi(aj3_gx1, aj3_gt.x)
+			aj3_gy0 = mini(aj3_gy0, aj3_gt.y); aj3_gy1 = maxi(aj3_gy1, aj3_gt.y)
+			for aj3_df in [1, 2, 3]:
+				if not MapSchema._bfs_point_to_point(aj3_doc, aj3_df, Vector2i(13, 5), aj3_gt, {}, true).is_empty():
+					aj3_bad.append("grotto_reach_d%d:%s" % [aj3_df, str(aj3_gt)])
+		var aj3_gasym: bool = (aj3_gcnt > 0 and aj3_gcnt < (aj3_gx1 - aj3_gx0 + 1) * (aj3_gy1 - aj3_gy0 + 1))
+		if aj3_gcnt != 17 or aj3_gcnt > 36 or not aj3_gasym:
+			aj3_bad.append("grotto(cnt=%d,asym=%s)" % [aj3_gcnt, str(aj3_gasym)])
+		var aj3_mi: int = 0
+		var aj3_omni: int = 0
+		var aj3_culled: Array[String] = []
+		var aj3_unnamed: Array[String] = []
+		var aj3_d3: Diorama3DRenderer = ma.diorama_3d
+		if aj3_d3 != null:
+			var aj3_stk: Array[Node] = [aj3_d3]
+			while not aj3_stk.is_empty():
+				var aj3_nd: Node = aj3_stk.pop_back()
+				if aj3_nd.is_queued_for_deletion():
+					continue
+				if aj3_nd is MeshInstance3D:
+					aj3_mi += 1
+				elif aj3_nd is MultiMeshInstance3D:
+					var aj3_mmi := aj3_nd as MultiMeshInstance3D
+					if not is_zero_approx(aj3_mmi.visibility_range_end):
+						aj3_culled.append(String(aj3_mmi.name))
+					if String(aj3_mmi.name).begins_with("@MultiMeshInstance3D"):
+						aj3_unnamed.append(String(aj3_mmi.name))
+				elif aj3_nd is OmniLight3D:
+					if aj3_d3.actors_root == null or not aj3_d3.actors_root.is_ancestor_of(aj3_nd):
+						aj3_omni += 1
+				for aj3_ch in aj3_nd.get_children():
+					aj3_stk.append(aj3_ch)
+		if aj3_mi <= 0 or aj3_mi > 290:
+			aj3_bad.append("mi=%d" % aj3_mi)
+		if aj3_omni > 10:
+			aj3_bad.append("omni=%d" % aj3_omni)
+		if not aj3_culled.is_empty():
+			aj3_bad.append("culled=%s" % str(aj3_culled))
+		if not aj3_unnamed.is_empty():
+			aj3_bad.append("unnamed=%s" % str(aj3_unnamed))
+		# Ch. I (depth = 1) zero Foundry bleed
+		ma.is_map_maker_mode = false
+		ma.depth = 1
+		ma.current_biome = BiomeSystem.get_biome_for_depth(1)
+		ma.scenic_landmarks.clear()
+		ma.obstacles.clear()
+		ma.chandeliers.clear()
+		ma.wooden_bridges.clear()
+		ma._start_new_run()
+		var aj3_cask: Dictionary = ma._spawn_entity(DungeonGen._make_oil_cask("aj3_ch1_cask", ma.player_ent["pos"] as Vector2i))
+		if aj3_d3 != null:
+			aj3_d3.rebuild_for_current_floor()
+			aj3_d3.step(0.016)
+		ma.process_mode = Node.PROCESS_MODE_DISABLED
+		await process_frame
+		ma.process_mode = Node.PROCESS_MODE_INHERIT
+		var aj3_avp := (aj3_d3.level_root.get_node_or_null("AbyssalVoidPlane3D") if (aj3_d3 != null and aj3_d3.level_root != null) else null) as MeshInstance3D
+		var aj3_avp_y: float = (aj3_avp.global_position.y + aj3_avp.mesh.get_aabb().position.y) if (aj3_avp != null and aj3_avp.mesh != null) else 0.0
+		var aj3_oc_ok: bool = false
+		if aj3_d3 != null and aj3_d3._mounted_props.has(str(aj3_cask["id"])):
+			var aj3_pr: Node3D = (aj3_d3._mounted_props[str(aj3_cask["id"])] as Dictionary).get("prop_root") as Node3D
+			var aj3_cmi := (aj3_pr.get_node_or_null("OilCaskConsolidatedMesh") if aj3_pr != null else null) as MeshInstance3D
+			aj3_oc_ok = (aj3_cmi != null and aj3_cmi.mesh == aj3_d3._oil_cask_merged_mesh and aj3_cmi.mesh != aj3_d3._mats.get("_mesh_foundry_oil_cask_prop"))
+		var aj3_statues: int = 0
+		if aj3_d3 != null:
+			for aj3_dn in aj3_d3._level_data.get("dress_nodes", []) as Array:
+				if str((aj3_dn as Dictionary).get("kind", "")) == "gothic_statue":
+					aj3_statues += 1
+		var aj3_ch1_ok: bool = (
+			aj3_d3 != null
+			and aj3_d3.level_root != null
+			and aj3_d3.level_root.get_node_or_null("FoundryStaticQuad_0_0") == null
+			and aj3_d3.level_root.get_node_or_null("FoundryPitchCasksMM3D") == null
+			and aj3_d3.level_root.get_node_or_null("AbyssBackdrop3D") == null
+			and absf(aj3_avp_y + 11.05) < 0.05
+			and aj3_oc_ok
+			and aj3_statues >= 2
+		)
+		if not aj3_ch1_ok:
+			aj3_bad.append("ch1_bleed(oc=%s,stat=%d,avp=%.2f)" % [str(aj3_oc_ok), aj3_statues, aj3_avp_y])
+		if not aj3_bad.is_empty():
+			print("  [30aj-3 dbg] bad=%s" % str(aj3_bad))
+		failures += _assert_eq(aj3_bad.is_empty(), true, "Forge of the Titan 30aj-3: Flagship v4 Blueprint %d [%s] (100 base, 0 pen, 46 beauty, opened_fill=%.4f<=0.72), %d-tile asymmetric Saboteur's Grotto 100%% foot/jump-unreachable on Diff 1-3, flushed MI=%d<=290, world_OmniLight3D=%d<=10, 0 culled/unnamed MMIs & Ch. I zero bleed (oil_cask.glb, %d gothic_statue.glb, avp_y=%.2f) verified!" % [aj3_tot, aj3_grd, aj3_ofill, aj3_gcnt, aj3_mi, aj3_omni, aj3_statues, aj3_avp_y])
+
+		# ======================================================================
+		# 30ak: AUDIO OVERHAUL A9 ("CRUCIBLE ACOUSTICS & ORCHESTRATION")
+		# ======================================================================
+		var ak_sfx: AudioFX = ma.sfx
+		var ak_md: Node = ak_sfx.music_director if ak_sfx != null else null
+		var ak_flush_sfx := func() -> void:
+			if ak_sfx == null:
+				return
+			ak_sfx.set_enabled(false)
+			ak_sfx.set_enabled(true)
+			ak_sfx._last_play_ms.clear()
+			ak_sfx._last_emblem_ms = -99999
+			ak_sfx._sched.clear()
+		var ak_ch1_rm_bak: Array = ma.room_meta.duplicate(true)
+		ma.room_meta = []
+		var ak_ch1_zone_empty: bool = (ma.resolve_audio_acoustic_zone(Vector2i(1, 1)) == "")
+		ma.room_meta = ak_ch1_rm_bak
+
+		ma.start_map_maker_mode("crucible_foundry_grand_01", true)
+		ma.map_maker.set_difficulty(1)
+		if ma.map_maker.is_editing:
+			ma.map_maker.toggle_playtest()
+		ma.realtime_mode = true
+		ma.intro_pan_active = false
+		ma.process_mode = Node.PROCESS_MODE_DISABLED
+		await process_frame
+		await process_frame
+		ma.process_mode = Node.PROCESS_MODE_INHERIT
+
+		# 30ak-1: Foundry grate surface resolution, 12 play_spell_cast IDs + key A9 cues/streams, emblem_kael max_instances=1, 0 raw fallback & core invariants
+		var ak1_bad: Array[String] = []
+		var ak1_grate_tile := Vector2i(26, 11)
+		if ma.floor_grate_tiles.size() != 18:
+			ak1_bad.append("grate_tiles=%d" % ma.floor_grate_tiles.size())
+		if not ma.is_foundry_floor_grate_at(ak1_grate_tile):
+			ak1_bad.append("missing_grate_26_11")
+		var ak1_stone_tile := Vector2i(-1, -1)
+		for ak1_y in range(1, ma.map_h - 1):
+			for ak1_x in range(1, ma.map_w - 1):
+				var ak1_p := Vector2i(ak1_x, ak1_y)
+				if not ma.walls.has(ak1_p) and not ma.chasms.has(ak1_p) and not ma.floor_grate_tiles.has(ak1_p) and not ma.wooden_bridges.has(ak1_p) and not ma.is_foundry_floor_grate_at(ak1_p):
+					ak1_stone_tile = ak1_p
+					break
+			if ak1_stone_tile.x >= 0:
+				break
+		if ak1_stone_tile.x < 0:
+			ak1_bad.append("no_stone_tile")
+		else:
+			if ma.is_foundry_floor_grate_at(ak1_stone_tile):
+				ak1_bad.append("stone_marked_grate")
+			if ma.realtime._resolve_audio_surface(ak1_stone_tile, "", false) != "STONE":
+				ak1_bad.append("stone_surf=%s" % ma.realtime._resolve_audio_surface(ak1_stone_tile, "", false))
+			if ma.realtime._resolve_audio_surface(ak1_stone_tile, "", true) != "METAL":
+				ak1_bad.append("metal_surf=%s" % ma.realtime._resolve_audio_surface(ak1_stone_tile, "", true))
+		if ma.realtime._resolve_audio_surface(ak1_grate_tile, "", false) != "GRATE":
+			ak1_bad.append("grate_surf_f=%s" % ma.realtime._resolve_audio_surface(ak1_grate_tile, "", false))
+		if ma.realtime._resolve_audio_surface(ak1_grate_tile, "", true) != "GRATE":
+			ak1_bad.append("grate_surf_t=%s" % ma.realtime._resolve_audio_surface(ak1_grate_tile, "", true))
+		if ma.realtime._resolve_audio_surface(ak1_grate_tile, "", false, true) != "METAL":
+			ak1_bad.append("grate_plat=%s" % ma.realtime._resolve_audio_surface(ak1_grate_tile, "", false, true))
+		if ma.realtime._resolve_audio_surface(ak1_grate_tile, "WET", false) != "WATER":
+			ak1_bad.append("grate_wet=%s" % ma.realtime._resolve_audio_surface(ak1_grate_tile, "WET", false))
+		if ma.realtime._resolve_audio_surface(ak1_grate_tile, "ICE", false) != "ICE":
+			ak1_bad.append("grate_ice=%s" % ma.realtime._resolve_audio_surface(ak1_grate_tile, "ICE", false))
+		if ma.realtime._resolve_audio_surface(ak1_grate_tile, "OIL", false) != "OIL":
+			ak1_bad.append("grate_oil=%s" % ma.realtime._resolve_audio_surface(ak1_grate_tile, "OIL", false))
+		for ak1_gv in ["GRATE", "FLOOR_GRATE", "SLAG_GRATE", "grate"]:
+			if AudioFX._norm_surface(ak1_gv) != "grate":
+				ak1_bad.append("norm_%s" % ak1_gv)
+		if AudioFX._norm_surface("METAL") != "metal" or AudioFX._norm_surface("STONE") != "stone":
+			ak1_bad.append("norm_metal_stone")
+		if not ak_sfx._cues.has("shield_shatter") or (ak_sfx._cues["shield_shatter"] as AudioCue).tail_family != "early":
+			ak1_bad.append("shield_shatter_tail")
+		if not ak_sfx._cues.has("emblem_kael") or (ak_sfx._cues["emblem_kael"] as AudioCue).max_instances != 1:
+			ak1_bad.append("emblem_kael_max_inst_cfg")
+		var ak1_spell_ids: Array[String] = [
+			"elem_fire", "elem_water", "elem_air", "elem_elec",
+			"h_torv_2", "h_torv_3", "h_nyx_2", "h_nyx_tether",
+			"h_vesp_boil", "h_vesp_vac", "h_sera_3", "h_sera_ward",
+		]
+		var ak1_spell_cues_seen: Dictionary = {}
+		ak_flush_sfx.call()
+		ak_sfx.update_listener_context(Vector2(200.0, 200.0), 99999.0, false)
+		for ak1_sid in ak1_spell_ids:
+			var ak1_sc: String = AudioFX._resolve_spell_cue(ak1_sid)
+			if not ak1_sc.begins_with("spell_") or ak1_sc == "cast" or not ak_sfx._cues.has(ak1_sc):
+				ak1_bad.append("spell_map_%s=%s" % [ak1_sid, ak1_sc])
+				continue
+			ak1_spell_cues_seen[ak1_sc] = true
+			var ak1_co: AudioCue = ak_sfx._cues[ak1_sc] as AudioCue
+			for ak1_ly in ak1_co.layers:
+				for ak1_vk in (ak1_ly.get("variants", []) as Array):
+					if not ak_sfx._streams.has(str(ak1_vk)):
+						ak1_bad.append("spell_var_%s:%s" % [ak1_sc, str(ak1_vk)])
+			ak_flush_sfx.call()
+			if not ak_sfx.play_spell_cast(ak1_sid, Vector2(220.0, 200.0)):
+				ak1_bad.append("spell_play_%s" % ak1_sid)
+		if ak1_spell_cues_seen.size() != 12:
+			ak1_bad.append("spell_distinct=%d" % ak1_spell_cues_seen.size())
+		ak_flush_sfx.call()
+		if not ak_sfx.play_spell_cast("elem_fire", Vector2.ZERO, true, 2):
+			ak1_bad.append("spell_stack_resp")
+		ak_flush_sfx.call()
+		if not ak_sfx.play_spell_cast("elem_water", Vector2.ZERO, false, 1):
+			ak1_bad.append("spell_stack_push")
+		var ak1_req_cues: Array[String] = [
+			"stack_spell_fizzle", "powder_flask_prime", "emblem_kael", "kael_phase2_roar",
+			"step_grate", "land_grate", "warplate_bell_toll", "stockade_chain_snap",
+			"glint_nyx", "glint_vesper", "glint_seraphina",
+		]
+		for ak1_rc in ak1_req_cues:
+			if not ak_sfx._cues.has(ak1_rc):
+				ak1_bad.append("cue_missing_%s" % ak1_rc)
+				continue
+			var ak1_rco: AudioCue = ak_sfx._cues[ak1_rc] as AudioCue
+			for ak1_rly in ak1_rco.layers:
+				for ak1_rvk in (ak1_rly.get("variants", []) as Array):
+					if not ak_sfx._streams.has(str(ak1_rvk)):
+						ak1_bad.append("cue_var_%s:%s" % [ak1_rc, str(ak1_rvk)])
+			ak_flush_sfx.call()
+			if not ak_sfx.play_cue(ak1_rc, Vector2(220.0, 200.0), {}):
+				ak1_bad.append("cue_play_%s" % ak1_rc)
+		ak_flush_sfx.call()
+		ak_sfx.set_emblems_enabled(true)
+		var ak1_ek_1: bool = ak_sfx.play_cue("emblem_kael", Vector2.ZERO, {"spatial": false})
+		ak_sfx._last_play_ms.clear()
+		var ak1_ek_2: bool = ak_sfx.play_cue("emblem_kael", Vector2.ZERO, {"spatial": false})
+		if not ak1_ek_1 or ak1_ek_2:
+			ak1_bad.append("emblem_kael_cap=%s/%s" % [str(ak1_ek_1), str(ak1_ek_2)])
+		ak_flush_sfx.call()
+		if not ak_sfx.play_voice_emblem("Overseer Kael", Vector2(220.0, 200.0)):
+			ak1_bad.append("emblem_kael_route")
+		var ak1_wav_cnt: Vector2i = _count_pcm16_wav_imports("res://audio/sfx")
+		if ak1_wav_cnt != Vector2i(482, 482):
+			ak1_bad.append("wav_pcm16=%s" % str(ak1_wav_cnt))
+		if not is_equal_approx(AudioFX.SFX_BUS_TRIM_DB, 0.0) or not is_equal_approx(AudioFX.MUSIC_BUS_TRIM_DB, 0.0):
+			ak1_bad.append("bus_trims")
+		if AudioFX.MAX_MACHINERY_VOICES > 2 or ak_sfx.active_machinery_voice_count() > 2:
+			ak1_bad.append("mach_cap=%d/%d" % [AudioFX.MAX_MACHINERY_VOICES, ak_sfx.active_machinery_voice_count()])
+		if ak_sfx.used_raw_file_fallback_count != 0:
+			ak1_bad.append("sfx_raw_fb=%d" % ak_sfx.used_raw_file_fallback_count)
+		if ak_md == null or int(ak_md.get("used_raw_file_fallback_count")) != 0:
+			ak1_bad.append("md_raw_fb=%s" % (str(ak_md.get("used_raw_file_fallback_count")) if ak_md != null else "null"))
+		if not ak1_bad.is_empty():
+			print("  [30ak-1 dbg] bad=%s" % str(ak1_bad))
+		failures += _assert_eq(ak1_bad.is_empty(), true, "Audio Overhaul A9 30ak-1: Foundry grate surface resolution (18 grates -> GRATE vs METAL/STONE, _norm_surface), 12 bespoke play_spell_cast IDs + stack cues, key A9 cues/streams, emblem_kael max_instances=1, 482/482 PCM16, 0.0 dB trims, MAX_MACHINERY_VOICES<=2 & 0 raw fallback verified!")
+
+		# 30ak-2: MusicDirector A9 registry (19 stems, 22 .ogg files, BOSS_KAEL, combat_ch5), P1->P2->clear & no-clobber
+		var ak2_bad: Array[String] = []
+		if not MusicDirector.VALID_STATES.has("BOSS_KAEL"):
+			ak2_bad.append("no_BOSS_KAEL_state")
+		var ak2_stem_total: int = 0
+		var ak2_has_ch5: bool = false
+		for ak2_gk in MusicDirector.GROUP_CONFIG.keys():
+			var ak2_gcfg: Dictionary = MusicDirector.GROUP_CONFIG[ak2_gk] as Dictionary
+			var ak2_stems: Array = ak2_gcfg.get("stems", []) as Array
+			ak2_stem_total += ak2_stems.size()
+			if str(ak2_gk) == "COMBAT":
+				for ak2_sd_v in ak2_stems:
+					var ak2_sd: Dictionary = ak2_sd_v as Dictionary
+					if str(ak2_sd.get("key", "")) == "combat_ch5" and str(ak2_sd.get("path", "")) == "res://audio/music/mus_combat_ch5_foundry.ogg":
+						ak2_has_ch5 = true
+		if ak2_stem_total != 19:
+			ak2_bad.append("group_stems=%d" % ak2_stem_total)
+		if not ak2_has_ch5:
+			ak2_bad.append("missing_combat_ch5_cfg")
+		var ak2_mus_dir: DirAccess = DirAccess.open("res://audio/music")
+		var ak2_ogg_cnt: int = 0
+		if ak2_mus_dir != null:
+			ak2_mus_dir.list_dir_begin()
+			var ak2_fn: String = ak2_mus_dir.get_next()
+			while not ak2_fn.is_empty():
+				if not ak2_mus_dir.current_is_dir() and ak2_fn.ends_with(".ogg"):
+					ak2_ogg_cnt += 1
+				ak2_fn = ak2_mus_dir.get_next()
+			ak2_mus_dir.list_dir_end()
+		if ak2_ogg_cnt != 22:
+			ak2_bad.append("music_oggs=%d" % ak2_ogg_cnt)
+		var ak2_cb := ResourceLoader.load("res://audio/music/mus_combat_base.ogg") as AudioStream
+		var ak2_c5 := ResourceLoader.load("res://audio/music/mus_combat_ch5_foundry.ogg") as AudioStream
+		if not (ak2_cb is AudioStreamOggVorbis) or not (ak2_c5 is AudioStreamOggVorbis) or ak2_c5.is_monophonic() or absf(ak2_c5.get_length() - ak2_cb.get_length()) > 0.0005:
+			ak2_bad.append("combat_ch5_len")
+		var ak2_kb := ResourceLoader.load("res://audio/music/mus_boss_kael_base.ogg") as AudioStream
+		var ak2_kp := ResourceLoader.load("res://audio/music/mus_boss_kael_perc.ogg") as AudioStream
+		var ak2_kl := ResourceLoader.load("res://audio/music/mus_boss_kael_p2_lead.ogg") as AudioStream
+		if not (ak2_kb is AudioStreamOggVorbis) or not (ak2_kp is AudioStreamOggVorbis) or not (ak2_kl is AudioStreamOggVorbis) or ak2_kb.is_monophonic() or ak2_kp.is_monophonic() or ak2_kl.is_monophonic() or absf(ak2_kp.get_length() - ak2_kb.get_length()) > 0.0005 or absf(ak2_kl.get_length() - ak2_kb.get_length()) > 0.0005:
+			ak2_bad.append("boss_kael_lens")
+		if ak_md == null:
+			ak2_bad.append("no_music_director")
+		else:
+			ak_sfx.music_enabled = true
+			ak_md.call("set_enabled", true)
+			ak_sfx.set_boss_music("")
+			ak_sfx.set_music_state("SILENT", 0.0)
+			for _ak2s in range(8):
+				ak_md._process(0.15)
+			ak_sfx.set_biome_chapter(5)
+			ak_sfx.set_music_state("COMBAT", 0.7)
+			for _ak2c in range(6):
+				ak_md._process(0.1)
+			var ak2_c_idx: int = int(ak_md.get("_active_deck_idx"))
+			var ak2_c_decks: Array = ak_md.get("_decks") as Array
+			if ak2_c_idx < 0 or String(ak2_c_decks[ak2_c_idx].get("group", "")) != "COMBAT" or not (ak2_c_decks[ak2_c_idx].get("keys", []) as Array).has("combat_ch5"):
+				ak2_bad.append("combat_deck_missing_ch5")
+			ak_sfx.set_music_state("SILENT", 0.0)
+			for _ak2s2 in range(8):
+				ak_md._process(0.15)
+			ak_sfx.set_boss_music("kael", 1)
+			for _ak2b1 in range(6):
+				ak_md._process(0.1)
+			if str(ak_md.call("get_current_state")) != "BOSS_KAEL" or int(ak_md.call("get_boss_phase")) != 1:
+				ak2_bad.append("kael_p1=%s/%s" % [str(ak_md.call("get_current_state")), str(ak_md.call("get_boss_phase"))])
+			var ak2_dk1: int = int(ak_md.get("_active_deck_idx"))
+			var ak2_sy1: int = ((ak_md.get("_decks") as Array)[ak2_dk1]["sync"] as Object).get_instance_id() if (ak2_dk1 >= 0 and (ak_md.get("_decks") as Array)[ak2_dk1]["sync"] != null) else 0
+			ak_sfx.set_boss_music("kael", 2)
+			for _ak2b2 in range(6):
+				ak_md._process(0.1)
+			var ak2_dk2: int = int(ak_md.get("_active_deck_idx"))
+			var ak2_sy2: int = ((ak_md.get("_decks") as Array)[ak2_dk2]["sync"] as Object).get_instance_id() if (ak2_dk2 >= 0 and (ak_md.get("_decks") as Array)[ak2_dk2]["sync"] != null) else 0
+			if str(ak_md.call("get_current_state")) != "BOSS_KAEL" or int(ak_md.call("get_boss_phase")) != 2 or ak2_dk2 != ak2_dk1 or ak2_sy2 == 0 or ak2_sy2 != ak2_sy1:
+				ak2_bad.append("kael_p2=%s/%s/dk=%d->%d" % [str(ak_md.call("get_current_state")), str(ak_md.call("get_boss_phase")), ak2_dk1, ak2_dk2])
+			ak_sfx.update_listener_context(Vector2(200.0, 200.0), 99999.0, true, 0.95, true)
+			ak_md._process(0.2)
+			ak_sfx.update_listener_context(Vector2(200.0, 200.0), 99999.0, false, 0.0, false)
+			for _ak2nc in range(5):
+				ak_md._process(0.2)
+			if str(ak_md.call("get_current_state")) != "BOSS_KAEL" or int(ak_md.call("get_boss_phase")) != 2 or ak_sfx._boss_music_id != "kael":
+				ak2_bad.append("kael_clobbered=%s/%s/%s" % [str(ak_md.call("get_current_state")), str(ak_md.call("get_boss_phase")), ak_sfx._boss_music_id])
+			ak_sfx.set_boss_music("")
+			if ak_sfx._boss_music_id != "" or int(ak_md.call("get_boss_phase")) != 0 or str(ak_md.call("get_requested_state")) == "BOSS_KAEL":
+				ak2_bad.append("kael_clear=%s/%s/%s" % [ak_sfx._boss_music_id, str(ak_md.call("get_boss_phase")), str(ak_md.call("get_requested_state"))])
+			if ak_sfx.used_raw_file_fallback_count != 0 or int(ak_md.get("used_raw_file_fallback_count")) != 0:
+				ak2_bad.append("raw_fb=%d/%d" % [ak_sfx.used_raw_file_fallback_count, int(ak_md.get("used_raw_file_fallback_count"))])
+			ak_sfx.set_music_state("SILENT", 0.0)
+			for _ak2s3 in range(6):
+				ak_md._process(0.2)
+		if not ak2_bad.is_empty():
+			print("  [30ak-2 dbg] bad=%s" % str(ak2_bad))
+		failures += _assert_eq(ak2_bad.is_empty(), true, "Audio Overhaul A9 30ak-2: MusicDirector 19 GROUP_CONFIG stems, 22 audio/music .ogg files, sample-locked combat_ch5 & BOSS_KAEL (P1->P2 zero-restart -> clear, update_listener_context no-clobber) & 0 raw fallback verified!")
+
+		# 30ak-3: Spatial AudioListener2D pos/yaw, acoustic zones + resolve_audio_acoustic_zone (zero double-scaling), ObstacleSystem 3D peek sync
+		var ak3_bad: Array[String] = []
+		if not ak_ch1_zone_empty:
+			ak3_bad.append("ch1_zone_not_empty")
+		var ak3_lst: AudioListener2D = ak_sfx.get_listener_2d()
+		if ak3_lst == null or not ak3_lst.is_current():
+			ak3_bad.append("listener_not_current")
+		else:
+			ak_sfx.update_listener_context(Vector2(384.0, 512.0), 99999.0, false, 0.0, false, Vector2.INF, -45.0, "")
+			if not ak3_lst.global_position.is_equal_approx(Vector2(384.0, 512.0)):
+				ak3_bad.append("lst_pos=%s" % str(ak3_lst.global_position))
+			if absf(ak3_lst.global_rotation - (-deg_to_rad(-45.0))) > 0.001:
+				ak3_bad.append("lst_rot=%.5f" % ak3_lst.global_rotation)
+		ak_sfx.set_biome_chapter(5)
+		for _ak3b in range(15):
+			ak_sfx._process(0.5)
+		var ak3_base_wet: Array = ak_sfx._biome_reverb_base_wet.duplicate()
+		if ak3_base_wet.is_empty() or ak_sfx._biome_reverbs.size() != ak3_base_wet.size():
+			ak3_bad.append("base_wet_sz=%d/%d" % [ak_sfx._biome_reverbs.size(), ak3_base_wet.size()])
+		else:
+			for ak3_zn in ["OPEN_CALDERA", "TIGHT_GROTTO", "WET_CISTERN", "CATHEDRAL_NAVE", "STONE_CHAMBER", ""]:
+				ak_sfx.set_acoustic_zone(ak3_zn)
+				ak_sfx.set_acoustic_zone(ak3_zn)
+				if ak_sfx.get_acoustic_zone() != ak3_zn:
+					ak3_bad.append("zone_get_%s=%s" % [ak3_zn, ak_sfx.get_acoustic_zone()])
+				for _ak3p in range(15):
+					ak_sfx._process(0.5)
+				var ak3_ws: float = 1.0 if ak3_zn.is_empty() else float((AudioFX.ACOUSTIC_ZONE_PRESETS[ak3_zn] as Dictionary)["wet_scale"])
+				for ak3_ri in range(ak_sfx._biome_reverbs.size()):
+					if not is_equal_approx(float(ak_sfx._biome_reverb_base_wet[ak3_ri]), float(ak3_base_wet[ak3_ri])):
+						ak3_bad.append("base_wet_mut_%s_%d" % [ak3_zn, ak3_ri])
+					var ak3_exp_w: float = clampf(float(ak3_base_wet[ak3_ri]) * ak3_ws, 0.0, 1.0)
+					var ak3_got_w: float = (ak_sfx._biome_reverbs[ak3_ri] as AudioEffectReverb).wet
+					if absf(ak3_got_w - ak3_exp_w) > 0.002:
+						ak3_bad.append("wet_%s_%d=%.4f!=%.4f" % [ak3_zn, ak3_ri, ak3_got_w, ak3_exp_w])
+			for _ak3rep in range(4):
+				ak_sfx.set_acoustic_zone("CATHEDRAL_NAVE")
+				for _ak3r1 in range(10):
+					ak_sfx._process(0.5)
+				ak_sfx.set_acoustic_zone("")
+				for _ak3r2 in range(10):
+					ak_sfx._process(0.5)
+			for ak3_ri2 in range(ak_sfx._biome_reverbs.size()):
+				var ak3_end_w: float = (ak_sfx._biome_reverbs[ak3_ri2] as AudioEffectReverb).wet
+				if absf(ak3_end_w - float(ak3_base_wet[ak3_ri2])) > 0.002:
+					ak3_bad.append("wet_drift_%d=%.4f!=%.4f" % [ak3_ri2, ak3_end_w, float(ak3_base_wet[ak3_ri2])])
+		var ak3_valid_zones: Array[String] = ["OPEN_CALDERA", "TIGHT_GROTTO", "WET_CISTERN", "CATHEDRAL_NAVE", "STONE_CHAMBER"]
+		var ak3_f_zone: String = ma.resolve_audio_acoustic_zone(ak1_grate_tile)
+		if not ak3_valid_zones.has(ak3_f_zone):
+			ak3_bad.append("foundry_zone=%s" % ak3_f_zone)
+		var ak3_rm_bak: Array = ma.room_meta.duplicate(true)
+		ma.room_meta = [
+			{"rect": Rect2i(0, 0, 2, 2), "name": "NW Caldera Overlook"},
+			{"rect": Rect2i(2, 0, 2, 2), "name": "Saboteur's Grotto"},
+			{"rect": Rect2i(4, 0, 2, 2), "name": "Quench Aqueduct"},
+			{"rect": Rect2i(6, 0, 2, 2), "name": "Grand Stamping Nave"},
+			{"rect": Rect2i(8, 0, 2, 2), "name": "East Lockhouse"},
+		]
+		var ak3_rm_pairs: Array = [
+			[Vector2i(1, 1), "OPEN_CALDERA"], [Vector2i(3, 1), "TIGHT_GROTTO"],
+			[Vector2i(5, 1), "WET_CISTERN"], [Vector2i(7, 1), "CATHEDRAL_NAVE"], [Vector2i(9, 1), "STONE_CHAMBER"],
+		]
+		for ak3_rp in ak3_rm_pairs:
+			var ak3_rz: String = ma.resolve_audio_acoustic_zone(ak3_rp[0] as Vector2i)
+			if ak3_rz != str(ak3_rp[1]):
+				ak3_bad.append("rm_%s=%s" % [str(ak3_rp[1]), ak3_rz])
+		ma.room_meta = ak3_rm_bak
+		if ma.diorama_3d == null or ma.obstacles_sys == null or ma.obstacles.is_empty():
+			ak3_bad.append("no_obs_or_d3")
+		else:
+			ma.diorama_3d.active = true
+			if not is_instance_valid(ma.diorama_3d.cam3d):
+				ma.diorama_3d.rebuild_for_current_floor()
+			ma.diorama_3d._cam_focus_3d = Vector3(12.0, 0.0, 8.0)
+			ma.diorama_3d._cam_yaw_deg = 22.5
+			var ak3_lf: Dictionary = ma.diorama_3d.get_audio_listener_focus_2d_and_yaw()
+			var ak3_exp_p: Vector2 = Vector2(12.0, 8.0) / Diorama3DRenderer.SCALE_2D_TO_3D
+			if not bool(ak3_lf.get("active", false)) or not (ak3_lf.get("wpos", Vector2.ZERO) as Vector2).is_equal_approx(ak3_exp_p) or absf(float(ak3_lf.get("yaw_deg", 0.0)) - 22.5) > 0.001:
+				ak3_bad.append("d3_lf=%s" % str(ak3_lf))
+			ak_sfx._has_listener_wpos = true
+			ak_sfx._listener_wpos = Vector2.ZERO
+			ak_sfx._was_in_combat = true
+			ma.obstacles_sys.step(0.0, 0.016)
+			if not ak_sfx._listener_wpos.is_equal_approx(ak3_exp_p) or not ak_sfx._was_in_combat:
+				ak3_bad.append("obs_sync_keep=%s/%s" % [str(ak_sfx._listener_wpos), str(ak_sfx._was_in_combat)])
+			ak_sfx._has_listener_wpos = false
+			ak_sfx._listener_wpos = Vector2.ZERO
+			ma.obstacles_sys.step(0.0, 0.016)
+			if not ak_sfx._has_listener_wpos or not ak_sfx._listener_wpos.is_equal_approx(ak3_exp_p) or (ak3_lst != null and absf(ak3_lst.global_rotation - (-deg_to_rad(22.5))) > 0.001):
+				ak3_bad.append("obs_sync_init=%s/%s" % [str(ak_sfx._has_listener_wpos), str(ak_sfx._listener_wpos)])
+		ak_sfx.stop_all_loops(0.0)
+		ak_sfx.set_boss_music("")
+		ak_sfx.set_music_state("SILENT", 0.0)
+		ak_sfx.set_acoustic_zone("")
+		ma.process_mode = Node.PROCESS_MODE_DISABLED
+		await process_frame
+		await process_frame
+		ma.process_mode = Node.PROCESS_MODE_INHERIT
+		if not ak3_bad.is_empty():
+			print("  [30ak-3 dbg] bad=%s" % str(ak3_bad))
+		failures += _assert_eq(ak3_bad.is_empty(), true, "Audio Overhaul A9 30ak-3: AudioListener2D current + pos/yaw tracking, 6 acoustic zones (zero double-scaling), resolve_audio_acoustic_zone (room_meta + Ch.I empty) & ObstacleSystem 3D peek listener sync verified!")
 
 		if ma.diorama_3d != null:
 			ma.diorama_3d.active = false

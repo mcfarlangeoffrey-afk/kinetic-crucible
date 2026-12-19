@@ -24,6 +24,12 @@ const HDR_DECODE_SCALE: float = 2.0 / 255.0
 const MOOD_LINEAR_GAIN: float = 0.86
 const VAULT_ARCH_BASE_SPAN: float = 8.0 # foundry_vault_arch.glb spans local x = -4.0..+4.0
 const SMOKESTACK_TIP_LOCAL_Y: float = 2.25
+const WALL_CHAMFER_M: float = 0.46
+const CHAMFER_DIAG_INSET: float = 0.24
+const _CHAMFER_NW: int = 1
+const _CHAMFER_NE: int = 2
+const _CHAMFER_SE: int = 4
+const _CHAMFER_SW: int = 8
 
 const _CARDINALS: Array[Vector2i] = [
 	Vector2i(0, 1),
@@ -121,6 +127,119 @@ static func _is_std_solid_wall(walls_d: Dictionary, p: Vector2i) -> bool:
 		return false
 	var wk: String = str(walls_d[p])
 	return wk != "CRACKED_WALL" and wk != "PORTCULLIS" and wk != "PORTCULLIS_GATE"
+
+
+static func _is_isolated_column_wall(
+	p: Vector2i,
+	mw: int,
+	mh: int,
+	is_outer_collar: bool,
+	walls_d: Dictionary,
+	chasms_d: Dictionary,
+	doors_d: Dictionary,
+	wall_haz_d: Dictionary,
+	lm_wall_set: Dictionary
+) -> bool:
+	if is_outer_collar or str(walls_d.get(p, "")) != "SOLID_STONE":
+		return false
+	if wall_haz_d.has(p) or lm_wall_set.has(p):
+		return false
+	var open_cnt: int = 0
+	for nd in _CARDINALS:
+		var np: Vector2i = p + nd
+		if np.x < 0 or np.y < 0 or np.x >= mw or np.y >= mh:
+			return false
+		if doors_d.has(np) or chasms_d.has(np):
+			return false
+		if walls_d.has(np):
+			if not _is_std_solid_wall(walls_d, np):
+				return false
+		else:
+			open_cnt += 1
+	return open_cnt >= 3
+
+
+static func _get_wall_corner_chamfer_mask(
+	p: Vector2i,
+	mw: int,
+	mh: int,
+	walls_d: Dictionary,
+	doors_d: Dictionary,
+	wall_haz_d: Dictionary,
+	lm_wall_set: Dictionary
+) -> int:
+	if str(walls_d.get(p, "")) != "SOLID_STONE":
+		return 0
+	if wall_haz_d.has(p) or lm_wall_set.has(p):
+		return 0
+	var np_w := Vector2i(p.x - 1, p.y)
+	var np_e := Vector2i(p.x + 1, p.y)
+	var np_n := Vector2i(p.x, p.y - 1)
+	var np_s := Vector2i(p.x, p.y + 1)
+	var open_w: bool = (p.x - 1 < 0) or (not walls_d.has(np_w) and not doors_d.has(np_w))
+	var open_e: bool = (p.x + 1 >= mw) or (not walls_d.has(np_e) and not doors_d.has(np_e))
+	var open_n: bool = (p.y - 1 < 0) or (not walls_d.has(np_n) and not doors_d.has(np_n))
+	var open_s: bool = (p.y + 1 >= mh) or (not walls_d.has(np_s) and not doors_d.has(np_s))
+	var mask: int = 0
+	if open_w and open_n:
+		mask |= _CHAMFER_NW
+	if open_e and open_n:
+		mask |= _CHAMFER_NE
+	if open_e and open_s:
+		mask |= _CHAMFER_SE
+	if open_w and open_s:
+		mask |= _CHAMFER_SW
+	return mask
+
+
+static func _has_chamfer_corner(mask: int, sx: int, sz: int) -> bool:
+	var bit: int = (_CHAMFER_NW if sx < 0 else _CHAMFER_NE) if sz < 0 else (_CHAMFER_SW if sx < 0 else _CHAMFER_SE)
+	return (mask & bit) != 0
+
+
+static func _get_chamfer_corner_inset_xz(mask: int, preferred_yaw: float) -> Vector2:
+	if mask == 0:
+		return Vector2.ZERO
+	var net := Vector2.ZERO
+	if (mask & _CHAMFER_NW) != 0:
+		net += Vector2(-1.0, -1.0)
+	if (mask & _CHAMFER_NE) != 0:
+		net += Vector2(1.0, -1.0)
+	if (mask & _CHAMFER_SE) != 0:
+		net += Vector2(1.0, 1.0)
+	if (mask & _CHAMFER_SW) != 0:
+		net += Vector2(-1.0, 1.0)
+	if net.length_squared() > 0.001:
+		return -net.normalized() * CHAMFER_DIAG_INSET
+	# Symmetric opposite-corner fallback: inset away from the finial's primary facing corner
+	var pref := Vector2(sin(preferred_yaw), cos(preferred_yaw))
+	return -pref.normalized() * CHAMFER_DIAG_INSET if pref.length_squared() > 0.001 else Vector2.ZERO
+
+
+static func _get_chamfer_face_trim_hint(mask: int, nd: Vector2i) -> Vector2:
+	if mask == 0:
+		return Vector2(0.0, 1.0)
+	var c_neg: bool = false
+	var c_pos: bool = false
+	if nd.y > 0:
+		c_neg = (mask & _CHAMFER_SW) != 0
+		c_pos = (mask & _CHAMFER_SE) != 0
+	elif nd.y < 0:
+		c_neg = (mask & _CHAMFER_NW) != 0
+		c_pos = (mask & _CHAMFER_NE) != 0
+	elif nd.x > 0:
+		c_neg = (mask & _CHAMFER_NE) != 0
+		c_pos = (mask & _CHAMFER_SE) != 0
+	elif nd.x < 0:
+		c_neg = (mask & _CHAMFER_NW) != 0
+		c_pos = (mask & _CHAMFER_SW) != 0
+	if c_neg and c_pos:
+		return Vector2(0.0, 0.50)
+	if c_neg:
+		return Vector2(WALL_CHAMFER_M * 0.5, 0.62)
+	if c_pos:
+		return Vector2(-WALL_CHAMFER_M * 0.5, 0.62)
+	return Vector2(0.0, 1.0)
 
 
 static func _has_open_neighbor_raw(walls_d: Dictionary, mw: int, mh: int, p: Vector2i, rad: int) -> bool:
@@ -1189,6 +1308,7 @@ static func compute_cathedral_placements(m: Node2D, is_foundry: bool) -> Diction
 
 	# Collect landmark / prop occupancy sets
 	var lm_wall_set: Dictionary = {}
+	var col_lm_block_set: Dictionary = {}
 	var furnace_pts: Array[Vector2i] = []
 	var blocked_floor_set: Dictionary = {}
 	var gantry_specs: Array = []
@@ -1210,6 +1330,8 @@ static func compute_cathedral_placements(m: Node2D, is_foundry: bool) -> Diction
 		if sk in ["BLAST_FURNACE", "BELLOWS_RIG", "ROSE_WINDOW"]:
 			lm_wall_set[sp] = true
 			blocked_floor_set[sp + Vector2i(0, 1)] = true
+			if sk != "BLAST_FURNACE" and sk != "BELLOWS_RIG":
+				col_lm_block_set[sp] = true
 		if sk == "BLAST_FURNACE":
 			furnace_pts.append(sp)
 		elif sk == "COLOSSUS_MOLD" and colossus_p.x < 0:
@@ -1364,6 +1486,9 @@ static func compute_cathedral_placements(m: Node2D, is_foundry: bool) -> Diction
 			continue
 		if str(walls_d.get(wp, "")) != "SOLID_STONE":
 			continue
+		var is_oc_f: bool = (wall_top_map[wp] as Vector3).z > 0.5
+		if _is_isolated_column_wall(wp, mw, mh, is_oc_f, walls_d, chasms_d, doors_d, wall_haz_d, col_lm_block_set):
+			continue
 		# Avoid BLAST_FURNACE chimneys (within Chebyshev 1)
 		var near_furnace: bool = false
 		for fp in furnace_pts:
@@ -1456,6 +1581,9 @@ static func compute_cathedral_placements(m: Node2D, is_foundry: bool) -> Diction
 			continue
 		if str(walls_d.get(wp, "")) != "SOLID_STONE":
 			continue
+		var is_oc_f: bool = (wall_top_map[wp] as Vector3).z > 0.5
+		if _is_isolated_column_wall(wp, mw, mh, is_oc_f, walls_d, chasms_d, doors_d, wall_haz_d, col_lm_block_set):
+			continue
 		var near_door: bool = false
 		for nd in _CARDINALS:
 			if doors_d.has(wp + nd):
@@ -1525,10 +1653,13 @@ static func compute_cathedral_placements(m: Node2D, is_foundry: bool) -> Diction
 				continue
 			var top_y: float = (wall_top_map[wp] as Vector3).y
 			var fsc: float = 0.88 + _hash_tile(wp.x, wp.y, 61) * 0.20
+			var fyaw_sel: float = float((fc_item as Dictionary)["yaw"])
+			var fin_cmask: int = _get_wall_corner_chamfer_mask(wp, mw, mh, walls_d, doors_d, wall_haz_d, lm_wall_set)
+			var fin_in: Vector2 = _get_chamfer_corner_inset_xz(fin_cmask, fyaw_sel)
 			corner_finials.append({
 				"tile": wp,
-				"pos": Vector3((float(wp.x) + 0.5) * TILE_3D, top_y, (float(wp.y) + 0.5) * TILE_3D),
-				"yaw": float((fc_item as Dictionary)["yaw"]),
+				"pos": Vector3((float(wp.x) + 0.5) * TILE_3D + fin_in.x, top_y, (float(wp.y) + 0.5) * TILE_3D + fin_in.y),
+				"yaw": fyaw_sel,
 				"scale": fsc,
 			})
 		if corner_finials.size() >= 10:
@@ -1569,9 +1700,11 @@ static func compute_cathedral_placements(m: Node2D, is_foundry: bool) -> Diction
 			if not ok_o:
 				continue
 			var top_yo: float = (wall_top_map[wp] as Vector3).y
+			var oc_cmask: int = _get_wall_corner_chamfer_mask(wp, mw, mh, walls_d, doors_d, wall_haz_d, lm_wall_set)
+			var oc_in: Vector2 = _get_chamfer_corner_inset_xz(oc_cmask, PI * 0.25)
 			corner_finials.append({
 				"tile": wp,
-				"pos": Vector3((float(wp.x) + 0.5) * TILE_3D, top_yo, (float(wp.y) + 0.5) * TILE_3D),
+				"pos": Vector3((float(wp.x) + 0.5) * TILE_3D + oc_in.x, top_yo, (float(wp.y) + 0.5) * TILE_3D + oc_in.y),
 				"yaw": PI * 0.25,
 				"scale": 0.96,
 			})
@@ -1736,13 +1869,12 @@ static func compute_cathedral_placements(m: Node2D, is_foundry: bool) -> Diction
 	})
 	abyss_used_xz.append(gaunt_xz)
 
-	# Pick "titan" (abyss_colossus_titan.glb: local y = 0.0..11.5, x = -6.49..7.33, z = -5.74..4.06, facing +Z).
-	# Keep base y = ABYSS_Y - 0.5 (-19.0) so the flat local-y=0 shoulder base stays submerged 0.5m inside the
-	# lava sea (never floating), and scale uniformly to 1.45 so the horned crown (-2.3m) and glowing visor (-7.4m)
-	# loom cleanly over the widest/lowest north-parapet bay in standard iso view.
-	var titan_base_y: float = ABYSS_Y - 0.5
-	var titan_sc: float = 1.45
-	var titan_xz := Vector2(float(mw) * 0.50 * TILE_3D, -22.0)
+	# Pick "titan" (abyss_colossus_titan.glb: local y = 0.0..15.2, x = -6.97..6.97, z = -3.08..3.08, facing +Z).
+	# Sink base slightly below lava (ABYSS_Y - 0.9 = -19.4m) with titan_sc = 1.04 (~15.8m tall, crown ~-3.6m, visor ~-7.7m)
+	# so the chest plunges into the -18.5m lava while the full horned helm & blazing visor slits fit unclipped inside 07_titan_vista!
+	var titan_base_y: float = ABYSS_Y - 0.9
+	var titan_sc: float = 1.04
+	var titan_xz := Vector2(float(mw) * 0.78 * TILE_3D, -25.0)
 	var titan_yaw: float = 0.0
 	var best_titan_score: float = -1.0e9
 	var map_mid_x: float = float(mw) * 0.5 * TILE_3D
@@ -1750,9 +1882,9 @@ static func compute_cathedral_placements(m: Node2D, is_foundry: bool) -> Diction
 	var titan_sin_p: float = sin(titan_pitch_rad)
 	var titan_cos_p: float = cos(titan_pitch_rad)
 	var titan_tan_v: float = tan(deg_to_rad(15.5)) # fov = 31.0 deg
-	var y_crown: float = titan_base_y + 11.2 * titan_sc
-	var y_visor: float = titan_base_y + 8.0 * titan_sc
-	var y_hbot: float = titan_base_y + 6.0 * titan_sc
+	var y_crown: float = titan_base_y + 15.0 * titan_sc
+	var y_visor: float = titan_base_y + 11.2 * titan_sc
+	var y_hbot: float = titan_base_y + 7.8 * titan_sc
 	var max_north_y: int = maxi(4, int(mh * 0.30))
 
 	# Precompute northernmost solid tile & height per column for fast skyline-clearance scoring
@@ -1803,9 +1935,17 @@ static func compute_cathedral_placements(m: Node2D, is_foundry: bool) -> Diction
 			var sdx: float = absf(wx - stp.x)
 			if sdx < 5.0:
 				stack_pen += (5.0 - sdx) * 6.0
+		# Avoid placing the titan directly behind a vertical hanging suspension chain (blade/gauntlet)
+		for ux_c in abyss_used_xz:
+			var cdx: float = absf(wx - ux_c.x)
+			if cdx < 8.0:
+				stack_pen += (8.0 - cdx) * 8.0
 
 		for ty in range(-16, 1):
 			var wz: float = (float(ty) + 0.5) * TILE_3D
+			# Keep colossal titan ~24m+ north of the fortress lip so it frames as a towering abyss vista instead of hugging the wall
+			if (lip_z - wz) < 26.0:
+				continue
 			var clr_t: float = _compute_chasm_clear_radius(float(tx), float(ty), solid_grid, mw, mh, 14)
 			if clr_t < 16.0:
 				continue
@@ -1824,7 +1964,7 @@ static func compute_cathedral_placements(m: Node2D, is_foundry: bool) -> Diction
 			if not ok_t:
 				continue
 
-			var sc_t: float = -stack_pen + float(ny) * 2.5 - bay_max_h * 1.5
+			var sc_t: float = -stack_pen + float(ny) * 5.5 - bay_max_h * 1.5
 			# Evaluate un-occluded skyline visibility across tight (1.45), standard (1.20), and wide (0.84) iso zooms
 			for z_spec in [[1.45, 48.0, 28.0, 12.0], [1.20, 42.0, 26.0, 18.0], [0.84, 24.0, 26.0, 20.0]]:
 				var zs: Array = z_spec as Array
@@ -1853,11 +1993,13 @@ static func compute_cathedral_placements(m: Node2D, is_foundry: bool) -> Diction
 					if zc <= 1.0:
 						continue
 					var ndc_y: float = (rel_y * up_y + rel_z * up_z) / (zc * titan_tan_v)
-					if ndc_y >= -0.85 and ndc_y <= 0.96:
-						sc_t += float(ps[1]) * (1.0 + clampf(0.96 - ndc_y, 0.0, 0.35) * 0.6)
-			# Mild distance/centering tie-breakers (keep titan close enough to read details, not buried off in fog)
+					if ndc_y >= -0.85 and ndc_y <= 0.94:
+						sc_t += float(ps[1]) * (1.0 + clampf(0.94 - ndc_y, 0.0, 0.35) * 0.6)
+					elif is_equal_approx(py, y_crown) and ndc_y > 0.94:
+						sc_t -= (ndc_y - 0.94) * 140.0
+			# Prefer centered clear sightline inside the deepest recessed north bay at crisp vista standoff (lip_z - 31m)
 			sc_t -= absf(wx - map_mid_x) * 0.12
-			sc_t -= maxf(0.0, clr_t - 26.0) * 1.6
+			sc_t -= absf((lip_z - wz) - 31.0) * 1.4
 			if sc_t > best_titan_score:
 				best_titan_score = sc_t
 				titan_xz = cand_xz
@@ -2122,3 +2264,520 @@ static func compute_cathedral_placements(m: Node2D, is_foundry: bool) -> Diction
 	result["parallax_chains"] = parallax_chains
 	result["amethyst_rooms"] = amethyst_rooms
 	return result
+
+
+# ==============================================================================
+# 4. Generic Organic 90-Degree Grid Breakup & Grounded Vignettes (Ch. V+ ONLY)
+# ==============================================================================
+
+## Deterministically computes world-space Transform3D placements from the tile grid
+## to break up razor-straight 90-degree cliff faces, flat wall tops, exterior corners,
+## and isolated floor props into organic gothic-volcanic silhouettes (0 map-JSON edits!).
+## Strictly returns empty arrays when `not is_foundry` (zero bleed onto Ch. I-IV).
+static func compute_organic_breakup_placements(m: Node2D, is_foundry: bool, cat_placements: Dictionary = {}) -> Dictionary:
+	var rocks_a: Array[Transform3D] = []
+	var rocks_b: Array[Transform3D] = []
+	var parapets: Array[Transform3D] = []
+	var buttresses: Array[Transform3D] = []
+	var rubble: Array[Transform3D] = []
+	var parapet_edges: Dictionary = {}
+	var out: Dictionary = {
+		"cliff_rocks_a": rocks_a,
+		"cliff_rocks_b": rocks_b,
+		"parapet_caps": parapets,
+		"corner_buttresses": buttresses,
+		"rubble_skirts": rubble,
+		"parapet_edges": parapet_edges,
+	}
+	if not is_foundry or m == null:
+		return out
+	var mw: int = int(m.get("map_w"))
+	var mh: int = int(m.get("map_h"))
+	if mw < 4 or mh < 4:
+		return out
+
+	var walls_d: Dictionary = _get_dict(m, "walls")
+	var chasms_d: Dictionary = _get_dict(m, "chasms")
+	var elev_d: Dictionary = _get_dict(m, "elevation")
+	var doors_d: Dictionary = _get_dict(m, "doors")
+	var ramps_d: Dictionary = _get_dict(m, "ramps")
+	var bridges_d: Dictionary = _get_dict(m, "wooden_bridges")
+	var hazards_d: Dictionary = _get_dict(m, "wall_hazards")
+	var weak_d: Dictionary = _get_dict(m, "weak_ledges")
+	var player_p: Vector2i = _get_player_pos(m)
+	var entry_p: Vector2i = _get_entry_pos(m)
+	var stairs_p: Vector2i = _get_stairs_pos(m)
+	var wall_top_map: Dictionary = _compute_wall_top_y_map(walls_d, elev_d, mw, mh)
+
+	# Build exclusion sets for interactables, landmarks, and waterfall lips
+	var blocked_floor: Dictionary = {}
+	var blocked_wall_top: Dictionary = {}
+	var blocked_wall_face: Dictionary = {}
+	for key_p in [player_p, entry_p, stairs_p]:
+		if key_p.x >= 0 and key_p.y >= 0:
+			for dy in range(-1, 2):
+				for dx in range(-1, 2):
+					blocked_floor[key_p + Vector2i(dx, dy)] = true
+	for dp_v in doors_d.keys():
+		var dp: Vector2i = dp_v as Vector2i
+		blocked_floor[dp] = true
+		blocked_wall_face[dp] = true
+		for nd in _CARDINALS:
+			blocked_floor[dp + nd] = true
+			blocked_wall_top[dp + nd] = true
+			blocked_wall_face[dp + nd] = true
+	for rp_v in ramps_d.keys():
+		var rp: Vector2i = rp_v as Vector2i
+		blocked_floor[rp] = true
+		for nd in _CARDINALS:
+			blocked_floor[rp + nd] = true
+	for bp_v in bridges_d.keys():
+		var bp: Vector2i = bp_v as Vector2i
+		blocked_floor[bp] = true
+		for nd in _CARDINALS:
+			blocked_floor[bp + nd] = true
+	for wp_v in weak_d.keys():
+		blocked_floor[wp_v as Vector2i] = true
+	for hz_v in hazards_d.keys():
+		var hp: Vector2i = hz_v as Vector2i
+		blocked_wall_top[hp] = true
+		blocked_wall_face[hp] = true
+		for nd in _CARDINALS:
+			blocked_wall_face[hp + nd] = true
+	for ck in ["smokestacks", "corner_finials", "vault_arches"]:
+		var arr_c: Variant = cat_placements.get(ck)
+		if arr_c is Array:
+			for item_v in arr_c as Array:
+				if item_v is Dictionary:
+					var idict: Dictionary = item_v as Dictionary
+					var tp_c: Vector2i = _to_vec2i(idict.get("tile", Vector2i(-1, -1)))
+					if tp_c.x >= 0 and tp_c.y >= 0:
+						blocked_wall_top[tp_c] = true
+	var wf_xz_list: Array[Vector2] = []
+	var wf_arr_v: Variant = cat_placements.get("abyss_waterfalls")
+	if wf_arr_v is Array:
+		for wfv in wf_arr_v as Array:
+			if wfv is Dictionary:
+				var wfp: Vector3 = (wfv as Dictionary).get("pos", Vector3.ZERO) as Vector3
+				wf_xz_list.append(Vector2(wfp.x, wfp.z))
+	for obv in _get_arr(m, "obstacles"):
+		if obv is Dictionary:
+			var obp: Vector2i = _to_vec2i((obv as Dictionary).get("pos", Vector2i(-1, -1)))
+			if obp.x >= 0 and obp.y >= 0:
+				blocked_floor[obp] = true
+				for nd in _CARDINALS:
+					blocked_floor[obp + nd] = true
+				if walls_d.has(obp):
+					blocked_wall_top[obp] = true
+					blocked_wall_face[obp] = true
+
+	var vignette_anchors: Array = []
+	var lm_wall_set_org: Dictionary = {}
+	var col_lm_block_org: Dictionary = {}
+	for lmv in _get_arr(m, "scenic_landmarks"):
+		if not (lmv is Dictionary):
+			continue
+		var lm: Dictionary = lmv as Dictionary
+		var lk: String = str(lm.get("kind", "")).to_upper()
+		var lp: Vector2i = _to_vec2i(lm.get("pos", Vector2i(-1, -1)))
+		if lp.x < 0 or lp.y < 0:
+			continue
+		if lk in ["BLAST_FURNACE", "BELLOWS_RIG", "ROSE_WINDOW"]:
+			lm_wall_set_org[lp] = true
+			if lk != "BLAST_FURNACE" and lk != "BELLOWS_RIG":
+				col_lm_block_org[lp] = true
+		if lk in ["BLAST_FURNACE", "WATER_CASCADE", "MOLTEN_CASCADE", "GANTRY_CRANE", "FOUNDRY_WHEEL", "CRUCIBLE_CAULDRON"]:
+			blocked_wall_top[lp] = true
+			blocked_wall_face[lp] = true
+			for nd in _CARDINALS:
+				blocked_wall_face[lp + nd] = true
+			if lk in ["WATER_CASCADE", "MOLTEN_CASCADE"]:
+				wf_xz_list.append(_tile_center_xz(lp))
+		else:
+			blocked_floor[lp] = true
+			if lk == "SABOTEUR_WORKBENCH":
+				vignette_anchors.append({"tile": lp, "kind": "BENCH", "dir": _to_vec2i(lm.get("dir", Vector2i(0, 1)), Vector2i(0, 1))})
+			elif lk == "DERAILED_CART":
+				vignette_anchors.append({"tile": lp, "kind": "CART", "dir": _to_vec2i(lm.get("dir", Vector2i(1, 0)), Vector2i(1, 0))})
+
+	for ev in _get_arr(m, "entities"):
+		if not (ev is Dictionary):
+			continue
+		var e: Dictionary = ev as Dictionary
+		var ep: Vector2i = _to_vec2i(e.get("pos", Vector2i(-1, -1)))
+		if ep.x < 0 or ep.y < 0:
+			continue
+		if str(e.get("kind", "")) == "PROP":
+			var pk: String = str(e.get("prop_kind", "")).to_upper()
+			blocked_floor[ep] = true
+			if pk == "SHRINE":
+				vignette_anchors.append({"tile": ep, "kind": "SHRINE", "dir": Vector2i(0, 1)})
+			elif pk == "OIL_CASK":
+				vignette_anchors.append({"tile": ep, "kind": pk, "dir": Vector2i(0, 1)})
+
+	# Also keep explicit void check helper for out-of-bounds / chasm
+	var is_void := func(tp: Vector2i) -> bool:
+		if tp.x < 0 or tp.y < 0 or tp.x >= mw or tp.y >= mh:
+			return true
+		return chasms_d.has(tp) and not bridges_d.has(tp)
+	var is_walkable := func(tp: Vector2i) -> bool:
+		if tp.x < 0 or tp.y < 0 or tp.x >= mw or tp.y >= mh:
+			return false
+		return (not walls_d.has(tp)) and (not chasms_d.has(tp))
+	var is_narrow := func(tp: Vector2i) -> bool:
+		var w_ew: bool = (tp.x - 1 < 0 or walls_d.has(tp + Vector2i(-1, 0))) and (tp.x + 1 >= mw or walls_d.has(tp + Vector2i(1, 0)))
+		var w_ns: bool = (tp.y - 1 < 0 or walls_d.has(tp + Vector2i(0, -1))) and (tp.y + 1 >= mh or walls_d.has(tp + Vector2i(0, 1)))
+		return w_ew or w_ns
+	var near_wf := func(xz: Vector2, min_d: float) -> bool:
+		var md2: float = min_d * min_d
+		for wxz in wf_xz_list:
+			if wxz.distance_squared_to(xz) < md2:
+				return true
+		return false
+
+	var isolated_col_walls: Dictionary = {}
+	for wpk_v in wall_top_map.keys():
+		var wpk: Vector2i = wpk_v as Vector2i
+		var is_oc_k: bool = (wall_top_map[wpk] as Vector3).z > 0.5
+		if _is_isolated_column_wall(wpk, mw, mh, is_oc_k, walls_d, chasms_d, doors_d, hazards_d, col_lm_block_org):
+			isolated_col_walls[wpk] = true
+			blocked_wall_top[wpk] = true
+			blocked_wall_face[wpk] = true
+
+	# --- 1. Cliff Rocks (foundry_cliff_rock_a/b.glb, <= 68 total, hugging exposed chasm/outer-perimeter 90-deg cliffs) ---
+	# rock_a: 2.40 x 3.00 x 1.80 (y=0 base); rock_b: 2.00 x 3.60 x 1.60 (y=0 base, sink base so overhang never hovers)
+	var rock_cands: Array = []
+	for wy in range(mh):
+		for wx in range(mw):
+			var p := Vector2i(wx, wy)
+			var is_w: bool = wall_top_map.has(p)
+			var is_f: bool = (not is_w) and (not walls_d.has(p)) and (not chasms_d.has(p)) and (not bridges_d.has(p)) and (not ramps_d.has(p)) and (not weak_d.has(p))
+			if not is_w and not is_f:
+				continue
+			if is_w and blocked_wall_face.has(p):
+				continue
+			for nd in _CARDINALS:
+				var np: Vector2i = p + nd
+				if not is_void.call(np):
+					continue
+				# Skip if adjacent bridge spans right off this edge
+				if np.x >= 0 and np.y >= 0 and np.x < mw and np.y < mh and bridges_d.has(np):
+					continue
+				var edge_xz := Vector2((float(wx) + 0.5 + float(nd.x) * 0.5) * TILE_3D, (float(wy) + 0.5 + float(nd.y) * 0.5) * TILE_3D)
+				if near_wf.call(edge_xz, 3.8):
+					continue
+				var h0: float = _hash_tile(wx, wy, 307 + nd.x * 13 + nd.y * 29)
+				var is_outer: bool = (np.x < 0 or np.y < 0 or np.x >= mw or np.y >= mh)
+				var pri: float = h0 * 10.0 + (7.0 if is_w else 0.8) + (2.0 if nd == Vector2i(0, -1) else (1.0 if nd.x != 0 else -1.5)) + (1.5 if is_outer else 0.0)
+				rock_cands.append({"tile": p, "dir": nd, "is_wall": is_w, "edge_xz": edge_xz, "pri": pri})
+	rock_cands.sort_custom(func(a: Variant, b: Variant) -> bool:
+		var pa: float = float((a as Dictionary)["pri"])
+		var pb: float = float((b as Dictionary)["pri"])
+		if absf(pa - pb) > 0.0001:
+			return pa > pb
+		var ta: Vector2i = (a as Dictionary)["tile"] as Vector2i
+		var tb: Vector2i = (b as Dictionary)["tile"] as Vector2i
+		return ta.x < tb.x if ta.x != tb.x else ta.y < tb.y
+	)
+	var rock_used_xz: Array[Vector2] = []
+	var max_rocks: int = 72
+	for rc_v in rock_cands:
+		if rocks_a.size() + rocks_b.size() >= max_rocks:
+			break
+		var rc: Dictionary = rc_v as Dictionary
+		var exz: Vector2 = rc["edge_xz"] as Vector2
+		var ok_r: bool = true
+		for ux in rock_used_xz:
+			if ux.distance_squared_to(exz) < 9.61: # 3.1m min spacing
+				ok_r = false
+				break
+		if not ok_r:
+			continue
+		var tp: Vector2i = rc["tile"] as Vector2i
+		var nd: Vector2i = rc["dir"] as Vector2i
+		var is_w: bool = bool(rc["is_wall"])
+		var h1: float = _hash_tile(tp.x, tp.y, 401)
+		var h2: float = _hash_tile(tp.x, tp.y, 419)
+		var h3: float = _hash_tile(tp.x, tp.y, 433)
+		var use_b: bool = is_w and (h1 >= 0.48)
+		if not is_w and h1 > 0.36:
+			continue
+		var base_h: float = 3.60 if use_b else 3.00
+		var sc_u: float = lerpf(0.78, 1.32, h2)
+		var sc_x: float = sc_u * lerpf(0.92, 1.12, h3)
+		var sc_y: float = sc_u * lerpf(0.88, 1.14, h1)
+		var sc_z: float = sc_u * lerpf(0.90, 1.08, _hash_tile(tp.x, tp.y, 449))
+		var sink: float = lerpf(0.45, 0.85, h3)
+		var dir_v := Vector2(float(nd.x), float(nd.y))
+		var pos_xz: Vector2
+		var pos_y: float
+		if is_w:
+			var wh: Vector3 = wall_top_map[tp] as Vector3
+			# Prevent large rocks from poking through the opposite face of a 1-tile-thick wall into an interior room
+			if not walls_d.has(tp - nd):
+				sc_z = minf(sc_z, 0.88)
+				sc_x = minf(sc_x, 0.96)
+			# Keep south-facing cliff rocks tucked below wall top so 38.4-deg camera sightlines stay wide open
+			var top_clear: float = 1.10 if nd == Vector2i(0, 1) else 0.30
+			var desired_top: float = wh.y - top_clear - (lerpf(0.0, 2.2, h1) if nd != Vector2i(0, 1) else lerpf(0.4, 2.2, h1))
+			pos_y = maxf(minf(wh.x - sink, desired_top - base_h * sc_y), -9.8)
+			# Embed firmly inside vertical cliff wall so rock_b overhang and tapered undersides never dangle in mid-air
+			var inset_w: float = lerpf(0.48, 0.70, h2) if nd == Vector2i(0, 1) else lerpf(0.38, 0.62, h2)
+			pos_xz = exz - dir_v * inset_w
+		else:
+			var fy: float = _elev_to_y(int(elev_d.get(tp, 1)))
+			sc_z = minf(sc_z, 0.84)
+			sc_y = minf(sc_y, 0.94)
+			# Strictly below playable floor deck and inset deeply into cliff mass (zero dangling tapered undersides!)
+			pos_y = maxf(fy - base_h * sc_y - lerpf(0.75, 1.35, h1) - sink * 0.5, -10.2)
+			pos_xz = exz - dir_v * 0.46
+		var base_yaw: float = atan2(dir_v.x, dir_v.y) + lerpf(-0.42, 0.42, h3)
+		var xf_r := Transform3D(Basis(Vector3.UP, base_yaw).scaled_local(Vector3(sc_x, sc_y, sc_z)), Vector3(pos_xz.x, pos_y, pos_xz.y))
+		if use_b:
+			rocks_b.append(xf_r)
+		else:
+			rocks_a.append(xf_r)
+		rock_used_xz.append(exz)
+
+	# --- 2. Parapet Caps (foundry_parapet_cap.glb, <= 170 total, priority-distributed across interior & 2-tile perimeter walls) ---
+	# Size: 2.00 x 0.42 x 0.56 (y=0 base, x in [-1, 1]).
+	var wt_keys: Array = wall_top_map.keys()
+	wt_keys.sort_custom(func(a: Variant, b: Variant) -> bool:
+		var va: Vector2i = a as Vector2i
+		var vb: Vector2i = b as Vector2i
+		return va.x < vb.x if va.x != vb.x else va.y < vb.y
+	)
+	var max_parapets: int = 170
+	var par_cands: Array = []
+	for wp_v in wt_keys:
+		var wp: Vector2i = wp_v as Vector2i
+		if blocked_wall_top.has(wp):
+			continue
+		var wh: Vector3 = wall_top_map[wp] as Vector3
+		var wall_top_y: float = wh.y
+		var s_np: Vector2i = wp + Vector2i(0, 1)
+		var n_np: Vector2i = wp + Vector2i(0, -1)
+		var is_south_fg_wall: bool = is_void.call(s_np) and is_walkable.call(n_np)
+		for nd in [Vector2i(0, 1), Vector2i(0, -1), Vector2i(1, 0), Vector2i(-1, 0)]:
+			var np: Vector2i = wp + nd
+			var in_b: bool = (np.x >= 0 and np.y >= 0 and np.x < mw and np.y < mh)
+			if in_b and walls_d.has(np):
+				continue
+			if in_b and doors_d.has(np):
+				continue
+			var h_p: float = _hash_tile(wp.x, wp.y, 509 + nd.x * 17 + nd.y * 31)
+			var keep_prob: float = 0.0
+			var sc_y_lo: float = 0.84
+			var sc_y_hi: float = 1.12
+			var y_sink: float = 0.04
+			var pri_p: float = 0.0
+			if is_south_fg_wall:
+				# Keep south foreground perimeter walls sparse & recessed so 38.4-deg camera sightlines stay open!
+				if nd != Vector2i(0, -1):
+					continue
+				keep_prob = 0.16
+				sc_y_lo = 0.48
+				sc_y_hi = 0.62
+				y_sink = 0.12
+				pri_p = -3.0 + h_p
+			elif nd == Vector2i(0, 1):
+				# North/interior back wall facing camera: heroic weathered gothic battlements with occasional missing tooth
+				var adj_walk: bool = is_walkable.call(np)
+				keep_prob = 0.78 if adj_walk else 0.56
+				pri_p = (4.0 if adj_walk else 2.2) + h_p * 3.0
+			elif nd == Vector2i(0, -1):
+				# North outer rim facing abyss: jagged silhouette breakup (covers 2-tile outer collars too)
+				var adj_void: bool = is_void.call(np)
+				keep_prob = 0.72 if adj_void else 0.24
+				pri_p = (3.0 if adj_void else 0.5) + h_p * 3.0
+			else:
+				keep_prob = 0.62
+				pri_p = 2.6 + h_p * 3.0
+			if h_p >= keep_prob:
+				continue
+			var h_p2: float = _hash_tile(wp.x, wp.y, 541 + nd.x * 7 + nd.y * 19)
+			var h_p3: float = _hash_tile(wp.x, wp.y, 563 + nd.x * 11 + nd.y * 23)
+			var dir_v := Vector2(float(nd.x), float(nd.y))
+			var edge_xz := Vector2((float(wp.x) + 0.5 + dir_v.x * 0.5) * TILE_3D, (float(wp.y) + 0.5 + dir_v.y * 0.5) * TILE_3D)
+			var par_cmask: int = 0 if isolated_col_walls.has(wp) else _get_wall_corner_chamfer_mask(wp, mw, mh, walls_d, doors_d, hazards_d, lm_wall_set_org)
+			var par_trim: Vector2 = _get_chamfer_face_trim_hint(par_cmask, nd)
+			var cap_xz: Vector2 = edge_xz - dir_v * 0.28
+			if nd.y != 0:
+				cap_xz.x += par_trim.x
+			else:
+				cap_xz.y += par_trim.x
+			var base_yaw: float = atan2(dir_v.x, dir_v.y)
+			if h_p2 > 0.52:
+				base_yaw += PI
+			base_yaw += lerpf(-0.032, 0.032, h_p3)
+			var sc_c := Vector3(lerpf(0.96, 1.02, h_p2) * par_trim.y, lerpf(sc_y_lo, sc_y_hi, h_p3), lerpf(0.94, 1.08, h_p2))
+			par_cands.append({
+				"pri": pri_p,
+				"ekey": "%d_%d_%d_%d" % [wp.x, wp.y, nd.x, nd.y],
+				"xf": Transform3D(Basis(Vector3.UP, base_yaw).scaled_local(sc_c), Vector3(cap_xz.x, wall_top_y - y_sink, cap_xz.y)),
+			})
+	par_cands.sort_custom(func(a: Variant, b: Variant) -> bool:
+		var pa: float = float((a as Dictionary)["pri"])
+		var pb: float = float((b as Dictionary)["pri"])
+		if absf(pa - pb) > 0.0001:
+			return pa > pb
+		return str((a as Dictionary)["ekey"]) < str((b as Dictionary)["ekey"])
+	)
+	for pc_v in par_cands:
+		if parapets.size() >= max_parapets:
+			break
+		var pcd: Dictionary = pc_v as Dictionary
+		parapets.append(pcd["xf"] as Transform3D)
+		parapet_edges[str(pcd["ekey"])] = true
+
+	# --- 3. Corner Buttresses (foundry_corner_buttress.glb, <= 42 total, breaking 90-deg exterior corners) ---
+	# Size: 0.77 x 3.20 x 0.91 (y=0 base, z in [-0.06, +0.85] projecting along +Z).
+	var butt_used_xz: Array[Vector2] = []
+	var max_buttresses: int = 42
+	var corner_pairs: Array = [
+		[Vector2i(1, 0), Vector2i(0, 1)],
+		[Vector2i(-1, 0), Vector2i(0, 1)],
+		[Vector2i(1, 0), Vector2i(0, -1)],
+		[Vector2i(-1, 0), Vector2i(0, -1)],
+	]
+	for wp_v in wt_keys:
+		if buttresses.size() >= max_buttresses:
+			break
+		var wp: Vector2i = wp_v as Vector2i
+		if blocked_wall_face.has(wp):
+			continue
+		var wh: Vector3 = wall_top_map[wp] as Vector3
+		for cp_v in corner_pairs:
+			if buttresses.size() >= max_buttresses:
+				break
+			var d1: Vector2i = (cp_v as Array)[0] as Vector2i
+			var d2: Vector2i = (cp_v as Array)[1] as Vector2i
+			var p1: Vector2i = wp + d1
+			var p2: Vector2i = wp + d2
+			var pd: Vector2i = wp + d1 + d2
+			var p1_in: bool = (p1.x >= 0 and p1.y >= 0 and p1.x < mw and p1.y < mh)
+			var p2_in: bool = (p2.x >= 0 and p2.y >= 0 and p2.x < mw and p2.y < mh)
+			var pd_in: bool = (pd.x >= 0 and pd.y >= 0 and pd.x < mw and pd.y < mh)
+			if (p1_in and walls_d.has(p1)) or (p2_in and walls_d.has(p2)) or (pd_in and walls_d.has(pd)):
+				continue
+			if (p1_in and (doors_d.has(p1) or ramps_d.has(p1) or bridges_d.has(p1))) or (p2_in and (doors_d.has(p2) or ramps_d.has(p2) or bridges_d.has(p2))):
+				continue
+			if pd_in and (blocked_floor.has(pd) or doors_d.has(pd) or ramps_d.has(pd) or bridges_d.has(pd)):
+				continue
+			# Skip true 1-tile walkways (walls on opposite sides) so buttress never crowds movement or sightlines
+			if (is_walkable.call(p1) and is_narrow.call(p1)) or (is_walkable.call(p2) and is_narrow.call(p2)) or (is_walkable.call(pd) and is_narrow.call(pd)):
+				continue
+			var diag_v := Vector2(float(d1.x + d2.x), float(d1.y + d2.y))
+			var cxz := Vector2((float(wp.x) + 0.5 + diag_v.x * 0.44) * TILE_3D, (float(wp.y) + 0.5 + diag_v.y * 0.44) * TILE_3D)
+			if near_wf.call(cxz, 3.2):
+				continue
+			var ok_b: bool = true
+			for ux in butt_used_xz:
+				if ux.distance_squared_to(cxz) < 12.96: # 3.6m min spacing
+					ok_b = false
+					break
+			if not ok_b:
+				continue
+			var is_chasm_c: bool = is_void.call(pd)
+			var h_b: float = _hash_tile(wp.x, wp.y, 617 + d1.x * 11 + d2.y * 29)
+			if not is_chasm_c and h_b > 0.85:
+				continue
+			var foot_y: float = wh.x - 0.65 if is_chasm_c else (_elev_to_y(int(elev_d.get(pd, 1))) - 0.10)
+			if foot_y >= wh.y - 1.4:
+				continue
+			var sc_y: float = clampf((wh.y - foot_y) / 3.20, 0.72, 1.38)
+			var sc_xz: float = lerpf(0.92, 1.08, h_b)
+			var yaw_b: float = atan2(diag_v.x, diag_v.y)
+			var butt_cmask: int = _get_wall_corner_chamfer_mask(wp, mw, mh, walls_d, doors_d, hazards_d, lm_wall_set_org)
+			var place_xz: Vector2 = (cxz - diag_v.normalized() * CHAMFER_DIAG_INSET) if _has_chamfer_corner(butt_cmask, d1.x, d2.y) else cxz
+			buttresses.append(Transform3D(Basis(Vector3.UP, yaw_b).scaled_local(Vector3(sc_xz, sc_y, sc_xz)), Vector3(place_xz.x, foot_y, place_xz.y)))
+			butt_used_xz.append(cxz)
+
+	# --- 4. Rubble Skirts (foundry_rubble_skirt.glb, <= 64 total, grounding vignettes & interior wall bases) ---
+	# Size: 1.80 x 0.55 x 0.90 (y=0 base). Keep interior wall offset <= 0.35m from wall face!
+	var rub_used_xz: Array[Vector2] = []
+	var max_rubble: int = 64
+	# Pass 4a: Storytelling vignette collars around workbench, shrines, pillars, casks, furnaces, derailed carts
+	for va_v in vignette_anchors:
+		if rubble.size() >= 26:
+			break
+		var va: Dictionary = va_v as Dictionary
+		var tp: Vector2i = va["tile"] as Vector2i
+		if not is_walkable.call(tp):
+			continue
+		var vk: String = str(va["kind"])
+		var vd: Vector2i = va["dir"] as Vector2i
+		var fy: float = _elev_to_y(int(elev_d.get(tp, 1)))
+		var tcxz: Vector2 = _tile_center_xz(tp)
+		var hv: float = _hash_tile(tp.x, tp.y, 709)
+		if vk == "BENCH" or vk == "SHRINE":
+			var fwd := Vector2(float(vd.x), float(vd.y)).normalized() if vd != Vector2i.ZERO else Vector2(0.0, 1.0)
+			var side := Vector2(-fwd.y, fwd.x)
+			for sgn in [-1.0, 1.0]:
+				var rxz: Vector2 = tcxz - fwd * 0.42 + side * (float(sgn) * 0.68)
+				var ryaw: float = atan2(fwd.x, fwd.y) + float(sgn) * 0.48
+				var rsc := Vector3(lerpf(0.46, 0.58, hv), lerpf(0.42, 0.60, hv), lerpf(0.42, 0.52, hv))
+				rubble.append(Transform3D(Basis(Vector3.UP, ryaw).scaled_local(rsc), Vector3(rxz.x, fy - 0.04, rxz.y)))
+				rub_used_xz.append(rxz)
+		elif vk == "OIL_CASK":
+			if hv > 0.42:
+				continue
+			# Tuck toward nearest wall or away from south camera sightline
+			var back_d := Vector2(0.0, -1.0)
+			for nd in _CARDINALS:
+				if walls_d.has(tp + nd):
+					back_d = Vector2(float(nd.x), float(nd.y))
+					break
+			var rxz2: Vector2 = tcxz + back_d * 0.50
+			var ok_rv: bool = true
+			for ux in rub_used_xz:
+				if ux.distance_squared_to(rxz2) < 4.0:
+					ok_rv = false
+					break
+			if not ok_rv:
+				continue
+			var rsc2 := Vector3(lerpf(0.42, 0.56, hv), lerpf(0.40, 0.58, hv), lerpf(0.40, 0.50, hv))
+			rubble.append(Transform3D(Basis(Vector3.UP, atan2(-back_d.x, -back_d.y) + (hv - 0.5) * 0.8).scaled_local(rsc2), Vector3(rxz2.x, fy - 0.04, rxz2.y)))
+			rub_used_xz.append(rxz2)
+		elif vk == "CART":
+			var rxz3: Vector2 = tcxz + Vector2(-0.52, -0.44)
+			rubble.append(Transform3D(Basis(Vector3.UP, 0.62).scaled_local(Vector3(0.58, 0.52, 0.48)), Vector3(rxz3.x, fy - 0.04, rxz3.y)))
+			rub_used_xz.append(rxz3)
+
+	# Pass 4b: Interior wall-base collars (tight offset <= 0.30m from wall face, keeping walkable centers clear)
+	for wp_v in wt_keys:
+		if rubble.size() >= max_rubble:
+			break
+		var wp: Vector2i = wp_v as Vector2i
+		if blocked_wall_face.has(wp):
+			continue
+		for nd in [Vector2i(0, 1), Vector2i(1, 0), Vector2i(-1, 0)]:
+			if rubble.size() >= max_rubble:
+				break
+			var fp: Vector2i = wp + nd
+			if not is_walkable.call(fp) or blocked_floor.has(fp):
+				continue
+			if is_narrow.call(fp):
+				continue
+			var hr: float = _hash_tile(wp.x, wp.y, 821 + nd.x * 13 + nd.y * 29)
+			var prob_r: float = 0.42 if nd == Vector2i(0, 1) else 0.28
+			if hr >= prob_r:
+				continue
+			var dir_v := Vector2(float(nd.x), float(nd.y))
+			var edge_xz := Vector2((float(wp.x) + 0.5 + dir_v.x * 0.5) * TILE_3D, (float(wp.y) + 0.5 + dir_v.y * 0.5) * TILE_3D)
+			var rxz: Vector2 = edge_xz + dir_v * lerpf(0.10, 0.22, hr)
+			var ok_rb: bool = true
+			for ux in rub_used_xz:
+				if ux.distance_squared_to(rxz) < 14.44: # 3.8m min spacing
+					ok_rb = false
+					break
+			if not ok_rb:
+				continue
+			var hr2: float = _hash_tile(wp.x, wp.y, 853)
+			var fy: float = _elev_to_y(int(elev_d.get(fp, 1)))
+			var rsc := Vector3(lerpf(0.66, 0.94, hr2), lerpf(0.50, 0.86, hr), lerpf(0.42, 0.62, hr2))
+			var ryaw: float = atan2(dir_v.x, dir_v.y) + (PI if hr2 > 0.5 else 0.0) + (hr - 0.14) * 0.18
+			rubble.append(Transform3D(Basis(Vector3.UP, ryaw).scaled_local(rsc), Vector3(rxz.x, fy - 0.04, rxz.y)))
+			rub_used_xz.append(rxz)
+
+	return out

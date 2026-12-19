@@ -15,6 +15,8 @@ uniform bool has_albedo_tex = false;
 uniform sampler2D normal_tex : hint_normal, filter_linear_mipmap_anisotropic, repeat_enable;
 uniform bool has_normal_tex = false;
 uniform float normal_scale : hint_range(0.0, 2.0) = 0.85;
+uniform sampler2D orm_tex : filter_linear_mipmap_anisotropic, repeat_enable;
+uniform bool has_orm_tex = false;
 
 uniform bool has_vcol_wear = true;
 uniform float edge_wear_strength : hint_range(0.0, 0.65) = 0.30;
@@ -101,6 +103,12 @@ void fragment() {
 	float metal = metallic;
 	float baked_ao = 1.0;
 	float spec_val = 0.50;
+	if (has_orm_tex) {
+		vec3 orm_s = texture(orm_tex, UV).rgb;
+		baked_ao *= mix(1.0, clamp(orm_s.r, 0.15, 1.0), 0.85);
+		rough = clamp(rough * orm_s.g, 0.18, 0.98);
+		metal = clamp(metal * orm_s.b, 0.0, 1.0);
+	}
 
 	if (has_vcol_wear) {
 		baked_ao *= mix(0.42, 1.0, clamp(v_vcol.r, 0.0, 1.0));

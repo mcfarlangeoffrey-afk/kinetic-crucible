@@ -76,6 +76,8 @@ var _cached_survey_pings: Array = [] # Array[Vector3]
 var _ore_rails: Dictionary = {}      # Vector2i -> true
 var _derailed_carts: Dictionary = {} # Vector2i -> { pos, scattered }
 var _active_ore_carts: Array = []    # Array[Dictionary]
+var _ore_cart_audio_seq: int = 0
+var _active_ore_cart_loops: Dictionary = {} # String slot_id -> true
 var _loose_ore_chunks: Array = []    # Array[Dictionary]
 
 # #5 Saw grindstone cooldowns
@@ -223,9 +225,11 @@ func reset_floor(wow_data: Dictionary = {}) -> void:
 	_workbench_inspected = false
 	_survey_pings_active = false
 	_cached_survey_pings.clear()
+	_stop_all_ore_cart_loops(0.10)
 	_ore_rails.clear()
 	_derailed_carts.clear()
 	_active_ore_carts.clear()
+	_ore_cart_audio_seq = 0
 	_loose_ore_chunks.clear()
 	_saw_grind_cds.clear()
 	_warplates.clear()
@@ -676,8 +680,7 @@ func consume_tempered_strike(attacker: Dictionary, target: Dictionary, base_dmg:
 		target["armor_crack_timer"] = maxf(float(target.get("armor_crack_timer", 0.0)), 5.0)
 		target["temp_armor_shred"] = maxi(int(target.get("temp_armor_shred", 0)), 3)
 		_set_surface_safe(tp, "STEAM", 0)
-		_play_sfx_at("steam_m", wpos, -4.5)
-		_play_sfx_at("shield_shatter", wpos, -4.0)
+		_play_cue_at("quench_crack_shatter", wpos, {"spatial": true, "force": true, "elev_delta": _elev_delta_from_player(tp)})
 		if vfx_n != null:
 			if vfx_n.has_method("spawn_spark_burst"):
 				vfx_n.call("spawn_spark_burst", _tile_to_3d(tp, 1.0), Vector3.UP, 18, Color(0.76, 0.94, 1.0))
@@ -871,8 +874,7 @@ func on_magnet_pulse(origin_tile: Vector2i, radius: int = 6) -> void:
 				vfx_n.call("spawn_bell_ring", wt3, Color(1.0, 0.85, 0.45, 0.85))
 			if vfx_n.has_method("spawn_spark_burst"):
 				vfx_n.call("spawn_spark_burst", wt3, Vector3(float(pdir.x), 0.3, float(pdir.y)), 12, Color(0.68, 0.86, 1.0))
-		_play_sfx_at("iron_wall_clank", wt_w, -4.0, 0.85)
-		_play_sfx_at("hit_armor", wt_w, -4.5, 0.90)
+		_play_cue_at("warplate_topple_crash", wt_w, {"spatial": true, "elev_delta": _elev_delta_from_player(wt)})
 		_spawn_popup(wt, "WARPLATE YANKED!", Color("#60a5fa"))
 		_register_combo("WARPLATE CRASH!")
 		var hit_wp: Dictionary = {}
@@ -926,7 +928,7 @@ func on_magnet_pulse(origin_tile: Vector2i, radius: int = 6) -> void:
 
 	if pulled_cnt > 0:
 		_debug_counters["ingots_pulled"] = int(_debug_counters.get("ingots_pulled", 0)) + pulled_cnt
-		_play_sfx_at("coin_clink", origin_w, -5.0)
+		_play_cue_at("ingot_magnet_zip", origin_w, {"spatial": true, "elev_delta": _elev_delta_from_player(origin_tile)})
 		_play_sfx_at("magnet_pulse", origin_w, -6.0)
 		if vfx_n != null and vfx_n.has_method("spawn_spark_burst"):
 			vfx_n.call("spawn_spark_burst", origin3, Vector3.UP, 14, Color(0.65, 0.85, 1.0))
@@ -2070,6 +2072,8 @@ func _launch_ore_cart(tile: Vector2i, rdir: Vector2i, from_player: bool) -> void
 	_hide_2d_decor_sprites(tile, "ORE_CART")
 
 	var on_rail: bool = _ore_rails.has(tile) or _ore_rails.has(tile + rdir) or _ore_rails.has(tile - rdir)
+	var cart_slot: String = "_ore_cart_%d" % _ore_cart_audio_seq
+	_ore_cart_audio_seq += 1
 	var cart: Dictionary = {
 		"origin_tile": tile,
 		"cur_tile": tile,
@@ -2082,14 +2086,18 @@ func _launch_ore_cart(tile: Vector2i, rdir: Vector2i, from_player: bool) -> void
 		"frac": 0.0,
 		"speed_tps": 9.5 if on_rail else 7.2,
 		"hit_ids": {},
+		"loop_slot": cart_slot,
 	}
 	_active_ore_carts.append(cart)
 	_debug_counters["carts_launched"] = int(_debug_counters.get("carts_launched", 0)) + 1
 	_register_combo("RUNAWAY CART!")
 	_spawn_popup(tile, "RUNAWAY CART!", Color("#fbbf24"))
 	var tw: Vector2 = _grid_to_world(tile)
-	_play_sfx_at("roll", tw, -4.5)
-	_play_sfx_at("iron_wall_clank", tw, -6.5)
+	_play_cue_at("crane_hook_latch", tw, {"spatial": true, "gain_db": -2.5, "pitch_mult": 0.90, "elev_delta": _elev_delta_from_player(tile)})
+	var sfx_oc: Node = _get_sfx()
+	if sfx_oc != null and sfx_oc.has_method("upsert_loop"):
+		sfx_oc.call("upsert_loop", cart_slot, "loop_ore_cart_rail", tw, -7.5, 1.0 if on_rail else 0.88, true, "World_SFX")
+		_active_ore_cart_loops[cart_slot] = true
 	_scatter_critters(_tile_to_3d(tile), 8.0)
 
 
@@ -2198,6 +2206,16 @@ func _step_ore_carts(dt: float) -> void:
 			_active_ore_carts.remove_at(i)
 		else:
 			cart["frac"] = frac
+			var c_slot: String = str(cart.get("loop_slot", "_ore_cart_%d" % i))
+			var nt_snd: Vector2i = cur_t + rdir
+			var cw_a: Vector2 = _grid_to_world(cur_t)
+			var cw_b: Vector2 = _grid_to_world(nt_snd) if (_is_in_bounds(nt_snd) and not _is_wall(nt_snd)) else cw_a
+			var cw_now: Vector2 = cw_a.lerp(cw_b, clampf(frac, 0.0, 1.0))
+			var sfx_ocs: Node = _get_sfx()
+			if sfx_ocs != null and sfx_ocs.has_method("upsert_loop"):
+				var on_r_s: bool = bool(cart.get("on_rail", false))
+				sfx_ocs.call("upsert_loop", c_slot, "loop_ore_cart_rail", cw_now, -7.5, 1.02 if on_r_s else 0.88, true, "World_SFX")
+				_active_ore_cart_loops[c_slot] = true
 			if vfx_n != null and vfx_n.has_method("update_ore_cart"):
 				var nt_vis: Vector2i = cur_t + rdir
 				var p_a: Vector3 = _tile_to_3d(cur_t, 0.0)
@@ -2209,6 +2227,12 @@ func _step_ore_carts(dt: float) -> void:
 
 
 func _crash_ore_cart(cart: Dictionary, crash_tile: Vector2i, into_chasm: bool) -> void:
+	var c_slot: String = str(cart.get("loop_slot", ""))
+	if not c_slot.is_empty():
+		var sfx_occ: Node = _get_sfx()
+		if sfx_occ != null and sfx_occ.has_method("stop_loop"):
+			sfx_occ.call("stop_loop", c_slot, 0.10)
+		_active_ore_cart_loops.erase(c_slot)
 	var rdir: Vector2i = cart["dir"] as Vector2i
 	var c3: Vector3 = _tile_to_3d(crash_tile, 0.25)
 	var cw: Vector2 = _grid_to_world(crash_tile)
@@ -2228,8 +2252,8 @@ func _crash_ore_cart(cart: Dictionary, crash_tile: Vector2i, into_chasm: bool) -
 			"is_volatile": false,
 		})
 	else:
-		_play_sfx_at("wood_collapse", cw, -5.0)
-		_play_sfx_at("pillar_crumble", cw, -6.5)
+		_play_cue_at("ore_cart_crash", cw, {"spatial": true, "force": true, "elev_delta": _elev_delta_from_player(crash_tile)})
+		_play_sfx_at("pillar_crumble", cw, -9.5)
 		_add_shake(4.2)
 		_register_loose_ore_chunks(crash_tile, 3)
 
@@ -2335,8 +2359,7 @@ func _trigger_warplate_clang(tile: Vector2i, hit_dir: Vector2i, from_player: boo
 			vfx_n.call("spawn_bell_ring", p3, Color(1.0, 0.85, 0.45, 0.85))
 		if vfx_n.has_method("spawn_spark_burst"):
 			vfx_n.call("spawn_spark_burst", p3, Vector3(float(hit_dir.x), 0.3, float(hit_dir.y)), 8, Color(0.95, 0.86, 0.58))
-	_play_sfx_at("hit_armor", pw, -4.5, 0.92)
-	_play_sfx_at("iron_wall_clank", pw, -5.0, 1.12)
+	_play_cue_at("warplate_bell_toll", pw, {"spatial": true, "force": true, "elev_delta": _elev_delta_from_player(tile)})
 	_spawn_popup(tile, "HOLLOW CLANG!", Color("#fde047"))
 
 	if from_player or _player_acted():
@@ -2660,9 +2683,7 @@ func _step_pending_crown_ticks(dt: float) -> void:
 		_pending_crown_ticks.remove_at(i)
 		var wpos: Vector2 = tk["wpos"] as Vector2
 		var pitch: float = float(tk["pitch"])
-		if bool(tk.get("first", false)):
-			_play_sfx_at("brass_clutch", wpos, -6.5, pitch)
-		_play_sfx_at("iron_land", wpos, -7.0, pitch)
+		_play_cue_at("kael_crown_bounce", wpos, {"spatial": true, "pitch_mult": pitch, "force": bool(tk.get("first", false))})
 		if vfx_n != null and vfx_n.has_method("spawn_spark_burst"):
 			vfx_n.call("spawn_spark_burst", tk["pos3"] as Vector3, Vector3.UP, 6, Color(1.0, 0.86, 0.36))
 
@@ -2807,9 +2828,7 @@ func _scatter_ingot_stack(tile: Vector2i) -> bool:
 	var vfx_n: Node3D = _get_wow_vfx()
 	if vfx_n != null and vfx_n.has_method("spawn_ingot_scatter"):
 		vfx_n.call("spawn_ingot_scatter", tile, p3, 5)
-	_play_sfx_at("iron_land", pw, -4.5)
-	_play_sfx_at("hit_iron", pw, -5.5)
-	_play_sfx_at("coin_clink", pw, -6.5, 0.85)
+	_play_cue_at("ingot_stack_scatter", pw, {"spatial": true, "elev_delta": _elev_delta_from_player(tile)})
 	var offsets: Array[Vector2i] = [Vector2i.ZERO, Vector2i(1, 0), Vector2i(-1, 0), Vector2i(0, 1), Vector2i(0, -1)]
 	for off in offsets:
 		var it: Vector2i = tile + off
@@ -2987,7 +3006,11 @@ func _try_show_bark(ent: Dictionary, text: String, tone: String, once_key: Strin
 
 	match tone:
 		"kael":
-			_play_sfx_at("bark_brute", wpos2, -6.5, 0.96, true)
+			var sfx_kb: Node = _get_sfx()
+			if sfx_kb != null and sfx_kb.has_method("play_voice_emblem"):
+				sfx_kb.call("play_voice_emblem", "kael", wpos2)
+			else:
+				_play_sfx_at("emblem_kael", wpos2, -5.5, 1.0, true)
 		"panic":
 			_play_sfx_at("bark_goblin", wpos2, -6.5, 1.08)
 		"guard":
@@ -3570,3 +3593,26 @@ func _play_stinger(stinger_id: String, vol_db: float = 0.0) -> void:
 	var sfx_n: Node = _get_sfx()
 	if sfx_n != null and sfx_n.has_method("play_stinger"):
 		sfx_n.call("play_stinger", stinger_id, vol_db)
+
+
+func _play_cue_at(cue_id: String, wpos: Vector2, opts: Dictionary = {}) -> void:
+	var sfx_n: Node = _get_sfx()
+	if sfx_n != null and sfx_n.has_method("play_cue"):
+		sfx_n.call("play_cue", cue_id, wpos, opts)
+
+
+func _stop_all_ore_cart_loops(fade_sec: float = 0.14) -> void:
+	if _active_ore_cart_loops.is_empty():
+		return
+	var sfx_n: Node = _get_sfx()
+	if sfx_n != null and sfx_n.has_method("stop_loop"):
+		for sid_v in _active_ore_cart_loops.keys():
+			sfx_n.call("stop_loop", str(sid_v), fade_sec)
+	_active_ore_cart_loops.clear()
+
+
+func _elev_delta_from_player(tile: Vector2i) -> int:
+	var pe: Dictionary = _get_player_ent()
+	if pe.is_empty():
+		return 0
+	return _get_elev(tile) - _get_elev(_as_vec2i(pe.get("pos", tile)))

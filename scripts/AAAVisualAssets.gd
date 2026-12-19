@@ -7,11 +7,14 @@ extends RefCounted
 ##      G = Fine hammered/mineral grain [0..1] (forged metal, stone grit)
 ##      B = Tileable Voronoi f2-f1 edge distance [0..1] (fractured stone, ice cracks)
 ##      A = Uncorrelated micro hash / cellular sparkle [0..1]
+##  - get_voronoi_jitter_lut(): 64x64 RG8 deterministic PCG2D cell-jitter LUT
+##      Exact PCG2D hash22_int(ivec2(x, y)) quantized to 0..255 (0 emulated uint32 muls/px on Iris Xe)
 ##  - get_chapter_lut(chapter): 16x16x16 RGBA8 ImageTexture3D filmic color grade
 ##      Ch. 1-4: Cathedral / Abbey (cool slate shadows, crisp limestone, candlelit gold)
 ##      Ch. 5-6: Obsidian Foundry (deep obsidian shadows, basalt contrast, molten amber/copper)
 
 static var _noise_lut_cache: ImageTexture = null
+static var _voronoi_jitter_lut: ImageTexture = null
 static var _chapter_lut_cache: Dictionary = {}
 
 static func _hash_u32(x: int, y: int, seed: int) -> float:
@@ -210,6 +213,41 @@ static func get_noise_lut() -> ImageTexture:
 	img.generate_mipmaps()
 	_noise_lut_cache = ImageTexture.create_from_image(img)
 	return _noise_lut_cache
+
+static func get_voronoi_jitter_lut() -> ImageTexture:
+	if _voronoi_jitter_lut != null:
+		return _voronoi_jitter_lut
+
+	const SIZE: int = 64
+	const MASK32: int = 0xFFFFFFFF
+	const INV_24: float = 1.0 / 16777216.0
+
+	var bytes := PackedByteArray()
+	bytes.resize(SIZE * SIZE * 2)
+	var ptr: int = 0
+
+	for y in range(SIZE):
+		var uy0: int = ((y & MASK32) * 1664525 + 1013904223) & MASK32
+		for x in range(SIZE):
+			var ux: int = ((x & MASK32) * 1664525 + 1013904223) & MASK32
+			var uy: int = uy0
+			ux = (ux + ((uy * 1664525) & MASK32)) & MASK32
+			uy = (uy + ((ux * 1664525) & MASK32)) & MASK32
+			ux = (ux ^ (ux >> 16)) & MASK32
+			uy = (uy ^ (uy >> 16)) & MASK32
+			ux = (ux * 1664525) & MASK32
+			uy = (uy * 1664525) & MASK32
+			ux = (ux ^ (ux >> 16)) & MASK32
+			uy = (uy ^ (uy >> 16)) & MASK32
+			var hx: float = float(ux >> 8) * INV_24
+			var hy: float = float(uy >> 8) * INV_24
+			bytes[ptr] = clampi(int(round(hx * 255.0)), 0, 255)
+			bytes[ptr + 1] = clampi(int(round(hy * 255.0)), 0, 255)
+			ptr += 2
+
+	var img := Image.create_from_data(SIZE, SIZE, false, Image.FORMAT_RG8, bytes)
+	_voronoi_jitter_lut = ImageTexture.create_from_image(img)
+	return _voronoi_jitter_lut
 
 static func _smoothstep(edge0: float, edge1: float, x: float) -> float:
 	var t: float = clampf((x - edge0) / maxf(edge1 - edge0, 0.0001), 0.0, 1.0)

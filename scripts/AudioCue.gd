@@ -14,7 +14,7 @@ var max_instances: int = 4
 var cull_radius_px: float = 1150.0
 var occludable: bool = true
 var spatial_default: bool = false
-var tail_family: String = "" # "", "blast", "steel", "horn" (pre-baked convolution tail)
+var tail_family: String = "" # "", "blast", "steel", "horn", "early" (pre-baked convolution tail)
 var tail_gain_db: float = 0.0
 var layers: Array[Dictionary] = []
 
@@ -132,6 +132,7 @@ static func build_default_library() -> Dictionary:
 	_add_simple(lib, "step_wood", &"Foley", 28, 55, _seq("step_wood", 6), -10.5, 0.92, 1.08, true, false, 4, 900.0, _seq("step_wood", 4), 3.0, 0.06, 0.8)
 	_add_simple(lib, "step_ice", &"Foley", 28, 55, _seq("step_ice", 5), -11.0, 0.92, 1.08, true, false, 4, 900.0, _seq("step_ice", 3), 2.8, 0.06, 0.8)
 	_add_simple(lib, "step_metal", &"Foley", 30, 58, _seq("step_metal", 6), -11.5, 0.93, 1.07, true, false, 4, 950.0, _seq("step_metal", 4), 2.8, 0.05, 0.7)
+	_add_simple(lib, "step_grate", &"Foley", 30, 58, _seq("step_grate", 6), -11.0, 0.92, 1.08, true, false, 4, 950.0, _seq("step_metal", 4), 2.8, 0.05, 0.7)
 	_add_simple(lib, "step_water", &"Foley", 32, 60, _seq("step_water", 6), -10.0, 0.91, 1.09, true, false, 4, 950.0, _seq("splash", 4), 3.2, 0.08, 0.8)
 	_add_simple(lib, "step_oil", &"Foley", 30, 62, _seq("step_oil", 4), -11.0, 0.90, 1.08, true, false, 4, 900.0, ["oil", "oil_1"], 2.8, 0.06, 0.8)
 	_add_simple(lib, "step_rubble", &"Foley", 30, 58, _seq("step_rubble", 4), -10.5, 0.90, 1.09, true, false, 4, 900.0, fb_step, 3.0, 0.06, 0.8)
@@ -148,6 +149,7 @@ static func build_default_library() -> Dictionary:
 	_add_simple(lib, "land_stone", &"Foley", 42, 80, _seq("land_stone", 3), -8.5, 0.92, 1.06, true, false, 3, 950.0, ["step", "step_2"], 3.2, 0.0, 0.6)
 	_add_simple(lib, "land_wood", &"Foley", 42, 80, _seq("land_wood", 3), -8.5, 0.92, 1.06, true, false, 3, 950.0, ["step_wood_0", "step_wood_1"], 3.2, 0.0, 0.6)
 	_add_simple(lib, "land_water", &"Foley", 44, 85, _seq("land_water", 3), -7.5, 0.91, 1.07, true, false, 3, 1000.0, ["splash_0", "splash_1"], 3.5, 0.02, 0.7)
+	_add_simple(lib, "land_grate", &"Foley", 48, 78, _seq("land_grate", 3), -7.5, 0.92, 1.06, true, false, 3, 1050.0, ["iron_land", "iron_land_1", "iron_land_2"], 3.0, -0.02, 0.6)
 	_add_simple(lib, "sprint_skid", &"Foley", 34, 120, _seq("sprint_skid", 3), -11.0, 0.92, 1.08, true, false, 2, 850.0, ["step_ice_0"], 2.5, 0.05, 0.6)
 	_add_simple(lib, "iron_land", &"Foley", 48, 75, ["iron_land", "iron_land_1", "iron_land_2"], -7.5, 0.93, 1.06, true, true, 3, 1000.0, [], 2.5, -0.03, 0.6)
 	_add_simple(lib, "dash", &"Foley", 50, 85, ["dash"], -8.0, 0.94, 1.07, false, false, 2, 950.0)
@@ -158,10 +160,10 @@ static func build_default_library() -> Dictionary:
 	# ------------------------------------------------------------------
 	var fb_slash: Array[String] = ["slash", "slash_1", "slash_2", "slash_3"]
 	_add_simple(lib, "slash", &"Hero_Combat", 74, 55, fb_slash, -6.5, 0.91, 1.09, true, false, 4, 1050.0)
-	_add_simple(lib, "whoosh_maul", &"Hero_Combat", 76, 55, _seq("whoosh_maul", 4), -6.5, 0.92, 1.06, true, false, 3, 1050.0, fb_slash, 2.5, -0.05, 0.6)
-	_add_simple(lib, "whoosh_dirk", &"Hero_Combat", 74, 42, _seq("whoosh_dirk", 4), -7.5, 0.95, 1.10, true, false, 4, 950.0, fb_slash, 2.0, 0.06, 0.5)
-	_add_simple(lib, "whoosh_bellows", &"Hero_Combat", 74, 55, _seq("whoosh_bellows", 4), -7.0, 0.92, 1.07, true, false, 3, 1000.0, fb_slash, 2.5, 0.02, 0.6)
-	_add_simple(lib, "whoosh_staff", &"Hero_Combat", 74, 50, _seq("whoosh_staff", 4), -7.0, 0.94, 1.08, true, false, 3, 1000.0, fb_slash, 2.2, 0.04, 0.5)
+	_add_simple(lib, "whoosh_maul", &"Hero_Combat", 76, 55, _seq("whoosh_maul", 4), -3.5, 0.92, 1.06, true, false, 3, 1050.0, fb_slash, 2.5, -0.05, 0.6)
+	_add_simple(lib, "whoosh_dirk", &"Hero_Combat", 74, 42, _seq("whoosh_dirk", 4), -4.5, 0.95, 1.10, true, false, 4, 950.0, fb_slash, 2.0, 0.06, 0.5)
+	_add_simple(lib, "whoosh_bellows", &"Hero_Combat", 74, 55, _seq("whoosh_bellows", 4), -4.0, 0.92, 1.07, true, false, 3, 1000.0, fb_slash, 2.5, 0.02, 0.6)
+	_add_simple(lib, "whoosh_staff", &"Hero_Combat", 74, 50, _seq("whoosh_staff", 4), -4.0, 0.94, 1.08, true, false, 3, 1000.0, fb_slash, 2.2, 0.04, 0.5)
 
 	# ------------------------------------------------------------------
 	# 3. Material Hits, Weapon Bodies & 24-Cell Weapon x Material Matrix
@@ -179,6 +181,25 @@ static func build_default_library() -> Dictionary:
 		var mv: Array[String] = md["v"]
 		var mfb: Array[String] = md["fb"]
 		_add_simple(lib, "hit_" + str(mk), &"Hero_Combat", 84, 35, mv, float(md["g"]), float(md["plo"]), float(md["phi"]), true, true, 5, 1150.0, mfb, 3.0, 0.04, 0.6)
+
+	var v_scat_gore: Array[String] = _seq("scatter_gore", 4)
+	var v_scat_sparks: Array[String] = _seq("scatter_plate_sparks", 4)
+	var v_scat_stone: Array[String] = _seq("scatter_stone_chips", 4)
+	var v_scat_wood: Array[String] = _seq("scatter_wood_splinters", 4)
+	var v_scat_ice: Array[String] = _seq("scatter_ice_shards", 3)
+	_add_simple(lib, "scatter_gore", &"Hero_Combat", 64, 40, v_scat_gore, -9.0, 0.93, 1.07, true, false, 4, 1100.0, [], 2.0, 0.02, 0.7)
+	_add_simple(lib, "scatter_plate_sparks", &"Hero_Combat", 64, 40, v_scat_sparks, -9.0, 0.94, 1.08, true, false, 4, 1100.0, [], 2.0, 0.02, 0.7)
+	_add_simple(lib, "scatter_stone_chips", &"World_SFX", 60, 40, v_scat_stone, -9.0, 0.92, 1.07, true, true, 4, 1100.0, [], 2.0, 0.02, 0.7)
+	_add_simple(lib, "scatter_wood_splinters", &"World_SFX", 60, 40, v_scat_wood, -9.0, 0.92, 1.08, true, true, 4, 1100.0, [], 2.0, 0.02, 0.7)
+	_add_simple(lib, "scatter_ice_shards", &"World_SFX", 60, 40, v_scat_ice, -9.0, 0.94, 1.08, true, true, 4, 1100.0, [], 2.0, 0.02, 0.7)
+	var scatter_by_mat: Dictionary = {
+		"flesh": {"v": v_scat_gore, "d": 16.0},
+		"armor": {"v": v_scat_sparks, "d": 14.0},
+		"iron": {"v": v_scat_sparks, "d": 14.0},
+		"stone": {"v": v_scat_stone, "d": 18.0},
+		"wood": {"v": v_scat_wood, "d": 17.0},
+		"ice": {"v": v_scat_ice, "d": 15.0},
+	}
 
 	var wpn_defs: Dictionary = {
 		"maul": {"body": _seq("body_maul", 3), "fb": _str_arr(["hitstop_thump"]), "bg": -6.0, "sub_g": -7.0, "sub_min": 0.25, "bp_lo": 0.88, "bp_hi": 1.00},
@@ -199,6 +220,8 @@ static func build_default_library() -> Dictionary:
 			var md2: Dictionary = mat_defs[mk2]
 			var mv2: Array[String] = md2["v"]
 			var mfb2: Array[String] = md2["fb"]
+			var sc_def: Dictionary = scatter_by_mat[mk2] as Dictionary
+			var sc_v: Array[String] = sc_def["v"]
 			var hit_layers: Array[Dictionary] = [
 				# Layer 0: crisp material transient (primary)
 				make_layer(mv2, float(md2["g"]), 0.0, float(md2["plo"]), float(md2["phi"]), 0.6, 3.0, 0.04, 0.0, mfb2),
@@ -206,6 +229,8 @@ static func build_default_library() -> Dictionary:
 				make_layer(wb, float(wd["bg"]), 5.0, float(wd["bp_lo"]), float(wd["bp_hi"]), 0.5, 2.5, -0.04, 0.15, wfb),
 				# Layer 2: sub punch scaled by impact intensity
 				make_layer(v_sub, float(wd["sub_g"]), 2.0, 0.90, 1.02, 0.4, 3.2, -0.05, float(wd["sub_min"]), fb_sub),
+				# Layer 3: true-stereo micro-debris scatter (+14..18 ms after mono transient)
+				make_layer(sc_v, -9.5, float(sc_def["d"]), 0.93, 1.07, 0.7, 2.5, 0.02, 0.20, []),
 			]
 			var cid: String = "weapon_hit_%s_%s" % [str(wk), str(mk2)]
 			lib[cid] = make_cue(cid, &"Hero_Combat", 88, 30, 5, 1150.0, true, true, hit_layers)
@@ -214,9 +239,15 @@ static func build_default_library() -> Dictionary:
 	# 4. Combat Confirm, Kick, Parry & Tactical Modifiers
 	# ------------------------------------------------------------------
 	_add_simple(lib, "hurt", &"Hero_Combat", 82, 95, ["hurt"], -6.0, 0.93, 1.06, true, false, 3, 1100.0)
-	_add_simple(lib, "crit", &"Hero_Combat", 90, 55, ["crit"], -4.5, 0.96, 1.06, true, false, 4, 1200.0, [], 1.5, 0.04, 0.4, true)
+	lib["crit"] = make_cue("crit", &"Hero_Combat", 90, 55, 4, 1200.0, false, true, [
+		make_layer(["crit"], -4.5, 0.0, 0.96, 1.06, 0.4, 1.5, 0.04, 0.0, [], &"", true),
+		make_layer(v_scat_sparks, -10.5, 16.0, 0.96, 1.08, 0.6, 1.5, 0.02, 0.0, [], &"", false),
+	])
 	_add_simple(lib, "hitstop_thump", &"Hero_Combat", 86, 65, ["hitstop_thump"], -6.5, 0.90, 1.02, false, false, 3, 1200.0)
-	_add_simple(lib, "enemy_kill", &"Hero_Combat", 92, 45, _seq("enemy_kill", 3), -4.5, 0.95, 1.07, true, false, 4, 1200.0, ["crit"], 1.5, 0.03, 0.4, true)
+	lib["enemy_kill"] = make_cue("enemy_kill", &"Hero_Combat", 92, 45, 4, 1200.0, false, true, [
+		make_layer(_seq("enemy_kill", 3), -4.5, 0.0, 0.95, 1.07, 0.4, 1.5, 0.03, 0.0, ["crit"], &"", true),
+		make_layer(v_scat_gore, -9.5, 18.0, 0.92, 1.06, 0.6, 1.5, 0.0, 0.0, [], &"", false),
+	])
 	_add_simple(lib, "enemy_death", &"World_SFX", 70, 55, _seq("enemy_death", 3), -6.5, 0.92, 1.06, true, true, 4, 1150.0, ["hurt"])
 	_add_simple(lib, "shield_block", &"World_SFX", 76, 65, ["shield_block", "shield_block_1"], -6.0, 0.93, 1.06, true, true, 4, 1100.0)
 	_add_simple(lib, "shield_shatter", &"Hero_Combat", 90, 60, _seq("shield_shatter", 2), -4.0, 0.94, 1.05, true, false, 3, 1250.0, ["cask_shatter_0", "shield_block"], 1.5, 0.0, 0.4, true)
@@ -262,6 +293,9 @@ static func build_default_library() -> Dictionary:
 	_add_simple(lib, "combo_glint_pause", &"Telegraphs", 99, 40, ["combo_glint_pause"], -4.0, 1.0, 1.0, false, false, 2, 0.0, ["ui_arm"], 0.0, 0.0, 0.0, true)
 	_add_simple(lib, "combo_glint_air", &"Telegraphs", 99, 40, ["combo_glint_air"], -4.0, 1.0, 1.0, false, false, 2, 0.0, ["ui_arm"], 0.0, 0.0, 0.0, true)
 	_add_simple(lib, "combo_perfect_ring", &"Telegraphs", 100, 40, ["combo_perfect_ring"], -3.5, 1.0, 1.0, false, false, 2, 0.0, ["combo_chime"], 0.0, 0.0, 0.0, true)
+	_add_simple(lib, "glint_nyx", &"Telegraphs", 99, 40, ["glint_nyx"], -4.0, 1.0, 1.0, false, false, 2, 0.0, ["combo_glint_pause"], 0.0, 0.0, 0.0, true)
+	_add_simple(lib, "glint_vesper", &"Telegraphs", 99, 40, ["glint_vesper"], -4.0, 1.0, 1.0, false, false, 2, 0.0, ["combo_glint_pause"], 0.0, 0.0, 0.0, true)
+	_add_simple(lib, "glint_seraphina", &"Telegraphs", 99, 40, ["glint_seraphina"], -4.0, 1.0, 1.0, false, false, 2, 0.0, ["combo_glint_pause"], 0.0, 0.0, 0.0, true)
 
 	_add_simple(lib, "combo_shunt_punt", &"Hero_Combat", 96, 60, ["combo_shunt_punt"], -3.5, 0.96, 1.03, true, false, 2, 1300.0, ["kick_0"], 1.5, -0.02, 0.3, true)
 	lib["combo_anvil_drop"] = make_cue("combo_anvil_drop", &"Hero_Combat", 98, 60, 2, 1350.0, false, false, [
@@ -294,6 +328,36 @@ static func build_default_library() -> Dictionary:
 	_add_simple(lib, "hatch_complete", &"Hero_Combat", 88, 120, ["hatch_complete"], -4.5, 0.95, 1.03, true, false, 2, 1200.0, ["gate_slide"])
 	_add_simple(lib, "lockdown_alarm", &"Telegraphs", 98, 450, ["lockdown_alarm"], -4.5, 0.98, 1.02, false, false, 2, 0.0, ["brute_horn"], 0.0, 0.0, 0.2, true)
 
+	# A9 Campaign 1-4 Living Foundry & 24 Wow-Factor Set-Piece Cues (35 WAVs / 28 cues)
+	_add_simple(lib, "thrall_shovel", &"Foley", 22, 650, _seq("thrall_shovel", 2), -13.5, 0.92, 1.08, true, true, 1, 460.0, ["step_rubble_0"])
+	_add_simple(lib, "thrall_hammer", &"Foley", 22, 650, _seq("thrall_hammer", 2), -13.5, 0.92, 1.08, true, true, 1, 460.0, ["forge"])
+	_add_simple(lib, "thrall_haul", &"Foley", 22, 800, ["thrall_haul_0"], -13.5, 0.92, 1.08, true, true, 1, 460.0, ["roll"])
+	_add_simple(lib, "thrall_sweep", &"Foley", 20, 650, ["thrall_sweep_0"], -14.5, 0.92, 1.08, true, true, 1, 460.0, ["gear_cloth_0"])
+	_add_simple(lib, "stockade_chain_rattle", &"Foley", 38, 260, ["stockade_chain_rattle"], -10.0, 0.93, 1.07, true, true, 2, 700.0, ["amb_detail_chain_0"])
+	_add_simple(lib, "stockade_chain_snap", &"World_SFX", 80, 160, ["stockade_chain_snap"], -5.0, 0.94, 1.06, true, false, 2, 1100.0, ["rope_snap"])
+	_add_simple(lib, "thrall_gasp", &"Voice", 58, 1200, _seq("thrall_gasp", 2), -9.0, 0.93, 1.08, true, true, 2, 850.0, ["alert_huh"])
+	_add_simple(lib, "thrall_relief", &"Voice", 62, 1400, _seq("thrall_relief", 2), -8.5, 0.93, 1.07, true, false, 2, 950.0)
+	_add_simple(lib, "pour_valve_telegraph", &"Telegraphs", 94, 220, ["pour_valve_telegraph"], -5.0, 0.96, 1.04, true, false, 2, 1300.0, ["steam_m"], 0.0, 0.0, 0.3, true)
+	_add_simple(lib, "slag_encase_lock", &"World_SFX", 86, 140, ["slag_encase_lock"], -4.5, 0.93, 1.06, true, false, 2, 1250.0, ["iron_wall_clank_0"])
+	_add_simple(lib, "bridge_groan_telegraph", &"Telegraphs", 95, 260, ["bridge_groan_telegraph"], -5.0, 0.96, 1.04, true, false, 2, 1300.0, ["wood_crack"], 0.0, 0.0, 0.3, true)
+	_add_simple(lib, "bridge_plank_snap", &"World_SFX", 84, 55, _seq("bridge_plank_snap", 2), -5.0, 0.90, 1.08, true, false, 4, 1300.0, ["wood_crack"])
+	_add_simple(lib, "crane_hook_latch", &"Hero_Combat", 80, 120, ["crane_hook_latch"], -5.5, 0.95, 1.05, true, false, 2, 1100.0, ["machinery_latch_0"])
+	_add_simple(lib, "crane_swing_arc", &"Hero_Combat", 82, 180, ["crane_swing_arc"], -5.5, 0.95, 1.05, false, false, 1, 1200.0, ["wind"])
+	_add_simple(lib, "crane_drop_slam", &"Hero_Combat", 92, 140, ["crane_drop_slam"], -4.0, 0.92, 1.04, true, false, 2, 1350.0, ["iron_land"])
+	_add_simple(lib, "zipline_pulley_whine", &"Hero_Combat", 78, 180, ["zipline_pulley_whine"], -6.5, 0.95, 1.06, true, false, 1, 1100.0, ["dash"])
+	_add_simple(lib, "ore_cart_crash", &"World_SFX", 92, 180, ["ore_cart_crash"], -3.5, 0.92, 1.04, true, false, 2, 1400.0, ["chandelier_crash"])
+	_add_simple(lib, "warplate_bell_toll", &"World_SFX", 88, 240, ["warplate_bell_toll"], -4.5, 0.95, 1.05, true, false, 2, 1450.0, ["hit_armor_0"])
+	_add_simple(lib, "warplate_topple_crash", &"World_SFX", 82, 160, ["warplate_topple_crash"], -5.0, 0.93, 1.06, true, true, 2, 1250.0, ["iron_wall_clank_0"])
+	_add_simple(lib, "ingot_stack_scatter", &"World_SFX", 74, 110, ["ingot_stack_scatter"], -6.0, 0.93, 1.07, true, true, 3, 1150.0, ["iron_land"])
+	_add_simple(lib, "ingot_magnet_zip", &"World_SFX", 76, 90, ["ingot_magnet_zip"], -6.0, 0.94, 1.07, true, true, 3, 1150.0, ["magnet_pulse"])
+	_add_simple(lib, "casting_bed_quench_blast", &"World_SFX", 92, 220, ["casting_bed_quench_blast"], -3.5, 0.92, 1.04, true, false, 2, 1400.0, ["steam_xl"])
+	_add_simple(lib, "quench_crack_shatter", &"World_SFX", 86, 140, ["quench_crack_shatter"], -4.5, 0.93, 1.06, true, false, 2, 1300.0, ["ice_shatter_0"])
+	_add_simple(lib, "kael_crown_bounce", &"World_SFX", 84, 80, _seq("kael_crown_bounce", 3), -5.5, 0.95, 1.06, true, false, 3, 1250.0, ["iron_land"])
+	_add_simple(lib, "act2_overstoke_surge", &"World_SFX", 94, 300, ["act2_overstoke_surge"], -3.5, 0.95, 1.03, false, false, 1, 0.0, ["bellows_overstoke"], 0.0, 0.0, 0.3, true)
+	_add_simple(lib, "act3_crucible_breath", &"World_SFX", 94, 300, ["act3_crucible_breath"], -3.5, 0.96, 1.03, false, false, 1, 0.0, ["steam_xl"], 0.0, 0.0, 0.3, true)
+	_add_simple(lib, "guard_gauge_tap", &"Foley", 20, 600, ["guard_gauge_tap"], -14.0, 0.94, 1.06, true, true, 1, 400.0, ["coin_clink"])
+	_add_simple(lib, "guard_keg_heft", &"Foley", 20, 600, ["guard_keg_heft"], -14.0, 0.93, 1.06, true, true, 1, 400.0, ["wood_crack"])
+
 	_add_simple(lib, "amb_detail_creak", &"Ambience", 14, 1200, _seq("amb_detail_creak", 2), -20.0, 0.88, 1.08, true, true, 1, 900.0)
 	_add_simple(lib, "amb_detail_coal", &"Ambience", 14, 1200, ["amb_detail_coal"], -21.0, 0.88, 1.10, true, true, 1, 900.0)
 	_add_simple(lib, "amb_detail_drip", &"Ambience", 14, 1200, _seq("amb_detail_drip", 3), -20.0, 0.88, 1.12, true, true, 1, 900.0)
@@ -315,6 +379,7 @@ static func build_default_library() -> Dictionary:
 	_add_simple(lib, "mage_charge", &"Telegraphs", 92, 130, ["mage_charge"], -6.0, 0.94, 1.06, true, true, 3, 1250.0, ["cast"], 0.0, 0.0, 0.4, true)
 	_add_simple(lib, "melee_windup", &"Telegraphs", 88, 120, _seq("melee_windup", 3), -7.5, 0.93, 1.07, true, true, 3, 1050.0, ["wind"], 0.0, 0.0, 0.5, true)
 	_add_simple(lib, "shield_raise", &"Telegraphs", 82, 130, ["shield_raise"], -7.5, 0.94, 1.06, true, true, 3, 1050.0, ["shield_block"], 0.0, 0.0, 0.4, true)
+	_add_simple(lib, "powder_flask_prime", &"Telegraphs", 93, 140, ["powder_flask_prime"], -5.5, 0.95, 1.05, true, true, 3, 1250.0, ["fire"], 0.0, 0.0, 0.3, true)
 	_add_simple(lib, "alert_huh", &"Telegraphs", 80, 180, ["alert_huh"], -8.0, 0.95, 1.06, true, true, 2, 1100.0, [], 0.0, 0.0, 0.4, true)
 	_add_simple(lib, "alert_spotted", &"Telegraphs", 94, 240, ["alert_spotted"], -6.0, 0.96, 1.05, true, false, 2, 1300.0, [], 0.0, 0.0, 0.3, true)
 
@@ -335,6 +400,21 @@ static func build_default_library() -> Dictionary:
 	_add_simple(lib, "prism_bounce", &"World_SFX", 76, 55, _seq("prism_bounce", 3), -6.0, 0.98, 1.03, true, true, 5, 1200.0, ["prism"])
 	_add_simple(lib, "elec_arc", &"World_SFX", 72, 75, _seq("elec_arc", 3), -6.5, 0.92, 1.08, true, true, 4, 1200.0)
 	_add_simple(lib, "cast", &"Hero_Combat", 74, 70, ["cast"], -6.5, 0.94, 1.06, false, false, 3, 1100.0)
+	_add_simple(lib, "spell_spark_snap", &"Hero_Combat", 78, 70, ["spell_spark_snap"], -5.5, 0.95, 1.05, true, false, 3, 1250.0, ["fire", "cast"])
+	_add_simple(lib, "spell_riptide_surge", &"Hero_Combat", 78, 70, ["spell_riptide_surge"], -5.5, 0.95, 1.05, true, false, 3, 1250.0, ["splash_0", "cast"])
+	_add_simple(lib, "spell_gale_thrust", &"Hero_Combat", 78, 70, ["spell_gale_thrust"], -5.5, 0.95, 1.05, true, false, 3, 1250.0, ["wind", "cast"])
+	_add_simple(lib, "spell_arc_conduit", &"Hero_Combat", 78, 70, ["spell_arc_conduit"], -5.5, 0.95, 1.05, true, false, 3, 1250.0, ["elec_arc_0", "cast"])
+	_add_simple(lib, "spell_seismic_stomp", &"Hero_Combat", 82, 75, ["spell_seismic_stomp"], -5.0, 0.94, 1.04, true, false, 3, 1300.0, ["boom", "cast"])
+	_add_simple(lib, "spell_lodestone_surge", &"Hero_Combat", 82, 75, ["spell_lodestone_surge"], -5.0, 0.95, 1.05, true, false, 3, 1300.0, ["magnet_pulse", "cast"])
+	_add_simple(lib, "spell_phase_swap", &"Hero_Combat", 82, 75, ["spell_phase_swap"], -5.0, 0.95, 1.05, true, false, 3, 1300.0, ["dash", "cast"])
+	_add_simple(lib, "spell_kinetic_tether", &"Hero_Combat", 82, 75, ["spell_kinetic_tether"], -5.0, 0.95, 1.05, true, false, 3, 1300.0, ["eclipse_chain", "cast"])
+	_add_simple(lib, "spell_catalyst_boil", &"Hero_Combat", 82, 75, ["spell_catalyst_boil"], -5.0, 0.94, 1.05, true, false, 3, 1300.0, ["fire", "steam_l"])
+	_add_simple(lib, "spell_vacuum_implosion", &"Hero_Combat", 82, 75, ["spell_vacuum_implosion"], -5.0, 0.94, 1.04, true, false, 3, 1300.0, ["gas_implode", "cast"])
+	_add_simple(lib, "spell_glacial_runway", &"Hero_Combat", 82, 75, ["spell_glacial_runway"], -5.0, 0.95, 1.05, true, false, 3, 1300.0, ["ice", "cast"])
+	_add_simple(lib, "spell_ricochet_ward", &"Hero_Combat", 82, 75, ["spell_ricochet_ward"], -5.0, 0.96, 1.05, true, false, 3, 1300.0, ["prism", "cast"])
+	_add_simple(lib, "stack_push_lock", &"Hero_Combat", 88, 50, ["stack_push_lock"], -5.5, 0.99, 1.01, false, false, 4, 0.0, ["ui_arm"], 0.0, 0.0, 0.2, true)
+	_add_simple(lib, "stack_counter_snap", &"Telegraphs", 96, 60, ["stack_counter_snap"], -4.5, 0.99, 1.01, false, false, 3, 0.0, ["combo_chime"], 0.0, 0.0, 0.2, true)
+	_add_simple(lib, "stack_spell_fizzle", &"Hero_Combat", 86, 80, ["stack_spell_fizzle"], -5.5, 0.94, 1.06, true, false, 3, 1200.0, ["void_snuff"], 0.0, 0.0, 0.3, true)
 	_add_simple(lib, "domino", &"World_SFX", 68, 65, ["domino", "domino_1", "domino_2"], -6.0, 0.92, 1.07, true, true, 4, 1150.0)
 	_add_simple(lib, "cask_shatter", &"World_SFX", 74, 80, _seq("cask_shatter", 2), -5.8, 0.93, 1.07, true, true, 4, 1200.0)
 	_add_simple(lib, "flask_shatter", &"World_SFX", 72, 75, ["flask_shatter"], -6.0, 0.93, 1.08, true, true, 4, 1150.0)
@@ -427,7 +507,9 @@ static func build_default_library() -> Dictionary:
 	_add_simple(lib, "eff_nyx_atk", &"Voice", 66, 1200, _seq("eff_nyx_atk", 3), -9.5, 0.95, 1.07, true, false, 1, 850.0)
 	_add_simple(lib, "eff_nyx_hurt", &"Voice", 76, 1200, _seq("eff_nyx_hurt", 2), -7.5, 0.95, 1.06, true, false, 1, 900.0)
 	_add_simple(lib, "eff_vesp_atk", &"Voice", 66, 1200, _seq("eff_vesp_atk", 2), -9.0, 0.94, 1.06, true, false, 1, 900.0)
+	_add_simple(lib, "eff_vesp_hurt", &"Voice", 76, 1200, _seq("eff_vesp_hurt", 2), -7.5, 0.94, 1.06, true, false, 1, 900.0)
 	_add_simple(lib, "eff_sera_atk", &"Voice", 66, 1200, _seq("eff_sera_atk", 2), -9.5, 0.95, 1.06, true, false, 1, 900.0)
+	_add_simple(lib, "eff_sera_hurt", &"Voice", 76, 1200, _seq("eff_sera_hurt", 2), -7.5, 0.95, 1.06, true, false, 1, 900.0)
 
 	_add_simple(lib, "bark_goblin", &"Voice", 62, 2000, _seq("bark_goblin", 3), -8.0, 0.92, 1.09, true, true, 2, 1050.0)
 	_add_simple(lib, "bark_brute", &"Voice", 72, 2200, _seq("bark_brute", 2), -6.0, 0.90, 1.04, true, true, 2, 1200.0)
@@ -441,6 +523,9 @@ static func build_default_library() -> Dictionary:
 	_add_simple(lib, "emblem_vesp", &"Voice", 80, 3000, _seq("emblem_vesp", 3), -5.5, 0.96, 1.04, true, false, 1, 1050.0, [], 0.0, 0.0, 0.3, true)
 	_add_simple(lib, "emblem_sera", &"Voice", 80, 3000, _seq("emblem_sera", 3), -6.0, 0.96, 1.04, true, false, 1, 1050.0, [], 0.0, 0.0, 0.3, true)
 	_add_simple(lib, "emblem_malakor", &"Voice", 88, 3500, _seq("emblem_malakor", 3), -4.0, 0.96, 1.04, false, false, 1, 1400.0, [], 0.0, 0.0, 0.2, true)
+	_add_simple(lib, "emblem_kael", &"Voice", 88, 3500, _seq("emblem_kael", 3), -4.0, 0.96, 1.04, false, false, 1, 1400.0, _seq("emblem_malakor", 3), 0.0, 0.0, 0.2, true)
+	_add_simple(lib, "kael_phase2_roar", &"Voice", 96, 500, ["kael_phase2_roar"], -3.0, 0.97, 1.03, false, false, 1, 0.0, ["brute_horn"], 0.0, 0.0, 0.2, true)
+	_add_simple(lib, "kael_death_groan", &"Voice", 94, 500, ["kael_death_groan"], -3.5, 0.96, 1.04, false, false, 1, 0.0, ["bark_brute_0"], 0.0, 0.0, 0.2, true)
 
 	_add_simple(lib, "passby_heavy", &"World_SFX", 76, 260, _seq("passby_heavy", 2), -4.5, 0.94, 1.06, true, false, 2, 950.0, ["wind"], 1.5, 0.04, 0.4)
 	_add_simple(lib, "passby_bolt", &"World_SFX", 72, 180, _seq("passby_bolt", 2), -6.0, 0.94, 1.08, true, false, 3, 900.0, ["dash"], 1.0, 0.05, 0.4)
@@ -464,12 +549,25 @@ static func build_default_library() -> Dictionary:
 	_set_tail(lib, "chandelier_crash", "blast", -2.0)
 	_set_tail(lib, "tunnel_breach", "blast", -0.5)
 	_set_tail(lib, "bellows_overstoke", "blast", -2.0)
+	_set_tail(lib, "casting_bed_quench_blast", "blast", -1.5)
+	_set_tail(lib, "act3_crucible_breath", "blast", -2.0)
 
-	_set_tail(lib, "parry", "steel", -3.0)
-	_set_tail(lib, "parry_perfect", "steel", -1.0)
 	_set_tail(lib, "combo_furnace_cyclone", "steel", -2.5)
 	_set_tail(lib, "combo_skyhook_pop", "steel", -3.5)
-	_set_tail(lib, "shield_shatter", "steel", -2.0)
+	_set_tail(lib, "warplate_bell_toll", "steel", -2.0)
+	_set_tail(lib, "ore_cart_crash", "steel", -2.0)
+	_set_tail(lib, "crane_drop_slam", "steel", -1.5)
+	_set_tail(lib, "kael_phase2_roar", "steel", -1.5)
+	_set_tail(lib, "act2_overstoke_surge", "steel", -2.0)
+
+	_set_tail(lib, "parry", "early", -7.5)
+	_set_tail(lib, "parry_perfect", "early", -6.0)
+	_set_tail(lib, "shield_shatter", "early", -6.5)
+	_set_tail(lib, "enemy_kill", "early", -7.0)
+	_set_tail(lib, "crit", "early", -7.5)
+	_set_tail(lib, "land_heavy", "early", -8.0)
+	_set_tail(lib, "land_grate", "early", -8.5)
+	_set_tail(lib, "iron_land", "early", -8.5)
 
 	_set_tail(lib, "brute_horn", "horn", -1.0)
 	_set_tail(lib, "lockdown_alarm", "horn", -0.5)

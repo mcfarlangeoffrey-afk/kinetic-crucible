@@ -46,6 +46,8 @@ const BOSS_BANNER_SLIDE_PX: float = 12.0
 const BOSS_BANNER_BAND_Y_FRAC: float = 0.288
 const BOSS_BANNER_MIN_W: float = 520.0
 const BOSS_BANNER_MAX_W: float = 720.0
+const BOSS_BANNER_BARK_PAD_PX: float = 10.0
+const BOSS_BANNER_ACTIVE_ALPHA: float = 0.08
 const BOSS_BANNER_TITLE_FONT_SIZE: int = 25
 const BOSS_BANNER_SUBTITLE_FONT_SIZE: int = 12
 const BOSS_BANNER_RULE_COLOR: Color = Color("#c89b52")
@@ -302,6 +304,8 @@ func show_boss_banner(title: String, subtitle: String = "", duration: float = 2.
 	if is_instance_valid(_boss_banner_root) and _boss_banner_root is Control:
 		_boss_banner_root.visible = true
 	_update_boss_banner_visuals()
+	if not _is_hidden_for_clip():
+		_update_barks(0.0)
 
 
 func hide_boss_banner() -> void:
@@ -317,6 +321,34 @@ func hide_boss_banner() -> void:
 
 func is_boss_banner_open() -> bool:
 	return _boss_banner_open
+
+
+func is_boss_banner_active() -> bool:
+	if not _boss_banner_open or not visible or _is_hidden_for_clip():
+		return false
+	if not (is_instance_valid(_boss_banner_root) and _boss_banner_root is Control):
+		return false
+	return _boss_banner_root.visible and _boss_banner_root.modulate.a > BOSS_BANNER_ACTIVE_ALPHA
+
+
+func get_boss_banner_rect(pad_px: float = 0.0) -> Rect2:
+	if not _boss_banner_open:
+		return Rect2()
+	if not (is_instance_valid(_boss_banner_root) and _boss_banner_root is Control):
+		return Rect2()
+	if not _boss_banner_root.visible:
+		return Rect2()
+	var sz: Vector2 = _boss_banner_root.size
+	if sz.x <= 1.0 or sz.y <= 1.0:
+		return Rect2()
+	var pos: Vector2 = _boss_banner_root.position
+	if is_inside_tree():
+		var gr: Rect2 = _boss_banner_root.get_global_rect()
+		if gr.size.x > 1.0 and gr.size.y > 1.0:
+			pos = gr.position
+			sz = gr.size
+	var grow_px: float = maxf(0.0, pad_px)
+	return Rect2(pos, sz).grow(grow_px) if grow_px > 0.0 else Rect2(pos, sz)
 
 
 func get_active_bark_count() -> int:
@@ -1475,21 +1507,22 @@ func _get_safe_top_margin() -> float:
 					rc_vis = (raw_rc as CanvasItem).visible
 				if rc_vis and is_instance_valid(raw_tb) and raw_tb is Control and (raw_tb as Control).visible:
 					top_m = maxf(top_m, (raw_tb as Control).offset_bottom + 8.0)
-		var raw_bb: Variant = _m.get("boss_bar_panel")
-		if is_instance_valid(raw_bb) and raw_bb is Control:
-			var bb: Control = raw_bb as Control
-			var bb_par: Node = bb.get_parent()
-			var bb_par_vis: bool = true
-			if bb_par is CanvasLayer:
-				bb_par_vis = (bb_par as CanvasLayer).visible
-			elif bb_par is CanvasItem:
-				bb_par_vis = (bb_par as CanvasItem).visible
-			if bb.visible and bb_par_vis:
-				var bb_rect: Rect2 = bb.get_global_rect()
-				if bb_rect.size.y > 4.0:
-					top_m = maxf(top_m, bb_rect.end.y + 12.0)
-				elif is_zero_approx(bb.anchor_bottom) and bb.offset_bottom > bb.offset_top + 4.0:
-					top_m = maxf(top_m, bb.offset_bottom + 12.0)
+		for panel_prop: String in ["boss_bar_panel", "chain_status_panel"]:
+			var raw_bb: Variant = _m.get(panel_prop)
+			if is_instance_valid(raw_bb) and raw_bb is Control:
+				var bb: Control = raw_bb as Control
+				var bb_par: Node = bb.get_parent()
+				var bb_par_vis: bool = true
+				if bb_par is CanvasLayer:
+					bb_par_vis = (bb_par as CanvasLayer).visible
+				elif bb_par is CanvasItem:
+					bb_par_vis = (bb_par as CanvasItem).visible
+				if bb.visible and bb_par_vis:
+					var bb_rect: Rect2 = bb.get_global_rect()
+					if is_zero_approx(bb.anchor_top) and is_zero_approx(bb.anchor_bottom) and bb.offset_bottom > bb.offset_top + 4.0:
+						top_m = maxf(top_m, maxf(bb.offset_bottom, bb.offset_top + bb.size.y) + 12.0)
+					elif bb_rect.size.y > 4.0:
+						top_m = maxf(top_m, bb_rect.end.y + 12.0)
 	return top_m
 
 
@@ -1561,6 +1594,187 @@ static func _push_rect_outside_avoid(
 	return {"fits": found, "pos": best_pos, "moved": true}
 
 
+static func _rect_intersects_any(r: Rect2, avoid_rects: Array[Rect2]) -> bool:
+	for ar: Rect2 in avoid_rects:
+		if ar.size.x > 0.0 and ar.size.y > 0.0 and r.intersects(ar):
+			return true
+	return false
+
+
+static func _push_rect_outside_avoids(
+	pos: Vector2,
+	sz: Vector2,
+	safe_rect: Rect2,
+	avoid_rects: Array[Rect2]
+) -> Dictionary:
+	if avoid_rects.size() == 1:
+		return _push_rect_outside_avoid(pos, sz, safe_rect, avoid_rects[0])
+	var min_x: float = safe_rect.position.x
+	var max_x: float = safe_rect.end.x - sz.x
+	var min_y: float = safe_rect.position.y
+	var max_y: float = safe_rect.end.y - sz.y
+	if max_x < min_x - 0.001 or max_y < min_y - 0.001:
+		return {"fits": false, "pos": pos, "moved": false}
+	max_x = maxf(min_x, max_x)
+	max_y = maxf(min_y, max_y)
+	var cur := Vector2(clampf(pos.x, min_x, max_x), clampf(pos.y, min_y, max_y))
+	if not _rect_intersects_any(Rect2(cur, sz), avoid_rects):
+		return {"fits": true, "pos": cur, "moved": false}
+
+	var xs: Array[float] = [cur.x]
+	var ys: Array[float] = [cur.y]
+	for ar: Rect2 in avoid_rects:
+		if ar.size.x <= 0.0 or ar.size.y <= 0.0:
+			continue
+		xs.append(ar.position.x - sz.x)
+		xs.append(ar.end.x)
+		ys.append(ar.position.y - sz.y)
+		ys.append(ar.end.y)
+
+	var best_pos := cur
+	var best_d2: float = INF
+	var found: bool = false
+	for cx_f: float in xs:
+		if cx_f < min_x - 0.001 or cx_f > max_x + 0.001:
+			continue
+		var ccx: float = clampf(cx_f, min_x, max_x)
+		for cy_f: float in ys:
+			if cy_f < min_y - 0.001 or cy_f > max_y + 0.001:
+				continue
+			var ccy: float = clampf(cy_f, min_y, max_y)
+			var cand := Vector2(ccx, ccy)
+			if _rect_intersects_any(Rect2(cand, sz), avoid_rects):
+				continue
+			var d2: float = cand.distance_squared_to(cur)
+			if d2 < best_d2:
+				best_d2 = d2
+				best_pos = cand
+				found = true
+	return {"fits": found, "pos": best_pos, "moved": true}
+
+
+func _is_ctrl_and_parent_visible(raw_ctrl: Variant) -> bool:
+	if not (is_instance_valid(raw_ctrl) and raw_ctrl is Control):
+		return false
+	var ctrl: Control = raw_ctrl as Control
+	if not ctrl.visible:
+		return false
+	var par: Node = ctrl.get_parent()
+	if par is CanvasLayer:
+		return (par as CanvasLayer).visible
+	if par is CanvasItem:
+		return (par as CanvasItem).visible
+	return true
+
+
+func _is_chain_status_visible() -> bool:
+	if not (is_instance_valid(_m) and _m is Node):
+		return false
+	return _is_ctrl_and_parent_visible(_m.get("chain_status_panel"))
+
+
+func _get_hud_side_avoid_rects(vp_sz: Vector2, pad_px: float = BOSS_BANNER_BARK_PAD_PX) -> Array[Rect2]:
+	var out: Array[Rect2] = []
+	if not (is_instance_valid(_m) and _m is Node):
+		return out
+	# Top-left hero card (use combined_minimum_size.y so empty relic_bar tail isn't treated as solid).
+	var raw_rb: Variant = _m.get("relic_bar")
+	if is_instance_valid(raw_rb) and raw_rb is Control:
+		var tl_node: Node = (raw_rb as Control).get_parent()
+		if _is_ctrl_and_parent_visible(tl_node):
+			var tl: Control = tl_node as Control
+			var tl_pos: Vector2 = tl.get_global_rect().position if is_inside_tree() else tl.position
+			var tl_min: Vector2 = tl.get_combined_minimum_size()
+			var tl_w: float = maxf(tl_min.x, tl.offset_right - tl.offset_left)
+			var tl_h: float = maxf(tl_min.y, 164.0)
+			if tl_w > 16.0 and tl_h > 16.0:
+				out.append(Rect2(tl_pos, Vector2(tl_w, tl_h)).grow(pad_px))
+	# Top-right objectives panel.
+	var raw_obj: Variant = _m.get("obj_panel")
+	if _is_ctrl_and_parent_visible(raw_obj):
+		var obj: Control = raw_obj as Control
+		var obj_r: Rect2 = obj.get_global_rect() if is_inside_tree() else Rect2(obj.position, obj.size)
+		var obj_min: Vector2 = obj.get_combined_minimum_size()
+		if obj_min.x > obj_r.size.x:
+			if is_equal_approx(obj.anchor_right, 1.0):
+				obj_r.position.x -= (obj_min.x - obj_r.size.x)
+			obj_r.size.x = obj_min.x
+		obj_r.size.y = maxf(obj_r.size.y, obj_min.y)
+		if obj_r.size.x <= 4.0 and is_equal_approx(obj.anchor_right, 1.0):
+			obj_r = Rect2(vp_sz.x + obj.offset_left, obj.offset_top, obj.offset_right - obj.offset_left, maxf(120.0, obj.offset_bottom - obj.offset_top))
+		if obj_r.size.x > 16.0 and obj_r.size.y > 16.0:
+			out.append(obj_r.grow(pad_px))
+	return out
+
+
+static func _push_rect_outside_avoids_prefer_sides(
+	pos: Vector2,
+	sz: Vector2,
+	safe_rect: Rect2,
+	avoid_rects: Array[Rect2],
+	ban_rect: Rect2,
+	side_hud_rects: Array[Rect2]
+) -> Dictionary:
+	var min_x: float = safe_rect.position.x
+	var max_x: float = safe_rect.end.x - sz.x
+	var min_y: float = safe_rect.position.y
+	var max_y: float = safe_rect.end.y - sz.y
+	if max_x < min_x - 0.001 or max_y < min_y - 0.001:
+		return {"fits": false, "pos": pos, "moved": false}
+	max_x = maxf(min_x, max_x)
+	max_y = maxf(min_y, max_y)
+	var cur := Vector2(clampf(pos.x, min_x, max_x), clampf(pos.y, min_y, max_y))
+	if not _rect_intersects_any(Rect2(cur, sz), avoid_rects):
+		return {"fits": true, "pos": cur, "moved": false}
+
+	# Tier 0: keep directly above the boss banner when a taller viewport leaves room (never over the boss).
+	var y_above: float = ban_rect.position.y - sz.y
+	if y_above >= min_y - 0.001 and y_above <= max_y + 0.001:
+		var cand_above := Vector2(cur.x, clampf(y_above, min_y, max_y))
+		var r_above := Rect2(cand_above, sz)
+		if not _rect_intersects_any(r_above, avoid_rects) and not _rect_intersects_any(r_above, side_hud_rects):
+			return {"fits": true, "pos": cand_above, "moved": true}
+
+	# Tier 1: prefer left or right of the boss banner (clear of hero/objectives cards) before dropping below over the boss.
+	var side_xs: Array[float] = [ban_rect.position.x - sz.x, ban_rect.end.x]
+	var side_ys: Array[float] = [
+		cur.y,
+		ban_rect.get_center().y - sz.y * 0.5,
+		ban_rect.position.y,
+		ban_rect.end.y - sz.y,
+	]
+	for hr: Rect2 in side_hud_rects:
+		if hr.size.x > 0.0 and hr.size.y > 0.0:
+			side_ys.append(hr.end.y)
+			side_ys.append(hr.position.y - sz.y)
+
+	var best_pos := cur
+	var best_d2: float = INF
+	var found: bool = false
+	for sx: float in side_xs:
+		if sx < min_x - 0.001 or sx > max_x + 0.001:
+			continue
+		var csx: float = clampf(sx, min_x, max_x)
+		for sy: float in side_ys:
+			if sy < min_y - 0.001 or sy > max_y + 0.001:
+				continue
+			var csy: float = clampf(sy, min_y, max_y)
+			var cand := Vector2(csx, csy)
+			var r_cand := Rect2(cand, sz)
+			if _rect_intersects_any(r_cand, avoid_rects) or _rect_intersects_any(r_cand, side_hud_rects):
+				continue
+			var d2: float = cand.distance_squared_to(cur)
+			if d2 < best_d2:
+				best_d2 = d2
+				best_pos = cand
+				found = true
+	if found:
+		return {"fits": true, "pos": best_pos, "moved": true}
+
+	# Tier 2: fall back to general solver (e.g. directly below banner on narrow viewports).
+	return _push_rect_outside_avoids(pos, sz, safe_rect, avoid_rects)
+
+
 func _update_barks(anim_dt: float) -> void:
 	var cam3d: Camera3D = _get_active_cam3d()
 	var vp: Viewport = get_viewport()
@@ -1570,8 +1784,21 @@ func _update_barks(anim_dt: float) -> void:
 		Vector2(BARK_MARGIN_X, min_y),
 		Vector2(maxf(0.0, vp_sz.x - BARK_MARGIN_X * 2.0), maxf(0.0, vp_sz.y - min_y - BARK_MARGIN_BOTTOM))
 	)
-	var avoid_rect: Rect2 = _get_blueprint_avoid_rect(vp_sz, BLUEPRINT_BARK_PAD_PX) if _blueprint_open else Rect2()
-	var has_avoid: bool = (avoid_rect.size.x > 0.0 and avoid_rect.size.y > 0.0)
+	var avoid_rects: Array[Rect2] = []
+	var ban_rect := Rect2()
+	if _blueprint_open:
+		var bp_rect: Rect2 = _get_blueprint_avoid_rect(vp_sz, BLUEPRINT_BARK_PAD_PX)
+		if bp_rect.size.x > 0.0 and bp_rect.size.y > 0.0:
+			avoid_rects.append(bp_rect)
+	if _boss_banner_open:
+		ban_rect = get_boss_banner_rect(BOSS_BANNER_BARK_PAD_PX)
+		if ban_rect.size.x > 0.0 and ban_rect.size.y > 0.0:
+			avoid_rects.append(ban_rect)
+	var has_avoid: bool = not avoid_rects.is_empty()
+	var prefer_banner_sides: bool = _boss_banner_open and ban_rect.size.x > 0.0 and ban_rect.size.y > 0.0 and _is_chain_status_visible()
+	var side_hud_rects: Array[Rect2] = []
+	if prefer_banner_sides:
+		side_hud_rects = _get_hud_side_avoid_rects(vp_sz, BOSS_BANNER_BARK_PAD_PX)
 	var has_vp: bool = is_instance_valid(vp) and vp is Viewport
 	var canvas_xf: Transform2D = vp.get_canvas_transform() if has_vp else Transform2D.IDENTITY
 	var lerp_alpha: float = 1.0 if anim_dt <= 0.0 else (1.0 - exp(-BARK_SMOOTH_RATE * anim_dt))
@@ -1626,11 +1853,15 @@ func _update_barks(anim_dt: float) -> void:
 		var pill_sz := Vector2(pill_w, total_h)
 		var t_pushed: bool = false
 		if has_avoid:
-			var t_push: Dictionary = _push_rect_outside_avoid(target_pos, pill_sz, safe_rect, avoid_rect)
+			var t_push: Dictionary = (
+				_push_rect_outside_avoids_prefer_sides(target_pos, pill_sz, safe_rect, avoid_rects, ban_rect, side_hud_rects)
+				if prefer_banner_sides
+				else _push_rect_outside_avoids(target_pos, pill_sz, safe_rect, avoid_rects)
+			)
 			if bool(t_push["fits"]):
 				target_pos = t_push["pos"] as Vector2
 				t_pushed = bool(t_push["moved"])
-				if slot.has_screen_pos and Rect2(slot.smooth_pos, pill_sz).intersects(avoid_rect):
+				if slot.has_screen_pos and _rect_intersects_any(Rect2(slot.smooth_pos, pill_sz), avoid_rects):
 					slot.smooth_pos = target_pos
 
 		if not slot.has_screen_pos:
@@ -1708,7 +1939,11 @@ func _update_barks(anim_dt: float) -> void:
 
 		var was_pushed: bool = bool(item["pushed"])
 		if has_avoid:
-			var f_push: Dictionary = _push_rect_outside_avoid(Vector2(px, py), Vector2(pw, total_h), safe_rect, avoid_rect)
+			var f_push: Dictionary = (
+				_push_rect_outside_avoids_prefer_sides(Vector2(px, py), Vector2(pw, total_h), safe_rect, avoid_rects, ban_rect, side_hud_rects)
+				if prefer_banner_sides
+				else _push_rect_outside_avoids(Vector2(px, py), Vector2(pw, total_h), safe_rect, avoid_rects)
+			)
 			if not bool(f_push["fits"]):
 				slot.root.visible = false
 				continue
@@ -1716,7 +1951,7 @@ func _update_barks(anim_dt: float) -> void:
 			px = fp.x
 			py = fp.y
 			was_pushed = was_pushed or bool(f_push["moved"])
-			if was_pushed and Rect2(slot.smooth_pos, Vector2(pw, total_h)).intersects(avoid_rect):
+			if was_pushed and _rect_intersects_any(Rect2(slot.smooth_pos, Vector2(pw, total_h)), avoid_rects):
 				slot.smooth_pos = fp
 
 		var jitter := Vector2.ZERO
@@ -1724,7 +1959,8 @@ func _update_barks(anim_dt: float) -> void:
 			var decay: float = 1.0 - (slot.elapsed / BARK_PANIC_JITTER_SEC)
 			var amp: float = 2.6 * decay
 			jitter = Vector2(sin(slot.elapsed * 95.0), cos(slot.elapsed * 123.0)) * amp
-			if has_avoid and Rect2(Vector2(px, py) + jitter, Vector2(pw, total_h)).intersects(avoid_rect):
+			var jit_rect := Rect2(Vector2(px, py) + jitter, Vector2(pw, total_h))
+			if has_avoid and (_rect_intersects_any(jit_rect, avoid_rects) or (prefer_banner_sides and was_pushed and _rect_intersects_any(jit_rect, side_hud_rects))):
 				jitter = Vector2.ZERO
 
 		var dur: float = maxf(0.001, slot.duration)

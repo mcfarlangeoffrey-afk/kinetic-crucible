@@ -854,6 +854,8 @@ func _build_tab_music() -> Control:
 		bm.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		bm.pressed.connect(func():
 			if m != null and m.sfx != null:
+				if st_name != "BOSS_KAEL":
+					m.sfx.set_boss_music("")
 				m.sfx.set_music_state(st_name, _music_int_sl.value)
 				_refresh_footer()
 		)
@@ -924,13 +926,13 @@ func _build_tab_innovation() -> Control:
 	var vb := VBoxContainer.new()
 	vb.add_theme_constant_override("separation", 10)
 
-	# 1) Pre-Baked Real-World Convolution Tails (blast/steel/horn × Ch. 1–6)
-	vb.add_child(_mk_section_lbl("PRE-BAKED CONVOLUTION TAILS (BLAST / STEEL / HORN × CH. 1–6)"))
+	# 1) Pre-Baked Real-World Convolution Tails (blast/steel/horn/early × Ch. 1–6)
+	vb.add_child(_mk_section_lbl("PRE-BAKED CONVOLUTION TAILS (BLAST / STEEL / HORN / EARLY × CH. 1–6)"))
 	var t_grid := GridContainer.new()
 	t_grid.columns = 7
 	t_grid.add_theme_constant_override("h_separation", 6)
 	t_grid.add_theme_constant_override("v_separation", 5)
-	for fam_spec in [["blast", "Blast", Color("#f97316")], ["steel", "Steel", Color("#38bdf8")], ["horn", "Horn", Color("#eab308")]]:
+	for fam_spec in [["blast", "Blast", Color("#f97316")], ["steel", "Steel", Color("#38bdf8")], ["horn", "Horn", Color("#eab308")], ["early", "Early ER", Color("#22c55e")]]:
 		var fam_id: String = str(fam_spec[0])
 		var fam_lbl := Label.new()
 		fam_lbl.text = str(fam_spec[1])
@@ -1031,7 +1033,7 @@ func _build_tab_innovation() -> Control:
 	vb.add_child(_mk_section_lbl("STYLIZED VOICE EMBLEMS (0% AI TTS)"))
 	var em_hb := HBoxContainer.new()
 	em_hb.add_theme_constant_override("separation", 8)
-	for spk in [["torvald", "Torvald"], ["nyx", "Nyx"], ["vesper", "Vesper"], ["seraphina", "Seraphina"], ["malakor", "Malakor (Boss)"]]:
+	for spk in [["torvald", "Torvald"], ["nyx", "Nyx"], ["vesper", "Vesper"], ["seraphina", "Seraphina"], ["malakor", "Malakor (Boss)"], ["kael", "Kael (Boss)"]]:
 		var sid: String = str(spk[0])
 		var be := _mk_btn(str(spk[1]), Color("#c084fc"), Color(0.12, 0.07, 0.18, 0.96), Color("#f3e8ff"), Vector2(0, 30), 11)
 		be.size_flags_horizontal = Control.SIZE_EXPAND_FILL
@@ -1097,10 +1099,92 @@ func _build_tab_innovation() -> Control:
 		bx.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		bx.pressed.connect(func():
 			if m != null and m.sfx != null:
+				m.sfx.set_boss_music("")
 				m.sfx.set_music_state("EXPLORE", 0.5)
 				m.sfx.set_biome_chapter(ch_num)
 				_refresh_footer()
 		)
 		ex_hb.add_child(bx)
 	vb.add_child(ex_hb)
+
+	# 8) A9 Crucible Acoustics Quick Preview (keeps existing 7-tab layout intact)
+	vb.add_child(_mk_section_lbl("A9 CRUCIBLE ACOUSTICS (GRATES, FOUNDRY, SPELLS, BOSS KAEL & ZONES)"))
+	var a9_cues_hb := HBoxContainer.new()
+	a9_cues_hb.add_theme_constant_override("separation", 6)
+	var b_sg := _mk_btn("step_grate", Color("#38bdf8"), Color(0.05, 0.11, 0.18, 0.96), Color("#e0f2fe"), Vector2(0, 28), 11)
+	b_sg.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	b_sg.pressed.connect(func(): if m != null and m.sfx != null: _with_occlusion(func(): m.sfx.play_footstep("GRATE", _sel_hero, 0.75, _audition_world_pos(), true)))
+	a9_cues_hb.add_child(b_sg)
+	var b_lg := _mk_btn("land_grate", Color("#0ea5e9"), Color(0.05, 0.11, 0.18, 0.96), Color("#e0f2fe"), Vector2(0, 28), 11)
+	b_lg.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	b_lg.pressed.connect(func(): if m != null and m.sfx != null: _with_occlusion(func(): m.sfx.play_landing("GRATE", _sel_hero, 1.5, _audition_world_pos())))
+	a9_cues_hb.add_child(b_lg)
+	var b_wb := _mk_btn("warplate_bell_toll", Color("#f59e0b"), Color(0.16, 0.10, 0.03, 0.96), Color("#fef08a"), Vector2(0, 28), 11)
+	b_wb.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	b_wb.pressed.connect(func(): if m != null and m.sfx != null: _with_occlusion(func(): m.sfx.play_at("warplate_bell_toll", _audition_world_pos(), -4.5, 1.0, true)))
+	a9_cues_hb.add_child(b_wb)
+	var b_kr := _mk_btn("kael_phase2_roar", Color("#ef4444"), Color(0.18, 0.05, 0.06, 0.96), Color("#fecaca"), Vector2(0, 28), 11)
+	b_kr.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	b_kr.pressed.connect(func(): if m != null and m.sfx != null: m.sfx.play_cue("kael_phase2_roar", Vector2.ZERO, {"spatial": false, "force": true}))
+	a9_cues_hb.add_child(b_kr)
+	var b_ps := _mk_btn("spell_phase_swap", Color("#c084fc"), Color(0.12, 0.07, 0.18, 0.96), Color("#f3e8ff"), Vector2(0, 28), 11)
+	b_ps.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	b_ps.pressed.connect(func(): if m != null and m.sfx != null: _with_occlusion(func(): m.sfx.play_spell_cast("h_nyx_2", _audition_world_pos())))
+	a9_cues_hb.add_child(b_ps)
+	vb.add_child(a9_cues_hb)
+
+	var a9_mus_hb := HBoxContainer.new()
+	a9_mus_hb.add_theme_constant_override("separation", 6)
+	var b_kp1 := _mk_btn("BOSS_KAEL P1", Color("#dc2626"), Color(0.18, 0.05, 0.06, 0.96), Color("#fecaca"), Vector2(0, 28), 11)
+	b_kp1.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	b_kp1.pressed.connect(func():
+		if m != null and m.sfx != null:
+			m.sfx.set_boss_music("kael", 1)
+			_refresh_footer()
+	)
+	a9_mus_hb.add_child(b_kp1)
+	var b_kp2 := _mk_btn("BOSS_KAEL P2", Color("#b91c1c"), Color(0.24, 0.04, 0.06, 0.96), Color("#fee2e2"), Vector2(0, 28), 11)
+	b_kp2.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	b_kp2.pressed.connect(func():
+		if m != null and m.sfx != null:
+			m.sfx.set_boss_music("kael", 2)
+			_refresh_footer()
+	)
+	a9_mus_hb.add_child(b_kp2)
+	var b_kclr := _mk_btn("Clear Boss", Color("#64748b"), Color(0.08, 0.09, 0.13, 0.96), Color("#cbd5e1"), Vector2(0, 28), 11)
+	b_kclr.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	b_kclr.pressed.connect(func():
+		if m != null and m.sfx != null:
+			m.sfx.set_boss_music("")
+			_refresh_footer()
+	)
+	a9_mus_hb.add_child(b_kclr)
+	var b_c5 := _mk_btn("Ch.5 Combat Stem", Color("#f97316"), Color(0.18, 0.09, 0.03, 0.96), Color("#ffedd5"), Vector2(0, 28), 11)
+	b_c5.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	b_c5.pressed.connect(func():
+		if m != null and m.sfx != null:
+			m.sfx.set_boss_music("")
+			m.sfx.set_biome_chapter(5)
+			m.sfx.set_music_state("COMBAT", 0.8)
+			_refresh_footer()
+	)
+	a9_mus_hb.add_child(b_c5)
+	vb.add_child(a9_mus_hb)
+
+	var a9_zone_hb := HBoxContainer.new()
+	a9_zone_hb.add_theme_constant_override("separation", 6)
+	for z_spec in [
+		["", "Zone: Default"],
+		["CATHEDRAL_NAVE", "Nave"],
+		["TIGHT_GROTTO", "Grotto"],
+		["WET_CISTERN", "Cistern"],
+		["OPEN_CALDERA", "Caldera"],
+		["STONE_CHAMBER", "Chamber"],
+	]:
+		var z_id: String = str(z_spec[0])
+		var bz := _mk_btn(str(z_spec[1]), Color("#22c55e"), Color(0.05, 0.13, 0.09, 0.96), Color("#dcfce7"), Vector2(0, 26), 10)
+		bz.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		bz.pressed.connect(func(): if m != null and m.sfx != null: m.sfx.set_acoustic_zone(z_id))
+		a9_zone_hb.add_child(bz)
+	vb.add_child(a9_zone_hb)
 	return vb

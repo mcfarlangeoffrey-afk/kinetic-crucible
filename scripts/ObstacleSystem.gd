@@ -1297,11 +1297,18 @@ func step(sim_dt: float, real_dt: float) -> void:
 	_step_d3_active = (m.diorama_3d != null and m.diorama_3d.active)
 	if m.sfx != null and not m.player_ent.is_empty():
 		var pw_l: Vector2 = m.player_ent.get("wpos", _tile_center(m.player_ent.get("pos", Vector2i.ZERO))) as Vector2
+		var list_l: Vector2 = pw_l
+		var yaw_l: float = 0.0
+		if _step_d3_active and m.diorama_3d.has_method("get_audio_listener_focus_2d_and_yaw"):
+			var lf_l: Dictionary = m.diorama_3d.get_audio_listener_focus_2d_and_yaw()
+			if bool(lf_l.get("active", false)):
+				list_l = lf_l.get("wpos", pw_l) as Vector2
+				yaw_l = float(lf_l.get("yaw_deg", 0.0))
 		if not m.sfx._has_listener_wpos:
-			m.sfx.update_listener_context(pw_l, m.sfx._waterfall_dist_px, false)
-		elif m.sfx._listener_wpos.distance_squared_to(pw_l) > 4.0:
-			# Preserve RealTimeController combat/threat/waterfall_wpos context while keeping position fresh
-			m.sfx._listener_wpos = pw_l
+			m.sfx.update_listener_context(list_l, m.sfx._waterfall_dist_px, false, 0.0, false, Vector2.INF, yaw_l)
+		elif m.sfx._listener_wpos.distance_squared_to(list_l) > 4.0:
+			# Preserve RealTimeController combat/threat/waterfall_wpos context while keeping position synced with 3D camera focus
+			m.sfx._listener_wpos = list_l
 	_step_in_frame = true
 
 	for ob in m.obstacles:

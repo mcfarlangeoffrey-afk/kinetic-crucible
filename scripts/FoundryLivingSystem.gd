@@ -148,6 +148,8 @@ var _bridge_tile_to_idx: Dictionary = {}  # Vector2i -> int
 # 3. Controlled molten metal pours & slag root
 var _pour_valves: Array[Dictionary] = []
 var _active_pours: Array[Dictionary] = []
+var _pour_audio_seq: int = 0
+var _active_pour_loops: Dictionary = {}   # String slot_id -> true
 var _temp_casting_beds: Dictionary = {}   # Vector2i -> float remaining sec
 var _rooted_ents: Dictionary = {}         # String uid -> float remaining sec
 var _rooted_ent_refs: Dictionary = {}     # String uid -> Dictionary ent ref
@@ -156,6 +158,10 @@ var _rooted_ent_refs: Dictionary = {}     # String uid -> Dictionary ent ref
 var _thralls: Array[Dictionary] = []
 var _stockades: Array[Dictionary] = []
 var _thrall_bark_cd: float = 0.0
+var _thrall_work_sfx_cd: float = 1.8
+var _stockade_rattle_cd: float = 9.0
+var _thrall_gasp_sfx_cd: float = 0.0
+var _thrall_cheer_sfx_played: bool = false
 
 # 5. 3-Act escalation, steam jets & guard choreography
 var _steam_jet_origins: Array[Vector3] = []
@@ -204,14 +210,20 @@ func reset_floor(living_data: Dictionary = {}) -> void:
 	_swing_state.clear()
 	_bridges.clear()
 	_bridge_tile_to_idx.clear()
+	_stop_all_pour_loops(0.10)
 	_pour_valves.clear()
 	_active_pours.clear()
+	_pour_audio_seq = 0
 	_temp_casting_beds.clear()
 	_rooted_ents.clear()
 	_rooted_ent_refs.clear()
 	_thralls.clear()
 	_stockades.clear()
 	_thrall_bark_cd = 0.0
+	_thrall_work_sfx_cd = 1.8
+	_stockade_rattle_cd = 9.0
+	_thrall_gasp_sfx_cd = 0.0
+	_thrall_cheer_sfx_played = false
 
 	_steam_jet_origins.clear()
 	_steam_jet_dirs.clear()
@@ -231,6 +243,7 @@ func reset_floor(living_data: Dictionary = {}) -> void:
 	_rng.seed = 0x4C495631 ^ (depth_seed * 2654435761)
 	_ambient_anim_timer = _rng.randf_range(ACT1_AMBIENT_MIN_SEC, ACT1_AMBIENT_MAX_SEC)
 	_chain_sfx_timer = _rng.randf_range(CHAIN_SFX_MIN_SEC, CHAIN_SFX_MAX_SEC)
+	_stockade_rattle_cd = _rng.randf_range(8.0, 14.0)
 
 	_clear_presentation_state()
 
@@ -311,6 +324,8 @@ func step(dt: float) -> void:
 
 	if _thrall_bark_cd > 0.0:
 		_thrall_bark_cd = maxf(0.0, _thrall_bark_cd - dt)
+	if _thrall_gasp_sfx_cd > 0.0:
+		_thrall_gasp_sfx_cd = maxf(0.0, _thrall_gasp_sfx_cd - dt)
 
 	_step_hooks(dt)
 	if not _swing_state.is_empty():
@@ -700,6 +715,12 @@ func on_overseer_aggro(ent: Dictionary) -> void:
 	if d3 != null and d3.has_method("spawn_shockwave_3d"):
 		d3.call("spawn_shockwave_3d", kp, 150.0, Color(1.0, 0.62, 0.18))
 	_play_sfx_at("brute_horn", kw, -3.5, 0.92, true)
+	var sfx_ka: Node = _get_sfx()
+	if sfx_ka != null:
+		if sfx_ka.has_method("play_voice_emblem"):
+			sfx_ka.call("play_voice_emblem", "kael", kw)
+		if sfx_ka.has_method("set_boss_music"):
+			sfx_ka.call("set_boss_music", "kael", 1)
 	_add_camera_nudge(Vector2(0.0, 1.0), 4.0)
 
 
@@ -722,6 +743,11 @@ func on_overseer_slain(ent: Dictionary) -> void:
 	if lv != null and lv.has_method("set_kael_dread_ring"):
 		lv.call("set_kael_dread_ring", false, Vector3.ZERO, false, _sim_time)
 
+	if not ent.is_empty():
+		_play_cue_at("kael_death_groan", _ent_wpos(ent), {"force": true})
+	var sfx_ks: Node = _get_sfx()
+	if sfx_ks != null and sfx_ks.has_method("set_boss_music"):
+		sfx_ks.call("set_boss_music", "")
 	_shift_thralls_to_cheer()
 	_check_act3_unsealed()
 
@@ -1594,8 +1620,8 @@ func _start_crane_swing(hook_idx: int, actor: Dictionary) -> bool:
 	if m.has_method("play_entity_foundry_action"):
 		m.call("play_entity_foundry_action", actor, "Zipline_Hang", 0.06, SWING_DURATION_SEC)
 
-	_play_sfx("dash_whip", -5.5)
-	_play_sfx_at("passby_heavy", hw, -5.0)
+	_play_cue_at("crane_hook_latch", hw, {"spatial": true, "force": is_player})
+	_play_cue_at("crane_swing_arc", hw, {"spatial": false, "force": is_player})
 	if is_player:
 		_mark_player_acted(land_tile, 2)
 	return true
@@ -1749,7 +1775,7 @@ func _finish_crane_swing() -> void:
 	if d3 != null and d3.has_method("spawn_shockwave_3d"):
 		d3.call("spawn_shockwave_3d", land_tile, 120.0, Color(1.0, 0.82, 0.38))
 
-	_play_sfx_at("iron_land", land_w, -4.0, 0.92)
+	_play_cue_at("crane_drop_slam", land_w, {"spatial": true, "force": is_player, "elev_delta": _elev_delta_from_player(land_tile)})
 	_trigger_hitstop(SWING_SLAM_HITSTOP_SEC)
 	_add_camera_nudge(dir2, 5.5)
 	_register_combo("CRANE DROP SLAM!")
@@ -1870,7 +1896,7 @@ func _damage_bridge_span(span_idx: int, dmg: int, impact_tile: Vector2i, _reason
 	br["impact_tile"] = impact_tile
 
 	_play_sfx_at("rope_snap", imp_w, -4.0)
-	_play_sfx_at("wood_crack", imp_w, -5.0, 0.85)
+	_play_cue_at("bridge_groan_telegraph", imp_w, {"spatial": true, "force": true, "elev_delta": _elev_delta_from_player(impact_tile)})
 	var vfx_n: Node3D = _get_wow_vfx()
 	if vfx_n != null and vfx_n.has_method("spawn_spark_burst"):
 		vfx_n.call("spawn_spark_burst", imp3, Vector3.UP, 14, Color(1.0, 0.78, 0.32))
@@ -2040,7 +2066,7 @@ func _snap_bridge_tile(br: Dictionary, bp: Vector2i) -> void:
 		vfx_n.call("spawn_spark_burst", bp3, Vector3(0.0, 0.6, 0.0), 8, Color(0.82, 0.62, 0.36))
 
 	if snapped.size() > 1:
-		_play_sfx_at("wood_crack", _grid_to_world(bp), -6.5, 0.92 + float(snapped.size()) * 0.04)
+		_play_cue_at("bridge_plank_snap", _grid_to_world(bp), {"spatial": true, "pitch_mult": 0.92 + float(snapped.size()) * 0.04, "elev_delta": _elev_delta_from_player(bp)})
 
 	# Dump standing entities on bp
 	var candidates: Array = _get_entities().duplicate()
@@ -2149,6 +2175,8 @@ func _trigger_pour(valve_idx: int) -> bool:
 	if strip.is_empty():
 		strip.append(cp)
 
+	var pour_slot: String = "_molten_pour_%d" % _pour_audio_seq
+	_pour_audio_seq += 1
 	_active_pours.append({
 		"valve_idx": valve_idx,
 		"chand_idx": ci,
@@ -2158,11 +2186,13 @@ func _trigger_pour(valve_idx: int) -> bool:
 		"phase": "TELEGRAPH",
 		"t": 0.0,
 		"hit_ids": {},
+		"loop_slot": pour_slot,
 	})
 
 	var vw: Vector2 = pv["world_2d"] as Vector2
 	_play_sfx_at("machinery_latch", vw, -4.5)
 	_play_sfx_at("brass_clutch", vw, -5.0)
+	_play_cue_at("pour_valve_telegraph", _grid_to_world(cp), {"spatial": true, "force": true, "elev_delta": _elev_delta_from_player(cp)})
 	_mark_player_acted(cp, 2)
 	notify_combat_noise(cp, 9.0)
 	return true
@@ -2185,6 +2215,7 @@ func _step_pours(dt: float) -> void:
 		var cp: Vector2i = pr["center_tile"] as Vector2i
 		var cw: Vector2 = _grid_to_world(cp)
 
+		var p_slot: String = str(pr.get("loop_slot", "_molten_pour_%d" % pi))
 		if phase == "TELEGRAPH":
 			if t_now >= POUR_TELEGRAPH_SEC:
 				pr["phase"] = "POURING"
@@ -2194,12 +2225,20 @@ func _step_pours(dt: float) -> void:
 				_play_sfx_at("bellows_overstoke", cw, -4.0)
 				_play_sfx_at("acid_sizzle", cw, -5.0)
 				_play_sfx_at("steam_l", cw, -5.5)
+				var sfx_ps: Node = _get_sfx()
+				if sfx_ps != null and sfx_ps.has_method("upsert_loop"):
+					sfx_ps.call("upsert_loop", p_slot, "loop_molten_pour", cw, -9.5, 1.0, true, "World_SFX")
+					_active_pour_loops[p_slot] = true
 				_spawn_pour_casting_beds(pr["strip_tiles"] as Array[Vector2i])
 				_trigger_chain_sway(_tile_to_3d(cp, 1.5), 0.65)
 				_add_shake(4.2)
 			continue
 
-		# POURING phase: hit each enemy in strip once per pour
+		# POURING phase: keep spatial molten-pour loop alive and hit each enemy in strip once per pour
+		var sfx_pr: Node = _get_sfx()
+		if sfx_pr != null and sfx_pr.has_method("upsert_loop"):
+			sfx_pr.call("upsert_loop", p_slot, "loop_molten_pour", cw, -9.5, 1.0, true, "World_SFX")
+			_active_pour_loops[p_slot] = true
 		var strip: Array[Vector2i] = pr["strip_tiles"] as Array[Vector2i]
 		var hit_ids: Dictionary = pr["hit_ids"] as Dictionary
 		var ents_copy: Array = _get_entities().duplicate()
@@ -2218,6 +2257,9 @@ func _step_pours(dt: float) -> void:
 			_apply_pour_hit(e, cw, vfx_n)
 
 		if t_now >= POUR_DURATION_SEC:
+			if sfx_pr != null and sfx_pr.has_method("stop_loop"):
+				sfx_pr.call("stop_loop", p_slot, 0.16)
+			_active_pour_loops.erase(p_slot)
 			var vi: int = int(pr["valve_idx"])
 			if vi >= 0 and vi < _pour_valves.size():
 				_pour_valves[vi]["pouring"] = false
@@ -2308,8 +2350,7 @@ func _apply_pour_hit(e: Dictionary, center_w: Vector2, vfx_n: Node3D) -> void:
 				vfx_n.call("spawn_spark_burst", e3 + Vector3(0.0, 0.85, 0.0), Vector3.UP, 24, Color(1.0, 0.72, 0.22))
 			if vfx_n.has_method("spawn_bell_ring"):
 				vfx_n.call("spawn_bell_ring", e3 + Vector3(0.0, 0.30, 0.0), Color(1.0, 0.52, 0.14, 0.92))
-		_play_sfx_at("iron_land", ew, -3.5, 0.78)
-		_play_sfx_at("shield_shatter", ew, -4.5, 0.85)
+		_play_cue_at("slag_encase_lock", ew, {"spatial": true, "force": true, "elev_delta": _elev_delta_from_player(ep)})
 
 		var kael: Dictionary = _find_living_overseer()
 		if not kael.is_empty():
@@ -2387,7 +2428,8 @@ func _free_stockade(stockade_idx: int) -> bool:
 	var st_w: Vector2 = st["world_2d"] as Vector2
 	var st_3: Vector3 = st["world_3d"] as Vector3
 
-	_play_sfx_at("shield_shatter", st_w, -4.5, 1.15)
+	_play_cue_at("stockade_chain_snap", st_w, {"spatial": true, "force": true, "elev_delta": _elev_delta_from_player(st_tile)})
+	_play_cue_at("thrall_relief", st_w, {"spatial": true, "elev_delta": _elev_delta_from_player(st_tile)})
 	var vfx_n: Node3D = _get_wow_vfx()
 	if vfx_n != null and vfx_n.has_method("spawn_spark_burst"):
 		vfx_n.call("spawn_spark_burst", st_3 + Vector3(0.0, 0.9, 0.0), Vector3.UP, 18, Color(1.0, 0.86, 0.40))
@@ -2415,6 +2457,7 @@ func _free_stockade(stockade_idx: int) -> bool:
 			th["path"] = _compute_thrall_path(cur_t, th["safe_corner"] as Vector2i, elev_f)
 			th["path_idx"] = 0
 		var freed_line: String = THRALL_FREED_LINES[stockade_idx % THRALL_FREED_LINES.size()]
+		_thrall_gasp_sfx_cd = maxf(_thrall_gasp_sfx_cd, 2.0)
 		_try_thrall_bark(th, freed_line)
 
 	if not bool(st.get("heal_granted", false)):
@@ -2435,12 +2478,29 @@ func _free_stockade(stockade_idx: int) -> bool:
 func _step_thralls(dt: float) -> void:
 	# Gather living enemy 2D world positions once per frame
 	var enemy_wpos: Array[Vector2] = []
+	var any_hostile: bool = false
 	for e_v in _get_entities():
 		if not (e_v is Dictionary):
 			continue
 		var e: Dictionary = e_v as Dictionary
 		if str(e.get("kind", "")) == "MONSTER" and int(e.get("hp", 0)) > 0 and not bool(e.get("dead_handled", false)):
 			enemy_wpos.append(_ent_wpos(e))
+			if str(e.get("alert", "UNWARY")) == "HOSTILE":
+				any_hostile = true
+
+	var pe_th: Dictionary = _get_player_ent()
+	var has_pl_th: bool = not pe_th.is_empty() and int(pe_th.get("hp", 0)) > 0
+	var pw_th: Vector2 = _ent_wpos(pe_th) if has_pl_th else Vector2.ZERO
+	_thrall_work_sfx_cd -= dt
+	_stockade_rattle_cd -= dt
+	var want_work_sfx: bool = has_pl_th and not any_hostile and _thrall_work_sfx_cd <= 0.0
+	var want_rattle_sfx: bool = has_pl_th and not any_hostile and _stockade_rattle_cd <= 0.0
+	var best_work_cue: String = ""
+	var best_work_w: Vector2 = Vector2.ZERO
+	var best_work_d2: float = 420.0 * 420.0
+	var found_shack: bool = false
+	var best_shack_w: Vector2 = Vector2.ZERO
+	var best_shack_d2: float = 360.0 * 360.0
 
 	var crouch_px_sq: float = (THRALL_GUARD_CROUCH_TILES * TILE_SIZE) * (THRALL_GUARD_CROUCH_TILES * TILE_SIZE)
 	var stairs_t: Vector2i = _as_vec2i(m.get("stairs_pos"))
@@ -2459,6 +2519,12 @@ func _step_thralls(dt: float) -> void:
 		if bool(th.get("shackled", false)):
 			th["crouched"] = true
 			th["state"] = "COWER"
+			if want_rattle_sfx:
+				var sd2: float = tw.distance_squared_to(pw_th)
+				if sd2 < best_shack_d2:
+					best_shack_d2 = sd2
+					best_shack_w = tw
+					found_shack = true
 			continue
 
 		if victory:
@@ -2507,6 +2573,31 @@ func _step_thralls(dt: float) -> void:
 		else:
 			# WORK
 			th["crouched"] = guard_near
+			if want_work_sfx and not guard_near:
+				var wd2: float = tw.distance_squared_to(pw_th)
+				if wd2 < best_work_d2:
+					var role_s: String = str(th.get("role", ""))
+					var w_cue: String = ""
+					match role_s:
+						"shovel": w_cue = "thrall_shovel"
+						"hammer": w_cue = "thrall_hammer"
+						"haul": w_cue = "thrall_haul"
+						"sweep": w_cue = "thrall_sweep"
+					if not w_cue.is_empty():
+						best_work_d2 = wd2
+						best_work_w = tw
+						best_work_cue = w_cue
+
+	if found_shack:
+		_stockade_rattle_cd = _rng.randf_range(8.0, 14.0)
+		_play_cue_at("stockade_chain_rattle", best_shack_w, {"spatial": true, "bus": &"Foley", "gain_db": -6.0})
+	elif want_rattle_sfx:
+		_stockade_rattle_cd = 1.0
+	if not best_work_cue.is_empty():
+		_thrall_work_sfx_cd = _rng.randf_range(2.2, 3.6)
+		_play_cue_at(best_work_cue, best_work_w, {"spatial": true, "bus": &"Foley", "gain_db": -4.0})
+	elif want_work_sfx:
+		_thrall_work_sfx_cd = 0.5
 
 
 func _advance_thrall_along_path(th: Dictionary, step_px: float) -> bool:
@@ -2541,14 +2632,23 @@ func _advance_thrall_along_path(th: Dictionary, step_px: float) -> bool:
 
 func _shift_thralls_to_cheer() -> void:
 	var stairs_t: Vector2i = _as_vec2i(m.get("stairs_pos"))
+	var cheer_w: Vector2 = Vector2.ZERO
+	var has_cheer: bool = false
 	for th: Dictionary in _thralls:
 		if not bool(th.get("active", false)) or bool(th.get("shackled", false)):
 			continue
 		th["state"] = "CHEER"
 		th["crouched"] = false
 		th["returning"] = false
+		var tw_c: Vector2 = th["wpos"] as Vector2
+		if not has_cheer:
+			cheer_w = tw_c
+			has_cheer = true
 		if stairs_t != Vector2i(-1, -1):
-			th["yaw"] = _yaw_toward_tile(_world_to_grid(th["wpos"] as Vector2), stairs_t)
+			th["yaw"] = _yaw_toward_tile(_world_to_grid(tw_c), stairs_t)
+	if has_cheer and not _thrall_cheer_sfx_played:
+		_thrall_cheer_sfx_played = true
+		_play_cue_at("thrall_relief", cheer_w, {"spatial": true})
 
 
 func _try_thrall_bark(th: Dictionary, text: String) -> bool:
@@ -2556,10 +2656,13 @@ func _try_thrall_bark(th: Dictionary, text: String) -> bool:
 		return false
 	_thrall_bark_cd = THRALL_BARK_GLOBAL_CD_SEC
 	var ui_n: Control = _get_wow_ui()
+	var tw: Vector2 = th["wpos"] as Vector2
 	if ui_n != null and ui_n.has_method("show_bark"):
-		var tw: Vector2 = th["wpos"] as Vector2
 		var t3: Vector3 = _wpos_to_3d(tw, _elev_to_y(int(th.get("elev", 1))), 1.75)
 		ui_n.call("show_bark", str(th["id"]), text, tw, t3, "thrall", 2.2, {})
+	if str(th.get("state", "")) == "FLEE" and not bool(th.get("returning", false)) and _thrall_gasp_sfx_cd <= 0.0:
+		_thrall_gasp_sfx_cd = 2.8
+		_play_cue_at("thrall_gasp", tw, {"spatial": true, "gain_db": -2.5})
 	return true
 
 
@@ -2586,8 +2689,10 @@ func _advance_to_act2() -> void:
 	if entering:
 		_act = ActState.ACT_2_OVERSTOKE
 	var d3: Node3D = _get_diorama()
-	if entering and d3 != null and d3.has_method("set_foundry_act"):
-		d3.call("set_foundry_act", ActState.ACT_2_OVERSTOKE)
+	if entering:
+		_play_cue_at("act2_overstoke_surge", Vector2.ZERO, {"spatial": false, "force": true})
+		if d3 != null and d3.has_method("set_foundry_act"):
+			d3.call("set_foundry_act", ActState.ACT_2_OVERSTOKE)
 	var vfx_n: Node3D = _get_wow_vfx()
 	if vfx_n != null:
 		if vfx_n.has_method("set_act2_ash_boost"):
@@ -2618,6 +2723,7 @@ func _check_act3_unsealed(force_no_locks: bool = false) -> void:
 			d3.call("set_foundry_act", ActState.ACT_3_UNSEALED)
 		if d3.has_method("trigger_act3_breath"):
 			d3.call("trigger_act3_breath")
+	_play_cue_at("act3_crucible_breath", Vector2.ZERO, {"spatial": false, "force": true, "gain_db": 1.0})
 
 	if DisplayServer.get_name() != "headless":
 		_slowmo_active = true
@@ -2683,6 +2789,15 @@ func _step_act_choreography(dt: float) -> void:
 		var rig: Node = _get_entity_rig3d(pick)
 		if rig != null and rig.has_method("play_foundry_action"):
 			rig.call("play_foundry_action", clip, 0.14, 2.4)
+	var pe_ch: Dictionary = _get_player_ent()
+	if not pe_ch.is_empty() and int(pe_ch.get("hp", 0)) > 0:
+		var pick_w: Vector2 = _ent_wpos(pick)
+		if pick_w.distance_squared_to(_ent_wpos(pe_ch)) < 340.0 * 340.0:
+			var pick_p: Vector2i = _as_vec2i(pick.get("pos", Vector2i.ZERO))
+			if clip == "Guard_Check_Gauge":
+				_play_cue_at("guard_gauge_tap", pick_w, {"spatial": true, "bus": &"Foley", "elev_delta": _elev_delta_from_player(pick_p)})
+			elif clip == "Guard_Heft_Keg":
+				_play_cue_at("guard_keg_heft", pick_w, {"spatial": true, "bus": &"Foley", "elev_delta": _elev_delta_from_player(pick_p)})
 
 
 func _step_kael_drama(dt: float) -> void:
@@ -2744,7 +2859,10 @@ func _check_kael_phase2(kael: Dictionary) -> void:
 
 	_trigger_hitstop(KAEL_PHASE2_HITSTOP_SEC)
 	_play_sfx_at("shield_shatter", kw, -3.0, 0.85, true)
-	_play_sfx_at("brute_horn", kw, -3.0, 0.86, true)
+	_play_cue_at("kael_phase2_roar", kw, {"force": true})
+	var sfx_p2: Node = _get_sfx()
+	if sfx_p2 != null and sfx_p2.has_method("set_boss_music"):
+		sfx_p2.call("set_boss_music", "kael", 2)
 	_add_camera_nudge(Vector2(0.0, 1.0), 6.0)
 	_add_shake(6.5)
 
@@ -3746,3 +3864,26 @@ func _play_sfx_at(cue_id: String, wpos: Vector2, vol_db: float = -6.5, pitch: fl
 	var sfx_n: Node = _get_sfx()
 	if sfx_n != null and sfx_n.has_method("play_at"):
 		sfx_n.call("play_at", cue_id, wpos, vol_db, pitch, force)
+
+
+func _play_cue_at(cue_id: String, wpos: Vector2, opts: Dictionary = {}) -> void:
+	var sfx_n: Node = _get_sfx()
+	if sfx_n != null and sfx_n.has_method("play_cue"):
+		sfx_n.call("play_cue", cue_id, wpos, opts)
+
+
+func _stop_all_pour_loops(fade_sec: float = 0.14) -> void:
+	if _active_pour_loops.is_empty():
+		return
+	var sfx_n: Node = _get_sfx()
+	if sfx_n != null and sfx_n.has_method("stop_loop"):
+		for sid_v in _active_pour_loops.keys():
+			sfx_n.call("stop_loop", str(sid_v), fade_sec)
+	_active_pour_loops.clear()
+
+
+func _elev_delta_from_player(tile: Vector2i) -> int:
+	var pe: Dictionary = _get_player_ent()
+	if pe.is_empty():
+		return 0
+	return _get_elev(tile) - _get_elev(_as_vec2i(pe.get("pos", tile)))

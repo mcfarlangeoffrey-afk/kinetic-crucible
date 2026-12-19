@@ -1,19 +1,23 @@
 class_name FoundryThralls3D
 extends Node3D
 
-## Batched 3D presentation module for Ch. V Foundry Campaign 2 ("Living Crucible").
-## Budgets: 0 OmniLight3Ds, EXACTLY 1 MeshInstance3D (FoundryKaelDreadRingMI),
-## EXACTLY 4 MultiMeshInstance3Ds (FoundryThrallsMM3D, FoundryStockadesMM3D,
-## FoundryCraneHooksMM3D, FoundryPourCurtainMM3D).
-## All 5 nodes use cast_shadow = OFF, layers = 2, visibility_range_end = 0.0,
-## explicit names, tight custom_aabb around visible instances, and visible = false
-## when empty or on non-Foundry floors. Zero preload of Main.gd, zero SceneTreeTimers.
+## 3D presentation module for Ch. V Foundry Living Crucible (Campaign 3 AAA).
+## Budgets: 0 OmniLight3Ds, 3 direct MeshInstance3Ds (FoundryKaelDreadRingMI,
+## FoundryStockadeMI_0..1) + up to 6 nested single-surface rigged thrall
+## MeshInstance3Ds (FoundryThrallRig_0..5, lazy-instantiated on Foundry only),
+## 5 MultiMeshInstance3Ds (FoundryThrallsMM3D [hidden fallback],
+## FoundryStockadesMM3D [hidden empty safe node], FoundryCraneHooksMM3D,
+## FoundryPourCurtainMM3D, FoundryThrallToolsMM3D [batched 4-slot worker shovels]).
+## All visual nodes use cast_shadow = OFF, layers = 2, visibility_range_end = 0.0,
+## explicit names, and visible = false when empty or on non-Foundry floors.
+## Zero preload of Main.gd, strictly outside m.entities.
 
 const TILE_3D: float = 2.0
 const ZERO_BASIS: Basis = Basis(Vector3.ZERO, Vector3.ZERO, Vector3.ZERO)
 const TINY_AABB: AABB = AABB(Vector3.ZERO, Vector3(0.1, 0.1, 0.1))
 
 const MAX_THRALLS: int = 6
+const MAX_THRALL_TOOLS: int = 4
 const MAX_STOCKADES: int = 2
 const MAX_CRANE_HOOKS: int = 3
 const MAX_POUR_FX: int = 24
@@ -27,11 +31,43 @@ const HOOK_CRADLE_DROP: float = 1.05
 const RIDER_GRIP_HEIGHT: float = 1.75
 
 const THRALL_GLB_PATH: String = "res://models/foundry/foundry_thrall.glb"
+const THRALL_RIGGED_GLB_PATH: String = "res://models/foundry/foundry_thrall_rigged.glb"
+const THRALL_SHOVEL_GLB_PATH: String = "res://models/foundry/foundry_thrall_shovel.glb"
+const THRALL_ANIMS_GLB_PATH: String = "res://models/animations/foundry_thrall_anims.glb"
+const HUMANOID_ANIMS_GLB_PATH: String = "res://models/animations/humanoid_aaa_anims.glb"
 const STOCKADE_GLB_PATH: String = "res://models/foundry/foundry_stockade.glb"
 const CRANE_HOOK_GLB_PATH: String = "res://models/foundry/foundry_crane_hook.glb"
 const GROUNDED_PBR_SHADER_PATH: String = "res://shaders/diorama_3d_grounded_pbr.gdshader"
 
+const THRALL_ALBEDO_PATH: String = "res://art/pbr3d/foundry_thrall_albedo.png"
+const THRALL_NORMAL_PATH: String = "res://art/pbr3d/foundry_thrall_normal.png"
+const THRALL_ORM_PATH: String = "res://art/pbr3d/foundry_thrall_orm.png"
+const TRIM_ALBEDO_PATH: String = "res://art/pbr3d/foundry_trim_albedo.png"
+const TRIM_NORMAL_PATH: String = "res://art/pbr3d/foundry_trim_normal.png"
+const TRIM_ORM_PATH: String = "res://art/pbr3d/foundry_trim_orm.png"
+
+const THRALL_REF_HIPS_Y: float = 0.7543
+const HUMANOID_REF_HIPS_Y_FALLBACK: float = 1.1370
+const THRALL_ANIM_LIB: StringName = &"thrall"
+# Seats shackled thrall boots on the stockade base plank (y~0.04) and pushes wrists (z~+0.44)
+# cleanly through the yoke board (z in [-0.085, +0.085], y in [0.90, 1.20]) facing +Z.
+const SHACKLED_LOCAL_OFFSET: Vector3 = Vector3(0.0, 0.04, -0.38)
+# Aligns foundry_thrall_shovel.glb (grip at origin, shaft along +-Y, blade toward -Y)
+# in handslot.r so both handle and blade stay strictly forward of the torso (-hs.X = +Z)
+# through the full Thrall_Work_Shovel dig/heave arc (zero torso/back clipping).
+const SHOVEL_LOCAL_POS: Vector3 = Vector3(-0.09, -0.18, 0.0)
+const SHOVEL_LOCAL_ROT_DEG: Vector3 = Vector3(0.0, 0.0, -10.0)
+# R2 [R1-B7] lifted foundry_trim PBR values so dark-interior iron/brass stays readable
+const TRIM_LIFT_ALBEDO: Color = Color(1.22, 1.20, 1.18, 1.0)
+const TRIM_LIFT_METALLIC: float = 0.64
+const TRIM_LIFT_EDGE_WEAR: float = 0.36
+const TRIM_LIFT_RIM: float = 0.22
+const TRIM_LIFT_GI: float = 0.42
+
 static var _glb_mesh_cache: Dictionary = {}
+static var _thrall_anim_lib_cache: Dictionary = {}
+static var _thrall_anim_flee_clip: String = ""
+static var _thrall_anim_flee_note: String = ""
 static var _shared_dread_ring_shader: Shader = null
 static var _shared_pour_fx_shader: Shader = null
 static var _shared_dread_quad: QuadMesh = null
@@ -45,12 +81,25 @@ var _map_size_3d: Vector2 = Vector2(96.0, 72.0)
 
 var _dread_ring_mi: MeshInstance3D = null
 var _dread_ring_mat: ShaderMaterial = null
+var _stockade_mis: Array[MeshInstance3D] = []
 
 var _thralls_mmi: MultiMeshInstance3D = null
 var _stockades_mmi: MultiMeshInstance3D = null
 var _crane_hooks_mmi: MultiMeshInstance3D = null
 var _pour_curtain_mmi: MultiMeshInstance3D = null
+var _thrall_tools_mmi: MultiMeshInstance3D = null
 var _pour_fx_mat: ShaderMaterial = null
+
+var _thrall_rigs: Array[Dictionary] = []
+var _thrall_rigs_attempted: bool = false
+var _using_rigged_thralls: bool = false
+var _thrall_rig_mat: Material = null
+var _thrall_tool_ready: bool = false
+var _thrall_shovel_checked: bool = false
+var _thrall_tool_mesh: Mesh = null
+var _thrall_tool_mat: Material = null
+var _shovel_local_xf: Transform3D = Transform3D.IDENTITY
+var _tools_vis: int = 0
 
 var _thrall_mesh_is_glb: bool = false
 var _thrall_mesh_ready: bool = false
@@ -60,6 +109,7 @@ var _crane_hook_mesh_is_glb: bool = false
 var _crane_hook_mesh_ready: bool = false
 
 var _pbr_mat_by_key: Dictionary = {}
+var _tex_cache: Dictionary = {}
 var _bound_gi_tex: Texture2D = null
 var _stockade_was_freed: Dictionary = {}
 
@@ -89,9 +139,32 @@ func _ready() -> void:
 
 
 func _exit_tree() -> void:
-	_unbind_gi_textures()
+	_unbind_all_pbr_textures()
 	clear_all()
+	for entry in _thrall_rigs:
+		var mi_v: Variant = entry.get("mi", null)
+		if is_instance_valid(mi_v) and mi_v is MeshInstance3D:
+			(mi_v as MeshInstance3D).material_override = null
+		var ap_v: Variant = entry.get("ap", null)
+		if is_instance_valid(ap_v) and ap_v is AnimationPlayer:
+			var ap := ap_v as AnimationPlayer
+			ap.stop()
+			ap.active = false
+	_thrall_rigs.clear()
+	_thrall_rigs_attempted = false
+	_using_rigged_thralls = false
+	_thrall_rig_mat = null
+	_thrall_tool_ready = false
+	_thrall_shovel_checked = false
+	_thrall_tool_mesh = null
+	_thrall_tool_mat = null
+	_tools_vis = 0
+	for smi in _stockade_mis:
+		if is_instance_valid(smi) and smi is MeshInstance3D:
+			smi.mesh = null
+			smi.material_override = null
 	_pbr_mat_by_key.clear()
+	_tex_cache.clear()
 	_dread_ring_mat = null
 	_pour_fx_mat = null
 	_renderer = null
@@ -120,6 +193,7 @@ func setup(renderer: Node3D, m: Node2D, is_foundry: bool) -> void:
 		_map_size_3d = Vector2(96.0, 72.0)
 
 	if _is_foundry:
+		_thrall_shovel_checked = false
 		_ensure_all_prop_meshes()
 		_refresh_gi_binding(true)
 	else:
@@ -129,6 +203,7 @@ func setup(renderer: Node3D, m: Node2D, is_foundry: bool) -> void:
 func clear_all() -> void:
 	_unbind_gi_textures()
 	_thralls_vis = 0
+	_tools_vis = 0
 	_stockades_vis = 0
 	_hooks_vis = 0
 	_pour_vis = 0
@@ -151,21 +226,110 @@ func sync_thralls(thralls: Array, anim_time: float) -> void:
 		_thralls_vis = 0
 		_thrall_transforms.clear()
 		_hide_mmi(_thralls_mmi)
+		_hide_thrall_rigs()
 		return
 
 	_ensure_thrall_mesh()
 	_refresh_gi_binding(false)
 
-	var mm: MultiMesh = _thralls_mmi.multimesh
 	var t_safe: float = anim_time if is_finite(anim_time) else 0.0
-	var vis_cnt: int = 0
+	_thrall_transforms.clear()
+
+	if _using_rigged_thralls and _thrall_rigs.size() >= MAX_THRALLS:
+		_hide_mmi(_thralls_mmi)
+		var vis_cnt: int = 0
+		var rig_wants_tool: Array[bool] = []
+		for raw_t in thralls:
+			if vis_cnt >= MAX_THRALLS:
+				break
+			if not (raw_t is Dictionary):
+				continue
+			var td: Dictionary = raw_t as Dictionary
+			if not bool(td.get("active", false)):
+				continue
+			var wp_v: Variant = td.get("world_3d", Vector3.ZERO)
+			if not (wp_v is Vector3):
+				continue
+			var wp: Vector3 = wp_v as Vector3
+			if not wp.is_finite():
+				continue
+
+			var yaw_v: Variant = td.get("yaw", 0.0)
+			var yaw: float = float(yaw_v) if (yaw_v is float or yaw_v is int) else 0.0
+			if not is_finite(yaw):
+				yaw = 0.0
+			var role: String = str(td.get("role", "shovel")).strip_edges().to_lower()
+			var st_str: String = str(td.get("state", "WORK")).strip_edges().to_upper()
+			var ph_v: Variant = td.get("phase", 0.0)
+			var phase: float = float(ph_v) if (ph_v is float or ph_v is int) else 0.0
+			if not is_finite(phase):
+				phase = 0.0
+			var crouched: bool = bool(td.get("crouched", false))
+			var is_shackled: bool = (role == "shackled") or bool(td.get("shackled", false))
+			var wants_tool: bool = (not is_shackled) and (st_str == "WORK") and (not crouched)
+			rig_wants_tool.append(wants_tool)
+
+			var rig_basis := Basis(Vector3.UP, yaw)
+			var rig_pos: Vector3 = wp + rig_basis * SHACKLED_LOCAL_OFFSET if is_shackled else wp
+			var xf := Transform3D(rig_basis, rig_pos)
+			_thrall_transforms.append(xf)
+
+			var entry: Dictionary = _thrall_rigs[vis_cnt]
+			var root_v: Variant = entry.get("root", null)
+			var ap_v: Variant = entry.get("ap", null)
+			if is_instance_valid(root_v) and root_v is Node3D:
+				var rig_root := root_v as Node3D
+				rig_root.transform = xf
+				rig_root.visible = true
+			if is_instance_valid(ap_v) and ap_v is AnimationPlayer:
+				var ap := ap_v as AnimationPlayer
+				var spec: Array = _pick_thrall_clip_spec(role, st_str, crouched, is_shackled)
+				var full_clip: String = str(spec[0])
+				var spd: float = float(spec[1])
+				var was_vis: bool = bool(entry.get("was_vis", false))
+				var cur_clip: String = str(entry.get("cur_clip", ""))
+				var cur_spd: float = float(entry.get("cur_speed", 1.0))
+				if not ap.active:
+					ap.active = true
+				if ap.has_animation(full_clip):
+					if not was_vis:
+						ap.speed_scale = spd
+						ap.play(full_clip, 0.0)
+						var anim_res: Animation = ap.get_animation(full_clip)
+						var anim_len: float = anim_res.length if anim_res != null else 0.0
+						if anim_len > 0.01:
+							ap.seek(fposmod(phase * 0.73 + float(vis_cnt) * 0.41, anim_len), true)
+						var sk_v: Variant = entry.get("skel", null)
+						if is_instance_valid(sk_v) and sk_v is Skeleton3D:
+							(sk_v as Skeleton3D).force_update_all_bone_transforms()
+					elif cur_clip != full_clip:
+						ap.speed_scale = spd
+						ap.play(full_clip, 0.20)
+					elif not is_equal_approx(cur_spd, spd):
+						ap.speed_scale = spd
+					elif not ap.is_playing():
+						ap.speed_scale = spd
+						ap.play(full_clip, 0.0)
+					entry["cur_clip"] = full_clip
+					entry["cur_speed"] = spd
+				entry["was_vis"] = true
+			vis_cnt += 1
+
+		for i in range(vis_cnt, _thrall_rigs.size()):
+			_hide_thrall_rig_entry(_thrall_rigs[i])
+		_sync_thrall_tools(rig_wants_tool)
+		_thralls_vis = vis_cnt
+		return
+
+	_hide_thrall_rigs()
+	var mm: MultiMesh = _thralls_mmi.multimesh
+	var vis_cnt_fb: int = 0
 	var has_bounds: bool = false
 	var b_min := Vector3.ZERO
 	var b_max := Vector3.ZERO
-	_thrall_transforms.clear()
 
 	for raw_t in thralls:
-		if vis_cnt >= MAX_THRALLS:
+		if vis_cnt_fb >= MAX_THRALLS:
 			break
 		if not (raw_t is Dictionary):
 			continue
@@ -191,12 +355,12 @@ func sync_thralls(thralls: Array, anim_time: float) -> void:
 			phase = 0.0
 		var crouched: bool = bool(td.get("crouched", false))
 
-		var xf: Transform3D = _compute_thrall_xform(wp, yaw, role, st_str, phase, crouched, t_safe)
-		mm.set_instance_transform(vis_cnt, xf)
-		_thrall_transforms.append(xf)
+		var xf_fb: Transform3D = _compute_thrall_xform(wp, yaw, role, st_str, phase, crouched, t_safe)
+		mm.set_instance_transform(vis_cnt_fb, xf_fb)
+		_thrall_transforms.append(xf_fb)
 
-		var p_min := Vector3(xf.origin.x - 0.65, xf.origin.y - 0.15, xf.origin.z - 0.65)
-		var p_max := Vector3(xf.origin.x + 0.65, xf.origin.y + 1.85, xf.origin.z + 0.65)
+		var p_min := Vector3(xf_fb.origin.x - 0.65, xf_fb.origin.y - 0.15, xf_fb.origin.z - 0.65)
+		var p_max := Vector3(xf_fb.origin.x + 0.65, xf_fb.origin.y + 1.85, xf_fb.origin.z + 0.65)
 		if not has_bounds:
 			b_min = p_min
 			b_max = p_max
@@ -204,33 +368,103 @@ func sync_thralls(thralls: Array, anim_time: float) -> void:
 		else:
 			b_min = b_min.min(p_min)
 			b_max = b_max.max(p_max)
-		vis_cnt += 1
+		vis_cnt_fb += 1
 
-	for i in range(vis_cnt, MAX_THRALLS):
+	for i in range(vis_cnt_fb, MAX_THRALLS):
 		mm.set_instance_transform(i, Transform3D(ZERO_BASIS, Vector3.ZERO))
 
-	_thralls_vis = vis_cnt
-	mm.visible_instance_count = vis_cnt
-	_thralls_mmi.visible = (vis_cnt > 0)
+	_thralls_vis = vis_cnt_fb
+	mm.visible_instance_count = vis_cnt_fb
+	_thralls_mmi.visible = (vis_cnt_fb > 0)
 	_thralls_mmi.custom_aabb = _make_valid_aabb(b_min, b_max) if has_bounds else TINY_AABB
+
+
+func _pick_thrall_clip_spec(role: String, st_str: String, crouched: bool, is_shackled: bool) -> Array:
+	if is_shackled:
+		return ["thrall/Thrall_Shackled_Idle", 1.12 if crouched else 1.0]
+	match st_str:
+		"CHEER":
+			return ["thrall/Thrall_Cheer", 1.0]
+		"FLEE":
+			if _thrall_anim_flee_clip != "" and _thrall_anim_flee_clip != "Thrall_Cower":
+				return ["thrall/" + _thrall_anim_flee_clip, 1.10]
+			return ["thrall/Thrall_Cower", 1.6]
+		"COWER":
+			return ["thrall/Thrall_Cower", 1.0]
+		_:
+			if crouched:
+				return ["thrall/Thrall_Cower", 0.92]
+			match role:
+				"hammer":
+					return ["thrall/Thrall_Work_Shovel", 1.18]
+				"haul":
+					return ["thrall/Thrall_Work_Shovel", 0.82]
+				"sweep":
+					return ["thrall/Thrall_Work_Shovel", 0.94]
+				_:
+					return ["thrall/Thrall_Work_Shovel", 1.0]
+
+
+func _sync_thrall_tools(rig_wants_tool: Array[bool]) -> void:
+	if not _thrall_tool_ready or not is_instance_valid(_thrall_tools_mmi) or _thrall_tools_mmi.multimesh == null:
+		_hide_thrall_tools()
+		return
+	var mm: MultiMesh = _thrall_tools_mmi.multimesh
+	var vis_n: int = 0
+	var has_bounds: bool = false
+	var b_min := Vector3.ZERO
+	var b_max := Vector3.ZERO
+	for ri in range(rig_wants_tool.size()):
+		if vis_n >= MAX_THRALL_TOOLS:
+			break
+		if not rig_wants_tool[ri] or ri >= _thrall_rigs.size():
+			continue
+		var entry: Dictionary = _thrall_rigs[ri] as Dictionary
+		var root_v: Variant = entry.get("root", null)
+		var sk_v: Variant = entry.get("skel", null)
+		var h_idx: int = int(entry.get("hand_r_idx", -1))
+		if h_idx < 0 or not (is_instance_valid(root_v) and root_v is Node3D) or not (is_instance_valid(sk_v) and sk_v is Skeleton3D):
+			continue
+		var skel := sk_v as Skeleton3D
+		var rig_root := root_v as Node3D
+		var skel_rel_xf: Transform3D = entry.get("skel_rel_xf", Transform3D.IDENTITY) as Transform3D
+		var bone_xf: Transform3D = skel.get_bone_global_pose(h_idx)
+		var tool_xf: Transform3D = rig_root.transform * skel_rel_xf * bone_xf * _shovel_local_xf
+		mm.set_instance_transform(vis_n, tool_xf)
+		var pad := Vector3(0.70, 0.70, 0.70)
+		var p_min: Vector3 = tool_xf.origin - pad
+		var p_max: Vector3 = tool_xf.origin + pad
+		if not has_bounds:
+			b_min = p_min
+			b_max = p_max
+			has_bounds = true
+		else:
+			b_min = b_min.min(p_min)
+			b_max = b_max.max(p_max)
+		vis_n += 1
+
+	for i in range(vis_n, MAX_THRALL_TOOLS):
+		mm.set_instance_transform(i, Transform3D(ZERO_BASIS, Vector3.ZERO))
+
+	_tools_vis = vis_n
+	mm.visible_instance_count = vis_n
+	_thrall_tools_mmi.visible = (vis_n > 0)
+	_thrall_tools_mmi.custom_aabb = _make_valid_aabb(b_min, b_max) if has_bounds else TINY_AABB
 
 
 func sync_stockades(stockades: Array) -> void:
 	_ensure_pools()
+	_hide_mmi(_stockades_mmi)
 	if not _is_foundry:
 		_stockades_vis = 0
 		_stockade_transforms.clear()
-		_hide_mmi(_stockades_mmi)
+		_hide_stockade_mis()
 		return
 
 	_ensure_stockade_mesh()
 	_refresh_gi_binding(false)
 
-	var mm: MultiMesh = _stockades_mmi.multimesh
 	var vis_cnt: int = 0
-	var has_bounds: bool = false
-	var b_min := Vector3.ZERO
-	var b_max := Vector3.ZERO
 	_stockade_transforms.clear()
 
 	var raw_idx: int = -1
@@ -276,27 +510,20 @@ func sync_stockades(stockades: Array) -> void:
 		else:
 			xf = Transform3D(Basis(Vector3.UP, yaw), wp)
 
-		mm.set_instance_transform(vis_cnt, xf)
+		if vis_cnt < _stockade_mis.size():
+			var smi: MeshInstance3D = _stockade_mis[vis_cnt]
+			if is_instance_valid(smi) and smi is MeshInstance3D:
+				smi.transform = xf
+				smi.visible = (smi.mesh != null)
 		_stockade_transforms.append(xf)
-
-		var p_min := Vector3(wp.x - 1.05, wp.y - 0.20, wp.z - 1.05)
-		var p_max := Vector3(wp.x + 1.05, wp.y + 1.65, wp.z + 1.05)
-		if not has_bounds:
-			b_min = p_min
-			b_max = p_max
-			has_bounds = true
-		else:
-			b_min = b_min.min(p_min)
-			b_max = b_max.max(p_max)
 		vis_cnt += 1
 
-	for i in range(vis_cnt, MAX_STOCKADES):
-		mm.set_instance_transform(i, Transform3D(ZERO_BASIS, Vector3.ZERO))
+	for i in range(vis_cnt, _stockade_mis.size()):
+		var smi_h: MeshInstance3D = _stockade_mis[i]
+		if is_instance_valid(smi_h) and smi_h is MeshInstance3D:
+			smi_h.visible = false
 
 	_stockades_vis = vis_cnt
-	mm.visible_instance_count = vis_cnt
-	_stockades_mmi.visible = (vis_cnt > 0)
-	_stockades_mmi.custom_aabb = _make_valid_aabb(b_min, b_max) if has_bounds else TINY_AABB
 
 
 func sync_crane_hooks(hooks: Array, anim_time: float) -> void:
@@ -478,9 +705,9 @@ func sync_pour_fx(telegraphs: Array, pours: Array, roots: Array, anim_time: floa
 		var prog: float = float(prog_v) if (prog_v is float or prog_v is int) else 0.5
 		prog = clampf(prog if is_finite(prog) else 0.5, 0.0, 1.0)
 		var env_w: float = smoothstep(0.0, 0.14, prog) * (1.0 - smoothstep(0.84, 1.0, prog))
-		var main_w: float = lerpf(0.72, 1.12, env_w)
+		var main_w: float = lerpf(0.78, 1.24, env_w)
 
-		var bot_grounded := bot_3d + Vector3(0.0, -0.02, 0.0)
+		var bot_grounded := bot_3d + Vector3(0.0, -0.05, 0.0)
 		_append_pour_ribbon_entry(top_3d, bot_grounded, main_w, prog, t_mod, float(pour_idx) * 2.13)
 
 		var offs_v: Variant = pd.get("strip_offsets_3d", [])
@@ -492,13 +719,16 @@ func sync_pour_fx(telegraphs: Array, pours: Array, roots: Array, anim_time: floa
 				var off: Vector3 = raw_off as Vector3
 				if not off.is_finite() or off.length_squared() < 0.01:
 					continue
-				# Anchor all fanned ribbons directly at the live tilted spout lip (tiny <=0.09 m XZ jitter),
-				# fanning out only at the bottom floor strip so no ribbon ever falls from behind the ladle
+				# Anchor all fanned ribbons directly at the live tilted spout lip (tiny <=0.07 m XZ jitter),
+				# and tighten horizontal floor fan spread so the bottom tips fuse seamlessly in oblique close-ups.
 				var off_xz := Vector3(off.x, 0.0, off.z)
-				var j_xz: Vector3 = off_xz.normalized() * 0.09 if off_xz.length_squared() > 0.0001 else Vector3.ZERO
+				var off_len: float = off_xz.length()
+				var off_dir: Vector3 = off_xz / off_len if off_len > 0.0001 else Vector3.ZERO
+				var j_xz: Vector3 = off_dir * 0.07
+				var tight_xz: Vector3 = off_dir * minf(off_len * 0.62, 1.28)
 				var sub_top: Vector3 = top_3d + j_xz
-				var sub_bot: Vector3 = bot_grounded + off
-				var sub_w: float = lerpf(0.58, 0.92, env_w)
+				var sub_bot: Vector3 = bot_grounded + Vector3(tight_xz.x, off.y, tight_xz.z)
+				var sub_w: float = lerpf(0.68, 1.08, env_w)
 				_append_pour_ribbon_entry(sub_top, sub_bot, sub_w, prog, t_mod, float(pour_idx) * 2.13 + float(sub_i) * 1.47)
 				sub_i += 1
 		pour_idx += 1
@@ -586,15 +816,36 @@ func set_kael_dread_ring(active: bool, world_3d: Vector3, phase2: bool, anim_tim
 
 func get_debug_stats() -> Dictionary:
 	var mi_cnt: int = 0
+	var direct_mi_cnt: int = 0
 	var mmi_cnt: int = 0
+	var stk: Array[Node] = []
 	for ch in get_children():
-		if is_instance_valid(ch) and ch is MeshInstance3D:
+		if is_instance_valid(ch) and ch is Node and not (ch as Node).is_queued_for_deletion():
+			var cn := ch as Node
+			if cn is MeshInstance3D:
+				direct_mi_cnt += 1
+			stk.append(cn)
+	while not stk.is_empty():
+		var cur: Node = stk.pop_back()
+		if not is_instance_valid(cur) or cur.is_queued_for_deletion():
+			continue
+		if cur is MeshInstance3D:
 			mi_cnt += 1
-		elif is_instance_valid(ch) and ch is MultiMeshInstance3D:
+		elif cur is MultiMeshInstance3D:
 			mmi_cnt += 1
+		for sub in cur.get_children():
+			if is_instance_valid(sub) and sub is Node:
+				stk.append(sub as Node)
+	var tool_cnt: int = MAX_THRALL_TOOLS if _thrall_tool_ready else 0
 	return {
 		"mi_count": mi_cnt,
+		"direct_mi_count": direct_mi_cnt,
 		"mmi_count": mmi_cnt,
+		"rigged_thralls": _using_rigged_thralls,
+		"rigged_thrall_count": _thrall_rigs.size(),
+		"tool_count": tool_cnt,
+		"tools_vis": _tools_vis,
+		"flee_clip": _thrall_anim_flee_clip,
 		"thralls_vis": _thralls_vis,
 		"stockades_vis": _stockades_vis,
 		"hooks_vis": _hooks_vis,
@@ -605,7 +856,7 @@ func get_debug_stats() -> Dictionary:
 
 
 # ==============================================================================
-# Pool Initialization (EXACTLY 1 MI + 4 MMIs, 0 OmniLight3Ds)
+# Pool Initialization (3 direct MIs + 5 MMIs, 0 OmniLight3Ds; 6 rigged thralls lazy on Foundry)
 # ==============================================================================
 
 func _ensure_pools() -> void:
@@ -625,7 +876,7 @@ func _ensure_pools() -> void:
 		fq.orientation = PlaneMesh.FACE_Z
 		_shared_fx_quad = fq
 
-	# 1. FoundryKaelDreadRingMI (sole MeshInstance3D, ~2.4 m flat etched brass/ember rune ring)
+	# 1. FoundryKaelDreadRingMI (~2.4 m flat etched brass/ember rune ring)
 	_dread_ring_mat = ShaderMaterial.new()
 	_dread_ring_mat.shader = _get_dread_ring_shader()
 	_dread_ring_mat.render_priority = 5
@@ -642,6 +893,18 @@ func _ensure_pools() -> void:
 	_dread_ring_mi.visible = false
 	add_child(_dread_ring_mi)
 
+	# 1b. FoundryStockadeMI_0..1 (individual frustum-culled MIs replacing combined-AABB MMI)
+	_stockade_mis.clear()
+	for si in range(MAX_STOCKADES):
+		var smi := MeshInstance3D.new()
+		smi.name = "FoundryStockadeMI_%d" % si
+		smi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		smi.layers = 2
+		smi.visibility_range_end = 0.0
+		smi.visible = false
+		add_child(smi)
+		_stockade_mis.append(smi)
+
 	# 2. FoundryThrallsMM3D (capacity 6; use_colors=false so GLB COLOR_0 reaches grounded PBR shader;
 	#    placeholder quad avoids Vulkan _multimesh_re_create_aabb null-mesh error prior to Foundry setup / on Ch. I)
 	_thralls_mmi = _create_pool_mmi("FoundryThrallsMM3D", _shared_fx_quad, MAX_THRALLS, false, false, null)
@@ -657,6 +920,17 @@ func _ensure_pools() -> void:
 	_pour_fx_mat.shader = _get_pour_fx_shader()
 	_pour_fx_mat.render_priority = 6
 	_pour_curtain_mmi = _create_pool_mmi("FoundryPourCurtainMM3D", _shared_fx_quad, MAX_POUR_FX, false, true, _pour_fx_mat)
+
+	# 6. FoundryThrallToolsMM3D (capacity 4; batched 84-tri worker shovels, use_colors=false for GLB COLOR_0)
+	_shovel_local_xf = Transform3D(
+		Basis.from_euler(Vector3(
+			deg_to_rad(SHOVEL_LOCAL_ROT_DEG.x),
+			deg_to_rad(SHOVEL_LOCAL_ROT_DEG.y),
+			deg_to_rad(SHOVEL_LOCAL_ROT_DEG.z)
+		)),
+		SHOVEL_LOCAL_POS
+	)
+	_thrall_tools_mmi = _create_pool_mmi("FoundryThrallToolsMM3D", _shared_fx_quad, MAX_THRALL_TOOLS, false, false, null)
 
 
 func _create_pool_mmi(
@@ -697,10 +971,44 @@ func _create_pool_mmi(
 func _hide_all_nodes() -> void:
 	if is_instance_valid(_dread_ring_mi):
 		_dread_ring_mi.visible = false
+	_hide_stockade_mis()
+	_hide_thrall_rigs()
 	_hide_mmi(_thralls_mmi)
 	_hide_mmi(_stockades_mmi)
 	_hide_mmi(_crane_hooks_mmi)
 	_hide_mmi(_pour_curtain_mmi)
+	_hide_mmi(_thrall_tools_mmi)
+
+
+func _hide_stockade_mis() -> void:
+	for smi in _stockade_mis:
+		if is_instance_valid(smi) and smi is MeshInstance3D:
+			smi.visible = false
+
+
+func _hide_thrall_rigs() -> void:
+	for entry in _thrall_rigs:
+		_hide_thrall_rig_entry(entry)
+	_hide_thrall_tools()
+
+
+func _hide_thrall_tools() -> void:
+	_hide_mmi(_thrall_tools_mmi)
+	_tools_vis = 0
+
+
+func _hide_thrall_rig_entry(entry: Dictionary) -> void:
+	var root_v: Variant = entry.get("root", null)
+	if is_instance_valid(root_v) and root_v is Node3D:
+		(root_v as Node3D).visible = false
+	var ap_v: Variant = entry.get("ap", null)
+	if is_instance_valid(ap_v) and ap_v is AnimationPlayer:
+		var ap := ap_v as AnimationPlayer
+		if ap.active:
+			ap.stop()
+			ap.active = false
+	entry["was_vis"] = false
+	entry["cur_clip"] = ""
 
 
 func _hide_mmi(mmi: MultiMeshInstance3D) -> void:
@@ -927,21 +1235,59 @@ func _ensure_all_prop_meshes() -> void:
 func _ensure_thrall_mesh() -> void:
 	if not is_instance_valid(_thralls_mmi) or _thralls_mmi.multimesh == null:
 		return
+	if _is_foundry and not _thrall_rigs_attempted:
+		_thrall_rigs_attempted = true
+		if _try_build_rigged_thrall_pool():
+			_using_rigged_thralls = true
+			_hide_mmi(_thralls_mmi)
+			_thrall_mesh_is_glb = true
+			_thrall_mesh_ready = true
+			return
+	if _using_rigged_thralls and _thrall_rigs.size() >= MAX_THRALLS:
+		if not _thrall_tool_ready and _ensure_thrall_shovel_pool():
+			_refresh_gi_binding(true)
+		return
 	if _thrall_mesh_ready and (_thrall_mesh_is_glb or not ResourceLoader.exists(THRALL_GLB_PATH)):
 		return
 	var raw_m: Mesh = _load_glb_mesh_safe(THRALL_GLB_PATH)
 	var use_vcol: bool = (raw_m != null)
-	# Stronger grime_height + COLOR_0 edge_wear/dust drive organic soot & roughness breakup (0 extra samplers)
-	var mat_iron: Material = _make_grounded_pbr_mat(
-		"thrall_iron",
-		Color(0.24, 0.25, 0.29, 1.0), 0.48, 0.78, use_vcol,
-		0.54, 0.30, 0.46, 0.92, 0.24, Color(0.92, 0.56, 0.24)
-	)
-	var mat_wood: Material = _make_grounded_pbr_mat(
-		"thrall_wood",
-		Color(0.38, 0.25, 0.15, 1.0), 0.78, 0.04, use_vcol,
-		0.56, 0.38, 0.56, 1.18, 0.26, Color(0.94, 0.58, 0.26)
-	)
+	# Static fallback foundry_thrall.glb shares the full-atlas foundry_thrall UVs (fall back to foundry_trim if missing)
+	var has_th_tex: bool = use_vcol and _pbr_tex_exists(THRALL_ALBEDO_PATH)
+	var has_tr_tex: bool = use_vcol and not has_th_tex and _pbr_tex_exists(TRIM_ALBEDO_PATH)
+	var mat_iron: Material
+	var mat_wood: Material
+	if has_th_tex or has_tr_tex:
+		var alb_tint: Color = Color(0.84, 0.82, 0.80, 1.0) if has_th_tex else Color(1.0, 1.0, 1.0, 1.0)
+		mat_iron = _make_grounded_pbr_mat(
+			"thrall_iron", alb_tint, 1.0, 1.0, true,
+			0.24, 0.22, 0.38, 0.88, 0.22, Color(0.92, 0.56, 0.24),
+			Color.BLACK, 0.0, 0.65
+		)
+		mat_wood = _make_grounded_pbr_mat(
+			"thrall_wood", alb_tint, 1.0, 1.0, true,
+			0.20, 0.24, 0.42, 0.96, 0.22, Color(0.92, 0.56, 0.24),
+			Color.BLACK, 0.0, 0.65
+		)
+		var ap_i: String = THRALL_ALBEDO_PATH if has_th_tex else TRIM_ALBEDO_PATH
+		var np_i: String = THRALL_NORMAL_PATH if has_th_tex else TRIM_NORMAL_PATH
+		var op_i: String = THRALL_ORM_PATH if has_th_tex else TRIM_ORM_PATH
+		if mat_iron is ShaderMaterial:
+			_bind_pbr_set(mat_iron as ShaderMaterial, ap_i, np_i, op_i, 0.90)
+		if mat_wood is ShaderMaterial:
+			_bind_pbr_set(mat_wood as ShaderMaterial, ap_i, np_i, op_i, 0.90)
+	else:
+		mat_iron = _make_grounded_pbr_mat(
+			"thrall_iron",
+			Color(0.24, 0.25, 0.29, 1.0), 0.48, 0.78, use_vcol,
+			0.54, 0.30, 0.46, 0.92, 0.24, Color(0.92, 0.56, 0.24),
+			Color.BLACK, 0.0, 0.65
+		)
+		mat_wood = _make_grounded_pbr_mat(
+			"thrall_wood",
+			Color(0.38, 0.25, 0.15, 1.0), 0.78, 0.04, use_vcol,
+			0.56, 0.38, 0.56, 1.18, 0.26, Color(0.94, 0.58, 0.26),
+			Color.BLACK, 0.0, 0.65
+		)
 	if raw_m != null:
 		var slot_map: Dictionary = {
 			"iron": mat_iron,
@@ -967,24 +1313,302 @@ func _ensure_thrall_mesh() -> void:
 	_thrall_mesh_ready = true
 
 
+func _try_build_rigged_thrall_pool() -> bool:
+	if not ResourceLoader.exists(THRALL_RIGGED_GLB_PATH):
+		return false
+	var packed_res: Resource = ResourceLoader.load(THRALL_RIGGED_GLB_PATH)
+	if not (packed_res is PackedScene):
+		return false
+	var packed := packed_res as PackedScene
+
+	var has_th_tex: bool = _pbr_tex_exists(THRALL_ALBEDO_PATH)
+	if has_th_tex:
+		_thrall_rig_mat = _make_grounded_pbr_mat(
+			"thrall_rigged",
+			Color(0.84, 0.82, 0.80, 1.0), 1.0, 1.0, true,
+			0.22, 0.24, 0.42, 0.88, 0.22, Color(0.92, 0.56, 0.24),
+			Color.BLACK, 0.0, 0.65
+		)
+		if _thrall_rig_mat is ShaderMaterial:
+			_bind_pbr_set(_thrall_rig_mat as ShaderMaterial, THRALL_ALBEDO_PATH, THRALL_NORMAL_PATH, THRALL_ORM_PATH, 0.90)
+	else:
+		_thrall_rig_mat = _make_grounded_pbr_mat(
+			"thrall_rigged",
+			Color(0.34, 0.26, 0.20, 1.0), 0.78, 0.12, true,
+			0.36, 0.28, 0.46, 0.92, 0.22, Color(0.92, 0.56, 0.24),
+			Color.BLACK, 0.0, 0.65
+		)
+
+	var built_rigs: Array[Dictionary] = []
+	var shared_lib: AnimationLibrary = null
+	for i in range(MAX_THRALLS):
+		var inst: Node = packed.instantiate()
+		if not (is_instance_valid(inst) and inst is Node3D):
+			if is_instance_valid(inst):
+				inst.free()
+			_free_rig_list(built_rigs)
+			return false
+		var rig_root := inst as Node3D
+		rig_root.name = "FoundryThrallRig_%d" % i
+		rig_root.visible = false
+
+		var skel: Skeleton3D = _find_first_skeleton_recursive(rig_root)
+		var mi: MeshInstance3D = _find_first_mi_recursive(rig_root)
+		if skel == null or mi == null or mi.mesh == null:
+			rig_root.free()
+			_free_rig_list(built_rigs)
+			return false
+
+		mi.name = "FoundryThrallMesh_%d" % i
+		mi.material_override = _thrall_rig_mat
+		mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		mi.layers = 2
+		mi.visibility_range_end = 0.0
+		mi.extra_cull_margin = 0.25
+
+		var existing_ap: AnimationPlayer = _find_first_anim_player_recursive(rig_root)
+		if is_instance_valid(existing_ap) and existing_ap is Node:
+			var ap_par: Node = existing_ap.get_parent()
+			if is_instance_valid(ap_par):
+				ap_par.remove_child(existing_ap)
+			existing_ap.free()
+
+		var ap := AnimationPlayer.new()
+		ap.name = "AnimationPlayer"
+		ap.root_node = NodePath("..")
+		ap.active = false
+		rig_root.add_child(ap)
+
+		if shared_lib == null:
+			var skel_rel: String = str(rig_root.get_path_to(skel))
+			shared_lib = _get_or_build_thrall_anim_lib(skel, skel_rel)
+		if shared_lib != null and not ap.has_animation_library(THRALL_ANIM_LIB):
+			ap.add_animation_library(THRALL_ANIM_LIB, shared_lib)
+
+		var hand_r_idx: int = -1
+		for cand_b in ["handslot.r", "hand.r"]:
+			var bidx: int = skel.find_bone(cand_b)
+			if bidx >= 0:
+				hand_r_idx = bidx
+				break
+		var skel_rel_xf := Transform3D.IDENTITY
+		var walk_n: Node = skel
+		while is_instance_valid(walk_n) and walk_n != rig_root:
+			if walk_n is Node3D:
+				skel_rel_xf = (walk_n as Node3D).transform * skel_rel_xf
+			walk_n = walk_n.get_parent()
+
+		built_rigs.append({
+			"root": rig_root,
+			"skel": skel,
+			"mi": mi,
+			"ap": ap,
+			"hand_r_idx": hand_r_idx,
+			"skel_rel_xf": skel_rel_xf,
+			"cur_clip": "",
+			"cur_speed": 1.0,
+			"was_vis": false,
+		})
+
+	for entry in built_rigs:
+		var rn: Node3D = entry["root"] as Node3D
+		add_child(rn)
+	_thrall_rigs = built_rigs
+	_ensure_thrall_shovel_pool()
+	return true
+
+
+func _ensure_thrall_shovel_pool() -> bool:
+	if _thrall_tool_ready or _thrall_shovel_checked or _thrall_rigs.is_empty():
+		return false
+	if not is_instance_valid(_thrall_tools_mmi) or _thrall_tools_mmi.multimesh == null:
+		return false
+	_thrall_shovel_checked = true
+	if not ResourceLoader.exists(THRALL_SHOVEL_GLB_PATH):
+		return false
+	var raw_m: Mesh = _load_glb_mesh_safe(THRALL_SHOVEL_GLB_PATH)
+	if raw_m == null:
+		return false
+	var has_trim: bool = _pbr_tex_exists(TRIM_ALBEDO_PATH)
+	if has_trim:
+		_thrall_tool_mat = _make_grounded_pbr_mat(
+			"thrall_shovel",
+			TRIM_LIFT_ALBEDO, 1.0, TRIM_LIFT_METALLIC, true,
+			TRIM_LIFT_EDGE_WEAR, 0.18, 0.16, 0.25, TRIM_LIFT_RIM, Color(0.92, 0.58, 0.24),
+			Color.BLACK, 0.0, 0.0
+		)
+		if _thrall_tool_mat is ShaderMaterial:
+			_bind_pbr_set(_thrall_tool_mat as ShaderMaterial, TRIM_ALBEDO_PATH, TRIM_NORMAL_PATH, TRIM_ORM_PATH, 0.95)
+	else:
+		_thrall_tool_mat = _make_grounded_pbr_mat(
+			"thrall_shovel",
+			Color(0.32, 0.28, 0.24, 1.0), 0.58, 0.64, true,
+			TRIM_LIFT_EDGE_WEAR, 0.18, 0.16, 0.25, TRIM_LIFT_RIM, Color(0.92, 0.58, 0.24),
+			Color.BLACK, 0.0, 0.0
+		)
+	var built: ArrayMesh = _build_slot_array_mesh(raw_m, {"iron": _thrall_tool_mat, "default": _thrall_tool_mat}, [_thrall_tool_mat])
+	_thrall_tool_mesh = built if built != null else raw_m
+	_thrall_tools_mmi.multimesh.mesh = _thrall_tool_mesh
+	_thrall_tools_mmi.material_override = _thrall_tool_mat if built == null else null
+	_hide_mmi(_thrall_tools_mmi)
+	_thrall_tool_ready = true
+	return true
+
+
+func _free_rig_list(rigs: Array[Dictionary]) -> void:
+	for entry in rigs:
+		var rv: Variant = entry.get("root", null)
+		if is_instance_valid(rv) and rv is Node:
+			var rn := rv as Node
+			if rn.get_parent() != null:
+				rn.get_parent().remove_child(rn)
+			rn.free()
+	rigs.clear()
+
+
+func _get_or_build_thrall_anim_lib(skel: Skeleton3D, skel_rel: String) -> AnimationLibrary:
+	if _thrall_anim_lib_cache.has(skel_rel):
+		var cached: Variant = _thrall_anim_lib_cache[skel_rel]
+		if cached is AnimationLibrary:
+			return cached as AnimationLibrary
+
+	var lib := AnimationLibrary.new()
+	var hips_idx: int = skel.find_bone("hips")
+	var my_hips_rest: Vector3 = skel.get_bone_rest(hips_idx).origin if hips_idx >= 0 else Vector3(0.0, THRALL_REF_HIPS_Y, 0.0)
+
+	# 1. Additive 4-clip thrall library (native 0.7543 m skeleton, zero hips rescale offset)
+	if ResourceLoader.exists(THRALL_ANIMS_GLB_PATH):
+		var ta_res: Resource = ResourceLoader.load(THRALL_ANIMS_GLB_PATH)
+		if ta_res is PackedScene:
+			var ta_inst: Node = (ta_res as PackedScene).instantiate()
+			if is_instance_valid(ta_inst) and ta_inst is Node:
+				var ta_ap: AnimationPlayer = _find_first_anim_player_recursive(ta_inst)
+				if ta_ap != null:
+					for lib_nm in ta_ap.get_animation_library_list():
+						var src_lib: AnimationLibrary = ta_ap.get_animation_library(lib_nm)
+						if src_lib == null:
+							continue
+						for an_sn in src_lib.get_animation_list():
+							var aname: String = str(an_sn)
+							if aname == "RESET" or lib.has_animation(StringName(aname)):
+								continue
+							var src_a: Animation = src_lib.get_animation(an_sn)
+							if src_a == null:
+								continue
+							var dup_a: Animation = _retarget_thrall_clip(src_a, skel, skel_rel, false, my_hips_rest, my_hips_rest)
+							lib.add_animation(StringName(aname), dup_a)
+				ta_inst.free()
+
+	# 2. Optional 1 locomotion clip from humanoid_aaa_anims.glb for FLEE (hips rescaled, non-hips pos/scale stripped)
+	_thrall_anim_flee_clip = "Thrall_Cower"
+	_thrall_anim_flee_note = "fallback Thrall_Cower @ 1.6x"
+	if ResourceLoader.exists(HUMANOID_ANIMS_GLB_PATH):
+		var ha_res: Resource = ResourceLoader.load(HUMANOID_ANIMS_GLB_PATH)
+		if ha_res is PackedScene:
+			var ha_inst: Node = (ha_res as PackedScene).instantiate()
+			if is_instance_valid(ha_inst) and ha_inst is Node:
+				var ha_ap: AnimationPlayer = _find_first_anim_player_recursive(ha_inst)
+				var ha_sk: Skeleton3D = _find_first_skeleton_recursive(ha_inst)
+				var ref_hips_rest := Vector3(0.0, HUMANOID_REF_HIPS_Y_FALLBACK, 0.0)
+				if ha_sk != null:
+					var h_hi: int = ha_sk.find_bone("hips")
+					if h_hi >= 0:
+						ref_hips_rest = ha_sk.get_bone_rest(h_hi).origin
+				if ha_ap != null and ha_ap.has_animation_library(""):
+					var h_lib: AnimationLibrary = ha_ap.get_animation_library("")
+					for cand_name in ["Sprint_Human", "Jog_Combat"]:
+						var cand_sn := StringName(cand_name)
+						if h_lib != null and h_lib.has_animation(cand_sn) and not lib.has_animation(cand_sn):
+							var h_src: Animation = h_lib.get_animation(cand_sn)
+							if h_src != null:
+								var h_dup: Animation = _retarget_thrall_clip(h_src, skel, skel_rel, true, my_hips_rest, ref_hips_rest)
+								lib.add_animation(cand_sn, h_dup)
+								var ratio: float = clampf(my_hips_rest.y / maxf(0.25, ref_hips_rest.y), 0.45, 1.55)
+								_thrall_anim_flee_clip = cand_name
+								_thrall_anim_flee_note = "%s @ 1.10x (hips ratio %.4f = %.4f/%.4f)" % [cand_name, ratio, my_hips_rest.y, ref_hips_rest.y]
+								break
+				ha_inst.free()
+
+	_thrall_anim_lib_cache[skel_rel] = lib
+	return lib
+
+
+func _retarget_thrall_clip(
+	src_a: Animation,
+	skel: Skeleton3D,
+	skel_rel: String,
+	rescale_hips: bool,
+	my_hips_rest: Vector3,
+	ref_hips_rest: Vector3
+) -> Animation:
+	var dup_a := src_a.duplicate(true) as Animation
+	dup_a.loop_mode = Animation.LOOP_LINEAR
+	var hips_ratio: float = clampf(my_hips_rest.y / maxf(0.25, ref_hips_rest.y), 0.45, 1.55) if rescale_hips else 1.0
+	for ti in range(dup_a.get_track_count() - 1, -1, -1):
+		var ttype: int = dup_a.track_get_type(ti)
+		var tp: NodePath = dup_a.track_get_path(ti)
+		var bsub: String = str(tp.get_concatenated_subnames())
+		if bsub == "" or skel.find_bone(bsub) < 0:
+			dup_a.remove_track(ti)
+			continue
+		if ttype == Animation.TYPE_SCALE_3D:
+			dup_a.remove_track(ti)
+			continue
+		if ttype == Animation.TYPE_POSITION_3D:
+			if bsub != "hips":
+				dup_a.remove_track(ti)
+				continue
+			if rescale_hips:
+				for ki in range(dup_a.track_get_key_count(ti)):
+					var kv: Vector3 = dup_a.track_get_key_value(ti, ki)
+					var rel_v: Vector3 = (kv - ref_hips_rest) * hips_ratio
+					dup_a.track_set_key_value(ti, ki, my_hips_rest + rel_v)
+		dup_a.track_set_path(ti, NodePath("%s:%s" % [skel_rel, bsub]))
+	return dup_a
+
+
 func _ensure_stockade_mesh() -> void:
-	if not is_instance_valid(_stockades_mmi) or _stockades_mmi.multimesh == null:
+	if _stockade_mis.is_empty():
 		return
 	if _stockade_mesh_ready and (_stockade_mesh_is_glb or not ResourceLoader.exists(STOCKADE_GLB_PATH)):
 		return
 	var raw_m: Mesh = _load_glb_mesh_safe(STOCKADE_GLB_PATH)
 	var use_vcol: bool = (raw_m != null)
-	var mat_iron: Material = _make_grounded_pbr_mat(
-		"stockade_iron",
-		Color(0.22, 0.23, 0.26, 1.0), 0.50, 0.78, use_vcol,
-		0.48, 0.28, 0.44, 0.96, 0.20, Color(0.90, 0.52, 0.22)
-	)
-	# Restrained antique brass albedo/roughness/rim/wear so flat end-caps never clip >0.98 near furnaces
-	var mat_brass: Material = _make_grounded_pbr_mat(
-		"stockade_brass",
-		Color(0.48, 0.35, 0.16, 1.0), 0.46, 0.82, use_vcol,
-		0.16, 0.22, 0.32, 0.72, 0.12, Color(0.74, 0.54, 0.24)
-	)
+	var has_trim: bool = use_vcol and _pbr_tex_exists(TRIM_ALBEDO_PATH)
+	var mat_iron: Material
+	var mat_brass: Material
+	if has_trim:
+		mat_iron = _make_grounded_pbr_mat(
+			"stockade_iron",
+			TRIM_LIFT_ALBEDO, 1.0, TRIM_LIFT_METALLIC, true,
+			TRIM_LIFT_EDGE_WEAR, 0.22, 0.32, 0.80, TRIM_LIFT_RIM, Color(0.90, 0.52, 0.22),
+			Color.BLACK, 0.0, 0.55
+		)
+		# R2 [R1-B7] lifted foundry_trim brass (metallic=0.64, gi=0.42) stays readable in dark interiors without clipping
+		mat_brass = _make_grounded_pbr_mat(
+			"stockade_brass",
+			TRIM_LIFT_ALBEDO, 1.0, TRIM_LIFT_METALLIC, true,
+			TRIM_LIFT_EDGE_WEAR, 0.16, 0.22, 0.64, TRIM_LIFT_RIM, Color(0.78, 0.56, 0.24),
+			Color.BLACK, 0.0, 0.55
+		)
+		if mat_iron is ShaderMaterial:
+			_bind_pbr_set(mat_iron as ShaderMaterial, TRIM_ALBEDO_PATH, TRIM_NORMAL_PATH, TRIM_ORM_PATH, 0.95)
+		if mat_brass is ShaderMaterial:
+			_bind_pbr_set(mat_brass as ShaderMaterial, TRIM_ALBEDO_PATH, TRIM_NORMAL_PATH, TRIM_ORM_PATH, 0.95)
+	else:
+		mat_iron = _make_grounded_pbr_mat(
+			"stockade_iron",
+			Color(0.22, 0.23, 0.26, 1.0), 0.50, 0.78, use_vcol,
+			0.48, 0.28, 0.44, 0.96, 0.20, Color(0.90, 0.52, 0.22),
+			Color.BLACK, 0.0, 0.55
+		)
+		mat_brass = _make_grounded_pbr_mat(
+			"stockade_brass",
+			Color(0.48, 0.35, 0.16, 1.0), 0.46, 0.82, use_vcol,
+			0.16, 0.22, 0.32, 0.72, 0.12, Color(0.74, 0.54, 0.24),
+			Color.BLACK, 0.0, 0.55
+		)
+	var final_mesh: Mesh = null
 	if raw_m != null:
 		var slot_map: Dictionary = {
 			"iron": mat_iron,
@@ -998,14 +1622,17 @@ func _ensure_stockade_mesh() -> void:
 			"bronze": mat_brass,
 			"default": mat_iron,
 		}
-		var built: ArrayMesh = _build_slot_array_mesh(raw_m, slot_map, [mat_iron, mat_brass])
-		if built != null:
-			_stockades_mmi.multimesh.mesh = built
-			_stockade_mesh_is_glb = true
-			_stockade_mesh_ready = true
-			return
-	_stockades_mmi.multimesh.mesh = _build_fallback_stockade_mesh(mat_iron, mat_brass)
-	_stockade_mesh_is_glb = false
+		final_mesh = _build_slot_array_mesh(raw_m, slot_map, [mat_iron, mat_brass])
+	if final_mesh != null:
+		_stockade_mesh_is_glb = true
+	else:
+		final_mesh = _build_fallback_stockade_mesh(mat_iron, mat_brass)
+		_stockade_mesh_is_glb = false
+	for smi in _stockade_mis:
+		if is_instance_valid(smi) and smi is MeshInstance3D:
+			smi.mesh = final_mesh
+			smi.custom_aabb = AABB()
+	_hide_mmi(_stockades_mmi)
 	_stockade_mesh_ready = true
 
 
@@ -1016,18 +1643,40 @@ func _ensure_crane_hook_mesh() -> void:
 		return
 	var raw_m: Mesh = _load_glb_mesh_safe(CRANE_HOOK_GLB_PATH)
 	var use_vcol: bool = (raw_m != null)
-	# Origin is at top swivel eyelet (local y <= 0), so keep bottom-up grime low and lean on COLOR_0 wear/dust breakup
-	var mat_iron: Material = _make_grounded_pbr_mat(
-		"hook_iron",
-		Color(0.28, 0.30, 0.35, 1.0), 0.48, 0.78, use_vcol,
-		0.62, 0.34, 0.14, 0.20, 0.28, Color(0.92, 0.60, 0.26)
-	)
-	var mat_brass: Material = _make_grounded_pbr_mat(
-		"hook_brass",
-		Color(0.50, 0.36, 0.16, 1.0), 0.44, 0.82, use_vcol,
-		0.22, 0.16, 0.08, 0.20, 0.18, Color(0.80, 0.60, 0.28),
-		Color(0.42, 0.24, 0.07), 0.08
-	)
+	var has_trim: bool = use_vcol and _pbr_tex_exists(TRIM_ALBEDO_PATH)
+	var mat_iron: Material
+	var mat_brass: Material
+	# Origin is at top swivel eyelet (local y <= 0), so contact_ao_boost = 0.0 and bottom-up grime stays minimal
+	if has_trim:
+		mat_iron = _make_grounded_pbr_mat(
+			"hook_iron",
+			TRIM_LIFT_ALBEDO, 1.0, TRIM_LIFT_METALLIC, true,
+			TRIM_LIFT_EDGE_WEAR, 0.24, 0.10, 0.18, TRIM_LIFT_RIM, Color(0.92, 0.60, 0.26),
+			Color.BLACK, 0.0, 0.0
+		)
+		mat_brass = _make_grounded_pbr_mat(
+			"hook_brass",
+			TRIM_LIFT_ALBEDO, 1.0, TRIM_LIFT_METALLIC, true,
+			TRIM_LIFT_EDGE_WEAR, 0.12, 0.06, 0.18, TRIM_LIFT_RIM, Color(0.80, 0.58, 0.26),
+			Color(0.38, 0.22, 0.06), 0.03, 0.0
+		)
+		if mat_iron is ShaderMaterial:
+			_bind_pbr_set(mat_iron as ShaderMaterial, TRIM_ALBEDO_PATH, TRIM_NORMAL_PATH, TRIM_ORM_PATH, 0.95)
+		if mat_brass is ShaderMaterial:
+			_bind_pbr_set(mat_brass as ShaderMaterial, TRIM_ALBEDO_PATH, TRIM_NORMAL_PATH, TRIM_ORM_PATH, 0.95)
+	else:
+		mat_iron = _make_grounded_pbr_mat(
+			"hook_iron",
+			Color(0.28, 0.30, 0.35, 1.0), 0.48, 0.78, use_vcol,
+			0.62, 0.34, 0.14, 0.20, 0.28, Color(0.92, 0.60, 0.26),
+			Color.BLACK, 0.0, 0.0
+		)
+		mat_brass = _make_grounded_pbr_mat(
+			"hook_brass",
+			Color(0.50, 0.36, 0.16, 1.0), 0.44, 0.82, use_vcol,
+			0.22, 0.16, 0.08, 0.20, 0.18, Color(0.80, 0.60, 0.28),
+			Color(0.42, 0.24, 0.07), 0.08, 0.0
+		)
 	if raw_m != null:
 		var slot_map: Dictionary = {
 			"iron": mat_iron,
@@ -1078,15 +1727,42 @@ func _load_glb_mesh_safe(path: String) -> Mesh:
 
 
 func _find_first_mesh_recursive(n: Node) -> Mesh:
+	var mi: MeshInstance3D = _find_first_mi_recursive(n)
+	return mi.mesh if mi != null else null
+
+
+func _find_first_mi_recursive(n: Node) -> MeshInstance3D:
 	if is_instance_valid(n) and n is MeshInstance3D:
 		var mi: MeshInstance3D = n as MeshInstance3D
 		if mi.mesh != null:
-			return mi.mesh
+			return mi
 	for ch in n.get_children():
 		if is_instance_valid(ch) and ch is Node:
-			var fm: Mesh = _find_first_mesh_recursive(ch as Node)
+			var fm: MeshInstance3D = _find_first_mi_recursive(ch as Node)
 			if fm != null:
 				return fm
+	return null
+
+
+func _find_first_skeleton_recursive(n: Node) -> Skeleton3D:
+	if is_instance_valid(n) and n is Skeleton3D:
+		return n as Skeleton3D
+	for ch in n.get_children():
+		if is_instance_valid(ch) and ch is Node:
+			var fs: Skeleton3D = _find_first_skeleton_recursive(ch as Node)
+			if fs != null:
+				return fs
+	return null
+
+
+func _find_first_anim_player_recursive(n: Node) -> AnimationPlayer:
+	if is_instance_valid(n) and n is AnimationPlayer:
+		return n as AnimationPlayer
+	for ch in n.get_children():
+		if is_instance_valid(ch) and ch is Node:
+			var fa: AnimationPlayer = _find_first_anim_player_recursive(ch as Node)
+			if fa != null:
+				return fa
 	return null
 
 
@@ -1158,7 +1834,8 @@ func _make_grounded_pbr_mat(
 	rim_str: float,
 	rim_col: Color,
 	emit_col: Color = Color.BLACK,
-	emit_e: float = 0.0
+	emit_e: float = 0.0,
+	contact_ao: float = 0.0
 ) -> Material:
 	var sh: Shader = _load_grounded_pbr_shader()
 	if sh != null:
@@ -1166,7 +1843,11 @@ func _make_grounded_pbr_mat(
 		sm.shader = sh
 		sm.set_shader_parameter("albedo_color", Color(albedo.r, albedo.g, albedo.b, 1.0))
 		sm.set_shader_parameter("has_albedo_tex", false)
-		sm.set_shader_parameter("roughness_val", clampf(rough, 0.12, 0.98))
+		sm.set_shader_parameter("has_normal_tex", false)
+		sm.set_shader_parameter("has_rough_tex", false)
+		sm.set_shader_parameter("has_metal_tex", false)
+		sm.set_shader_parameter("use_ao_tex", false)
+		sm.set_shader_parameter("roughness_val", clampf(rough, 0.12, 1.0))
 		sm.set_shader_parameter("metallic_val", clampf(metal, 0.0, 1.0))
 		sm.set_shader_parameter("has_vcol_wear", has_vcol_wear)
 		sm.set_shader_parameter("edge_wear_strength", clampf(edge_wear, 0.0, 0.65))
@@ -1175,6 +1856,7 @@ func _make_grounded_pbr_mat(
 		sm.set_shader_parameter("grime_tint", Color(0.042, 0.038, 0.040))
 		sm.set_shader_parameter("grime_strength", clampf(grime_str, 0.0, 0.9))
 		sm.set_shader_parameter("grime_height", clampf(grime_h, 0.05, 1.5))
+		sm.set_shader_parameter("contact_ao_boost", clampf(contact_ao, 0.0, 1.0))
 		sm.set_shader_parameter("use_world_base_y", false)
 		sm.set_shader_parameter("rim_strength", clampf(rim_str, 0.0, 0.5))
 		sm.set_shader_parameter("rim_color", rim_col)
@@ -1186,8 +1868,7 @@ func _make_grounded_pbr_mat(
 		if _pbr_mat_by_key.has(mat_key):
 			var old_v: Variant = _pbr_mat_by_key[mat_key]
 			if old_v is ShaderMaterial:
-				(old_v as ShaderMaterial).set_shader_parameter("gi_tex", null)
-				(old_v as ShaderMaterial).set_shader_parameter("gi_strength", 0.0)
+				_clear_shader_mat_textures(old_v as ShaderMaterial)
 		_pbr_mat_by_key[mat_key] = sm
 		return sm
 	var std := StandardMaterial3D.new()
@@ -1200,6 +1881,65 @@ func _make_grounded_pbr_mat(
 		std.emission = emit_col
 		std.emission_energy_multiplier = emit_e
 	return std
+
+
+func _pbr_tex_exists(path: String) -> bool:
+	return ResourceLoader.exists(path) or FileAccess.file_exists(path)
+
+
+func _load_pbr_tex_safe(path: String, is_srgb: bool) -> Texture2D:
+	if _tex_cache.has(path):
+		var cv: Variant = _tex_cache[path]
+		return cv as Texture2D if cv is Texture2D else null
+	if not _pbr_tex_exists(path):
+		return null
+	var tex: Texture2D = null
+	if is_instance_valid(_renderer) and _renderer.has_method("_load_pbr_tex"):
+		var rv: Variant = _renderer.call("_load_pbr_tex", path, is_srgb)
+		if rv is Texture2D:
+			tex = rv as Texture2D
+	if tex == null and ResourceLoader.exists(path):
+		tex = ResourceLoader.load(path) as Texture2D
+	if tex != null:
+		_tex_cache[path] = tex
+	return tex
+
+
+func _bind_pbr_set(sm: ShaderMaterial, alb_p: String, nrm_p: String, orm_p: String, nrm_scale: float = 0.90) -> bool:
+	if sm == null:
+		return false
+	var alb: Texture2D = _load_pbr_tex_safe(alb_p, true)
+	var nrm: Texture2D = _load_pbr_tex_safe(nrm_p, false)
+	var orm: Texture2D = _load_pbr_tex_safe(orm_p, false)
+	if alb != null:
+		sm.set_shader_parameter("albedo_tex", alb)
+		sm.set_shader_parameter("has_albedo_tex", true)
+	if nrm != null:
+		sm.set_shader_parameter("normal_tex", nrm)
+		sm.set_shader_parameter("has_normal_tex", true)
+		sm.set_shader_parameter("normal_scale", nrm_scale)
+	if orm != null:
+		sm.set_shader_parameter("ao_tex", orm)
+		sm.set_shader_parameter("use_ao_tex", true)
+		sm.set_shader_parameter("ao_strength", 0.85)
+		sm.set_shader_parameter("rough_tex", orm)
+		sm.set_shader_parameter("has_rough_tex", true)
+		sm.set_shader_parameter("metal_tex", orm)
+		sm.set_shader_parameter("has_metal_tex", true)
+	return alb != null
+
+
+func _clear_shader_mat_textures(sm: ShaderMaterial) -> void:
+	if sm == null:
+		return
+	sm.set_shader_parameter("gi_tex", null)
+	sm.set_shader_parameter("gi_strength", 0.0)
+	sm.set_shader_parameter("albedo_tex", null)
+	sm.set_shader_parameter("normal_tex", null)
+	sm.set_shader_parameter("rough_tex", null)
+	sm.set_shader_parameter("metal_tex", null)
+	sm.set_shader_parameter("ao_tex", null)
+	sm.set_shader_parameter("emission_tex", null)
 
 
 func _refresh_gi_binding(force: bool) -> void:
@@ -1219,7 +1959,10 @@ func _refresh_gi_binding(force: bool) -> void:
 			var mk: String = str(mk_v)
 			var gi_str: float = 0.0
 			if gi_tex != null:
-				gi_str = 0.34 if mk.ends_with("_brass") else 0.62
+				if mk == "thrall_rigged":
+					gi_str = 0.58
+				else:
+					gi_str = TRIM_LIFT_GI
 			var sm: ShaderMaterial = mv as ShaderMaterial
 			sm.set_shader_parameter("map_size_3d", _map_size_3d)
 			sm.set_shader_parameter("gi_tex", gi_tex)
@@ -1233,6 +1976,13 @@ func _unbind_gi_textures() -> void:
 			var sm: ShaderMaterial = mv as ShaderMaterial
 			sm.set_shader_parameter("gi_tex", null)
 			sm.set_shader_parameter("gi_strength", 0.0)
+
+
+func _unbind_all_pbr_textures() -> void:
+	_bound_gi_tex = null
+	for mv in _pbr_mat_by_key.values():
+		if mv is ShaderMaterial:
+			_clear_shader_mat_textures(mv as ShaderMaterial)
 
 
 func _build_fallback_thrall_mesh(mat_iron: Material, mat_wood: Material) -> ArrayMesh:
@@ -1580,33 +2330,44 @@ void fragment() {
 		float head_mask = 1.0 - smoothstep(max(0.0, front - 0.14), front + 0.04, y);
 		float tail_mask = smoothstep(max(0.0, tail - 0.12), tail + 0.08, y);
 
-		float width_prof = 0.76 - y * 0.08 + knot * 0.12 + smoothstep(0.68, 0.94, y) * 0.24;
-		float edge_wob = (rope_a - 0.5) * 0.18 + (rope_b - 0.5) * 0.10;
-		float xp = x / max(width_prof, 0.42);
-		float side_mask = 1.0 - smoothstep(0.56, 0.98, xp + edge_wob);
+		float bot_flare = smoothstep(0.62, 0.96, y);
+		float width_prof = 0.78 - y * 0.05 + knot * 0.10 + bot_flare * (0.44 + 0.12 * knot);
+		float edge_wob = ((rope_a - 0.5) * 0.17 + (rope_b - 0.5) * 0.10) * (1.0 - bot_flare * 0.25);
+		float xp = x / max(width_prof, 0.44);
+		float quad_edge_guard = 1.0 - smoothstep(0.84, 0.995, x);
+		float side_mask = (1.0 - smoothstep(0.56, 0.98, xp + edge_wob)) * quad_edge_guard;
 		float end_wob = (rope_a - 0.5) * 0.08 + (rope_b - 0.5) * 0.05;
 		float top_lip = smoothstep(0.0, 0.07, y + end_wob * 0.35);
-		float bot_fade = 1.0 - smoothstep(0.78, 0.99, y - end_wob);
+		float bot_fade = 1.0 - smoothstep(0.84, 0.995, y - end_wob * 0.65);
 
-		float edge_cool = smoothstep(0.20, 0.90, xp + (rope_b - 0.5) * 0.24);
-		float crust = smoothstep(0.42, 0.76, (1.0 - rope_a) * 0.55 + (1.0 - rope_b) * 0.45 + edge_cool * 0.38 - knot * 0.16);
-		float impact = smoothstep(0.64, 0.92, y) * (0.28 + 0.36 * knot * (0.78 + 0.22 * sin(t * 9.5 + sx)));
+		// Churning incandescent splash-corona right at floor impact bridging adjacent fanned ribbons
+		float splash_y = smoothstep(0.70, 0.91, y) * (1.0 - smoothstep(0.92, 0.998, y - end_wob * 0.35));
+		float splash_turb = 0.5 + 0.5 * sin(sx * 4.0 + warp * 5.2 - t * 11.4 + y * 14.0);
+		float splash_billow = 0.5 + 0.5 * cos(sx * 2.5 - warp * 3.4 + t * 8.2 + extra * 1.7);
+		float splash_x = (1.0 - smoothstep(0.32, 0.98, x + (splash_turb - 0.5) * 0.22)) * quad_edge_guard;
+		float corona = splash_y * splash_x * (0.46 + 0.54 * (splash_turb * 0.58 + splash_billow * 0.42));
+
+		float edge_cool = smoothstep(0.20, 0.90, xp + (rope_b - 0.5) * 0.24) * (1.0 - bot_flare * 0.22);
+		float crust = smoothstep(0.42, 0.76, (1.0 - rope_a) * 0.55 + (1.0 - rope_b) * 0.45 + edge_cool * 0.38 - knot * 0.16 - corona * 0.30);
+		float impact = smoothstep(0.62, 0.92, y) * (0.30 + 0.38 * knot * (0.76 + 0.24 * sin(t * 9.5 + sx))) + corona * 0.36;
 		float spout = (1.0 - smoothstep(0.02, 0.16, y)) * 0.24;
-		float heat = clamp((1.0 - edge_cool * 0.56) * (0.48 + 0.34 * rope_a + 0.18 * knot) - crust * 0.22 + impact + spout, 0.0, 1.0);
+		float heat = clamp((1.0 - edge_cool * 0.54) * (0.48 + 0.34 * rope_a + 0.18 * knot) - crust * 0.22 + impact + spout, 0.0, 1.0);
 
 		vec3 c_slag = vec3(0.28, 0.03, 0.008);
 		vec3 c_crim = vec3(0.84, 0.085, 0.008);
 		vec3 c_orng = vec3(1.16, 0.26, 0.012);
 		vec3 c_ambr = vec3(1.28, 0.48, 0.024);
-		vec3 c_gold = vec3(1.34, 0.68, 0.068);
+		vec3 c_gold = vec3(1.32, 0.64, 0.060);
 		vec3 col = mix(c_slag, c_crim, smoothstep(0.14, 0.34, heat));
 		col = mix(col, c_orng, smoothstep(0.34, 0.60, heat));
 		col = mix(col, c_ambr, smoothstep(0.60, 0.84, heat));
 		col = mix(col, c_gold, smoothstep(0.84, 0.99, heat));
 
-		float body_a = clamp(side_mask * top_lip * bot_fade * head_mask * tail_mask * mix(0.60, 0.94, smoothstep(0.10, 0.72, heat)), 0.0, 0.94);
-		float add_m = mix(0.20, 0.40, smoothstep(0.16, 0.86, heat));
-		out_rgb = min(col * body_a, vec3(1.16, 0.62, 0.10));
+		float ribbon_cov = side_mask * top_lip * bot_fade;
+		float total_cov = clamp(max(ribbon_cov, corona * 0.84 * top_lip) * head_mask * tail_mask, 0.0, 1.0);
+		float body_a = clamp(total_cov * mix(0.62, 0.94, smoothstep(0.10, 0.72, heat)), 0.0, 0.94);
+		float add_m = mix(0.20, 0.42, clamp(smoothstep(0.16, 0.86, heat) + corona * 0.18, 0.0, 1.0));
+		out_rgb = min(col * body_a, vec3(1.16, 0.60, 0.095));
 		out_a = body_a * (1.0 - add_m);
 	} else if (mode < 0.50) {
 		// 0.33: Glowing floor pour-telegraph ring with inward-sweeping timing ring

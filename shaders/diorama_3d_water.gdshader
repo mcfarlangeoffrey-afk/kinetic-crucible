@@ -110,7 +110,7 @@ void fragment() {
 			ns_foam = ns_c.a * ns_win;
 			float h_r = (texture(ns_sim_tex, clamp(ns_uv + vec2(step_uv.x, 0.0), vec2(0.002), vec2(0.998))).r - 0.5) * 2.0;
 			float h_d = (texture(ns_sim_tex, clamp(ns_uv + vec2(0.0, step_uv.y), vec2(0.002), vec2(0.998))).r - 0.5) * 2.0;
-			ns_grad = vec2(h_r - h_c, h_d - h_c) * 2.85 * ns_win;
+			ns_grad = vec2(h_r - h_c, h_d - h_c) * 2.25 * ns_win;
 		}
 	}
 
@@ -132,8 +132,9 @@ void fragment() {
 	float gz = texture(liquid_tex, grid_uv + duv_z).r - texture(liquid_tex, grid_uv - duv_z).r;
 	float men_str = shoreline_band * 0.48;
 
-	// Soft-clamped physical surface slope so extreme wakes NEVER explode or corrupt UV refraction!
-	vec2 raw_slope = cap_n + ns_grad + vec2(-gx, -gz) * men_str;
+	// Soft-clamped physical surface slope with gentle capillary breakup so symmetric impulses never form rigid rings
+	float ns_break = 0.74 + 0.40 * clamp(w1.a * 0.60 + w2.a * 0.40, 0.0, 1.0);
+	vec2 raw_slope = cap_n + ns_grad * ns_break + vec2(-gx, -gz) * men_str;
 	vec2 total_slope = raw_slope / (1.0 + length(raw_slope) * 0.65);
 	vec3 n_world = normalize(vec3(total_slope.x, 1.0, total_slope.y));
 	NORMAL = normalize((VIEW_MATRIX * vec4(n_world, 0.0)).xyz);
@@ -206,17 +207,19 @@ void fragment() {
 	float t2 = td * td; float t4 = t2 * t2; float t8 = t4 * t4; float t16 = t8 * t8; float t32 = t16 * t16;
 	float torch_spec_sharp = t32 * t32 * t32; // ^96 (0 SFU!)
 
-	// Refined silky Navier-Stokes ripple catchlight (SFU-free quadratic!)
-	float cs = clamp(dot(ns_grad, ns_grad) * 1.15, 0.0, 1.0);
-	float ns_crest_spec = cs * (0.20 + 0.80 * clamp(ns_h * 2.6 + 0.5, 0.0, 1.0));
-	float ns_trough_shade = smoothstep(0.05, 0.38, -ns_h) * 0.24;
+	// Soft organic disturbed-water caustic ripple catchlight (breaks flat circular rings into refracted shimmer!)
+	float rip_break = 0.24 + 0.76 * smoothstep(0.18, 0.84, c_g * 0.56 + w1.a * 0.28 + w2.b * 0.16);
+	float cs = smoothstep(0.02, 0.82, dot(ns_grad, ns_grad) * 0.88);
+	float ns_crest_spec = cs * (0.28 + 0.72 * clamp(ns_h * 2.1 + 0.5, 0.0, 1.0)) * rip_break;
+	float ns_trough_shade = smoothstep(0.08, 0.44, -ns_h) * 0.15;
 
 	final_col *= (1.0 - ns_trough_shade * water_body);
 	final_col = mix(final_col, vault_refl * vis_mult, clamp(fresnel * 0.54, 0.0, 0.42) * water_body);
 	final_col += scene_mir * lum_refl_mask * (0.32 + fresnel * 0.48) * water_body * vis_mult;
 	final_col += vec3(0.82, 0.93, 1.0) * moon_spec_sharp * 0.92 * water_body * vis_mult;
 	final_col += vec3(1.0, 0.66, 0.30) * torch_spec_sharp * 0.36 * water_body * vis_mult;
-	final_col += vec3(0.56, 0.78, 0.92) * ns_crest_spec * 0.26 * water_body * vis_mult;
+	vec3 rip_tint = mix(vec3(0.32, 0.52, 0.62), vec3(0.46, 0.68, 0.76) * (0.55 + 0.45 * caust_rgb), 0.50);
+	final_col += rip_tint * ns_crest_spec * 0.14 * water_body * vis_mult;
 
 	// 8. Restrained Organic Lacy Foam (high-energy plunges/splashes + whisper-thin boot/wall contact -> ZERO milky wakes!)
 	float foam_lace = texture(water_ns_tex, v_world_pos.xz * 0.42 + vec2(t * 0.015, -t * 0.012) + flow_off * 1.1).a;
@@ -224,10 +227,10 @@ void fragment() {
 	float lace_tex = clamp(foam_lace * 0.65 + foam_fine * 0.45, 0.0, 1.0);
 
 	float obj_contact = (1.0 - smoothstep(0.006, 0.068, water_depth)) * step(0.002, water_depth) * water_body;
-	float contact_foam = smoothstep(0.32, 0.82, obj_contact * (0.38 + lace_tex * 0.95)) * 0.52;
-	float shore_foam = shoreline_band * smoothstep(0.44, 0.86, lace_tex) * 0.22;
-	float wake_env = smoothstep(0.16, 0.82, ns_foam);
-	float wake_foam = wake_env * smoothstep(0.34, 0.86, lace_tex * 0.95 + wake_env * 0.14) * 0.68 * water_body;
+	float contact_foam = smoothstep(0.34, 0.84, obj_contact * (0.36 + lace_tex * 0.95)) * 0.36;
+	float shore_foam = shoreline_band * smoothstep(0.46, 0.88, lace_tex) * 0.15;
+	float wake_env = smoothstep(0.18, 0.84, ns_foam);
+	float wake_foam = wake_env * smoothstep(0.40, 0.89, lace_tex * 0.88 + wake_env * 0.12) * 0.44 * water_body;
 
 	float foam = clamp(contact_foam + shore_foam + wake_foam, 0.0, 0.78);
 	final_col = mix(final_col, foam_color * vis_mult, foam);
@@ -241,8 +244,8 @@ void fragment() {
 	if (gi_strength > 0.001) {
 		vec2 gi_w_uv = clamp((v_world_pos.xz + n_world.xz * 1.4) / max(map_size_3d, vec2(1.0)), vec2(0.001), vec2(0.999));
 		vec3 gi_w = texture(gi_tex, gi_w_uv).rgb * 2.0 * gi_strength;
-		float rip_energy = clamp(dot(total_slope, total_slope) * 8.5, 0.0, 1.0);
-		float streak = (0.30 + 0.70 * fresnel) * (0.52 + 0.95 * rip_energy);
+		float rip_energy = clamp(dot(total_slope, total_slope) * 6.0, 0.0, 1.0);
+		float streak = (0.30 + 0.70 * fresnel) * (0.52 + 0.88 * rip_energy) * (0.76 + 0.24 * c_g);
 		float shimmer = 0.90 + 0.10 * sin(TIME * 6.5 + v_world_pos.x * 2.3 - v_world_pos.z * 1.9);
 		emit += gi_w * streak * shimmer * water_body * (1.0 - foam * 0.72) * vis_mult * 0.42;
 	}

@@ -240,7 +240,8 @@ func _emit_glint_cue(combo_label: String, is_air: bool) -> void:
 		if _coil_loop_active:
 			m.sfx.stop_loop("_combo_coil", 0.08)
 			_coil_loop_active = false
-		m.sfx.play_combo_glint(is_air)
+		var hid_g: String = rt._get_active_hero_id() if rt != null else str(m.hero_data.get("id", "crag_forge"))
+		m.sfx.play_combo_glint(is_air, hid_g)
 	if m.diorama_3d != null and m.diorama_3d.active and m.diorama_3d.has_method("spawn_combo_weapon_glint_3d"):
 		m.diorama_3d.spawn_combo_weapon_glint_3d(maul_w, hz + 0.55, Color("#fef08a"), false)
 	_notify_portrait("GLINT_OPEN", combo_label, "", Color("#fef08a"))

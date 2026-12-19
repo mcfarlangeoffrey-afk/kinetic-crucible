@@ -349,11 +349,15 @@ func _try_play_chain_escalation(mass: float, speed: float, pos_w: Vector2) -> vo
 		var energy_norm: float = clampf(mass * speed / 520.0, 0.25, 1.0)
 		m.sfx.play_chain_escalation(cc, pos_w, energy_norm)
 
-func _resolve_audio_surface(tile: Vector2i, raw_surf: String, on_metal: bool) -> String:
-	if on_metal and raw_surf != "WET":
+func _resolve_audio_surface(tile: Vector2i, raw_surf: String, on_metal: bool, on_platform: bool = false) -> String:
+	if on_platform and raw_surf != "WET":
 		return "METAL"
 	if raw_surf == "WET":
 		return "WATER"
+	if raw_surf != "ICE" and raw_surf != "OIL" and m != null and m.is_foundry_floor_grate_at(tile):
+		return "GRATE"
+	if on_metal:
+		return "METAL"
 	if m != null and m.wooden_bridges.has(tile):
 		return "WOOD"
 	if raw_surf == "ICE":
@@ -1276,7 +1280,15 @@ func _sync_audio_listener_context(real_dt: float = 0.0) -> void:
 		var prox_bonus: float = clampf(1.0 - sqrt(closest_d2) / 900.0, 0.0, 1.0) * 0.25 if combat_count > 0 else 0.0
 		threat_intensity = clampf(float(combat_count) * 0.22 + prox_bonus + (0.25 if lockdown_on else 0.0) + (0.30 if overstoked_on else 0.0) + (0.35 if boss_engaged else 0.0) + (0.40 if crown_on else 0.0), 0.0, 1.0)
 	var is_apex: bool = (boss_engaged or overstoked_on or crown_on or (lockdown_on and combat_count >= 3))
-	m.sfx.update_listener_context(pw_a, wf_dist, in_combat, threat_intensity, is_apex, best_wf_wpos)
+	var list_wpos: Vector2 = pw_a
+	var cam_yaw_a: float = 0.0
+	if m.diorama_3d != null and m.diorama_3d.active and m.diorama_3d.has_method("get_audio_listener_focus_2d_and_yaw"):
+		var lf: Dictionary = m.diorama_3d.get_audio_listener_focus_2d_and_yaw()
+		if bool(lf.get("active", false)):
+			list_wpos = lf.get("wpos", pw_a) as Vector2
+			cam_yaw_a = float(lf.get("yaw_deg", 0.0))
+	var zone_a: String = m.resolve_audio_acoustic_zone(_world_to_tile(list_wpos)) if m.has_method("resolve_audio_acoustic_zone") else ""
+	m.sfx.update_listener_context(list_wpos, wf_dist, in_combat, threat_intensity, is_apex, best_wf_wpos, cam_yaw_a, zone_a)
 
 	var p_hp_a: int = int(m.player_ent.get("hp", 0))
 	var p_max_hp_a: int = int(m.player_ent.get("max_hp", 0))
@@ -1378,11 +1390,11 @@ func _sync_audio_listener_context(real_dt: float = 0.0) -> void:
 			found_boulder = true
 	if found_boulder:
 		var b_raw_surf: String = "" if best_b_on_plat else str(m.surfaces.get(best_b_tile, ""))
-		var b_surf_a: String = _resolve_audio_surface(best_b_tile, b_raw_surf, best_b_on_plat or m.is_foundry_metal_plate_at(best_b_tile))
+		var b_surf_a: String = _resolve_audio_surface(best_b_tile, b_raw_surf, m.is_foundry_metal_plate_at(best_b_tile), best_b_on_plat)
 		var b_loop_key: String = "loop_boulder_stone"
 		if b_surf_a == "ICE":
 			b_loop_key = "loop_boulder_ice"
-		elif b_surf_a == "METAL":
+		elif b_surf_a == "METAL" or b_surf_a == "GRATE":
 			b_loop_key = "loop_boulder_metal"
 		elif b_surf_a == "WATER":
 			b_loop_key = "loop_boulder_water"
@@ -1612,6 +1624,9 @@ func on_zipline_ride_started(min_dur: float = 0.45) -> void:
 		jump_last_safe_pos = p_z.get("wpos", _tile_center(tp_z)) as Vector2
 		if m.has_method("play_entity_foundry_action"):
 			m.play_entity_foundry_action(p_z, "Zipline_Hang", 0.08)
+		var is_crane_z: bool = (m.living != null and m.living.has_method("is_crane_swing_active") and bool(m.living.is_crane_swing_active(p_z)))
+		if not is_crane_z and m.sfx != null:
+			m.sfx.play_cue("zipline_pulley_whine", jump_last_safe_pos, {"spatial": true})
 
 func _step_player_movement(player_dt: float, real_dt: float, sim_dt_in: float = -1.0, move_in_override: Vector2 = Vector2.ZERO) -> void:
 	var p: Dictionary = m.player_ent
@@ -2085,9 +2100,11 @@ func _step_player_movement(player_dt: float, real_dt: float, sim_dt_in: float = 
 				if is_instance_valid(p.get("rig3d")):
 					(p["rig3d"] as CharacterRig3D).play_land(land_s)
 				var land_surf: String = str(m.surfaces.get(new_tile, ""))
+				var l_on_plat: bool = (str(p.get("platform_id", "")) != "")
+				var l_surf_a: String = _resolve_audio_surface(new_tile, land_surf, m.is_foundry_metal_plate_at(new_tile), l_on_plat)
 				if land_surf == "WET":
 					m._spawn_water_splash(new_wpos, true, false)
-				else:
+				elif l_surf_a != "GRATE":
 					if m.diorama_3d != null and m.diorama_3d.active and land_surf != "ICE" and land_surf != "OIL":
 						m.diorama_3d.spawn_skid_dust_3d(new_wpos, 1, 0.45)
 					else:
@@ -2095,7 +2112,6 @@ func _step_player_movement(player_dt: float, real_dt: float, sim_dt_in: float = 
 				var l_fall_h: float = maxf(_jump_peak_z, maxf(prev_arc_z, 0.35)) + maxf(0.0, float(m._get_elev(jump_last_safe_tile) - next_elev))
 				_jump_peak_z = 0.0
 				if m.sfx != null:
-					var l_surf_a: String = _resolve_audio_surface(new_tile, land_surf, m.is_foundry_metal_plate_at(new_tile))
 					m.sfx.play_landing(l_surf_a, _get_active_hero_id(), l_fall_h, new_wpos)
 				if martial_combos != null:
 					martial_combos.on_jump_touchdown()
@@ -2230,8 +2246,8 @@ func _step_player_movement(player_dt: float, real_dt: float, sim_dt_in: float = 
 				var dust_every: int = 2 if hid_s == "crag_forge" else 3
 				var dust_now: bool = (step_dust_count % dust_every) == 0
 				var dust_k: float = 0.42 if hid_s == "crag_forge" else 0.32
-				var on_iron_plat: bool = (str(p.get("platform_id", "")) != "" or m.is_foundry_metal_plate_at(new_tile))
-				var step_surf_m: String = _resolve_audio_surface(new_tile, surf, on_iron_plat)
+				var on_plat_m: bool = (str(p.get("platform_id", "")) != "")
+				var step_surf_m: String = _resolve_audio_surface(new_tile, surf, m.is_foundry_metal_plate_at(new_tile), on_plat_m)
 				if step_surf_m == "WATER":
 					m._spawn_water_splash(foot_w_m, false, false)
 				elif step_surf_m == "WOOD" and dust_now:
@@ -2254,15 +2270,15 @@ func _step_player_movement(player_dt: float, real_dt: float, sim_dt_in: float = 
 					var sw3: Vector3 = _sc.get("world_pos", Vector3.ZERO) as Vector3
 					var sc_w: Vector2 = Vector2(sw3.x * 24.0, sw3.z * 24.0) if (is_3d_act and sw3.length_squared() > 0.01) else new_wpos
 					var is_cut: bool = bool(_sc.get("is_cut", false))
+					var sc_surf_a: String = _resolve_audio_surface(new_tile, surf, m.is_foundry_metal_plate_at(new_tile), str(p.get("platform_id", "")) != "")
 					if surf == "WET":
 						m._spawn_water_splash(sc_w, is_cut, false)
-					elif surf != "ICE" and surf != "OIL":
+					elif surf != "ICE" and surf != "OIL" and sc_surf_a != "GRATE":
 						if is_3d_act:
 							m.diorama_3d.spawn_skid_dust_3d(sc_w, 2 if is_cut else 1, 0.6)
 						else:
 							m._spawn_footstep_dust(sc_w)
 					if m.sfx != null:
-						var sc_surf_a: String = _resolve_audio_surface(new_tile, surf, str(p.get("platform_id", "")) != "" or m.is_foundry_metal_plate_at(new_tile))
 						m.sfx.play_footstep(sc_surf_a, hid_s, clampf(vel.length() / maxf(base_spd, 1.0), 0.35, 1.15), sc_w, true)
 	if not used_mocap_steps and vel.length() > 28.0 and not is_airborne_now:
 		step_sfx_accum += player_dt
@@ -2270,10 +2286,10 @@ func _step_player_movement(player_dt: float, real_dt: float, sim_dt_in: float = 
 		if step_sfx_accum >= step_int:
 			step_sfx_accum = 0.0
 			var foot_w: Vector2 = new_wpos if (m.diorama_3d != null and m.diorama_3d.active) else (new_wpos + Vector2(0.0, 12.0 + float(p.get("visual_elev_y", 0.0))))
-			var step_surf_f: String = _resolve_audio_surface(new_tile, surf, str(p.get("platform_id", "")) != "" or m.is_foundry_metal_plate_at(new_tile))
+			var step_surf_f: String = _resolve_audio_surface(new_tile, surf, m.is_foundry_metal_plate_at(new_tile), str(p.get("platform_id", "")) != "")
 			if step_surf_f == "WATER":
 				m._spawn_water_splash(foot_w, false)
-			elif step_surf_f != "METAL":
+			elif step_surf_f != "METAL" and step_surf_f != "GRATE":
 				m._spawn_footstep_dust(foot_w)
 			if m.sfx != null:
 				m.sfx.play_footstep(step_surf_f, _get_active_hero_id(), clampf(vel.length() / maxf(base_spd, 1.0), 0.15, 1.25), foot_w, true)
@@ -6287,20 +6303,22 @@ func cast_ability_instant(ab: Dictionary, is_belt: bool) -> void:
 							ability_cd_sec[other_aid] = rem_v
 
 	m.spells_cast += 1
-	m.sfx.play("cast", -6.0)
+	var kkind: String = str(ab.get("kinetic_kind", ""))
+	if m.sfx != null:
+		var sp_key_rt: String = kkind if (is_belt and not kkind.is_empty()) else (aid if not aid.is_empty() else kkind)
+		m.sfx.play_spell_cast(sp_key_rt, _tile_center(gp), false, 0)
 	if is_instance_valid(m.player_ent.get("rig3d")):
 		(m.player_ent["rig3d"] as CharacterRig3D).face_vector(aim_dir)
 		(m.player_ent["rig3d"] as CharacterRig3D).play_cast()
 	var acol: Color = ab.get("color", Color("#38bdf8"))
 	m._spawn_spell_cast_flash(m.player_ent["pos"], acol)
-	var kkind: String = str(ab.get("kinetic_kind", ""))
 	_trigger_spell_portrait_flash(kkind, acol)
 	if kkind in ["COAT_WET", "COAT_OIL", "COAT_ACID", "EXPLOSIVE_GAS_VENT", "SMOKE_VEIL", "CONJURE_BOULDER", "IGNITE_TILE", "SNUFF_ECLIPSE", "CATALYST_BOIL", "VACUUM_IMPLOSION"]:
 		var hand_w: Vector2 = pw + Vector2(0.0, float(m.player_ent.get("visual_elev_y", 0.0)) - 16.0) + aim_dir * 12.0
 		var land_w: Vector2 = _tile_center(gp) + Vector2(0.0, m._elev_y_offset(m._get_elev(gp)))
 		_spawn_lobbed_spell_arc_fx(hand_w, land_w, acol, kkind)
 	if kkind == "BEAM_LIGHTNING":
-		fire_arc_conduit_360()
+		fire_arc_conduit_360(false)
 	elif kkind == "PUSH_TARGET":
 		var is_recoil_tgt: bool = ((clamped_w - pw).length() < 34.0) or ((gp - m.player_ent["pos"]).length() <= 2.3 and (m.walls.has(gp) or m.ramps.has(gp) or (m.doors.has(gp) and not bool(m.doors[gp].get("open", false))) or (not m._get_entity_at(gp).is_empty() and m._is_immovable(m._get_entity_at(gp)))))
 		if is_recoil_tgt:
@@ -6577,7 +6595,7 @@ func trace_arc_conduit_360(origin_w: Vector2, init_dir: Vector2) -> Dictionary:
 		"bounced": bounced,
 	}
 
-func fire_arc_conduit_360() -> void:
+func fire_arc_conduit_360(play_cast_sfx: bool = true) -> void:
 	var pw: Vector2 = m.player_ent.get("wpos", _tile_center(m.player_ent["pos"]))
 	var pey: float = float(m.player_ent.get("visual_elev_y", 0.0))
 	var tr: Dictionary = trace_arc_conduit_360(pw, aim_dir)
@@ -6604,7 +6622,11 @@ func fire_arc_conduit_360() -> void:
 		var end_v: Vector2 = (pts_w[pts_w.size() - 1] as Vector2) + Vector2(0.0, pey - 10.0)
 		m._spawn_prism_starburst(end_v, Color("#38bdf8"))
 
-	m.sfx.play("prism", -4.0)
+	if m.sfx != null:
+		if play_cast_sfx:
+			m.sfx.play_cue("spell_arc_conduit", pw, {"spatial": true, "bus": &"Hero_Combat"})
+		if bounced:
+			m.sfx.play_at("prism_bounce", pw, -5.5, 1.04)
 	if bounced:
 		m.combo.register_link("90° PRISM SNIPE")
 		refund_focus(25.0 if str(_pstat("quirk_id", "")) == "CHRONOS_ARCHITECT" else 16.0)

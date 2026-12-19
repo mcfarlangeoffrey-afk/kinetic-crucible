@@ -22,7 +22,7 @@ class_name MusicDirector
 ##   load_from_file() fallback for unimported editor assets. Degrades silently with
 ##   zero errors when headless or when any optional stem is missing.
 
-const VALID_STATES: Array[String] = ["TITLE", "EXPLORE", "TENSION", "COMBAT", "APEX", "SILENT"]
+const VALID_STATES: Array[String] = ["TITLE", "EXPLORE", "TENSION", "COMBAT", "APEX", "BOSS_KAEL", "SILENT"]
 
 # Matches tools/generate_adaptive_music.py pre_shift_ms = 10.0 so beat phase 0.0 hits bar downbeat.
 const PRE_SHIFT_SEC := 0.010
@@ -56,6 +56,7 @@ const GROUP_CONFIG: Dictionary = {
 			{"key": "combat_base", "path": "res://audio/music/mus_combat_base.ogg"},
 			{"key": "combat_perc", "path": "res://audio/music/mus_combat_perc.ogg"},
 			{"key": "combat_lead", "path": "res://audio/music/mus_combat_lead.ogg"},
+			{"key": "combat_ch5", "path": "res://audio/music/mus_combat_ch5_foundry.ogg"},
 		],
 	},
 	"APEX": {
@@ -65,6 +66,15 @@ const GROUP_CONFIG: Dictionary = {
 			{"key": "apex_base", "path": "res://audio/music/mus_apex_base.ogg"},
 			{"key": "apex_perc", "path": "res://audio/music/mus_apex_perc.ogg"},
 			{"key": "apex_brass", "path": "res://audio/music/mus_apex_brass.ogg"},
+		],
+	},
+	"BOSS_KAEL": {
+		"bpm": 122.0,
+		"bars": 16,
+		"stems": [
+			{"key": "boss_kael_base", "path": "res://audio/music/mus_boss_kael_base.ogg"},
+			{"key": "boss_kael_perc", "path": "res://audio/music/mus_boss_kael_perc.ogg"},
+			{"key": "boss_kael_p2_lead", "path": "res://audio/music/mus_boss_kael_p2_lead.ogg"},
 		],
 	},
 }
@@ -100,6 +110,8 @@ var _active_state: String = "SILENT"
 var _intensity: float = 0.0
 var _focus_blend: float = 0.0
 var _combat_tail_timer: float = 0.0
+var _boss_id: String = ""
+var _boss_phase: int = 0
 
 # Quantized pending group switch
 var _pending_group: String = ""
@@ -215,6 +227,33 @@ func get_biome_chapter() -> int:
 	return _biome_chapter
 
 
+func set_boss_mode(boss_id: String, phase: int = 1) -> void:
+	var norm_id := boss_id.strip_edges().to_lower()
+	if norm_id.is_empty():
+		var was_active := not _boss_id.is_empty()
+		_boss_id = ""
+		_boss_phase = 0
+		if was_active and _requested_state == "BOSS_KAEL":
+			set_state("EXPLORE", _intensity)
+		return
+	if norm_id.find("kael") >= 0:
+		norm_id = "kael"
+	_boss_id = norm_id
+	_boss_phase = maxi(1, phase)
+	if norm_id == "kael":
+		# Phase >= 2 smoothly blooms boss_kael_p2_lead inside the already-running
+		# synchronized deck without restarting playback.
+		var target_inten := maxf(_intensity, 0.92 if _boss_phase >= 2 else 0.75)
+		if _active_state != "BOSS_KAEL" or _requested_state != "BOSS_KAEL":
+			set_state("BOSS_KAEL", target_inten)
+		else:
+			set_intensity(target_inten)
+
+
+func get_boss_phase() -> int:
+	return _boss_phase
+
+
 func set_state(state_name: String, intensity: float = 0.0) -> void:
 	var norm := state_name.strip_edges().to_upper()
 	if not VALID_STATES.has(norm):
@@ -232,6 +271,8 @@ func set_state(state_name: String, intensity: float = 0.0) -> void:
 
 	# Immediate silence / title exit cancels any combat tail cooldown.
 	if norm == "SILENT" or norm == "TITLE":
+		_boss_id = ""
+		_boss_phase = 0
 		_combat_tail_timer = 0.0
 		_pending_group = ""
 		_apply_active_state(norm, XFADE_SILENT_SEC if norm == "SILENT" else XFADE_TITLE_SEC, false)
@@ -398,7 +439,7 @@ func _process(delta: float) -> void:
 			for s_idx in range(keys.size()):
 				var stem_key := String(keys[s_idx])
 				var target_lin := _compute_stem_target_linear(state_for_deck, stem_key, active_motif_key)
-				var alpha := motif_alpha if stem_key.begins_with("explore_ch") else stem_alpha
+				var alpha := motif_alpha if (stem_key.begins_with("explore_ch") or stem_key == "combat_ch5") else stem_alpha
 				var g_now := lerpf(gains[s_idx], target_lin, alpha)
 				gains[s_idx] = g_now
 				var db := SILENT_DB if g_now <= 0.0012 else clampf(linear_to_db(g_now), SILENT_DB, 6.0)
@@ -659,6 +700,9 @@ func _compute_stem_target_linear(state_name: String, stem_key: String, active_mo
 				"combat_lead":
 					base = smoothstep(0.28, 0.82, _intensity)
 					is_upper = true
+				"combat_ch5":
+					base = lerpf(0.80, 1.0, _intensity) if _biome_chapter == 5 else 0.0
+					is_upper = true
 		"APEX":
 			match stem_key:
 				"apex_base":
@@ -668,6 +712,16 @@ func _compute_stem_target_linear(state_name: String, stem_key: String, active_mo
 					is_perc = true
 				"apex_brass":
 					base = lerpf(0.62, 1.0, clampf(_intensity * 1.15, 0.0, 1.0))
+					is_upper = true
+		"BOSS_KAEL":
+			match stem_key:
+				"boss_kael_base":
+					base = 1.0
+				"boss_kael_perc":
+					base = lerpf(0.86, 1.0, _intensity)
+					is_perc = true
+				"boss_kael_p2_lead":
+					base = 1.0 if _boss_phase >= 2 else 0.0
 					is_upper = true
 
 	if base <= 0.0001:
@@ -694,6 +748,8 @@ func _state_to_group(state_name: String) -> String:
 			return "COMBAT"
 		"APEX":
 			return "APEX"
+		"BOSS_KAEL":
+			return "BOSS_KAEL"
 		_:
 			return ""
 
@@ -705,7 +761,7 @@ func _default_state_for_group(group_name: String) -> String:
 
 
 func _is_combat_state(state_name: String) -> bool:
-	return state_name == "COMBAT" or state_name == "APEX"
+	return state_name == "COMBAT" or state_name == "APEX" or state_name == "BOSS_KAEL"
 
 
 func _resolve_bus_name(preferred: StringName) -> StringName:
@@ -737,3 +793,5 @@ func _exit_tree() -> void:
 	_trans_to_explore = null
 	_stream_cache.clear()
 	_loaded_stem_count = 0
+	_boss_id = ""
+	_boss_phase = 0
