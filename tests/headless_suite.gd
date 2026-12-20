@@ -19335,6 +19335,298 @@ func _run_30af_and_finish(arch_scn: PackedScene, failures: int) -> void:
 			print("  [30an-3 dbg] bad=%s" % str(an3_bad))
 		failures += _assert_eq(an3_bad.is_empty(), true, "Phase 3A Living Forge 30an-3: 6 lossless RGBA8 UI plates, VideoStreamTheora loop, Title video+plaque+forged btns+emoji-free+ReducedMotion gate, 0 leaked VideoStreamPlayers, Chronicle backdrop, 4 GaugeBezel9Slice bars, 52px forged tr_panel & 488 PCM16/296 cues verified!")
 
+		# ======================================================================
+		# 30an-4: Phase 3B "Foundry Grandeur" — BC7+Mips, Height ORMs, Gobo Troughs, MedallionsMM3D & Isolation
+		# ======================================================================
+		var an4_bad: Array[String] = []
+		var an4_rt_bak: bool = ma.realtime_mode
+		var an4_mm_bak: bool = ma.is_map_maker_mode
+		var an4_mm_ed_bak: bool = ma.map_maker.is_editing if ma.map_maker != null else false
+		var an4_ip_bak: bool = bool(ma.intro_pan_active)
+		var an4_depth_bak: int = ma.depth
+		var an4_biome_bak: Dictionary = ma.current_biome.duplicate(true)
+		var an4_mv_bak: bool = ma.modal_overlay.visible if ma.modal_overlay != null else false
+		var an4_d3: Diorama3DRenderer = ma.diorama_3d
+		var an4_d3_act_bak: bool = an4_d3.active if an4_d3 != null else false
+		var an4_rng_seed_bak: int = ma.rng.seed
+		var an4_pe_bak: Dictionary = ma.player_ent.duplicate(true)
+		var an4_hc_vis_bak: Array[bool] = []
+		for an4_hc in ma.hud_chrome_nodes:
+			an4_hc_vis_bak.append(is_instance_valid(an4_hc) and (an4_hc is CanvasItem) and (an4_hc as CanvasItem).visible)
+
+		# (a) All 11 Phase 3B textures: BC7+mips, normal_map=1 on normals, fix_alpha_border=false on ORMs/gobo/decal albedo,
+		#     and decompressed 4-ch RGBA8 Height ORMs (NEVER CompressedTexture2D.has_alpha()!).
+		var an4_tex_specs: Array = [
+			["res://art/pbr3d/foundry_trim_albedo.png", 2048, false, false, false],
+			["res://art/pbr3d/foundry_trim_normal.png", 2048, true, false, false],
+			["res://art/pbr3d/foundry_trim_orm.png", 2048, false, true, true],
+			["res://art/pbr3d/foundry_trim_emit.png", 1024, false, false, false],
+			["res://art/pbr3d/foundry_rock_skirt_albedo.png", 1024, false, false, false],
+			["res://art/pbr3d/foundry_rock_skirt_normal.png", 1024, true, false, false],
+			["res://art/pbr3d/foundry_rock_skirt_orm.png", 1024, false, true, true],
+			["res://art/pbr3d/gobo_atlas.png", 1024, false, false, true],
+			["res://art/pbr3d/foundry_medallions_albedo.png", 1024, false, false, true],
+			["res://art/pbr3d/foundry_medallions_normal.png", 1024, true, false, false],
+			["res://art/pbr3d/foundry_medallions_orm.png", 1024, false, true, true],
+		]
+		for an4_sp in an4_tex_specs:
+			var an4_p: String = str(an4_sp[0])
+			var an4_dim: int = int(an4_sp[1])
+			var an4_nrm: bool = bool(an4_sp[2])
+			var an4_orm: bool = bool(an4_sp[3])
+			var an4_no_fixa: bool = bool(an4_sp[4])
+			var an4_res: Resource = ResourceLoader.load(an4_p)
+			if not (an4_res is Texture2D):
+				an4_bad.append("load=%s" % an4_p.get_file())
+				continue
+			var an4_t2 := an4_res as Texture2D
+			if an4_t2.get_width() != an4_dim or an4_t2.get_height() != an4_dim:
+				an4_bad.append("dim=%s(%dx%d)" % [an4_p.get_file(), an4_t2.get_width(), an4_t2.get_height()])
+				continue
+			var an4_imp: String = an4_p + ".import"
+			if not FileAccess.file_exists(an4_imp):
+				an4_bad.append("imp_miss=%s" % an4_p.get_file())
+				continue
+			var an4_itxt: String = FileAccess.get_file_as_string(an4_imp).replace("\r\n", "\n")
+			var an4_kv: Dictionary = {}
+			for an4_ln in an4_itxt.split("\n"):
+				var an4_eq: int = an4_ln.find("=")
+				if an4_eq > 0:
+					an4_kv[an4_ln.substr(0, an4_eq).strip_edges()] = an4_ln.substr(an4_eq + 1).strip_edges()
+			if str(an4_kv.get("compress/mode", "")) != "2":
+				an4_bad.append("imp_mode=%s(%s)" % [an4_p.get_file(), str(an4_kv.get("compress/mode", ""))])
+			if str(an4_kv.get("compress/high_quality", "")) != "true":
+				an4_bad.append("imp_hq=%s" % an4_p.get_file())
+			if str(an4_kv.get("mipmaps/generate", "")) != "true":
+				an4_bad.append("imp_mip=%s" % an4_p.get_file())
+			if an4_nrm and str(an4_kv.get("compress/normal_map", "")) != "1":
+				an4_bad.append("imp_nrm=%s(%s)" % [an4_p.get_file(), str(an4_kv.get("compress/normal_map", ""))])
+			if an4_no_fixa and str(an4_kv.get("process/fix_alpha_border", "")) != "false":
+				an4_bad.append("imp_fixa=%s(%s)" % [an4_p.get_file(), str(an4_kv.get("process/fix_alpha_border", ""))])
+			if an4_orm:
+				var an4_img: Image = an4_t2.get_image()
+				if an4_img != null and an4_img.is_compressed():
+					an4_img.decompress()
+				var an4_raw: Image = Image.load_from_file(ProjectSettings.globalize_path(an4_p))
+				var an4_fmt_ok: bool = (an4_img != null and an4_img.get_format() == Image.FORMAT_RGBA8) and (an4_raw != null and an4_raw.get_format() == Image.FORMAT_RGBA8)
+				var an4_min_a: float = 1.0
+				var an4_max_a: float = 0.0
+				var an4_rmin_a: float = 1.0
+				var an4_rmax_a: float = 0.0
+				if an4_img != null and an4_img.get_format() == Image.FORMAT_RGBA8:
+					for an4_py in range(0, an4_img.get_height(), 32):
+						for an4_px in range(0, an4_img.get_width(), 32):
+							var an4_av: float = an4_img.get_pixel(an4_px, an4_py).a
+							an4_min_a = minf(an4_min_a, an4_av)
+							an4_max_a = maxf(an4_max_a, an4_av)
+				if an4_raw != null and an4_raw.get_format() == Image.FORMAT_RGBA8:
+					for an4_py2 in range(0, an4_raw.get_height(), 32):
+						for an4_px2 in range(0, an4_raw.get_width(), 32):
+							var an4_av2: float = an4_raw.get_pixel(an4_px2, an4_py2).a
+							an4_rmin_a = minf(an4_rmin_a, an4_av2)
+							an4_rmax_a = maxf(an4_rmax_a, an4_av2)
+				if not (an4_fmt_ok and (an4_max_a - an4_min_a) > 0.10 and (an4_rmax_a - an4_rmin_a) > 0.10):
+					an4_bad.append("orm_alpha=%s(fmt=%s,d=%.3f..%.3f,r=%.3f..%.3f)" % [an4_p.get_file(), str(an4_fmt_ok), an4_min_a, an4_max_a, an4_rmin_a, an4_rmax_a])
+			elif an4_p.ends_with("foundry_medallions_albedo.png"):
+				var an4_ma: Image = an4_t2.get_image()
+				if an4_ma != null and an4_ma.is_compressed():
+					an4_ma.decompress()
+				var an4_ht: bool = false
+				var an4_ho: bool = false
+				if an4_ma != null and an4_ma.get_format() == Image.FORMAT_RGBA8:
+					for an4_my in range(0, an4_ma.get_height(), 16):
+						for an4_mx in range(0, an4_ma.get_width(), 16):
+							var an4_mav: float = an4_ma.get_pixel(an4_mx, an4_my).a
+							if an4_mav < 0.05:
+								an4_ht = true
+							elif an4_mav > 0.90:
+								an4_ho = true
+				if not (an4_ma != null and an4_ma.get_format() == Image.FORMAT_RGBA8 and an4_ht and an4_ho):
+					an4_bad.append("med_albedo_alpha(t=%s,o=%s)" % [str(an4_ht), str(an4_ho)])
+
+		# (b) gobo_atlas.png raw PNG 4-channel min trough >= 0.22
+		var an4_graw: Image = Image.load_from_file(ProjectSettings.globalize_path("res://art/pbr3d/gobo_atlas.png"))
+		if an4_graw == null or an4_graw.get_format() != Image.FORMAT_RGBA8:
+			an4_bad.append("gobo_raw_fmt")
+		else:
+			var an4_gmin_r: float = 1.0
+			var an4_gmin_g: float = 1.0
+			var an4_gmin_b: float = 1.0
+			var an4_gmin_a: float = 1.0
+			for an4_gy in range(0, an4_graw.get_height(), 4):
+				for an4_gx in range(0, an4_graw.get_width(), 4):
+					var an4_gc: Color = an4_graw.get_pixel(an4_gx, an4_gy)
+					an4_gmin_r = minf(an4_gmin_r, an4_gc.r)
+					an4_gmin_g = minf(an4_gmin_g, an4_gc.g)
+					an4_gmin_b = minf(an4_gmin_b, an4_gc.b)
+					an4_gmin_a = minf(an4_gmin_a, an4_gc.a)
+			if minf(minf(an4_gmin_r, an4_gmin_g), minf(an4_gmin_b, an4_gmin_a)) < 0.22:
+				an4_bad.append("gobo_trough(%.3f,%.3f,%.3f,%.3f)" % [an4_gmin_r, an4_gmin_g, an4_gmin_b, an4_gmin_a])
+
+		# (c) Medallion decal shader loads cleanly, zero discard, zero exp()/pow()
+		var an4_sh_path: String = "res://shaders/diorama_3d_medallion_decal.gdshader"
+		var an4_sh_res: Resource = ResourceLoader.load(an4_sh_path)
+		if not (an4_sh_res is Shader):
+			an4_bad.append("med_shader_load")
+		else:
+			var an4_sh_txt: String = FileAccess.get_file_as_string(an4_sh_path)
+			if an4_sh_txt.contains("discard;") or an4_sh_txt.contains("discard "):
+				an4_bad.append("med_shader_discard")
+			var an4_li: int = an4_sh_txt.find("void light(")
+			if an4_li >= 0:
+				var an4_lsub: String = an4_sh_txt.substr(an4_li)
+				if an4_lsub.contains("exp(") or an4_lsub.contains("pow("):
+					an4_bad.append("med_shader_light_sfu")
+
+		# (d) Ch. I Abbey FoundryFloorMedallionsMM3D invariants: strictly Q(1,1) = quad 3 ONLY!
+		var an4_ch1_cnt: int = 0
+		if an4_d3 != null:
+			seed(1001)
+			ma.rng.seed = 1001
+			ma._start_new_run()
+			an4_d3.active = true
+			an4_d3.rebuild_for_current_floor()
+			var an4_m1 := _find_node_by_name(an4_d3, "FoundryFloorMedallionsMM3D") as MultiMeshInstance3D
+			if an4_m1 == null or an4_m1.multimesh == null:
+				an4_bad.append("ch1_med_miss")
+			else:
+				an4_ch1_cnt = an4_m1.multimesh.instance_count
+				if not an4_m1.multimesh.use_custom_data or an4_m1.multimesh.use_colors:
+					an4_bad.append("ch1_med_flags")
+				if an4_m1.visibility_range_end != 0.0 or an4_m1.cast_shadow != GeometryInstance3D.SHADOW_CASTING_SETTING_OFF or an4_m1.layers != 2:
+					an4_bad.append("ch1_med_props")
+				if an4_ch1_cnt < 1 or an4_ch1_cnt > 6:
+					an4_bad.append("ch1_med_cnt=%d" % an4_ch1_cnt)
+				var an4_q1: Variant = an4_m1.get_meta("_medallion_quadrants", [])
+				if not (an4_q1 is Array) or (an4_q1 as Array).size() != an4_ch1_cnt:
+					an4_bad.append("ch1_med_qmeta")
+				else:
+					for an4_qv in (an4_q1 as Array):
+						if int(an4_qv) != 3:
+							an4_bad.append("ch1_med_q=%d" % int(an4_qv))
+				# Godot 4.7 --headless Dummy renderer returns (0,0,0,1) on get_instance_custom_data(); cross-check whenever real GPU buffer reports du > 0.01.
+				for an4_i1 in range(an4_ch1_cnt):
+					var an4_cd1: Color = an4_m1.multimesh.get_instance_custom_data(an4_i1)
+					if an4_cd1.b > 0.01:
+						if absf(an4_cd1.r - 0.5) > 0.01 or absf(an4_cd1.g - 0.5) > 0.01 or absf(an4_cd1.b - 0.5) > 0.01 or absf(an4_cd1.a - 0.5) > 0.01:
+							an4_bad.append("ch1_med_uv=%s" % str(an4_cd1))
+				var an4_t1: Variant = an4_m1.get_meta("_medallion_tiles", [])
+				if an4_t1 is Array:
+					for an4_ta1_v in (an4_t1 as Array):
+						var an4_ta1: Vector2i = an4_ta1_v
+						if ma.traps.has(an4_ta1) or ma.wall_hazards.has(an4_ta1):
+							an4_bad.append("ch1_med_trap=%s" % str(an4_ta1))
+		else:
+			an4_bad.append("d3_null")
+
+		# (e) Ch. V Foundry FoundryFloorMedallionsMM3D invariants: quadrants 0..2 ONLY (never 3!), MI <= 290, omni <= 10
+		var an4_ch5_cnt: int = 0
+		var an4_mi: int = 0
+		var an4_omni: int = 0
+		var an4_ch5_qmask: int = 0
+		if an4_d3 != null:
+			seed(5001)
+			ma.rng.seed = 5001
+			ma.start_map_maker_mode("crucible_foundry_grand_01", true)
+			if ma.map_maker != null and ma.map_maker.is_editing:
+				ma.map_maker.toggle_playtest()
+			ma.realtime_mode = true
+			ma.intro_pan_active = false
+			if ma.modal_overlay != null:
+				ma.modal_overlay.visible = false
+			an4_d3.active = true
+			an4_d3.rebuild_for_current_floor()
+			an4_d3.step(0.016)
+			var an4_m5 := _find_node_by_name(an4_d3, "FoundryFloorMedallionsMM3D") as MultiMeshInstance3D
+			if an4_m5 == null or an4_m5.multimesh == null:
+				an4_bad.append("ch5_med_miss")
+			else:
+				an4_ch5_cnt = an4_m5.multimesh.instance_count
+				if not an4_m5.multimesh.use_custom_data or an4_m5.multimesh.use_colors:
+					an4_bad.append("ch5_med_flags")
+				if an4_m5.visibility_range_end != 0.0 or an4_m5.cast_shadow != GeometryInstance3D.SHADOW_CASTING_SETTING_OFF or an4_m5.layers != 2:
+					an4_bad.append("ch5_med_props")
+				if an4_ch5_cnt < 4 or an4_ch5_cnt > 14:
+					an4_bad.append("ch5_med_cnt=%d" % an4_ch5_cnt)
+				var an4_q5: Variant = an4_m5.get_meta("_medallion_quadrants", [])
+				if not (an4_q5 is Array) or (an4_q5 as Array).size() != an4_ch5_cnt:
+					an4_bad.append("ch5_med_qmeta")
+				else:
+					for an4_qv5 in (an4_q5 as Array):
+						var an4_qi5: int = int(an4_qv5)
+						if an4_qi5 < 0 or an4_qi5 > 2:
+							an4_bad.append("ch5_med_q=%d" % an4_qi5)
+						else:
+							an4_ch5_qmask = an4_ch5_qmask | (1 << an4_qi5)
+				for an4_i5 in range(an4_ch5_cnt):
+					var an4_cd5: Color = an4_m5.multimesh.get_instance_custom_data(an4_i5)
+					if an4_cd5.b > 0.01 and an4_cd5.r > 0.25 and an4_cd5.g > 0.25:
+						an4_bad.append("ch5_med_abbey_uv=%s" % str(an4_cd5))
+				var an4_t5: Variant = an4_m5.get_meta("_medallion_tiles", [])
+				if an4_t5 is Array:
+					for an4_ti in range((an4_t5 as Array).size()):
+						var an4_ta: Vector2i = (an4_t5 as Array)[an4_ti]
+						if an4_ta.x % 5 == 0 or an4_ta.y % 5 == 0:
+							an4_bad.append("ch5_med_seam=%s" % str(an4_ta))
+						if ma.traps.has(an4_ta) or ma.wall_hazards.has(an4_ta):
+							an4_bad.append("ch5_med_trap=%s" % str(an4_ta))
+						for an4_tj in range(an4_ti + 1, (an4_t5 as Array).size()):
+							var an4_tb: Vector2i = (an4_t5 as Array)[an4_tj]
+							var an4_td2: int = (an4_ta.x - an4_tb.x) * (an4_ta.x - an4_tb.x) + (an4_ta.y - an4_tb.y) * (an4_ta.y - an4_tb.y)
+							if an4_td2 < 16:
+								an4_bad.append("ch5_med_spacing=%d" % an4_td2)
+				if (an4_ch5_qmask & 1) == 0 or (an4_ch5_qmask & 6) == 0:
+					an4_bad.append("ch5_med_qmask=%d" % an4_ch5_qmask)
+			var an4_stk: Array[Node] = [an4_d3]
+			while not an4_stk.is_empty():
+				var an4_nd: Node = an4_stk.pop_back()
+				if an4_nd.is_queued_for_deletion():
+					continue
+				if an4_nd is MeshInstance3D:
+					an4_mi += 1
+				elif an4_nd is OmniLight3D:
+					if an4_d3.actors_root == null or not an4_d3.actors_root.is_ancestor_of(an4_nd):
+						an4_omni += 1
+				for an4_ch in an4_nd.get_children():
+					an4_stk.append(an4_ch)
+			if an4_mi <= 0 or an4_mi > 290:
+				an4_bad.append("mi=%d" % an4_mi)
+			if an4_omni > 10:
+				an4_bad.append("omni=%d" % an4_omni)
+
+		# (f) Audio invariants (488/488 PCM16 WAVs, 296 cues, 0 raw fallbacks)
+		var an4_wav_cnt: Vector2i = _count_pcm16_wav_imports("res://audio/sfx")
+		if an4_wav_cnt != Vector2i(488, 488):
+			an4_bad.append("wav=%s" % str(an4_wav_cnt))
+		if ma.sfx == null or ma.sfx.get_all_cue_ids().size() != 296 or ma.sfx.used_raw_file_fallback_count != 0:
+			an4_bad.append("sfx_invariant")
+
+		# Restore all mutated state cleanly
+		ma.player_ent = an4_pe_bak
+		ma.rng.seed = an4_rng_seed_bak
+		ma.depth = an4_depth_bak
+		ma.current_biome = an4_biome_bak
+		ma.realtime_mode = an4_rt_bak
+		ma.is_map_maker_mode = an4_mm_bak
+		if ma.map_maker != null:
+			ma.map_maker.is_editing = an4_mm_ed_bak
+		ma.intro_pan_active = an4_ip_bak
+		if ma.modal_overlay != null:
+			ma.modal_overlay.visible = an4_mv_bak
+		for an4_hi in range(mini(ma.hud_chrome_nodes.size(), an4_hc_vis_bak.size())):
+			var an4_hcn: Node = ma.hud_chrome_nodes[an4_hi]
+			if is_instance_valid(an4_hcn) and an4_hcn is CanvasItem:
+				(an4_hcn as CanvasItem).visible = an4_hc_vis_bak[an4_hi]
+		if an4_d3 != null:
+			an4_d3.active = an4_d3_act_bak
+		ma.process_mode = Node.PROCESS_MODE_DISABLED
+		await process_frame
+		ma.process_mode = Node.PROCESS_MODE_INHERIT
+
+		if not an4_bad.is_empty():
+			print("  [30an-4 dbg] bad=%s" % str(an4_bad))
+		failures += _assert_eq(an4_bad.is_empty(), true, "Phase 3B Foundry Grandeur 30an-4: 11 BC7+mipmap imports, 3 RGBA8 Height-alpha ORMs, gobo 4-ch trough>=0.22, medallion shader (0 discard), Ch.I Q(1,1)=%d, Ch.V Q(0..2)=%d (mask=%d), MI=%d<=290, omni=%d<=10 & 488 PCM16/296 cues verified!" % [an4_ch1_cnt, an4_ch5_cnt, an4_ch5_qmask, an4_mi, an4_omni])
+
 		if ma.diorama_3d != null:
 			ma.diorama_3d.active = false
 		Engine.time_scale = 1.0

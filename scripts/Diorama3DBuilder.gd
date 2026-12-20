@@ -6687,6 +6687,16 @@ static func build_dungeon(m: Node2D, root: Node3D, mats: Dictionary, build_clutt
 		var dec_mi := _commit_multi_surface(root, l2_decal_surfs, "FloorDecals3D", GeometryInstance3D.SHADOW_CASTING_SETTING_OFF, 2)
 		if dec_mi != null:
 			meshes_added += 1
+	var med_mmi := _build_floor_medallions_mm3d(
+		root, m, mats, map_w, map_h, is_foundry_chap,
+		grate_set, plate_set, carpet_set, runner_claimed, lm_floor_set,
+		channel_tile_info, dynamic_void_set, obs_boarding_set,
+		decor_prop_specs, floor_scar_specs, result.get("dress_nodes", []) as Array
+	)
+	if med_mmi != null:
+		mm_count += 1
+		meshes_added += 1
+		mm_by_name["FoundryFloorMedallionsMM3D"] = med_mmi
 	result["floor_decal_count"] = floor_decal_count
 	result["expansion_seam_count"] = expansion_seam_count
 	result["cathedral_data"] = cathedral_data
@@ -11835,3 +11845,366 @@ static func _compute_foundry_steam_jets(m: Node2D, map_w: int, map_h: int, furna
 			var whd: Variant = m.wall_hazards[wh_k]
 			var wfd: Vector2i = _living_as_vec2i((whd as Dictionary).get("flow_dir")) if whd is Dictionary else Vector2i(0, 1)
 			try_add.call(whp, wfd, false, 1)
+
+# ==============================================================================
+# Phase 3B — Batched 2x2 PBR Floor Medallions & Inlays (1 MultiMesh Draw Call!)
+# ==============================================================================
+static func _make_floor_medallion_mat(mats: Dictionary) -> ShaderMaterial:
+	var cache_key: String = "_fmat_foundry_medallions"
+	if mats.has(cache_key) and mats[cache_key] is ShaderMaterial:
+		return mats[cache_key] as ShaderMaterial
+	if not ResourceLoader.exists("res://shaders/diorama_3d_medallion_decal.gdshader"):
+		return null
+	var sh := ResourceLoader.load("res://shaders/diorama_3d_medallion_decal.gdshader") as Shader
+	if sh == null:
+		return null
+	var t_alb: Texture2D = _load_foundry_pbr_tex(mats, "res://art/pbr3d/foundry_medallions_albedo.png")
+	var t_nrm: Texture2D = _load_foundry_pbr_tex(mats, "res://art/pbr3d/foundry_medallions_normal.png")
+	var t_orm: Texture2D = _load_foundry_pbr_tex(mats, "res://art/pbr3d/foundry_medallions_orm.png")
+	if t_alb == null or t_nrm == null or t_orm == null:
+		return null
+	var sm := ShaderMaterial.new()
+	sm.shader = sh
+	sm.set_shader_parameter("albedo_tex", t_alb)
+	sm.set_shader_parameter("normal_tex", t_nrm)
+	sm.set_shader_parameter("orm_tex", t_orm)
+	sm.set_shader_parameter("decal_opacity", 0.94)
+	sm.set_shader_parameter("atlas_inset", 0.004)
+	sm.set_shader_parameter("normal_depth", 1.05)
+	sm.set_shader_parameter("ao_strength", 0.85)
+	sm.set_shader_parameter("rough_bias", 0.02)
+	sm.set_shader_parameter("ember_glow_strength", 0.65)
+	sm.set_shader_parameter("albedo_tint", Color(0.92, 0.90, 0.88))
+	var ref_dec: Variant = mats.get("floor_decal")
+	if ref_dec is ShaderMaterial:
+		var rdm := ref_dec as ShaderMaterial
+		var ft: Variant = rdm.get_shader_parameter("fov_tex")
+		if ft is Texture2D:
+			sm.set_shader_parameter("fov_tex", ft as Texture2D)
+		var msz: Variant = rdm.get_shader_parameter("map_size_3d")
+		if msz is Vector2:
+			sm.set_shader_parameter("map_size_3d", msz as Vector2)
+	_bind_foundry_gi_meta(mats, sm, 0.85)
+	mats[cache_key] = sm
+	return sm
+
+static func _build_floor_medallions_mm3d(
+	parent: Node3D,
+	m: Node2D,
+	mats: Dictionary,
+	map_w: int,
+	map_h: int,
+	is_foundry_chap: bool,
+	grate_set: Dictionary,
+	plate_set: Dictionary,
+	carpet_set: Dictionary,
+	runner_claimed: Dictionary,
+	lm_floor_set: Dictionary,
+	channel_tile_info: Dictionary,
+	dynamic_void_set: Dictionary,
+	obs_boarding_set: Dictionary,
+	decor_prop_specs: Array,
+	floor_scar_specs: Array,
+	dress_nodes: Array
+) -> MultiMeshInstance3D:
+	if parent == null or m == null or map_w < 5 or map_h < 5:
+		return null
+	var mat: ShaderMaterial = _make_floor_medallion_mat(mats)
+	if mat == null:
+		return null
+
+	var prop_blocked: Dictionary = {}
+	for dp_v in decor_prop_specs:
+		if dp_v is Dictionary:
+			var dp_p: Variant = (dp_v as Dictionary).get("pos")
+			if dp_p is Vector2i:
+				prop_blocked[dp_p as Vector2i] = true
+	for fs_v in floor_scar_specs:
+		if fs_v is Dictionary:
+			var fs_p: Variant = (fs_v as Dictionary).get("pos")
+			if fs_p is Vector2i:
+				prop_blocked[fs_p as Vector2i] = true
+	for dn_v in dress_nodes:
+		if dn_v is Dictionary:
+			var dn_p: Variant = (dn_v as Dictionary).get("pos")
+			if dn_p is Vector2i:
+				prop_blocked[dn_p as Vector2i] = true
+	for ent_pb in m.entities:
+		if ent_pb is Dictionary and str((ent_pb as Dictionary).get("kind", "")) == "PROP":
+			var ep_p: Variant = (ent_pb as Dictionary).get("pos")
+			if ep_p is Vector2i:
+				prop_blocked[ep_p as Vector2i] = true
+	var osys_v: Variant = m.get("obstacles_sys")
+	if osys_v != null and is_instance_valid(osys_v):
+		var obs_arr: Variant = osys_v.get("obstacles")
+		if obs_arr is Array:
+			for ob_v in (obs_arr as Array):
+				if ob_v is Dictionary:
+					var ob_p: Variant = (ob_v as Dictionary).get("pos")
+					if ob_p is Vector2i:
+						prop_blocked[ob_p as Vector2i] = true
+					var ob_tiles: Variant = (ob_v as Dictionary).get("tiles")
+					if ob_tiles is Array:
+						for obt_v in (ob_tiles as Array):
+							if obt_v is Vector2i:
+								prop_blocked[obt_v as Vector2i] = true
+
+	var hazard_blocked: Dictionary = {}
+	if m.get("surfaces") is Dictionary:
+		for sp_k in m.surfaces.keys():
+			if sp_k is Vector2i:
+				var sf_s: String = str(m.surfaces[sp_k]).strip_edges().to_upper()
+				if sf_s != "" and sf_s != "NONE" and sf_s != "DRY":
+					hazard_blocked[sp_k as Vector2i] = true
+	for aux_dk in ["hot_casting_beds", "quenched_casting_beds", "floor_grate_tiles", "carpet_nodes"]:
+		var aux_d: Variant = m.get(aux_dk)
+		if aux_d is Dictionary:
+			for ak in (aux_d as Dictionary).keys():
+				if ak is Vector2i:
+					hazard_blocked[ak as Vector2i] = true
+
+	var is_tile_hard_ok := func(tp: Vector2i) -> bool:
+		if tp.x <= 0 or tp.y <= 0 or tp.x >= map_w - 1 or tp.y >= map_h - 1:
+			return false
+		if m.walls.has(tp) or m.chasms.has(tp) or m.doors.has(tp) or m.ramps.has(tp) or m.weak_ledges.has(tp) or m.wooden_bridges.has(tp):
+			return false
+		if m.traps.has(tp) or m.wall_hazards.has(tp):
+			return false
+		if dynamic_void_set.has(tp) or obs_boarding_set.has(tp) or grate_set.has(tp) or plate_set.has(tp) or channel_tile_info.has(tp):
+			return false
+		if hazard_blocked.has(tp):
+			return false
+		return true
+
+	var is_valid_center := func(cp: Vector2i, strict_outer: bool) -> bool:
+		if cp.x <= 1 or cp.y <= 1 or cp.x >= map_w - 2 or cp.y >= map_h - 2:
+			return false
+		if cp == m.stairs_pos or cp == m.entry_pos:
+			return false
+		# Keep Foundry floor medallions strictly off x%5==0 / y%5==0 expansion-seam iron/brass strips (Diorama3DBuilder:4979-5045).
+		if is_foundry_chap and (cp.x % 5 == 0 or cp.y % 5 == 0):
+			return false
+		if not is_tile_hard_ok.call(cp):
+			return false
+		if carpet_set.has(cp) or runner_claimed.has(cp) or lm_floor_set.has(cp) or prop_blocked.has(cp):
+			return false
+		var ev_c: int = int(m.elevation.get(cp, 1))
+		for dy in range(-1, 2):
+			for dx in range(-1, 2):
+				if dx == 0 and dy == 0:
+					continue
+				var nb := Vector2i(cp.x + dx, cp.y + dy)
+				if not is_tile_hard_ok.call(nb):
+					return false
+				if int(m.elevation.get(nb, ev_c)) != ev_c:
+					return false
+				if strict_outer and (carpet_set.has(nb) or runner_claimed.has(nb) or lm_floor_set.has(nb) or prop_blocked.has(nb)):
+					return false
+		return true
+
+	var strict_cands: Array[Vector2i] = []
+	var relaxed_cands: Array[Vector2i] = []
+	var openness: Dictionary = {}
+	for y in range(2, map_h - 2):
+		for x in range(2, map_w - 2):
+			var p := Vector2i(x, y)
+			var ok_s: bool = bool(is_valid_center.call(p, true))
+			var ok_r: bool = ok_s or bool(is_valid_center.call(p, false))
+			if not ok_r:
+				continue
+			var open_score: int = 0
+			var ev_p: int = int(m.elevation.get(p, 1))
+			for oy in range(-2, 3):
+				for ox in range(-2, 3):
+					var op := Vector2i(x + ox, y + oy)
+					if is_tile_hard_ok.call(op) and int(m.elevation.get(op, ev_p)) == ev_p and not carpet_set.has(op) and not runner_claimed.has(op):
+						open_score += 1
+			openness[p] = open_score
+			if ok_s:
+				strict_cands.append(p)
+			else:
+				relaxed_cands.append(p)
+
+	if strict_cands.is_empty() and relaxed_cands.is_empty():
+		return null
+
+	var placed_tiles: Array[Vector2i] = []
+	var quad_ids: Array[int] = []
+	var xforms: Array[Transform3D] = []
+	var custom_rects: Array[Color] = []
+
+	var quad_uvs: Array[Color] = [
+		Color(0.0, 0.0, 0.5, 0.5), # 0 = Q(0,0) Foundry Crucible Compass/Anvil
+		Color(0.5, 0.0, 0.5, 0.5), # 1 = Q(1,0) Foundry Cast-Iron Ember Drain Grate
+		Color(0.0, 0.5, 0.5, 0.5), # 2 = Q(0,1) Foundry Cracked Slag Anchor Plate
+		Color(0.5, 0.5, 0.5, 0.5), # 3 = Q(1,1) Ch. I-IV Abbey Limestone & Bronze Seal
+	]
+	var quad_scales: Array[float] = [2.6, 1.6, 1.8, 2.2]
+
+	var far_enough := func(p: Vector2i) -> bool:
+		for prev: Vector2i in placed_tiles:
+			var dx: int = p.x - prev.x
+			var dy: int = p.y - prev.y
+			if dx * dx + dy * dy < 16:
+				return false
+		return true
+
+	var add_medallion := func(p: Vector2i, qid: int) -> void:
+		var q_safe: int = clampi(qid, 0, 3) if is_foundry_chap else 3
+		if is_foundry_chap and q_safe == 3:
+			q_safe = 0
+		var ev_m: int = int(m.elevation.get(p, 1))
+		var fy: float = elev_to_y(ev_m)
+		var sc: float = quad_scales[q_safe]
+		# Keep oversized medallions tucked cleanly inside the bare tile if an orthogonal neighbor holds an iron deck/carpet rise (0.036m).
+		if sc > 1.98:
+			for od: Vector2i in [Vector2i(1, 0), Vector2i(-1, 0), Vector2i(0, 1), Vector2i(0, -1)]:
+				var onb: Vector2i = p + od
+				if carpet_set.has(onb) or runner_claimed.has(onb):
+					sc = minf(sc, 1.96)
+					break
+		var yaw_q: int = (p.x * 17 + p.y * 31 + m.depth * 11) % 4
+		var yaw: float = float(yaw_q) * (PI * 0.5)
+		var pos := Vector3((float(p.x) + 0.5) * TILE_3D, fy + 0.028, (float(p.y) + 0.5) * TILE_3D)
+		placed_tiles.append(p)
+		quad_ids.append(q_safe)
+		xforms.append(_make_xform(pos, yaw, Vector3(sc, 1.0, sc)))
+		custom_rects.append(quad_uvs[q_safe])
+
+	var pick_nearest := func(target: Vector2i, max_r2: int, allow_relaxed: bool) -> Vector2i:
+		var best := Vector2i(-1, -1)
+		var best_d2: int = max_r2 + 1
+		var pool_s: Array[Vector2i] = strict_cands
+		for cp: Vector2i in pool_s:
+			if not far_enough.call(cp):
+				continue
+			var d2: int = (cp.x - target.x) * (cp.x - target.x) + (cp.y - target.y) * (cp.y - target.y)
+			if d2 < best_d2:
+				best_d2 = d2
+				best = cp
+		if best.x >= 0 or not allow_relaxed:
+			return best
+		for cp2: Vector2i in relaxed_cands:
+			if not far_enough.call(cp2):
+				continue
+			var d2r: int = (cp2.x - target.x) * (cp2.x - target.x) + (cp2.y - target.y) * (cp2.y - target.y)
+			if d2r < best_d2:
+				best_d2 = d2r
+				best = cp2
+		return best
+
+	var player_pos: Vector2i = m.player_ent.get("pos", Vector2i(-1, -1)) if m.player_ent is Dictionary else Vector2i(-1, -1)
+	if player_pos.x < 0:
+		player_pos = m.entry_pos
+	var boss_anchors: Array[Vector2i] = []
+	for ent_v in m.entities:
+		if ent_v is Dictionary and str((ent_v as Dictionary).get("archetype", "")) == "BOSS":
+			var bp_v: Variant = (ent_v as Dictionary).get("pos")
+			if bp_v is Vector2i:
+				boss_anchors.append(bp_v as Vector2i)
+
+	var sort_open := func(a: Vector2i, b: Vector2i) -> bool:
+		var sa: int = int(openness.get(a, 0))
+		var sb: int = int(openness.get(b, 0))
+		if sa != sb:
+			return sa > sb
+		var ha: int = (a.x * 73 + a.y * 139 + m.depth * 29) % 101
+		var hb: int = (b.x * 73 + b.y * 139 + m.depth * 29) % 101
+		if ha != hb:
+			return ha < hb
+		return a.x < b.x if a.x != b.x else a.y < b.y
+
+	strict_cands.sort_custom(sort_open)
+	relaxed_cands.sort_custom(sort_open)
+
+	if is_foundry_chap:
+		# Target 8..14 cohesive decals: Q(0,0) focal medallions near spawn/boss/hub + Q(1,0) ember drain grates + Q(0,1) slag anchor plates
+		if player_pos.x >= 0:
+			var sp_t: Vector2i = pick_nearest.call(player_pos, 100, true)
+			if sp_t.x >= 0:
+				add_medallion.call(sp_t, 0)
+		for ba: Vector2i in boss_anchors:
+			var bt: Vector2i = pick_nearest.call(ba, 64, true)
+			if bt.x >= 0:
+				add_medallion.call(bt, 0)
+		# Up to 1 additional wide-hub Crucible Medallion Q(0,0)
+		if placed_tiles.size() < 3:
+			for cp_hub: Vector2i in strict_cands:
+				if far_enough.call(cp_hub) and int(openness.get(cp_hub, 0)) >= 20:
+					add_medallion.call(cp_hub, 0)
+					break
+		# Alternate Q(1,0) Ember Drain Grate & Q(0,1) Slag Anchor Plate across open junctions (up to 14 total)
+		var alt_idx: int = 0
+		for cp_f: Vector2i in strict_cands:
+			if placed_tiles.size() >= 14:
+				break
+			if not far_enough.call(cp_f):
+				continue
+			add_medallion.call(cp_f, 1 if (alt_idx % 2 == 0) else 2)
+			alt_idx += 1
+		if placed_tiles.size() < 10:
+			for cp_fr: Vector2i in relaxed_cands:
+				if placed_tiles.size() >= 12:
+					break
+				if not far_enough.call(cp_fr):
+					continue
+				add_medallion.call(cp_fr, 1 if (alt_idx % 2 == 0) else 2)
+				alt_idx += 1
+	else:
+		# Ch. I-IV Abbey/Crypt/Cistern/Catacomb: strictly Q(1,1) ONLY (3..6 decals, ZERO Foundry bleed!)
+		if player_pos.x >= 0:
+			var sp_a: Vector2i = pick_nearest.call(player_pos, 100, true)
+			if sp_a.x >= 0:
+				add_medallion.call(sp_a, 3)
+		for ba_a: Vector2i in boss_anchors:
+			if placed_tiles.size() >= 6:
+				break
+			var bt_a: Vector2i = pick_nearest.call(ba_a, 64, true)
+			if bt_a.x >= 0:
+				add_medallion.call(bt_a, 3)
+		for cp_a: Vector2i in strict_cands:
+			if placed_tiles.size() >= 6:
+				break
+			if not far_enough.call(cp_a):
+				continue
+			add_medallion.call(cp_a, 3)
+		if placed_tiles.size() < 3:
+			for cp_ar: Vector2i in relaxed_cands:
+				if placed_tiles.size() >= 4:
+					break
+				if not far_enough.call(cp_ar):
+					continue
+				add_medallion.call(cp_ar, 3)
+
+	if xforms.is_empty():
+		return null
+
+	var plane := PlaneMesh.new()
+	plane.size = Vector2(1.0, 1.0)
+	plane.orientation = PlaneMesh.FACE_Y
+
+	var mm := MultiMesh.new()
+	mm.transform_format = MultiMesh.TRANSFORM_3D
+	mm.use_colors = false
+	mm.use_custom_data = true
+	mm.mesh = plane # Assign PlaneMesh strictly BEFORE instance_count > 0!
+	mm.instance_count = xforms.size()
+	for i in range(xforms.size()):
+		mm.set_instance_transform(i, xforms[i])
+		mm.set_instance_custom_data(i, custom_rects[i])
+
+	_claim_child_name(parent, "FoundryFloorMedallionsMM3D")
+	var mmi := MultiMeshInstance3D.new()
+	mmi.name = "FoundryFloorMedallionsMM3D"
+	mmi.multimesh = mm
+	mmi.material_override = mat
+	mmi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	mmi.visibility_range_end = 0.0
+	mmi.layers = 2
+	mmi.extra_cull_margin = 2.0
+	mmi.set_meta("_medallion_quadrants", quad_ids)
+	mmi.set_meta("_medallion_tiles", placed_tiles)
+	mmi.set_meta("_is_foundry_medallions", is_foundry_chap)
+	parent.add_child(mmi)
+	mmi.name = "FoundryFloorMedallionsMM3D"
+	return mmi

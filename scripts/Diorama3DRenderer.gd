@@ -3086,7 +3086,7 @@ func rebuild_for_current_floor() -> void:
 		_seed_obstacle_pbr_mats()
 		m.obstacles_sys.rebuild_3d_visuals(obstacles_root)
 		Builder.refine_foundry_obstacles_3d(m, _mats)
-	for molten_k in ["_cached_slag_channel_molten", "_cached_sluice_molten", "_cached_slag_weld_molten"]:
+	for molten_k in ["_cached_slag_channel_molten", "_cached_sluice_molten", "_cached_slag_weld_molten", "_fmat_foundry_medallions"]:
 		var mm_v: Variant = _mats.get(molten_k)
 		if mm_v is ShaderMaterial:
 			var mm_s := mm_v as ShaderMaterial
