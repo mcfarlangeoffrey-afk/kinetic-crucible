@@ -2778,7 +2778,7 @@
 			"id": "prism_abyss",
 			"max_diff": 3,
 			"min_diff": 1,
-			"name": "Grotto 90\u00b0 Prism",
+			"name": "Grotto 90° Prism",
 			"orientation": "NE",
 			"pos": [
 				22,
@@ -4487,8 +4487,10 @@
 			"revealed": true
 		}
 	],
-	"verified_diffs": [],
-	"verified_hash": "",
+	"verified_diffs": [
+		1
+	],
+	"verified_hash": "4c9a69f85735a920",
 	"version": 1,
 	"wall_hazards": [
 		{
@@ -4544,7 +4546,7 @@
 				19,
 				15
 			],
-			"secret_prompt": "\u26a1 [E] CATCH GROTTO LEDGE!",
+			"secret_prompt": "⚡ [E] CATCH GROTTO LEDGE!",
 			"secret_waypoints": [
 				[
 					17,
