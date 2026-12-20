@@ -104,6 +104,21 @@ Kinetic Crucible ships primarily with commercially cleared, **100% non-AI-asset*
   10. Surgical 3-band update of `art/pbr3d/foundry_trim_{albedo,normal,orm,emit}.png` (`2048×2048` / `1024×1024` emit, BC7+mipmaps — Band 1 Obsidian Runes `y 256..511` / emit `y 128..255`, Band 4 Antique Brass `y 1024..1279`, and Band 5 Forged Iron `y 1280..1535`; untouched Bands `0, 2, 3, 6, 7` remain byte-identical CC0 originals)
 - **Unchanged Non-AI Systems:** All audio (`488` SFX, ambience, loops, tails, adaptive music, stingers, chimes), mocap/animations, `art/icons/`, `art/portraits/`, `art/title_crest.jpg`, 3D meshes (`models/`), and `LivePortrait3D` remain 100% non-AI CC0 / CC-BY / royalty-free commercial works.
 
+### Nano Banana 3 Visual Upgrade — Phase 2 (AI-Generated Seamless World PBR)
+- **Provenance & Opt-In:** Explicitly opted in by the project owner using **Google Nano Banana 3** to replace the 3 seamless Obsidian Foundry world PBR material sets (superseding the Poly Haven CC0 1.0 scans listed above).
+- **Off-Repo Archival:** All 3 raw AI generations (`scratch/nano_banana_v2/raw/`) and all 18 original CC0 backup files (`scratch/nano_banana_v2/backup/` — `foundry_{floor,wall,iron}_{albedo,normal,orm}.png` and their `.png.import` sidecars) are archived strictly outside Git.
+- **Offline Deterministic Processing:** All 9 Phase 2 textures underwent offline deterministic low-frequency illumination delighting, value/saturation calibration (`bw98 = 0.000%`), true 2D torus-seamless periodic wrapping (X and Y), torus-periodic OpenGL tangent-space `NormalGL` (`+Y` up) generation, and 4-channel `RGBA8` ORM packing (`R=AO, G=Roughness, B=Metallic, A=Height`) prior to BC7+mipmap import.
+- **Phase 2 Outputs (9 total, all `1024×1024` BC7+mipmaps):**
+  1. `art/pbr3d/foundry_floor_albedo.png` (`RGB8`, seamless Foundry slate floor albedo)
+  2. `art/pbr3d/foundry_floor_normal.png` (`RGB8`, OpenGL NormalGL)
+  3. `art/pbr3d/foundry_floor_orm.png` (`RGBA8` packed AO/Roughness/Metallic/Height)
+  4. `art/pbr3d/foundry_wall_albedo.png` (`RGB8`, seamless Foundry basalt brick wall albedo)
+  5. `art/pbr3d/foundry_wall_normal.png` (`RGB8`, OpenGL NormalGL)
+  6. `art/pbr3d/foundry_wall_orm.png` (`RGBA8` packed AO/Roughness/Metallic/Height)
+  7. `art/pbr3d/foundry_iron_albedo.png` (`RGB8`, seamless Foundry riveted iron plate albedo)
+  8. `art/pbr3d/foundry_iron_normal.png` (`RGB8`, OpenGL NormalGL)
+  9. `art/pbr3d/foundry_iron_orm.png` (`RGBA8` packed AO/Roughness/Metallic/Height)
+
 ## Audio (Foley, Ambience, World Loops, Efforts & Barks)
 
 All runtime Foley, ambience beds (`audio/ambience/*.ogg`), continuous world loops (`audio/loops/*.ogg`), pre-convolved stereo wet reverb tails (`audio/tails/*.ogg`), and one-shot SFX (`audio/sfx/*.wav`) are layered, EQ-shaped, loudness-normalized (ITU-R BS.1770-4 K-weighted), and mastered by `tools/master_audio_aaa.py` (Blender 5.3 / Audaspace / NumPy) from **364+ studio source recordings across 129 packs** (394 curated catalog entries in `SOURCES`: 132 Kenney CC0 across 4 packs + 262 Sonniss GDC across 126 packs, including 74 recordings added in the A9 *Crucible Acoustics* pass across 45 newly added Sonniss packs plus 7 existing packs) plus **6 real-world OpenAIR stereo impulse responses**, cached strictly **outside** this repository (`<scratch>/cc0_audio_raw/` and `<scratch>/ir_raw/`). Zero AI TTS, AI music, or AI SFX models are used.

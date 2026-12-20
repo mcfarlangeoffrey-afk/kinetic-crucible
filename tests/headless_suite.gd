@@ -18920,6 +18920,231 @@ func _run_30af_and_finish(arch_scn: PackedScene, failures: int) -> void:
 			print("  [30an-1 dbg] bad=%s" % str(an1_bad))
 		failures += _assert_eq(an1_bad.is_empty(), true, "Nano Banana V1 Phase 1 30an-1: 5 UI PNGs (4 RGBA8 alpha cutouts), 8 BC7+mipmap pbr3d imports, Gothic/Slot 9-slice, LivePortrait3D+bezel, BossBannerEmblem, TitleBackdrop+crest, Ch.V FoundryBannersMM PBR, Ch.I Abbey isolation, MI=%d<=290, omni=%d<=10 & 488 PCM16/296 cues/0 raw fallback verified!" % [an_mi, an_omni])
 
+		# ======================================================================
+		# 30an-2: Nano Banana 3 Phase 2 World PBR Assets, BC7 Imports, Ch. I Isolation & Ch. V Banner 0.20
+		# ======================================================================
+		var an2_bad: Array[String] = []
+		var an2_rt_bak: bool = ma.realtime_mode
+		var an2_mm_bak: bool = ma.is_map_maker_mode
+		var an2_mm_ed_bak: bool = ma.map_maker.is_editing if ma.map_maker != null else false
+		var an2_ip_bak: bool = bool(ma.intro_pan_active)
+		var an2_depth_bak: int = ma.depth
+		var an2_biome_bak: Dictionary = ma.current_biome.duplicate(true)
+		var an2_mv_bak: bool = ma.modal_overlay.visible if ma.modal_overlay != null else false
+		var an2_d3: Diorama3DRenderer = ma.diorama_3d
+		var an2_d3_act_bak: bool = an2_d3.active if an2_d3 != null else false
+		var an2_rng_seed_bak: int = ma.rng.seed
+		var an2_pe_bak: Dictionary = ma.player_ent.duplicate(true)
+		var an2_hc_vis_bak: Array[bool] = []
+		for an2_hc in ma.hud_chrome_nodes:
+			an2_hc_vis_bak.append(is_instance_valid(an2_hc) and (an2_hc is CanvasItem) and (an2_hc as CanvasItem).visible)
+
+		# (a) All 9 Phase 2 world PBR PNGs load as 1024x1024 Texture2D; (b) 3 *_orm.png decode RGBA8 + real Height alpha
+		var an2_pbr_specs: Array = [
+			["res://art/pbr3d/foundry_floor_albedo.png", false, false],
+			["res://art/pbr3d/foundry_floor_normal.png", true, false],
+			["res://art/pbr3d/foundry_floor_orm.png", false, true],
+			["res://art/pbr3d/foundry_wall_albedo.png", false, false],
+			["res://art/pbr3d/foundry_wall_normal.png", true, false],
+			["res://art/pbr3d/foundry_wall_orm.png", false, true],
+			["res://art/pbr3d/foundry_iron_albedo.png", false, false],
+			["res://art/pbr3d/foundry_iron_normal.png", true, false],
+			["res://art/pbr3d/foundry_iron_orm.png", false, true],
+		]
+		for an2_ps in an2_pbr_specs:
+			var an2_pp: String = str(an2_ps[0])
+			var an2_is_nrm: bool = bool(an2_ps[1])
+			var an2_is_orm: bool = bool(an2_ps[2])
+			var an2_tex: Resource = ResourceLoader.load(an2_pp)
+			if not (an2_tex is Texture2D):
+				an2_bad.append("pbr_load=%s" % an2_pp.get_file())
+				continue
+			var an2_t2d := an2_tex as Texture2D
+			if an2_t2d.get_width() != 1024 or an2_t2d.get_height() != 1024:
+				an2_bad.append("pbr_dim=%s(%dx%d)" % [an2_pp.get_file(), an2_t2d.get_width(), an2_t2d.get_height()])
+				continue
+			if an2_is_orm:
+				var an2_img: Image = an2_t2d.get_image()
+				if an2_img != null and an2_img.is_compressed():
+					an2_img.decompress()
+				var an2_raw_img: Image = Image.load_from_file(ProjectSettings.globalize_path(an2_pp))
+				var an2_fmt_ok: bool = (an2_img != null and an2_img.get_format() == Image.FORMAT_RGBA8) and (an2_raw_img != null and an2_raw_img.get_format() == Image.FORMAT_RGBA8)
+				var an2_min_a: float = 1.0
+				var an2_max_a: float = 0.0
+				var an2_tex_min_a: float = 1.0
+				var an2_tex_max_a: float = 0.0
+				if an2_raw_img != null and an2_raw_img.get_format() == Image.FORMAT_RGBA8:
+					for an2_py in range(0, an2_raw_img.get_height(), 32):
+						for an2_px in range(0, an2_raw_img.get_width(), 32):
+							var an2_av: float = an2_raw_img.get_pixel(an2_px, an2_py).a
+							if an2_av < an2_min_a:
+								an2_min_a = an2_av
+							if an2_av > an2_max_a:
+								an2_max_a = an2_av
+				if an2_img != null and an2_img.get_format() == Image.FORMAT_RGBA8:
+					for an2_py2 in range(0, an2_img.get_height(), 32):
+						for an2_px2 in range(0, an2_img.get_width(), 32):
+							var an2_av2: float = an2_img.get_pixel(an2_px2, an2_py2).a
+							if an2_av2 < an2_tex_min_a:
+								an2_tex_min_a = an2_av2
+							if an2_av2 > an2_tex_max_a:
+								an2_tex_max_a = an2_av2
+				var an2_alpha_ok: bool = (
+					an2_raw_img != null and an2_raw_img.detect_alpha() != Image.ALPHA_NONE and (an2_max_a - an2_min_a) > 0.10
+					and an2_img != null and an2_img.detect_alpha() != Image.ALPHA_NONE and (an2_tex_max_a - an2_tex_min_a) > 0.10
+				)
+				if not (an2_fmt_ok and an2_alpha_ok):
+					an2_bad.append("orm_alpha=%s(fmt=%s,raw=%.3f..%.3f,tex=%.3f..%.3f)" % [an2_pp.get_file(), str(an2_fmt_ok), an2_min_a, an2_max_a, an2_tex_min_a, an2_tex_max_a])
+
+			# (c) Strict BC7+mipmap .png.import sidecar checks on all 9 Phase 2 textures
+			var an2_imp: String = an2_pp + ".import"
+			if not FileAccess.file_exists(an2_imp):
+				an2_bad.append("imp_miss=%s" % an2_imp.get_file())
+				continue
+			var an2_itxt: String = FileAccess.get_file_as_string(an2_imp).replace("\r\n", "\n")
+			var an2_kv: Dictionary = {}
+			for an2_ln in an2_itxt.split("\n"):
+				var an2_eq: int = an2_ln.find("=")
+				if an2_eq > 0:
+					an2_kv[an2_ln.substr(0, an2_eq).strip_edges()] = an2_ln.substr(an2_eq + 1).strip_edges()
+			if str(an2_kv.get("compress/mode", "")) != "2":
+				an2_bad.append("imp_mode=%s(%s)" % [an2_imp.get_file(), str(an2_kv.get("compress/mode", ""))])
+			if str(an2_kv.get("compress/high_quality", "")) != "true":
+				an2_bad.append("imp_hq=%s" % an2_imp.get_file())
+			if str(an2_kv.get("mipmaps/generate", "")) != "true":
+				an2_bad.append("imp_mip=%s" % an2_imp.get_file())
+			if an2_is_nrm and str(an2_kv.get("compress/normal_map", "")) != "1":
+				an2_bad.append("imp_nrm=%s(%s)" % [an2_imp.get_file(), str(an2_kv.get("compress/normal_map", ""))])
+			if an2_is_orm and str(an2_kv.get("process/fix_alpha_border", "")) != "false":
+				an2_bad.append("imp_fixa=%s(%s)" % [an2_imp.get_file(), str(an2_kv.get("process/fix_alpha_border", ""))])
+
+		# (d) Ch. I Abbey floor/wall/banner zero Foundry bleed (_foundry_pbr_bound == false + raw m_banner)
+		var an2_ch1_ok: bool = false
+		if an2_d3 != null:
+			seed(1001)
+			ma.rng.seed = 1001
+			ma._start_new_run()
+			an2_d3.active = true
+			an2_d3.rebuild_for_current_floor()
+			var an2_w1_t: Variant = (an2_d3._mats["wall_cathedral"] as ShaderMaterial).get_shader_parameter("albedo_tex")
+			var an2_f1_t: Variant = (an2_d3._mats["floor_mid"] as ShaderMaterial).get_shader_parameter("albedo_tex")
+			var an2_ch1_pbr_clean: bool = (
+				(not bool(an2_d3.get("_foundry_pbr_bound")))
+				and an2_w1_t is Texture2D and str((an2_w1_t as Texture2D).resource_path).ends_with("wall_cathedral_albedo.png")
+				and an2_f1_t is Texture2D and str((an2_f1_t as Texture2D).resource_path).ends_with("floor_mid_albedo.png")
+			)
+			var an2_ch1_bmm := _find_node_by_name(an2_d3, "BannersMultiMesh3D") as MultiMeshInstance3D
+			var an2_no_fban_ch1: bool = (_find_node_by_name(an2_d3, "FoundryBannersMM") == null)
+			var an2_ch1_ban_clean: bool = false
+			if an2_ch1_bmm != null and an2_ch1_bmm.multimesh != null and an2_ch1_bmm.multimesh.mesh != null:
+				an2_ch1_ban_clean = true
+				var an2_cmats: Array[Material] = []
+				if an2_ch1_bmm.material_override != null:
+					an2_cmats.append(an2_ch1_bmm.material_override)
+				for an2_csi in range(an2_ch1_bmm.multimesh.mesh.get_surface_count()):
+					var an2_cm: Material = an2_ch1_bmm.multimesh.mesh.surface_get_material(an2_csi)
+					if an2_cm != null:
+						an2_cmats.append(an2_cm)
+				for an2_m in an2_cmats:
+					if an2_m is ShaderMaterial:
+						for an2_un in ["albedo_tex", "emission_tex", "normal_tex", "ao_tex", "rough_tex", "metal_tex"]:
+							var an2_uv: Variant = (an2_m as ShaderMaterial).get_shader_parameter(an2_un)
+							if an2_uv is Texture2D and str((an2_uv as Texture2D).resource_path).contains("foundry_"):
+								an2_ch1_ban_clean = false
+					elif an2_m is StandardMaterial3D:
+						var an2_st := an2_m as StandardMaterial3D
+						if an2_st.albedo_texture != null and str(an2_st.albedo_texture.resource_path).contains("foundry_"):
+							an2_ch1_ban_clean = false
+			an2_ch1_ok = (an2_ch1_pbr_clean and an2_no_fban_ch1 and an2_ch1_ban_clean)
+			if not an2_ch1_ok:
+				an2_bad.append("ch1_bleed(pbr=%s,no_fb=%s,ban=%s)" % [str(an2_ch1_pbr_clean), str(an2_no_fban_ch1), str(an2_ch1_ban_clean)])
+		else:
+			an2_bad.append("d3_null")
+
+		# (e) Ch. V Foundry: _foundry_pbr_bound == true, MI <= 290, world_OmniLight3D <= 10 & banner emission_energy == 0.20
+		var an2_mi: int = 0
+		var an2_omni: int = 0
+		var an2_ban_ee: float = -1.0
+		if an2_d3 != null:
+			seed(5001)
+			ma.rng.seed = 5001
+			ma.start_map_maker_mode("crucible_foundry_grand_01", true)
+			if ma.map_maker != null and ma.map_maker.is_editing:
+				ma.map_maker.toggle_playtest()
+			ma.realtime_mode = true
+			ma.intro_pan_active = false
+			if ma.modal_overlay != null:
+				ma.modal_overlay.visible = false
+			an2_d3.active = true
+			an2_d3.rebuild_for_current_floor()
+			an2_d3.step(0.016)
+			if not bool(an2_d3.get("_foundry_pbr_bound")):
+				an2_bad.append("ch5_pbr_unbound")
+			var an2_stk: Array[Node] = [an2_d3]
+			while not an2_stk.is_empty():
+				var an2_nd: Node = an2_stk.pop_back()
+				if an2_nd.is_queued_for_deletion():
+					continue
+				if an2_nd is MeshInstance3D:
+					an2_mi += 1
+				elif an2_nd is OmniLight3D:
+					if an2_d3.actors_root == null or not an2_d3.actors_root.is_ancestor_of(an2_nd):
+						an2_omni += 1
+				for an2_ch in an2_nd.get_children():
+					an2_stk.append(an2_ch)
+			var an2_fban := _find_node_by_name(an2_d3, "FoundryBannersMM") as MultiMeshInstance3D
+			if an2_fban != null and an2_fban.multimesh != null and an2_fban.multimesh.mesh != null:
+				for an2_si in range(an2_fban.multimesh.mesh.get_surface_count()):
+					var an2_fm: Material = an2_fban.multimesh.mesh.surface_get_material(an2_si)
+					if an2_fm is ShaderMaterial:
+						var an2_fat: Variant = (an2_fm as ShaderMaterial).get_shader_parameter("albedo_tex")
+						if an2_fat is Texture2D and str((an2_fat as Texture2D).resource_path).ends_with("foundry_banner_albedo.png"):
+							an2_ban_ee = float((an2_fm as ShaderMaterial).get_shader_parameter("emission_energy"))
+			if an2_mi <= 0 or an2_mi > 290:
+				an2_bad.append("mi=%d" % an2_mi)
+			if an2_omni > 10:
+				an2_bad.append("omni=%d" % an2_omni)
+			if absf(an2_ban_ee - 0.20) > 0.005:
+				an2_bad.append("ban_ee=%.3f" % an2_ban_ee)
+
+		# (f) Audio invariants (488/488 PCM16 WAVs, 296 cues, 0 raw fallbacks)
+		var an2_wav_cnt: Vector2i = _count_pcm16_wav_imports("res://audio/sfx")
+		if an2_wav_cnt != Vector2i(488, 488):
+			an2_bad.append("wav=%s" % str(an2_wav_cnt))
+		if ma.sfx == null:
+			an2_bad.append("sfx_null")
+		else:
+			if ma.sfx.get_all_cue_ids().size() != 296:
+				an2_bad.append("cues=%d" % ma.sfx.get_all_cue_ids().size())
+			if ma.sfx.used_raw_file_fallback_count != 0:
+				an2_bad.append("raw_fb=%d" % ma.sfx.used_raw_file_fallback_count)
+
+		# Restore all mutated state cleanly
+		ma.player_ent = an2_pe_bak
+		ma.rng.seed = an2_rng_seed_bak
+		ma.depth = an2_depth_bak
+		ma.current_biome = an2_biome_bak
+		ma.realtime_mode = an2_rt_bak
+		ma.is_map_maker_mode = an2_mm_bak
+		if ma.map_maker != null:
+			ma.map_maker.is_editing = an2_mm_ed_bak
+		ma.intro_pan_active = an2_ip_bak
+		if ma.modal_overlay != null:
+			ma.modal_overlay.visible = an2_mv_bak
+		for an2_hi in range(mini(ma.hud_chrome_nodes.size(), an2_hc_vis_bak.size())):
+			var an2_hcn: Node = ma.hud_chrome_nodes[an2_hi]
+			if is_instance_valid(an2_hcn) and an2_hcn is CanvasItem:
+				(an2_hcn as CanvasItem).visible = an2_hc_vis_bak[an2_hi]
+		if an2_d3 != null:
+			an2_d3.active = an2_d3_act_bak
+		ma.process_mode = Node.PROCESS_MODE_DISABLED
+		await process_frame
+		ma.process_mode = Node.PROCESS_MODE_INHERIT
+
+		if not an2_bad.is_empty():
+			print("  [30an-2 dbg] bad=%s" % str(an2_bad))
+		failures += _assert_eq(an2_bad.is_empty(), true, "Nano Banana 3 Phase 2 30an-2: 9 world PBR PNGs (1024x1024), 3 RGBA8 Height-alpha ORMs, 9 BC7+mipmap imports, Ch.I Abbey isolation, Ch.V Foundry PBR/banner ee=%.2f, MI=%d<=290, omni=%d<=10 & 488 PCM16/296 cues/0 raw fallback verified!" % [an2_ban_ee, an2_mi, an2_omni])
+
 		if ma.diorama_3d != null:
 			ma.diorama_3d.active = false
 		Engine.time_scale = 1.0

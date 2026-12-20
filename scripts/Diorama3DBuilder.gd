@@ -10340,7 +10340,7 @@ static func _get_foundry_banner_mesh(mats: Dictionary, src_banner: Mesh) -> Arra
 			sm.set_shader_parameter("emission_tex", fb_albedo)
 			sm.set_shader_parameter("has_emission_tex", true)
 			sm.set_shader_parameter("emission_color", Color(1.0, 0.86, 0.72))
-			sm.set_shader_parameter("emission_energy", 0.14)
+			sm.set_shader_parameter("emission_energy", 0.20)
 		else:
 			# Fallback to embedded src_banner cloth textures (dark crimson 512x512 albedo, mean ~0.21,0.08,0.06).
 			sm.set_shader_parameter("albedo_color", Color(1.0, 0.78, 0.68, 1.0))
