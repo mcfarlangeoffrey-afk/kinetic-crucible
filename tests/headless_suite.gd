@@ -18644,6 +18644,282 @@ func _run_30af_and_finish(arch_scn: PackedScene, failures: int) -> void:
 			print("  [30am-1 dbg] bad=%s" % str(am1_bad))
 		failures += _assert_eq(am1_bad.is_empty(), true, "Gameplay Zoom Overhaul 30am-1: bounds/presets/precision factor, 3D cam curve/pitch/smart ease-in/look-ahead, rim catch/hover jump/landing preview, SmartZoomCheck, SaveManager round-trip, MI=%d<=290, omni=%d<=10 & 488 PCM16/296 cues/0 raw fallback verified!" % [am_mi, am_omni])
 
+		# ======================================================================
+		# 30an-1: Nano Banana V1 Phase 1 Assets, BC7 Imports, UI/3D Wiring & Ch. I Isolation
+		# ======================================================================
+		var an1_bad: Array[String] = []
+		var an_rt_bak: bool = ma.realtime_mode
+		var an_mm_bak: bool = ma.is_map_maker_mode
+		var an_ip_bak: bool = bool(ma.intro_pan_active)
+		var an_depth_bak: int = ma.depth
+		var an_biome_bak: Dictionary = ma.current_biome.duplicate(true)
+		var an_mv_bak: bool = ma.modal_overlay.visible if ma.modal_overlay != null else false
+		var an_d3: Diorama3DRenderer = ma.diorama_3d
+		var an_d3_act_bak: bool = an_d3.active if an_d3 != null else false
+		var an_rng_seed_bak: int = ma.rng.seed
+		var an_pe_bak: Dictionary = ma.player_ent.duplicate(true)
+		var an_hc_vis_bak: Array[bool] = []
+		for an_hc in ma.hud_chrome_nodes:
+			an_hc_vis_bak.append(is_instance_valid(an_hc) and (an_hc is CanvasItem) and (an_hc as CanvasItem).visible)
+
+		# (a) All 5 art/ui/*.png load cleanly as Texture2D with non-zero dims; 4 UI frames have real transparent alpha pixels
+		var an_ui_specs: Array = [
+			["res://art/ui/hud_panel_frame_9slice.png", true],
+			["res://art/ui/hud_slot_frame_9slice.png", true],
+			["res://art/ui/hud_portrait_bezel.png", true],
+			["res://art/ui/boss_banner_emblem.png", true],
+			["res://art/ui/title_foundry_backdrop.png", false],
+		]
+		for an_us in an_ui_specs:
+			var an_up: String = str(an_us[0])
+			var an_need_alpha: bool = bool(an_us[1])
+			var an_utex: Resource = ResourceLoader.load(an_up)
+			if not (an_utex is Texture2D):
+				an1_bad.append("ui_load=%s" % an_up.get_file())
+				continue
+			var an_t2d := an_utex as Texture2D
+			var an_uw: int = an_t2d.get_width()
+			var an_uh: int = an_t2d.get_height()
+			if an_uw <= 0 or an_uh <= 0:
+				an1_bad.append("ui_dim=%s(%dx%d)" % [an_up.get_file(), an_uw, an_uh])
+				continue
+			if an_need_alpha:
+				var an_img: Image = an_t2d.get_image()
+				if an_img == null:
+					an_img = Image.load_from_file(ProjectSettings.globalize_path(an_up))
+				if an_img == null:
+					an1_bad.append("ui_img=%s" % an_up.get_file())
+					continue
+				if an_img.is_compressed():
+					an_img.decompress()
+				var an_has_rgba: bool = (an_img.get_format() == Image.FORMAT_RGBA8)
+				var an_has_trans: bool = false
+				var an_has_opaque: bool = false
+				var an_sx: int = maxi(1, an_img.get_width() / 64)
+				var an_sy: int = maxi(1, an_img.get_height() / 64)
+				for an_py in range(0, an_img.get_height(), an_sy):
+					for an_px in range(0, an_img.get_width(), an_sx):
+						var an_a: float = an_img.get_pixel(an_px, an_py).a
+						if an_a < 0.1:
+							an_has_trans = true
+						elif an_a > 0.9:
+							an_has_opaque = true
+						if an_has_trans and an_has_opaque:
+							break
+					if an_has_trans and an_has_opaque:
+						break
+				if not (an_has_rgba and an_has_trans and an_has_opaque):
+					an1_bad.append("ui_alpha=%s(fmt=%d,t=%s,o=%s)" % [an_up.get_file(), int(an_img.get_format()), str(an_has_trans), str(an_has_opaque)])
+
+		# (b) Strict BC7+mipmap .import sidecars on all 8 art/pbr3d Phase 1 textures
+		var an_pbr_imports: Array = [
+			["res://art/pbr3d/foundry_banner_albedo.png.import", false, false],
+			["res://art/pbr3d/foundry_banner_normal.png.import", true, false],
+			["res://art/pbr3d/foundry_banner_orm.png.import", false, true],
+			["res://art/pbr3d/saboteur_blueprint.png.import", false, false],
+			["res://art/pbr3d/foundry_trim_albedo.png.import", false, false],
+			["res://art/pbr3d/foundry_trim_normal.png.import", true, false],
+			["res://art/pbr3d/foundry_trim_orm.png.import", false, true],
+			["res://art/pbr3d/foundry_trim_emit.png.import", false, false],
+		]
+		for an_pi in an_pbr_imports:
+			var an_ip: String = str(an_pi[0])
+			var an_is_nrm: bool = bool(an_pi[1])
+			var an_is_orm: bool = bool(an_pi[2])
+			if not FileAccess.file_exists(an_ip):
+				an1_bad.append("imp_miss=%s" % an_ip.get_file())
+				continue
+			var an_itxt: String = FileAccess.get_file_as_string(an_ip).replace("\r\n", "\n")
+			var an_lines: PackedStringArray = an_itxt.split("\n")
+			var an_kv: Dictionary = {}
+			for an_ln in an_lines:
+				var an_eq: int = an_ln.find("=")
+				if an_eq > 0:
+					an_kv[an_ln.substr(0, an_eq).strip_edges()] = an_ln.substr(an_eq + 1).strip_edges()
+			if str(an_kv.get("compress/mode", "")) != "2":
+				an1_bad.append("imp_mode=%s(%s)" % [an_ip.get_file(), str(an_kv.get("compress/mode", ""))])
+			if str(an_kv.get("compress/high_quality", "")) != "true":
+				an1_bad.append("imp_hq=%s" % an_ip.get_file())
+			if str(an_kv.get("mipmaps/generate", "")) != "true":
+				an1_bad.append("imp_mip=%s" % an_ip.get_file())
+			if an_is_nrm and str(an_kv.get("compress/normal_map", "")) != "1":
+				an1_bad.append("imp_nrm=%s(%s)" % [an_ip.get_file(), str(an_kv.get("compress/normal_map", ""))])
+			if an_is_orm and str(an_kv.get("process/fix_alpha_border", "")) != "false":
+				an1_bad.append("imp_fixa=%s(%s)" % [an_ip.get_file(), str(an_kv.get("process/fix_alpha_border", ""))])
+
+		# (c) UI wiring, LivePortrait3D + _portrait_frame_sb intact, BossBannerEmblem, TitleFoundryBackdrop + title_crest.jpg
+		var an_gothic_9s_ok: bool = false
+		var an_slot_9s_ok: bool = false
+		if ma.hud != null:
+			var an_ustk: Array[Node] = [ma.hud]
+			while not an_ustk.is_empty():
+				var an_und: Node = an_ustk.pop_back()
+				if an_und is GothicFrameOverlay:
+					var an_fn := an_und.get_node_or_null("ForgedFrame9Slice")
+					if an_fn is NinePatchRect and (an_fn as NinePatchRect).texture != null and not (an_fn as NinePatchRect).draw_center:
+						an_gothic_9s_ok = true
+				if an_und.name == "SlotFrame9Slice" and an_und is NinePatchRect and (an_und as NinePatchRect).texture != null and (an_und as NinePatchRect).patch_margin_left == 20:
+					an_slot_9s_ok = true
+				for an_uch in an_und.get_children():
+					an_ustk.append(an_uch)
+		if not an_gothic_9s_ok:
+			an1_bad.append("gothic_9slice_miss")
+		if not an_slot_9s_ok:
+			an1_bad.append("slot_9slice_miss")
+
+		var an_lp_ok: bool = false
+		var an_bezel_ok: bool = false
+		if ma.ui != null:
+			var an_lp: Variant = ma.ui.live_portrait
+			if an_lp != null and is_instance_valid(an_lp) and (an_lp as Object).get_script() != null:
+				an_lp_ok = str(((an_lp as Object).get_script() as Script).resource_path).ends_with("LivePortrait3D.gd")
+			if not (ma.ui._portrait_frame_sb is StyleBoxFlat):
+				an1_bad.append("portrait_sb_miss")
+			if ma.hud != null:
+				var an_bz := _find_node_by_name(ma.hud, "PortraitBezelOverlay")
+				if an_bz is TextureRect and (an_bz as TextureRect).texture != null:
+					an_bezel_ok = true
+		if not an_lp_ok:
+			an1_bad.append("live_portrait_miss")
+		if not an_bezel_ok:
+			an1_bad.append("portrait_bezel_miss")
+
+		var an_bb_ok: bool = false
+		if ma.wow_ui != null:
+			ma.wow_ui.show_boss_banner("TEST WARDEN", "SUBTITLE", 5.0)
+			var an_emb := _find_node_by_name(ma.wow_ui, "BossBannerEmblem")
+			if an_emb is TextureRect and (an_emb as TextureRect).texture != null:
+				an_bb_ok = true
+			ma.wow_ui.hide_boss_banner()
+		if not an_bb_ok:
+			an1_bad.append("boss_banner_emblem_miss")
+
+		var an_tb_ok: bool = false
+		var an_tc_ok: bool = false
+		if ma.ui != null and ma.modal_overlay != null:
+			ma._show_title_screen()
+			var an_tb := _find_node_by_name(ma.modal_overlay, "TitleFoundryBackdrop")
+			if an_tb is TextureRect and (an_tb as TextureRect).texture != null:
+				an_tb_ok = true
+			var an_tstk: Array[Node] = [ma.modal_overlay]
+			var an_crest_ref: Texture2D = ma.art.title_crest_tex if (ma.art != null and ma.art.title_crest_tex != null) else null
+			var an_crest_file_ok: bool = FileAccess.file_exists("res://art/title_crest.jpg")
+			while not an_tstk.is_empty():
+				var an_tnd: Node = an_tstk.pop_back()
+				if an_tnd is TextureRect and (an_tnd as TextureRect).texture != null:
+					var an_ttex: Texture2D = (an_tnd as TextureRect).texture
+					if an_crest_file_ok and ((an_crest_ref != null and an_ttex == an_crest_ref) or str(an_ttex.resource_path).ends_with("title_crest.jpg")):
+						an_tc_ok = true
+				for an_tch in an_tnd.get_children():
+					an_tstk.append(an_tch)
+			ma.ui.dismiss_title_screen()
+		if not an_tb_ok:
+			an1_bad.append("title_backdrop_miss")
+		if not an_tc_ok:
+			an1_bad.append("title_crest_miss")
+
+		# Foundry spawn MI <= 290, world_OmniLight3D <= 10 & FoundryBannersMM PBR check
+		var an_mi: int = 0
+		var an_omni: int = 0
+		var an_fban_bound: bool = false
+		if an_d3 != null:
+			var an_stk: Array[Node] = [an_d3]
+			while not an_stk.is_empty():
+				var an_nd: Node = an_stk.pop_back()
+				if an_nd.is_queued_for_deletion():
+					continue
+				if an_nd is MeshInstance3D:
+					an_mi += 1
+				elif an_nd is OmniLight3D:
+					if an_d3.actors_root == null or not an_d3.actors_root.is_ancestor_of(an_nd):
+						an_omni += 1
+				for an_ch in an_nd.get_children():
+					an_stk.append(an_ch)
+			var an_fban := _find_node_by_name(an_d3, "FoundryBannersMM") as MultiMeshInstance3D
+			if an_fban != null and an_fban.multimesh != null and an_fban.multimesh.mesh != null:
+				for an_si in range(an_fban.multimesh.mesh.get_surface_count()):
+					var an_fm: Material = an_fban.multimesh.mesh.surface_get_material(an_si)
+					if an_fm is ShaderMaterial:
+						var an_fat: Variant = (an_fm as ShaderMaterial).get_shader_parameter("albedo_tex")
+						if an_fat is Texture2D and str((an_fat as Texture2D).resource_path).ends_with("foundry_banner_albedo.png"):
+							an_fban_bound = true
+		if an_mi <= 0 or an_mi > 290:
+			an1_bad.append("mi=%d" % an_mi)
+		if an_omni > 10:
+			an1_bad.append("omni=%d" % an_omni)
+		if not an_fban_bound:
+			an1_bad.append("foundry_banner_unbound")
+
+		# Ch. I Abbey BannersMultiMesh3D isolation check (zero Foundry banner bleed!)
+		var an_ch1_clean: bool = true
+		var an_ch1_found: bool = false
+		if an_d3 != null:
+			seed(1001)
+			ma.rng.seed = 1001
+			ma._start_new_run()
+			an_d3.active = true
+			an_d3.rebuild_for_current_floor()
+			var an_ch1_bmm := _find_node_by_name(an_d3, "BannersMultiMesh3D") as MultiMeshInstance3D
+			if an_ch1_bmm != null and an_ch1_bmm.multimesh != null and an_ch1_bmm.multimesh.mesh != null:
+				an_ch1_found = true
+				var an_check_mats: Array[Material] = []
+				if an_ch1_bmm.material_override != null:
+					an_check_mats.append(an_ch1_bmm.material_override)
+				for an_csi in range(an_ch1_bmm.multimesh.mesh.get_surface_count()):
+					var an_cm: Material = an_ch1_bmm.multimesh.mesh.surface_get_material(an_csi)
+					if an_cm != null:
+						an_check_mats.append(an_cm)
+				for an_mat in an_check_mats:
+					if an_mat is ShaderMaterial:
+						for an_un in ["albedo_tex", "emission_tex", "normal_tex", "ao_tex", "rough_tex", "metal_tex"]:
+							var an_uv: Variant = (an_mat as ShaderMaterial).get_shader_parameter(an_un)
+							if an_uv is Texture2D and str((an_uv as Texture2D).resource_path).contains("foundry_banner"):
+								an_ch1_clean = false
+					elif an_mat is StandardMaterial3D:
+						var an_st := an_mat as StandardMaterial3D
+						if an_st.albedo_texture != null and str(an_st.albedo_texture.resource_path).contains("foundry_banner"):
+							an_ch1_clean = false
+		if not an_ch1_found:
+			an1_bad.append("ch1_banners_miss")
+		if not an_ch1_clean:
+			an1_bad.append("ch1_foundry_banner_bleed")
+
+		# Audio invariants (488/488 PCM16 WAVs, 296 cues, 0 raw fallbacks)
+		var an_wav_cnt: Vector2i = _count_pcm16_wav_imports("res://audio/sfx")
+		if an_wav_cnt != Vector2i(488, 488):
+			an1_bad.append("wav=%s" % str(an_wav_cnt))
+		if ma.sfx == null:
+			an1_bad.append("sfx_null")
+		else:
+			if ma.sfx.get_all_cue_ids().size() != 296:
+				an1_bad.append("cues=%d" % ma.sfx.get_all_cue_ids().size())
+			if ma.sfx.used_raw_file_fallback_count != 0:
+				an1_bad.append("raw_fb=%d" % ma.sfx.used_raw_file_fallback_count)
+
+		# Restore all mutated state cleanly
+		ma.player_ent = an_pe_bak
+		ma.rng.seed = an_rng_seed_bak
+		ma.depth = an_depth_bak
+		ma.current_biome = an_biome_bak
+		ma.realtime_mode = an_rt_bak
+		ma.is_map_maker_mode = an_mm_bak
+		ma.intro_pan_active = an_ip_bak
+		if ma.modal_overlay != null:
+			ma.modal_overlay.visible = an_mv_bak
+		for an_hi in range(mini(ma.hud_chrome_nodes.size(), an_hc_vis_bak.size())):
+			var an_hcn: Node = ma.hud_chrome_nodes[an_hi]
+			if is_instance_valid(an_hcn) and an_hcn is CanvasItem:
+				(an_hcn as CanvasItem).visible = an_hc_vis_bak[an_hi]
+		if an_d3 != null:
+			an_d3.active = an_d3_act_bak
+		ma.process_mode = Node.PROCESS_MODE_DISABLED
+		await process_frame
+		ma.process_mode = Node.PROCESS_MODE_INHERIT
+
+		if not an1_bad.is_empty():
+			print("  [30an-1 dbg] bad=%s" % str(an1_bad))
+		failures += _assert_eq(an1_bad.is_empty(), true, "Nano Banana V1 Phase 1 30an-1: 5 UI PNGs (4 RGBA8 alpha cutouts), 8 BC7+mipmap pbr3d imports, Gothic/Slot 9-slice, LivePortrait3D+bezel, BossBannerEmblem, TitleBackdrop+crest, Ch.V FoundryBannersMM PBR, Ch.I Abbey isolation, MI=%d<=290, omni=%d<=10 & 488 PCM16/296 cues/0 raw fallback verified!" % [an_mi, an_omni])
+
 		if ma.diorama_3d != null:
 			ma.diorama_3d.active = false
 		Engine.time_scale = 1.0

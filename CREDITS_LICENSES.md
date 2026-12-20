@@ -1,6 +1,6 @@
 # Third-Party Asset Credits & Commercial License Provenance
 
-Kinetic Crucible ships exclusively with commercially cleared, **100% non-AI-asset** works (CC0 Public Domain, CC-BY 4.0, CC-BY-SA, royalty-free commercial game audio bundles for embedded builds, MIT, or custom authored works).
+Kinetic Crucible ships primarily with commercially cleared, **100% non-AI-asset** works (CC0 Public Domain, CC-BY 4.0, CC-BY-SA, royalty-free commercial game audio bundles for embedded builds, MIT, or custom authored works), plus the explicit user-opted-in **Nano Banana 3 Phase 1** visual asset upgrade documented below.
 
 ## Motion Capture & Character Animation
 
@@ -59,7 +59,7 @@ Kinetic Crucible ships exclusively with commercially cleared, **100% non-AI-asse
 - **Usage in Kinetic Crucible (Campaign 3 Foundry trim, rock & thrall PBR atlases, 6 sets):** `Metal048A` (2K brass), `Metal048B` (1K brass), `Metal008` (1K bronze), `Metal041B` (1K rusted iron), `Lava004` (1K lava/emission), `Leather026` (1K cracked leather).
 
 ### Original In-House Procedural Assets (CC0-Equivalent, 100% Non-AI)
-- **Foundry Hero & Abyss Backdrop Meshes / Blueprint:** `models/foundry/*.glb` (32 procedural Blender 5.3 `bmesh` meshes with baked linear `COLOR_0` AO/curvature/dust, 0 embedded textures) and `art/pbr3d/saboteur_blueprint.png` (procedural 512×512 NumPy parchment schematic) — original in-house procedural assets created offline in Blender 5.3 / Python (100% non-AI, CC0-equivalent).
+- **Foundry Hero & Abyss Backdrop Meshes / Blueprint:** `models/foundry/*.glb` (32 procedural Blender 5.3 `bmesh` meshes with baked linear `COLOR_0` AO/curvature/dust, 0 embedded textures) and `art/pbr3d/saboteur_blueprint.png` (originally a procedural 512×512 NumPy parchment schematic; superseded in Phase 1 by the Nano Banana 3 upgrade listed below, with the original archived outside Git) — original in-house procedural assets created offline in Blender 5.3 / Python (100% non-AI, CC0-equivalent).
   - `models/foundry/colossus_bust.glb` — half-forged horned Dread-Knight relief bust on a molten-casting slab (`MASTERWORK CAST!`, 1,354 tris; `iron`, `stone`, `brass`, `molten` slots; Blender 5.3 `bmesh`, 100% non-AI, CC0-equivalent).
   - `models/foundry/ore_cart.glb` — upright riveted iron-bound mine cart with 4 flanged rail wheels and heaped amber-iron ore mound (1,028 tris; optimized 4→2 slots `iron`, `ore` with wood/iron/brass tonal & roughness differentiation baked into linear `COLOR_0`; Blender 5.3 `bmesh`, 100% non-AI, CC0-equivalent).
   - `models/foundry/foundry_exit_hatch.glb` — ornate recessed circular/octagonal vault iris hatch frame with internal blade pocket, bolted brass clamps, and glowing rune wedges (992 tris; `iron`, `brass`, `molten` slots; Blender 5.3 `bmesh`, 100% non-AI, CC0-equivalent).
@@ -86,6 +86,23 @@ Kinetic Crucible ships exclusively with commercially cleared, **100% non-AI-asse
   - *10 New Foundry GLBs (`models/foundry/`, bringing total from 32 → 42: 41 static + 1 rigged):* `foundry_workbench.glb` (1,076 tris; `WoodenTable_03`, `Lantern_01`, `bench_vice_01`, `cross_pein_hammer`, `combination_wrench` + drafting easel), `foundry_brazier.glb` (404 tris), `foundry_cavern_shell.glb` (1,980 tris, enclosing subterranean caldera bowl), `foundry_cliff_rock_a.glb` (216 tris), `foundry_cliff_rock_b.glb` (212 tris), `foundry_rubble_skirt.glb` (152 tris), `foundry_parapet_cap.glb` (132 tris), `foundry_corner_buttress.glb` (172 tris), `foundry_thrall_rigged.glb` (2,736 tris, single-surface `["thrall"]`, exact 41-joint KayKit humanoid skeleton parity), and `foundry_thrall_shovel.glb` (84 tris, derived from `rusted_spade_01` CC0).
   - *Additive Rigged Thrall Animation Pack (`models/animations/foundry_thrall_anims.glb`, 156 KB):* 4 original offline-authored looping 30 FPS clips (`Thrall_Work_Shovel`, `Thrall_Cower`, `Thrall_Cheer`, `Thrall_Shackled_Idle`) on the exact 41-joint humanoid skeleton (`humanoid_aaa_anims.glb` and `foundry_aaa_anims.glb` untouched).
   - *R2 Polish Addition:* Updated Campaign 3 totals from `16 → 17` baked BC7 PBR PNGs (`+foundry_titan_albedo.png`, `1024×1024` sRGB RGB, Cycles CPU bake over `Metal041B` + `foundry_rock_skirt`, all CC0 1.0) and `9 → 10` new Foundry GLBs (`32 → 42` total: `41` static + `1` rigged; `+foundry_thrall_shovel.glb`, 84 tris, derived from Poly Haven `rusted_spade_01` CC0 1.0).
+
+### Nano Banana 3 Visual Upgrade — Phase 1 (AI-Generated Assets)
+- **Provenance & Opt-In:** Explicitly opted in by the project owner using **Google Nano Banana 3** for targeted Phase 1 dark-fantasy UI chrome, parchment blueprint, and Foundry heraldic/trim texture upgrades.
+- **Off-Repo Archival:** All 10 raw AI generations (`scratch/nano_banana_v1/raw/`) and original CC0 / procedural backups (`scratch/nano_banana_v1/backup/` — `saboteur_blueprint.png`, `foundry_trim_{albedo,normal,orm,emit}.png`, and `.import` sidecars) are archived strictly outside Git.
+- **Offline Deterministic Processing:** All Phase 1 3D PBR maps were deterministically delighted (low-frequency illumination bias removed), highlight-clamped (Rec.709 `> 0.98` eliminated), U-seamless cosine-wrapped (`foundry_trim` bands), and OpenGL tangent-space normal / RGBA ORM-packed (`R=AO, G=Roughness, B=Metallic, A=Height`) offline prior to BC7+mipmap import. UI PNGs were chroma-keyed (`#FF00FF`) with magenta spill suppression and imported lossless (`compress/mode=0`, `mipmaps/generate=false`).
+- **Phase 1 Outputs (10 total):**
+  1. `art/ui/hud_panel_frame_9slice.png` (`256×256` RGBA8, lossless 9-slice HUD panel frame)
+  2. `art/ui/hud_slot_frame_9slice.png` (`128×128` RGBA8, lossless 9-slice bottom action-bar slot bezel)
+  3. `art/ui/hud_portrait_bezel.png` (`256×256` RGBA8, lossless outer portrait bezel overlay; `LivePortrait3D.gd` remains untouched)
+  4. `art/ui/boss_banner_emblem.png` (`512×128` RGBA8, lossless boss banner heraldic crest overlay)
+  5. `art/ui/title_foundry_backdrop.png` (`1280×720` RGB8, lossless title screen Foundry backdrop; `art/title_crest.jpg` remains untouched)
+  6. `art/pbr3d/saboteur_blueprint.png` (`1024×1024` RGB8, BC7+mipmaps, Saboteur's Survey parchment schematic)
+  7. `art/pbr3d/foundry_banner_albedo.png` (`1024×1024` RGB8, BC7+mipmaps, Ch. V+ Obsidian Foundry crimson-and-gold heraldic tapestry)
+  8. `art/pbr3d/foundry_banner_normal.png` (`1024×1024` OpenGL NormalGL, BC7+mipmaps, pixel-aligned woven linen & emblem bevels)
+  9. `art/pbr3d/foundry_banner_orm.png` (`1024×1024` RGBA ORM, BC7+mipmaps, AO/Roughness/Metallic/Height packed map)
+  10. Surgical 3-band update of `art/pbr3d/foundry_trim_{albedo,normal,orm,emit}.png` (`2048×2048` / `1024×1024` emit, BC7+mipmaps — Band 1 Obsidian Runes `y 256..511` / emit `y 128..255`, Band 4 Antique Brass `y 1024..1279`, and Band 5 Forged Iron `y 1280..1535`; untouched Bands `0, 2, 3, 6, 7` remain byte-identical CC0 originals)
+- **Unchanged Non-AI Systems:** All audio (`488` SFX, ambience, loops, tails, adaptive music, stingers, chimes), mocap/animations, `art/icons/`, `art/portraits/`, `art/title_crest.jpg`, 3D meshes (`models/`), and `LivePortrait3D` remain 100% non-AI CC0 / CC-BY / royalty-free commercial works.
 
 ## Audio (Foley, Ambience, World Loops, Efforts & Barks)
 

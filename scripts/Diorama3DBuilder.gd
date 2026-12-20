@@ -10286,6 +10286,7 @@ static func _get_foundry_banner_mesh(mats: Dictionary, src_banner: Mesh) -> Arra
 		return mats["_mesh_foundry_banner"] as ArrayMesh
 	var cloth_si: int = _foundry_banner_cloth_surface_idx(src_banner)
 	var cloth_mat: Material = null
+	var use_foundry_banner_pbr: bool = false
 	var sh_gp: Shader = mats.get("_sh_grounded_pbr") as Shader
 	if sh_gp == null and ResourceLoader.exists("res://shaders/diorama_3d_grounded_pbr.gdshader"):
 		sh_gp = ResourceLoader.load("res://shaders/diorama_3d_grounded_pbr.gdshader") as Shader
@@ -10294,37 +10295,79 @@ static func _get_foundry_banner_mesh(mats: Dictionary, src_banner: Mesh) -> Arra
 	if sh_gp != null:
 		var sm := ShaderMaterial.new()
 		sm.shader = sh_gp
-		# gothic_banner.glb cloth hangs at local Y=[-1.97..-0.05] (all < 0) with an already-dark crimson 512x512 albedo_tex (mean ~0.21,0.08,0.06).
-		# Keep grime_strength low, keep albedo_color warm-bright so we don't crush the crimson weave, and drive textured warm forge-bounce via emission_tex!
-		sm.set_shader_parameter("albedo_color", Color(1.0, 0.78, 0.68, 1.0))
-		sm.set_shader_parameter("roughness_val", 0.86)
-		sm.set_shader_parameter("metallic_val", 0.02)
-		sm.set_shader_parameter("normal_scale", 1.25)
+		var fb_albedo: Texture2D = _load_foundry_pbr_tex(mats, "res://art/pbr3d/foundry_banner_albedo.png")
+		# gothic_banner.glb cloth hangs at local Y=[-1.97..-0.05] (all < 0) with UV.y=0.975 at top rod & 0.015 at bottom hem.
 		sm.set_shader_parameter("has_vcol_wear", true)
 		sm.set_shader_parameter("cloth_sway", 0.55)
-		sm.set_shader_parameter("edge_wear_strength", 0.26)
-		sm.set_shader_parameter("dust_strength", 0.08)
 		sm.set_shader_parameter("dust_tint", Color(0.32, 0.18, 0.14))
 		sm.set_shader_parameter("grime_tint", Color(0.14, 0.06, 0.05))
-		sm.set_shader_parameter("grime_strength", 0.14)
-		sm.set_shader_parameter("rim_strength", 0.36)
-		sm.set_shader_parameter("rim_color", Color(1.0, 0.52, 0.22))
-		sm.set_shader_parameter("emission_color", Color(0.45, 0.08, 0.05))
-		sm.set_shader_parameter("emission_energy", 0.35)
-		if cloth_si >= 0 and cloth_si < src_banner.get_surface_count():
-			var orig_m: Material = src_banner.surface_get_material(cloth_si)
-			if orig_m is StandardMaterial3D:
-				var om_s := orig_m as StandardMaterial3D
-				if om_s.albedo_texture != null:
-					sm.set_shader_parameter("albedo_tex", om_s.albedo_texture)
-					sm.set_shader_parameter("has_albedo_tex", true)
-					sm.set_shader_parameter("emission_tex", om_s.albedo_texture)
-					sm.set_shader_parameter("has_emission_tex", true)
-					sm.set_shader_parameter("emission_color", Color(1.0, 0.72, 0.52))
-					sm.set_shader_parameter("emission_energy", 1.85)
-				if om_s.normal_enabled and om_s.normal_texture != null:
-					sm.set_shader_parameter("normal_tex", om_s.normal_texture)
-					sm.set_shader_parameter("has_normal_tex", true)
+		if fb_albedo != null:
+			# Ch. V+ Phase 1 heraldic tapestry (calibrated meanY ~0.18-0.24 crimson & antique gold; zero bleed onto Ch. I-IV Abbey banners).
+			var fb_normal: Texture2D = _load_foundry_pbr_tex(mats, "res://art/pbr3d/foundry_banner_normal.png")
+			var fb_orm: Texture2D = _load_foundry_pbr_tex(mats, "res://art/pbr3d/foundry_banner_orm.png")
+			use_foundry_banner_pbr = true
+			sm.set_shader_parameter("albedo_tex", fb_albedo)
+			sm.set_shader_parameter("has_albedo_tex", true)
+			sm.set_shader_parameter("albedo_color", Color(1.0, 0.96, 0.92, 1.0))
+			# Flip V in fragment() so top-of-PNG ladle pours downward & bottom soot sits at hem; raw vertex UV.y stays >= 0.94 at top rod so cloth_sway remains pinned.
+			sm.set_shader_parameter("uv_scale", Vector2(1.0, -1.0))
+			sm.set_shader_parameter("uv_offset", Vector2(0.0, 1.0))
+			sm.set_shader_parameter("edge_wear_strength", 0.22)
+			sm.set_shader_parameter("dust_strength", 0.06)
+			# v_local_y is entirely < 0 on gothic_banner.glb so grime_mask would muddy the whole cloth uniformly; soot is baked into foundry_banner_albedo.png.
+			sm.set_shader_parameter("grime_strength", 0.0)
+			sm.set_shader_parameter("rim_strength", 0.28)
+			sm.set_shader_parameter("rim_color", Color(1.0, 0.56, 0.26))
+			if fb_normal != null:
+				sm.set_shader_parameter("normal_tex", fb_normal)
+				sm.set_shader_parameter("has_normal_tex", true)
+				sm.set_shader_parameter("normal_scale", 1.0)
+			if fb_orm != null:
+				# diorama_3d_grounded_pbr reads packed RGBA ORM (R=AO, G=Roughness, B=Metallic) via ao_tex/rough_tex/metal_tex (no orm_tex/use_orm uniform).
+				sm.set_shader_parameter("ao_tex", fb_orm)
+				sm.set_shader_parameter("use_ao_tex", true)
+				sm.set_shader_parameter("ao_strength", 0.85)
+				sm.set_shader_parameter("rough_tex", fb_orm)
+				sm.set_shader_parameter("has_rough_tex", true)
+				sm.set_shader_parameter("roughness_val", 1.0)
+				sm.set_shader_parameter("metal_tex", fb_orm)
+				sm.set_shader_parameter("has_metal_tex", true)
+				sm.set_shader_parameter("metallic_val", 0.90)
+			else:
+				sm.set_shader_parameter("roughness_val", 0.86)
+				sm.set_shader_parameter("metallic_val", 0.02)
+			# Restrained warm forge-bounce fill so the anvil emblem stays rich crimson & antique gold without neon flat-lighting.
+			sm.set_shader_parameter("emission_tex", fb_albedo)
+			sm.set_shader_parameter("has_emission_tex", true)
+			sm.set_shader_parameter("emission_color", Color(1.0, 0.86, 0.72))
+			sm.set_shader_parameter("emission_energy", 0.14)
+		else:
+			# Fallback to embedded src_banner cloth textures (dark crimson 512x512 albedo, mean ~0.21,0.08,0.06).
+			sm.set_shader_parameter("albedo_color", Color(1.0, 0.78, 0.68, 1.0))
+			sm.set_shader_parameter("roughness_val", 0.86)
+			sm.set_shader_parameter("metallic_val", 0.02)
+			sm.set_shader_parameter("normal_scale", 1.25)
+			sm.set_shader_parameter("edge_wear_strength", 0.26)
+			sm.set_shader_parameter("dust_strength", 0.08)
+			sm.set_shader_parameter("grime_strength", 0.14)
+			sm.set_shader_parameter("rim_strength", 0.36)
+			sm.set_shader_parameter("rim_color", Color(1.0, 0.52, 0.22))
+			sm.set_shader_parameter("emission_color", Color(0.45, 0.08, 0.05))
+			sm.set_shader_parameter("emission_energy", 0.35)
+			if cloth_si >= 0 and cloth_si < src_banner.get_surface_count():
+				var orig_m: Material = src_banner.surface_get_material(cloth_si)
+				if orig_m is StandardMaterial3D:
+					var om_s := orig_m as StandardMaterial3D
+					if om_s.albedo_texture != null:
+						sm.set_shader_parameter("albedo_tex", om_s.albedo_texture)
+						sm.set_shader_parameter("has_albedo_tex", true)
+						sm.set_shader_parameter("emission_tex", om_s.albedo_texture)
+						sm.set_shader_parameter("has_emission_tex", true)
+						sm.set_shader_parameter("emission_color", Color(1.0, 0.72, 0.52))
+						sm.set_shader_parameter("emission_energy", 1.85)
+					if om_s.normal_enabled and om_s.normal_texture != null:
+						sm.set_shader_parameter("normal_tex", om_s.normal_texture)
+						sm.set_shader_parameter("has_normal_tex", true)
 		cloth_mat = sm
 	else:
 		cloth_mat = _get_cached_mat(mats, "_std_foundry_banner_cloth", Color(0.34, 0.10, 0.08), 0.86, 0.04)
@@ -10334,6 +10377,25 @@ static func _get_foundry_banner_mesh(mats: Dictionary, src_banner: Mesh) -> Arra
 		baked = _build_foundry_slot_array_mesh(src_banner, {"bannercloth": cloth_mat, cloth_si: cloth_mat, "default": cloth_mat}, [cloth_si])
 	else:
 		baked = _build_foundry_slot_array_mesh(src_banner, {"default": cloth_mat})
+	if baked != null and use_foundry_banner_pbr and baked.get_surface_count() == 1:
+		# Flip tangent w sign on cloned cloth surface only (never mutating src_banner) to match uv_scale.y = -1.0 for OpenGL +G normals.
+		var arrs_b: Array = baked.surface_get_arrays(0)
+		if arrs_b.size() > Mesh.ARRAY_TANGENT and arrs_b[Mesh.ARRAY_TANGENT] is PackedFloat32Array:
+			var tans_b: PackedFloat32Array = (arrs_b[Mesh.ARRAY_TANGENT] as PackedFloat32Array).duplicate()
+			if tans_b.size() >= 4 and (tans_b.size() % 4) == 0:
+				var mat_b: Material = baked.surface_get_material(0)
+				var sname_b: String = baked.surface_get_name(0)
+				var ptype_b: Mesh.PrimitiveType = baked.surface_get_primitive_type(0)
+				for ti in range(3, tans_b.size(), 4):
+					tans_b[ti] = -tans_b[ti]
+				arrs_b[Mesh.ARRAY_TANGENT] = tans_b
+				var am_flip := ArrayMesh.new()
+				am_flip.add_surface_from_arrays(ptype_b, arrs_b)
+				if sname_b != "":
+					am_flip.surface_set_name(0, sname_b)
+				if mat_b != null:
+					am_flip.surface_set_material(0, mat_b)
+				baked = am_flip
 	if baked != null:
 		mats["_mesh_foundry_banner"] = baked
 	return baked

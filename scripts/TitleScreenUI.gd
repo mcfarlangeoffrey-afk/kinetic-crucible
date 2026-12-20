@@ -3,6 +3,19 @@ class_name TitleScreenUI
 
 ## AAA Steam Key-Art & Live 3D Hero Showcase Title Screen for Kinetic Crucible (Godot 4.7)
 
+const TITLE_BACKDROP_PATH: String = "res://art/ui/title_foundry_backdrop.png"
+static var _title_backdrop_tex: Texture2D = null
+static var _title_backdrop_checked: bool = false
+
+static func _get_title_backdrop_tex() -> Texture2D:
+	if not _title_backdrop_checked:
+		_title_backdrop_checked = true
+		if ResourceLoader.exists(TITLE_BACKDROP_PATH):
+			var loaded: Resource = ResourceLoader.load(TITLE_BACKDROP_PATH)
+			if loaded is Texture2D:
+				_title_backdrop_tex = loaded as Texture2D
+	return _title_backdrop_tex
+
 static func _make_btn_style(border: Color, bg: Color, border_w: int = 2) -> StyleBoxFlat:
 	var sb := StyleBoxFlat.new()
 	sb.bg_color = bg
@@ -100,6 +113,25 @@ static func build_title_overlay(
 	root.clip_contents = true
 	container.add_child(root)
 
+	# Atmospheric painted Foundry backdrop behind embers & key-art crest (graceful fallback if absent).
+	var backdrop_tex: Texture2D = _get_title_backdrop_tex()
+	if backdrop_tex != null:
+		var bg_rect := TextureRect.new()
+		bg_rect.name = "TitleFoundryBackdrop"
+		bg_rect.texture = backdrop_tex
+		bg_rect.texture_filter = CanvasItem.TEXTURE_FILTER_LINEAR
+		bg_rect.set_anchors_preset(Control.PRESET_FULL_RECT)
+		bg_rect.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+		bg_rect.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_COVERED
+		bg_rect.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		root.add_child(bg_rect)
+		var bg_scrim := ColorRect.new()
+		bg_scrim.name = "TitleFoundryScrim"
+		bg_scrim.set_anchors_preset(Control.PRESET_FULL_RECT)
+		bg_scrim.color = Color(0.02, 0.02, 0.04, 0.16)
+		bg_scrim.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		root.add_child(bg_scrim)
+
 	# Subtle floating golden ambient embers drifting upward across the Title Screen backdrop!
 	var embers := CPUParticles2D.new()
 	embers.position = Vector2(430.0, 465.0)
@@ -122,19 +154,19 @@ static func build_title_overlay(
 
 	var vbox := VBoxContainer.new()
 	vbox.set_anchors_preset(Control.PRESET_FULL_RECT)
-	vbox.offset_left = 18
-	vbox.offset_right = -18
-	vbox.offset_top = 12
-	vbox.offset_bottom = -12
-	vbox.add_theme_constant_override("separation", 12)
+	vbox.offset_left = 22
+	vbox.offset_right = -22
+	vbox.offset_top = 18
+	vbox.offset_bottom = -18
+	vbox.add_theme_constant_override("separation", 7)
 	root.add_child(vbox)
 
 	# 1) Dramatic Gilded Crucible Key-Art Crest Banner
 	var banner_panel := PanelContainer.new()
-	banner_panel.custom_minimum_size = Vector2(0, 152)
-	banner_panel.add_theme_stylebox_override("panel", _make_btn_style(Color("#d97706"), Color(0.03, 0.04, 0.07, 0.98), 2))
+	banner_panel.custom_minimum_size = Vector2(0, 120)
+	banner_panel.add_theme_stylebox_override("panel", _make_btn_style(Color("#d97706"), Color(0.03, 0.04, 0.07, 0.56), 2))
 	var banner_clip := Control.new()
-	banner_clip.custom_minimum_size = Vector2(0, 136)
+	banner_clip.custom_minimum_size = Vector2(0, 104)
 	banner_clip.clip_contents = true
 	banner_panel.add_child(banner_clip)
 
@@ -188,17 +220,17 @@ static func build_title_overlay(
 
 	# Left Live 3D Rotating Hero Pedestal Card (deep cathedral studio backdrop framing carved stone dais!)
 	var hero_card := PanelContainer.new()
-	hero_card.custom_minimum_size = Vector2(302, 260)
-	hero_card.add_theme_stylebox_override("panel", _make_btn_style(Color("#b4782c"), Color(0.035, 0.042, 0.072, 0.98), 2))
+	hero_card.custom_minimum_size = Vector2(302, 240)
+	hero_card.add_theme_stylebox_override("panel", _make_btn_style(Color("#b4782c"), Color(0.035, 0.042, 0.072, 0.62), 2))
 	var hc_vb := VBoxContainer.new()
 	hc_vb.alignment = BoxContainer.ALIGNMENT_CENTER
-	hc_vb.add_theme_constant_override("separation", 4)
+	hc_vb.add_theme_constant_override("separation", 3)
 	hero_card.add_child(hc_vb)
 
 	var sv_wrap := CenterContainer.new()
 	var svc := SubViewportContainer.new()
 	svc.name = "TitleHeroShowcaseContainer"
-	svc.custom_minimum_size = Vector2(252, 198)
+	svc.custom_minimum_size = Vector2(252, 178)
 	svc.stretch = true
 	var rig := CharacterRig3D.new()
 	rig.name = "TitleHeroShowcaseRig"
@@ -291,7 +323,7 @@ static func build_title_overlay(
 	var right_vb := VBoxContainer.new()
 	right_vb.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	right_vb.alignment = BoxContainer.ALIGNMENT_CENTER
-	right_vb.add_theme_constant_override("separation", 10)
+	right_vb.add_theme_constant_override("separation", 7)
 	split.add_child(right_vb)
 
 	var passive: Dictionary = AbilitySystem.get_hero_passive(hid_t)
@@ -333,19 +365,19 @@ static func build_title_overlay(
 
 	if has_save:
 		var b_cont := Button.new()
-		b_cont.custom_minimum_size = Vector2(0, 44)
+		b_cont.custom_minimum_size = Vector2(0, 38)
 		b_cont.text = "▶   Continue Saved Crucible Run"
 		b_cont.add_theme_font_size_override("font_size", 15)
-		_style_title_btn(b_cont, Color("#22c55e"), Color(0.05, 0.16, 0.10, 0.96), Color("#86efac"))
+		_style_title_btn(b_cont, Color("#22c55e"), Color(0.05, 0.16, 0.10, 0.88), Color("#86efac"))
 		b_cont.pressed.connect(on_continue)
 		_wire_title_btn_audio(b_cont, sfx_ref, "ui_confirm", -6.5)
 		right_vb.add_child(b_cont)
 
 	var b_new := Button.new()
-	b_new.custom_minimum_size = Vector2(0, 50)
+	b_new.custom_minimum_size = Vector2(0, 44)
 	b_new.text = "⚔   Descend into the Crucible"
 	b_new.add_theme_font_size_override("font_size", 17)
-	_style_title_btn(b_new, Color("#f59e0b"), Color(0.22, 0.10, 0.03, 0.96), Color("#fef08a"))
+	_style_title_btn(b_new, Color("#f59e0b"), Color(0.22, 0.10, 0.03, 0.88), Color("#fef08a"))
 	b_new.pressed.connect(on_new_run)
 	_wire_title_btn_audio(b_new, sfx_ref, "ui_confirm", -6.0)
 	right_vb.add_child(b_new)
@@ -359,7 +391,7 @@ static func build_title_overlay(
 		if on_sandbox.is_valid():
 			var b_sb := Button.new()
 			b_sb.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-			b_sb.custom_minimum_size = Vector2(0, 42)
+			b_sb.custom_minimum_size = Vector2(0, 38)
 			b_sb.text = "Proving Grounds" if is_three_lab else "Proving Grounds · Sandbox"
 			b_sb.tooltip_text = "Proving Grounds · Sandbox"
 			b_sb.add_theme_font_size_override("font_size", lab_font_sz)
@@ -376,7 +408,7 @@ static func build_title_overlay(
 		if on_map_maker.is_valid():
 			var b_mm := Button.new()
 			b_mm.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-			b_mm.custom_minimum_size = Vector2(0, 42)
+			b_mm.custom_minimum_size = Vector2(0, 38)
 			b_mm.text = "Map Studio" if is_three_lab else "Map Studio · Curated Maker"
 			b_mm.tooltip_text = "Map Studio · Curated Maker"
 			b_mm.add_theme_font_size_override("font_size", lab_font_sz)
@@ -393,7 +425,7 @@ static func build_title_overlay(
 		if on_custom_maps.is_valid():
 			var b_cm := Button.new()
 			b_cm.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-			b_cm.custom_minimum_size = Vector2(0, 42)
+			b_cm.custom_minimum_size = Vector2(0, 38)
 			b_cm.text = "Custom Maps"
 			b_cm.tooltip_text = "Browse, Play & Import Custom / Curated Maps"
 			b_cm.add_theme_font_size_override("font_size", lab_font_sz)
@@ -415,7 +447,7 @@ static func build_title_overlay(
 
 	var b_hero := Button.new()
 	b_hero.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	b_hero.custom_minimum_size = Vector2(0, 42)
+	b_hero.custom_minimum_size = Vector2(0, 38)
 	b_hero.text = "Choose Hero (4)"
 	b_hero.add_theme_font_size_override("font_size", 13)
 	_style_title_btn(b_hero, Color("#64748b"), Color(0.08, 0.11, 0.18, 0.95), Color("#e2e8f0"))
@@ -426,7 +458,7 @@ static func build_title_overlay(
 	if on_puzzle_trial.is_valid():
 		var b_puz := Button.new()
 		b_puz.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		b_puz.custom_minimum_size = Vector2(0, 42)
+		b_puz.custom_minimum_size = Vector2(0, 38)
 		b_puz.text = "🧩  Physics Puzzle Trials"
 		b_puz.add_theme_font_size_override("font_size", 13)
 		_style_title_btn(b_puz, Color("#0ea5e9"), Color(0.05, 0.13, 0.22, 0.95), Color("#bae6fd"))

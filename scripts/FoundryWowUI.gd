@@ -8,6 +8,7 @@ class_name FoundryWowUI
 const GothicFrame = preload("res://scripts/GothicFrameOverlay.gd")
 
 const BLUEPRINT_PATH: String = "res://art/pbr3d/saboteur_blueprint.png"
+const BOSS_BANNER_EMBLEM_PATH: String = "res://art/ui/boss_banner_emblem.png"
 const TILE_SIZE: float = 48.0
 const TILE_3D: float = 2.0
 const SCALE_2D_TO_3D: float = TILE_3D / TILE_SIZE
@@ -74,7 +75,10 @@ var _next_anon_id: int = 1
 
 var _boss_banner_root: Control = null
 var _boss_banner_bg: Control = null
+var _boss_banner_emblem: TextureRect = null
 var _boss_banner_content: VBoxContainer = null
+static var _boss_banner_emblem_tex: Texture2D = null
+static var _boss_banner_emblem_checked: bool = false
 var _boss_banner_title_lbl: Label = null
 var _boss_banner_subtitle_lbl: Label = null
 var _boss_banner_open: bool = false
@@ -725,10 +729,10 @@ func _build_blueprint_overlay() -> void:
 	card_sb.corner_radius_top_right = 5
 	card_sb.corner_radius_bottom_left = 5
 	card_sb.corner_radius_bottom_right = 5
-	card_sb.content_margin_left = 2
-	card_sb.content_margin_right = 2
-	card_sb.content_margin_top = 2
-	card_sb.content_margin_bottom = 2
+	card_sb.content_margin_left = 18
+	card_sb.content_margin_right = 18
+	card_sb.content_margin_top = 24
+	card_sb.content_margin_bottom = 22
 	card_sb.shadow_color = Color(0.0, 0.0, 0.01, 0.84)
 	card_sb.shadow_size = 18
 	card_sb.shadow_offset = Vector2(0, 8)
@@ -743,10 +747,10 @@ func _build_blueprint_overlay() -> void:
 
 	var pad := MarginContainer.new()
 	pad.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	pad.add_theme_constant_override("margin_left", 16)
-	pad.add_theme_constant_override("margin_right", 16)
-	pad.add_theme_constant_override("margin_top", 12)
-	pad.add_theme_constant_override("margin_bottom", 10)
+	pad.add_theme_constant_override("margin_left", 4)
+	pad.add_theme_constant_override("margin_right", 4)
+	pad.add_theme_constant_override("margin_top", 4)
+	pad.add_theme_constant_override("margin_bottom", 4)
 	_blueprint_card.add_child(pad)
 
 	var vb := VBoxContainer.new()
@@ -875,6 +879,21 @@ func _build_boss_banner() -> void:
 	_boss_banner_bg.draw.connect(_draw_boss_banner_bg)
 	_boss_banner_bg.resized.connect(_boss_banner_bg.queue_redraw)
 	_boss_banner_root.add_child(_boss_banner_bg)
+
+	var emblem_tex: Texture2D = _get_boss_banner_emblem_tex()
+	if emblem_tex != null:
+		_boss_banner_emblem = TextureRect.new()
+		_boss_banner_emblem.name = "BossBannerEmblem"
+		_boss_banner_emblem.texture = emblem_tex
+		_boss_banner_emblem.texture_filter = CanvasItem.TEXTURE_FILTER_LINEAR
+		_boss_banner_emblem.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+		_boss_banner_emblem.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+		_boss_banner_emblem.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		_boss_banner_emblem.modulate = Color(1.0, 0.96, 0.90, 0.95)
+		_boss_banner_emblem.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+		_boss_banner_emblem.offset_top = -34.0
+		_boss_banner_emblem.offset_bottom = 8.0
+		_boss_banner_root.add_child(_boss_banner_emblem)
 
 	_boss_banner_content = VBoxContainer.new()
 	_boss_banner_content.name = "BossBannerContent"
@@ -1170,6 +1189,16 @@ func _refresh_blueprint_legend_text() -> void:
 		"[center]%s Cracked Walls  %s Slag Gate  %s Dampers  %s Winches  %s Traps — [color=#fde68a]MARKED IN GOLD[/color][/center]"
 		% [d_tag, d_tag, d_tag, d_tag, d_tag]
 	)
+
+
+static func _get_boss_banner_emblem_tex() -> Texture2D:
+	if not _boss_banner_emblem_checked:
+		_boss_banner_emblem_checked = true
+		if ResourceLoader.exists(BOSS_BANNER_EMBLEM_PATH):
+			var loaded: Resource = ResourceLoader.load(BOSS_BANNER_EMBLEM_PATH)
+			if loaded is Texture2D:
+				_boss_banner_emblem_tex = loaded as Texture2D
+	return _boss_banner_emblem_tex
 
 
 func _ensure_blueprint_texture() -> void:

@@ -11,6 +11,53 @@ const IconBank = preload("res://scripts/IconBank.gd")
 const LivePortraitScript = preload("res://scripts/LivePortrait3D.gd")
 const MapSchemaScript = preload("res://scripts/MapSchema.gd")
 
+const PORTRAIT_BEZEL_PATH: String = "res://art/ui/hud_portrait_bezel.png"
+const SLOT_9SLICE_PATH: String = "res://art/ui/hud_slot_frame_9slice.png"
+const SLOT_9SLICE_PATCH: int = 20
+
+static var _portrait_bezel_tex: Texture2D = null
+static var _portrait_bezel_checked: bool = false
+static var _slot_9slice_tex: Texture2D = null
+static var _slot_9slice_checked: bool = false
+
+static func _get_portrait_bezel_tex() -> Texture2D:
+	if not _portrait_bezel_checked:
+		_portrait_bezel_checked = true
+		if ResourceLoader.exists(PORTRAIT_BEZEL_PATH):
+			var loaded: Resource = ResourceLoader.load(PORTRAIT_BEZEL_PATH)
+			if loaded is Texture2D:
+				_portrait_bezel_tex = loaded as Texture2D
+	return _portrait_bezel_tex
+
+static func _get_slot_9slice_tex() -> Texture2D:
+	if not _slot_9slice_checked:
+		_slot_9slice_checked = true
+		if ResourceLoader.exists(SLOT_9SLICE_PATH):
+			var loaded: Resource = ResourceLoader.load(SLOT_9SLICE_PATH)
+			if loaded is Texture2D:
+				_slot_9slice_tex = loaded as Texture2D
+	return _slot_9slice_tex
+
+func _attach_slot_frame_9slice(btn: Control, tint: Color = Color(0.92, 0.86, 0.74, 0.76)) -> void:
+	if btn == null:
+		return
+	var tex: Texture2D = _get_slot_9slice_tex()
+	if tex == null:
+		return
+	var np := NinePatchRect.new()
+	np.name = "SlotFrame9Slice"
+	np.texture = tex
+	np.texture_filter = CanvasItem.TEXTURE_FILTER_LINEAR
+	np.set_anchors_preset(Control.PRESET_FULL_RECT)
+	np.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	np.draw_center = false
+	np.patch_margin_left = SLOT_9SLICE_PATCH
+	np.patch_margin_right = SLOT_9SLICE_PATCH
+	np.patch_margin_top = SLOT_9SLICE_PATCH
+	np.patch_margin_bottom = SLOT_9SLICE_PATCH
+	np.modulate = tint
+	btn.add_child(np)
+
 var m: Node2D
 var _intro_pan_root: Control = null
 var _intro_title_lbl: Label = null
@@ -207,10 +254,10 @@ func make_accent_card_style(accent_col: Color, bg_col: Color) -> StyleBoxFlat:
 	sb.corner_radius_top_right = 8
 	sb.corner_radius_bottom_left = 6
 	sb.corner_radius_bottom_right = 8
-	sb.content_margin_left = 14
-	sb.content_margin_right = 12
-	sb.content_margin_top = 9
-	sb.content_margin_bottom = 9
+	sb.content_margin_left = 20
+	sb.content_margin_right = 18
+	sb.content_margin_top = 18
+	sb.content_margin_bottom = 16
 	sb.shadow_color = Color(0, 0, 0, 0.65)
 	sb.shadow_size = 8
 	sb.shadow_offset = Vector2(0, 4)
@@ -353,10 +400,10 @@ func build_hud() -> void:
 	vit_panel.size_flags_horizontal = Control.SIZE_SHRINK_BEGIN
 	vit_panel.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 	var vit_sb := make_card_style(Color("#9e7532"), Color(0.055, 0.048, 0.058, 0.93), 2)
-	vit_sb.content_margin_left = 26
-	vit_sb.content_margin_right = 16
-	vit_sb.content_margin_top = 12
-	vit_sb.content_margin_bottom = 12
+	vit_sb.content_margin_left = 28
+	vit_sb.content_margin_right = 18
+	vit_sb.content_margin_top = 18
+	vit_sb.content_margin_bottom = 16
 	vit_panel.add_theme_stylebox_override("panel", vit_sb)
 	_attach_filigree(vit_panel, Color("#d4a44a"), false, 10.0)
 	var vit_vb := VBoxContainer.new()
@@ -634,7 +681,31 @@ func build_hud() -> void:
 	port_stack.add_child(_portrait_combo_lbl)
 
 	port_frame.add_child(port_stack)
-	_attach_filigree(port_frame, Color("#e2b458"), false, 12.0)
+	port_frame.clip_contents = false
+	var bezel_tex: Texture2D = _get_portrait_bezel_tex()
+	if bezel_tex != null:
+		# Plain non-Container anchor sits inside port_frame's 4 px content_margin so the overlay
+		# extends 8 px outside the 164x164 frame perimeter without PanelContainer clamping or port_stack clipping.
+		var bezel_anchor := Control.new()
+		bezel_anchor.name = "PortraitBezelAnchor"
+		bezel_anchor.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		bezel_anchor.clip_contents = false
+		var bezel_rect := TextureRect.new()
+		bezel_rect.name = "PortraitBezelOverlay"
+		bezel_rect.texture = bezel_tex
+		bezel_rect.texture_filter = CanvasItem.TEXTURE_FILTER_LINEAR
+		bezel_rect.set_anchors_preset(Control.PRESET_FULL_RECT)
+		bezel_rect.offset_left = -12
+		bezel_rect.offset_top = -12
+		bezel_rect.offset_right = 12
+		bezel_rect.offset_bottom = 12
+		bezel_rect.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+		bezel_rect.stretch_mode = TextureRect.STRETCH_SCALE
+		bezel_rect.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		bezel_anchor.add_child(bezel_rect)
+		port_frame.add_child(bezel_anchor)
+	else:
+		_attach_filigree(port_frame, Color("#e2b458"), false, 12.0)
 	vit_row.add_child(port_frame)
 	vit_row.add_child(vit_panel)
 	tl_stack.add_child(vit_row)
@@ -773,6 +844,8 @@ func build_hud() -> void:
 	m.boss_bar_panel.offset_top = 12
 	m.boss_bar_panel.offset_bottom = 68
 	var boss_sb := make_card_style(Color("#d4862c"), Color(0.075, 0.040, 0.040, 0.95), 2)
+	boss_sb.content_margin_left = 14
+	boss_sb.content_margin_right = 14
 	boss_sb.content_margin_top = 11
 	boss_sb.content_margin_bottom = 9
 	m.boss_bar_panel.add_theme_stylebox_override("panel", boss_sb)
@@ -1272,6 +1345,7 @@ func _make_verb_chip(vd: Dictionary) -> Button:
 	curtain.color = Color(0.01, 0.01, 0.02, 0.66)
 	curtain.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	btn.add_child(curtain)
+	_attach_slot_frame_9slice(btn, Color(0.92, 0.86, 0.74, 0.72))
 
 	var vb := VBoxContainer.new()
 	vb.set_anchors_preset(Control.PRESET_FULL_RECT)
@@ -1915,6 +1989,8 @@ func make_ability_slot_btn(ab: Dictionary, key_txt: String, is_belt: bool) -> Bu
 	cd_curtain.color = Color(0.01, 0.01, 0.03, 0.66)
 	cd_curtain.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	btn.add_child(cd_curtain)
+	var slot_tint: Color = Color(1.0, 0.95, 0.82, 0.86) if is_selected else (Color(0.92, 0.86, 0.74, 0.72) if eff_ready else Color(0.55, 0.55, 0.60, 0.44))
+	_attach_slot_frame_9slice(btn, slot_tint)
 
 	if m.realtime_mode:
 		var cycle_hint: String = " · [C] Cycle" if (is_belt and m.belt_items.size() > 1) else ""
