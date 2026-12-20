@@ -37,8 +37,8 @@ Pair this with the global `godot-aaa-visuals` skill for general Godot 4.7 Forwar
   - Ch. 4 Mirror Catacombs: `sepulchral_chapel_rotunda`, `A` `0.26` (lattice)
   - Ch. 5 Obsidian Foundry: `peppermint_powerplant_2`, `R` `0.38` (grating) + swaps `foundry_wall_*` / `foundry_floor_*`
   - Ch. 6 Crucible Sanctum: `graaff_reinet_groote_kerk`, `G` `0.28` (Gothic)
-- **Audio sync (read-only!):** `vignette.gdshader` `beat_phase` (`-1.0` fallback to `sin(TIME * 4.2)`) and `±5%` `_bellows_pulse` read `sfx.music_director.get_beat_phase()`; `trigger_impact_flash` (33 ms flash + 160 ms zoom punch) hooks `trigger_hitstop >= 0.052`, Overseer slain, and Thermal Shock Cataclysm; `trigger_visual_warp` hooks death & cataclysm.
-- **Pause toggles:** `ImpactFlashCheck` and `ForeFrameCheck` (both default ON; `ForegroundFrameLayer`, `micro_shadow_strength`, and `anamorphic_streak` auto-off in `PERFORMANCE`).
+- **Audio sync (read-only!):** `vignette.gdshader` `beat_phase` (`-1.0` fallback to `sin(TIME * 4.2)`) and `±5%` `_bellows_pulse` read `sfx.music_director.get_beat_phase()`; `trigger_impact_flash` (33 ms flash + 160 ms zoom punch, fatigue-guarded) hooks `trigger_hitstop >= 0.052`, Overseer slain, and Thermal Shock Cataclysm; `trigger_visual_warp` hooks death & cataclysm.
+- **Pause toggles:** `ReducedMotionCheck`, `HighVisTelegraphsCheck`, `ImpactFlashCheck`, and `ForeFrameCheck` (`SaveManager` canonical keys: `reduced_motion_enabled`, `high_vis_telegraphs_enabled`; `ForegroundFrameLayer`, `micro_shadow_strength`, and `anamorphic_streak` auto-off in `PERFORMANCE`).
 - **Preserved "Top 5" anchors (do not regress):** molten cascade & waterwheel (`01`/`03`), diamond-plate iron deck & truss gantry (`01`/`02`), Overseer gilded armor & Torvald close-up silhouette (`02`/`06`), Gothic pilasters/bridges/cistern basin (`06`/`07`/`08`), and warm-vs-cool brazier flagstone reflections (`04`/`06`/`07`).
 - **Known pre-existing low-priority polish items:** `05_foundry_gauntlet` bottom-left flat orange strip, `04` Sapper white cylinder backpack, `06`/`07` banded clerestory mist puff, `07` flat cyan-white ice puddles.
 
@@ -53,7 +53,18 @@ Pair this with the global `godot-aaa-visuals` skill for general Godot 4.7 Forwar
   - Foundry Campaign 3 (*Obsidian Monument*) baseline (idle editor PID `4904` open): matched R3 spawn `HUD_OFF CINEMATIC` **`dc_med = 190`** (`-21` vs Wave A `211`, cap `218`), **`prims_med = 258,860`** (`-37.1k` vs `296k`, cap `325k`), `PERFORMANCE dc_med = 186`; cooled final wider-cam re-bench (`bench_final.log`): `CINEMATIC` **`31.19 ms` (`32.1 FPS`)** *(down `-13.95 ms` from thermally throttled R3 `45.14 ms`)*, `PERFORMANCE` **`26.04 ms` (`38.4 FPS`)**, `dc_med = 196 <= 214`, `prims_med = 290,592 <= 325k`, `MI = 269` early / **`278` steady (`<= 290`)**, `MMI = 59`, `world_OmniLight3D = 10`, `0` culled/unnamed MMIs, `25/25` PNGs `<= 0.0281%` blown white, `0` live Vulkan lava seam tears. Strictly un-curved R3 scores (`APPROVED`, `0` blockers): **Tech `8.6 / 10` | Look `8.1 / 10` (`+2.6`) | Layout `8.2 / 10` (`+1.2`) | Density `8.9 / 10`**.
 - **After edits:**
   1. Ensure any **new** dynamically loaded 3D/VFX `.png.import` has `compress/mode=2, compress/high_quality=true, mipmaps/generate=true` (`normal_map=1` on normals, `fix_alpha_border=false` on ORM/gobo).
-  2. Run `Godot_v4.7.2-stable_win64_console.exe --headless --path . --import --quit` (`0` errors; confirm `391/391` `audio/sfx/*.wav.import` remain `compress/mode=0`).
+  2. Run `Godot_v4.7.2-stable_win64_console.exe --headless --path . --import --quit` (`0` errors; confirm `488/488` `audio/sfx/*.wav.import` remain `compress/mode=0`).
   3. Capture Wave B live Vulkan shots on an idle machine via `tools/capture_visual_contact_sheet.py` and inspect via `read_file`.
   4. Run live 5-frame Vulkan boot (`--path . --quit-after 5`, exit `0`, `0` shader/script errors; ignore only the fixed 1-time 7-RID `ReflectionProbe` shutdown warning).
-  5. Run `tests/headless_suite.gd` (relevant sections: `28`, `28o–p`, `28s–y`, `30l–o`, `30r–t`, `30x`, `30aa–ai`; all **`455/455` PASS**). Keep `_active_scorch_decals` tracking + `_update_scorch_decals_3d()` intact for `28o`, and keep `Diorama3DRenderer` `_claim_child_name()` / `molten_ladle.glb` spout `(0, -0.34, 0.82)` intact.
+  5. Run `tests/headless_suite.gd` (relevant sections: `28`, `28o–p`, `28s–y`, `30l–o`, `30r–t`, `30x`, `30aa–al`; **`463` tests**, incl. `30al-1`). Keep `_active_scorch_decals` tracking + `_update_scorch_decals_3d()` intact for `28o`, and keep `Diorama3DRenderer` `_claim_child_name()` / `molten_ladle.glb` spout `(0, -0.34, 0.82)` intact.
+
+## 4. Visual Neuroscience V1+V2 Contracts (`30al-1`)
+- **Zero-cost readability shaders (`+0` draws, `+0` lights, `+0` extra fragment taps):**
+  - `diorama_3d_character.gdshader` & `diorama_3d_character_opaque.gdshader` (keep 100% synced, `0` `discard` in opaque, `0` `exp`/`pow` in `light()`): GI-adaptive opponent silhouette rim (`gi_warmth` reusing `v_gi_col`) + clamped `windup_glint`.
+  - `tactical_telegraph.gdshader`: convex optical-τ looming (`windup_progress`), `10 Hz` release snap, double-coded `threat_kind`, and `high_vis`.
+  - `vignette.gdshader`: preserve all `30aa-3` uniforms alongside `hero_uv`, `action_focus`, `threat_arc_dir`, `threat_arc_amt`, `pre_impact_dip`, and `high_vis_ui`.
+- **VOR-safe analytical camera springs (decoupled 2D/3D):**
+  - `Main.gd` (`ω = 24.0`, `limit_length(10.0)` px / `240.0` px/s) and `Diorama3DRenderer.gd` (`ω = 22.0`, `limit_length(0.35)` m / `12.0` m/s) both use exact closed-form critically damped integration with `is_finite()` guards; `Diorama3DRenderer._update_camera_3d()` subtracts `m._cam_spring_pos` from `m.cam.offset` before building 3D `target_2d`. `set_reduced_motion(true)` zeroes both 2D and 3D springs.
+- **Rolling visual fatigue & persistence hygiene:**
+  - `Diorama3DRenderer` `_visual_fatigue` uses a `0.25` first-hit grace dead-zone, `0.60` sustained floor, wall-clock `Time.get_ticks_msec()` decay, and `reset_visual_neuro_state()` on `_clear_level_nodes()` / `_reset_wow_state()`.
+  - `_should_auto_load_visual_settings()` skips disk reads in `--headless`; `SaveManager` persists canonical keys `reduced_motion_enabled` and `high_vis_telegraphs_enabled`.
