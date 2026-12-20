@@ -548,6 +548,16 @@ var _zoom_punch_dur: float = 0.160
 var _zoom_punch_amt: float = 0.0
 var _warp_pulse_t: float = 0.0
 var _warp_pulse_dur: float = 0.55
+var _cam_spring_pos_3d: Vector3 = Vector3.ZERO
+var _cam_spring_vel_3d: Vector3 = Vector3.ZERO
+var _pre_impact_dip_t: float = 0.0
+var _pre_impact_dip_dur: float = 0.016
+var _visual_fatigue: float = 0.0
+var _last_flash_ms: int = -1
+var _action_focus_env: float = 0.0
+var _hero_uv_smooth: Vector2 = Vector2(0.5, 0.5)
+var _threat_arc_dir_smooth: Vector2 = Vector2.ZERO
+var _threat_arc_amt_smooth: float = 0.0
 var _fore_frame_layer: CanvasLayer = null
 var _fore_frame_ctrl: Control = null
 var _fore_frame_rects: Array = []
@@ -3523,6 +3533,7 @@ func _clear_level_nodes() -> void:
 	_surf_hash_liquid_tex = -1
 	_surf_hash_extra_tex = -1
 	_cam_punch_3d = Vector3.ZERO
+	reset_visual_neuro_state()
 	_enemy_hp_trails.clear()
 	_foundry_furnace_positions.clear()
 	_foundry_cascade_positions.clear()
@@ -4571,6 +4582,15 @@ func _ensure_entity_mounted(e: Dictionary) -> void:
 				if rig.has_method("set_terrain_sampler"):
 					rig.call("set_terrain_sampler", Callable(self, "sample_height_and_normal_3d"))
 				_bind_character_gi_for_rig(rig, rig_root_n)
+				var glint_mats: Array[ShaderMaterial] = []
+				if e.get("kind") != "PLAYER":
+					var hm_g: Variant = rig.get("_hero_shader_mats")
+					if hm_g is Array:
+						for gi_item in (hm_g as Array):
+							if gi_item is ShaderMaterial:
+								var g_sm := gi_item as ShaderMaterial
+								if g_sm.shader != null and g_sm.shader.resource_path.contains("diorama_3d_character"):
+									glint_mats.append(g_sm)
 				_mounted_actors[eid] = {
 					"mount": mount,
 					"rig3d": rig,
@@ -4579,6 +4599,8 @@ func _ensure_entity_mounted(e: Dictionary) -> void:
 					"shadow_radius": sh_rad,
 					"orig_scale": orig_sc,
 					"orig_vp_size": orig_vp_sz,
+					"glint_mats": glint_mats,
+					"last_windup_glint": 0.0,
 				}
 	# 2. Sculpted 3D Interactive Prop (Boulder, Oil Cask, Brazier, Anvil, Pillar, Prism, Pylon)
 	var raw_prig: Variant = e.get("prop_rig3d")
@@ -5384,6 +5406,14 @@ func add_camera_punch_3d(dir_2d: Vector2, strength: float = 0.30) -> void:
 	var imp := Vector3(d2.x * strength, -strength * 0.22, d2.y * strength)
 	_cam_punch_3d = (_cam_punch_3d + imp).limit_length(0.95)
 
+func trigger_directional_punch_3d(dir_2d: Vector2, mag: float) -> void:
+	if not dir_2d.is_finite() or not is_finite(mag):
+		return
+	var d2: Vector2 = dir_2d.normalized() if dir_2d.length_squared() > 0.0001 else Vector2.RIGHT
+	var rm_k: float = 0.25 if (m != null and bool(m.get("reduced_motion_enabled"))) else 1.0
+	var impulse_spd: float = 0.065 * clampf(mag, 0.5, 16.0) * rm_k * 14.0
+	_cam_spring_vel_3d = (_cam_spring_vel_3d + Vector3(d2.x * impulse_spd, 0.0, d2.y * impulse_spd)).limit_length(12.0)
+
 func request_brief_camera_peek(world_2d_pos: Vector2, hold_sec: float = 0.65) -> void:
 	if not active or m == null or not world_2d_pos.is_finite():
 		return
@@ -5437,7 +5467,11 @@ func _update_camera_3d(delta: float) -> void:
 	if cam3d == null or m == null or m.cam == null:
 		return
 	var is_mm_edit: bool = (m.is_map_maker_mode and m.map_maker != null and m.map_maker.is_editing)
-	var target_2d: Vector2 = m.cam.position if is_mm_edit else (m.cam.position + m.cam.offset)
+	var cam_off_2d: Vector2 = m.cam.offset
+	var sp2_v: Variant = m.get("_cam_spring_pos")
+	if sp2_v is Vector2:
+		cam_off_2d -= sp2_v as Vector2
+	var target_2d: Vector2 = m.cam.position if is_mm_edit else (m.cam.position + cam_off_2d)
 	# Undo 2D elevation pixel bias so 3D target stays cleanly locked on actual (X, Z) floor!
 	var focus_y: float = 1.15
 	if not is_mm_edit and not m.intro_pan_active and not m.player_ent.is_empty():
@@ -5579,6 +5613,19 @@ func _update_camera_3d(delta: float) -> void:
 			lerp_rate = minf(1.0, delta * 7.5)
 	_cam_focus_3d = _cam_focus_3d.lerp(goal_3d, lerp_rate)
 	_cam_punch_3d = _cam_punch_3d.lerp(Vector3.ZERO, minf(1.0, delta * 14.0))
+	const CAM_SPRING_3D_OMEGA: float = 22.0
+	if not _cam_spring_pos_3d.is_finite() or not _cam_spring_vel_3d.is_finite():
+		_cam_spring_pos_3d = Vector3.ZERO
+		_cam_spring_vel_3d = Vector3.ZERO
+	var sp3_dt: float = clampf(delta, 0.0, 0.10)
+	if sp3_dt > 0.0 and (_cam_spring_pos_3d.length_squared() > 0.0 or _cam_spring_vel_3d.length_squared() > 0.0):
+		var sp3_e: float = exp(-CAM_SPRING_3D_OMEGA * sp3_dt)
+		var sp3_j: Vector3 = _cam_spring_vel_3d + _cam_spring_pos_3d * CAM_SPRING_3D_OMEGA
+		_cam_spring_pos_3d = ((_cam_spring_pos_3d + sp3_j * sp3_dt) * sp3_e).limit_length(0.35)
+		_cam_spring_vel_3d = ((_cam_spring_vel_3d - sp3_j * (CAM_SPRING_3D_OMEGA * sp3_dt)) * sp3_e).limit_length(12.0)
+	if _cam_spring_pos_3d.length_squared() < 1e-6 and _cam_spring_vel_3d.length_squared() < 1e-4:
+		_cam_spring_pos_3d = Vector3.ZERO
+		_cam_spring_vel_3d = Vector3.ZERO
 	if _cam_nudge_3d.length_squared() > 1e-8:
 		_cam_nudge_3d = _cam_nudge_3d.lerp(Vector3.ZERO, minf(1.0, maxf(0.0, delta) * 18.0))
 		if _cam_nudge_3d.length_squared() <= 1e-6:
@@ -5617,7 +5664,7 @@ func _update_camera_3d(delta: float) -> void:
 	var cam_off := Vector3(0.0, sin(pitch_rad) * _cam_dist, cos(pitch_rad) * _cam_dist)
 	if absf(_cam_yaw_deg) > 0.05:
 		cam_off = cam_off.rotated(Vector3.UP, deg_to_rad(_cam_yaw_deg))
-	var cam_imp: Vector3 = _cam_punch_3d + _cam_nudge_3d
+	var cam_imp: Vector3 = _cam_punch_3d + _cam_nudge_3d + _cam_spring_pos_3d
 	cam3d.look_at_from_position(_cam_focus_3d + cam_off + cam_imp, _cam_focus_3d + cam_imp * 0.45, Vector3.UP)
 
 	# Keep orthogonal real-time shadow frustum centered & texel-snapped in light-space X/Y (kills shadow-edge crawl!)
@@ -5727,6 +5774,22 @@ func _sync_entities_3d(_delta: float) -> void:
 				rig_c.render_target_update_mode = SubViewport.UPDATE_DISABLED
 				if is_player_e:
 					_update_hero_env_coupling_3d(rig_c, e, pos3, _delta)
+				else:
+					var wg_now: float = 0.0
+					if vis_alive:
+						var wt_g: float = float(e.get("windup_timer", 0.0))
+						if wt_g > 0.001:
+							var wtot_g: float = maxf(0.1, float(e.get("windup_total", 0.7)))
+							var urg_g: float = clampf(1.0 - (wt_g / wtot_g), 0.0, 1.0)
+							wg_now = smoothstep(0.74, 0.96, urg_g)
+					var last_wg: float = float(md.get("last_windup_glint", 0.0))
+					if absf(wg_now - last_wg) > 0.002 or (wg_now == 0.0 and last_wg != 0.0):
+						md["last_windup_glint"] = wg_now
+						var gm_arr_v: Variant = md.get("glint_mats")
+						if gm_arr_v is Array:
+							for gm_v in (gm_arr_v as Array):
+								if gm_v is ShaderMaterial:
+									(gm_v as ShaderMaterial).set_shader_parameter("windup_glint", wg_now)
 		elif _mounted_props.has(eid):
 			var pd: Dictionary = _mounted_props[eid]
 			var mount_p: Node3D = pd["mount"] as Node3D
@@ -11498,21 +11561,25 @@ func _sync_brute_charge_telegraphs_3d(_delta: float) -> void:
 
 		var wtot: float = maxf(0.1, float(e.get("windup_total", 1.10)))
 		var urgency: float = clampf(1.0 - (wt / wtot), 0.0, 1.0)
-		var strobe: float = 0.82 + 0.28 * sin(_time * lerpf(10.0, 28.0, urgency))
+		var u_loom: float = urgency * urgency
+		var snap: float = (0.5 + 0.5 * sin(_time * 62.83185)) if urgency >= 0.78 else 0.0
+		var hv: float = 1.0 if (m != null and bool(m.get("high_vis_telegraphs_enabled"))) else 0.0
+		var hv_b: float = lerpf(1.0, 1.22, hv)
+		var strobe: float = 0.82 + 0.24 * sin(_time * lerpf(10.0, 30.0, u_loom))
 		var r_mat: StandardMaterial3D = lane["ribbon_mat"] as StandardMaterial3D
 		var rail_mat: StandardMaterial3D = lane["rail_mat"] as StandardMaterial3D
 		var chev_mat: StandardMaterial3D = lane["chev_mat"] as StandardMaterial3D
-		r_mat.albedo_color = Color(lerpf(1.25, 2.25, urgency), lerpf(0.24, 0.42, urgency), lerpf(0.08, 0.12, urgency), clampf(lerpf(0.24, 0.54, urgency) * strobe, 0.0, 1.0))
-		rail_mat.albedo_color = Color(lerpf(1.85, 3.10, urgency), lerpf(0.42, 0.82, urgency), lerpf(0.10, 0.18, urgency), clampf(lerpf(0.62, 0.98, urgency) * strobe, 0.0, 1.0))
-		chev_mat.albedo_color = Color(lerpf(2.10, 3.40, urgency), lerpf(0.68, 1.35, urgency), lerpf(0.14, 0.34, urgency), clampf(lerpf(0.70, 1.0, urgency) * strobe, 0.0, 1.0))
+		r_mat.albedo_color = Color(minf(lerpf(1.20, 2.05, u_loom) * hv_b, 2.4), minf(lerpf(0.24, 0.44 + 0.14 * snap, u_loom) * hv_b, 0.95), lerpf(0.08, 0.12 + 0.06 * hv, u_loom), clampf(lerpf(0.22, 0.56, u_loom) * strobe * (1.0 + 0.15 * hv), 0.0, 0.92))
+		rail_mat.albedo_color = Color(minf(lerpf(1.75, 2.75, u_loom) * hv_b, 3.0), minf(lerpf(0.42, 0.86 + 0.22 * snap, u_loom) * hv_b, 1.35), lerpf(0.10, 0.20 + 0.12 * hv, u_loom), clampf(lerpf(0.62, 0.98, u_loom) * strobe, 0.0, 1.0))
+		chev_mat.albedo_color = Color(minf(lerpf(1.95, 2.85, u_loom) * hv_b, 3.0), minf(lerpf(0.68, 1.28 + 0.24 * snap, u_loom) * hv_b, 1.65), lerpf(0.14, 0.34 + 0.22 * hv, u_loom), clampf(lerpf(0.70, 1.0, u_loom) * strobe, 0.0, 1.0))
 
-		var chev_spd: float = lerpf(1.15, 2.45, urgency)
+		var chev_spd: float = lerpf(1.15, 2.85, u_loom)
 		var chevs: Array = lane["chevrons"]
 		for ci in range(chevs.size()):
 			var cn: Node3D = chevs[ci] as Node3D
 			var frac: float = fposmod(_time * chev_spd + float(ci) / 3.0, 1.0)
 			cn.position = Vector3(0.0, 0.0, lerpf(0.45, maxf(0.60, len_m - 0.25), frac))
-			var c_sc: float = 0.78 + 0.30 * sin(frac * PI)
+			var c_sc: float = (0.78 + 0.30 * sin(frac * PI)) * (1.0 + 0.10 * snap + 0.08 * hv)
 			cn.scale = Vector3(c_sc, 1.0, c_sc)
 
 		used_lanes += 1
@@ -13945,17 +14012,62 @@ func set_fore_frame_enabled(on: bool) -> void:
 	fore_frame_enabled = on
 	_update_fore_frame_visibility()
 
+func trigger_pre_impact_dip(dur_sec: float = 0.016) -> void:
+	if m != null and bool(m.get("reduced_motion_enabled")):
+		return
+	_pre_impact_dip_dur = maxf(0.008, dur_sec)
+	_pre_impact_dip_t = _pre_impact_dip_dur
+	if m != null and m.vig_mat != null:
+		m.vig_mat.set_shader_parameter("pre_impact_dip", 1.0)
+
+func get_visual_fatigue_level() -> float:
+	return _visual_fatigue
+
+func reset_visual_neuro_state() -> void:
+	_cam_spring_pos_3d = Vector3.ZERO
+	_cam_spring_vel_3d = Vector3.ZERO
+	_pre_impact_dip_t = 0.0
+	_visual_fatigue = 0.0
+	_last_flash_ms = -1
+	_action_focus_env = 0.0
+	_hero_uv_smooth = Vector2(0.5, 0.5)
+	_threat_arc_dir_smooth = Vector2.ZERO
+	_threat_arc_amt_smooth = 0.0
+	_impact_flash_t = 0.0
+	_impact_flash_strength = 0.0
+	if m != null and m.vig_mat != null:
+		m.vig_mat.set_shader_parameter("impact_flash", 0.0)
+		m.vig_mat.set_shader_parameter("pre_impact_dip", 0.0)
+		m.vig_mat.set_shader_parameter("action_focus", 0.0)
+		m.vig_mat.set_shader_parameter("hero_uv", Vector2(0.5, 0.5))
+		m.vig_mat.set_shader_parameter("threat_arc_dir", Vector2.ZERO)
+		m.vig_mat.set_shader_parameter("threat_arc_amt", 0.0)
+
 func trigger_impact_flash(strength: float = 1.0, zoom_punch: float = 0.075) -> void:
+	var rm_on: bool = (m != null and bool(m.get("reduced_motion_enabled")))
 	if impact_flash_enabled:
+		var now_ms: int = Time.get_ticks_msec()
+		if _last_flash_ms >= 0 and now_ms > _last_flash_ms:
+			var dt_wall: float = float(now_ms - _last_flash_ms) * 0.001
+			if dt_wall > 0.05:
+				_visual_fatigue *= exp(-dt_wall / 20.0)
+				if _visual_fatigue < 0.002:
+					_visual_fatigue = 0.0
+		_last_flash_ms = now_ms
+		var eff_fat: float = clampf((_visual_fatigue - 0.25) / 0.75, 0.0, 1.0)
+		var fat_scale: float = lerpf(1.0, 0.60, eff_fat)
+		var rm_scale: float = 0.45 if rm_on else 1.0
 		_impact_flash_dur = 0.033
 		_impact_flash_t = _impact_flash_dur
-		_impact_flash_strength = clampf(strength, 0.0, 1.0)
+		_impact_flash_strength = clampf(strength * fat_scale * rm_scale, 0.0, 1.0)
 		if m != null and m.vig_mat != null:
 			m.vig_mat.set_shader_parameter("impact_flash", _impact_flash_strength)
+		_visual_fatigue = clampf(_visual_fatigue + 0.22 * clampf(strength, 0.0, 1.0), 0.0, 1.0)
 	if zoom_punch > 0.001:
+		var zp_scale: float = 0.30 if rm_on else 1.0
 		_zoom_punch_dur = 0.160
 		_zoom_punch_t = _zoom_punch_dur
-		_zoom_punch_amt = clampf(zoom_punch, 0.0, 0.14)
+		_zoom_punch_amt = clampf(zoom_punch * zp_scale, 0.0, 0.14)
 
 # ==============================================================================
 # Foundry Wow-Factor (All 24) Public Hooks & VFX3D Bridge (CONTRACT.md Section 5)
@@ -13990,6 +14102,7 @@ func _reset_wow_state() -> void:
 	if _wow_brazier_flare_applied:
 		_wow_brazier_flare_applied = false
 		_apply_wow_brazier_flare_mat(0.0)
+	reset_visual_neuro_state()
 
 func _notify_wow_diorama_built() -> void:
 	if m == null or not is_instance_valid(m):
@@ -14878,15 +14991,82 @@ func _step_cinematic_fx(delta: float) -> void:
 		_zoom_punch_t = maxf(0.0, _zoom_punch_t - dt)
 	if _warp_pulse_t > 0.0:
 		_warp_pulse_t = maxf(0.0, _warp_pulse_t - dt)
+	if _pre_impact_dip_t > 0.0:
+		_pre_impact_dip_t = maxf(0.0, _pre_impact_dip_t - dt)
+	var fl_v: float = (_impact_flash_strength * clampf(_impact_flash_t / _impact_flash_dur, 0.0, 1.0)) if (_impact_flash_t > 0.0 and impact_flash_enabled) else 0.0
+	var wu: float = clampf(_warp_pulse_t / _warp_pulse_dur, 0.0, 1.0) if _warp_pulse_t > 0.0 else 0.0
+	var wp_v: float = wu * wu * (3.0 - 2.0 * wu)
+	var dip_v: float = clampf(_pre_impact_dip_t / maxf(0.008, _pre_impact_dip_dur), 0.0, 1.0) if _pre_impact_dip_t > 0.0 else 0.0
+	if fl_v > 0.05 or wp_v > 0.1:
+		_visual_fatigue = clampf(_visual_fatigue + (1.0 - _visual_fatigue) * (1.0 - exp(-dt / 30.0)), 0.0, 1.0)
+	elif _visual_fatigue > 0.0:
+		_visual_fatigue *= exp(-dt / 20.0)
+		if _visual_fatigue < 0.0001:
+			_visual_fatigue = 0.0
+	var uv_goal: Vector2 = Vector2(0.5, 0.5)
+	if m != null and not m.player_ent.is_empty() and cam3d != null and is_instance_valid(cam3d) and cam3d.is_inside_tree():
+		var vp_c: Viewport = cam3d.get_viewport()
+		if vp_c != null:
+			var vp_sz: Vector2 = vp_c.get_visible_rect().size
+			if vp_sz.x > 1.0 and vp_sz.y > 1.0:
+				var pw_c: Vector2 = m.player_ent.get("wpos", Vector2.ZERO)
+				var h_pos3 := Vector3(pw_c.x * SCALE_2D_TO_3D, sample_height_3d(pw_c) + 0.9, pw_c.y * SCALE_2D_TO_3D)
+				if not cam3d.is_position_behind(h_pos3):
+					var sp_c: Vector2 = cam3d.unproject_position(h_pos3)
+					uv_goal = Vector2(clampf(sp_c.x / vp_sz.x, 0.15, 0.85), clampf(sp_c.y / vp_sz.y, 0.15, 0.85))
+	_hero_uv_smooth = _hero_uv_smooth.lerp(uv_goal, minf(1.0, dt * 10.0)) if dt > 0.0 else uv_goal
+	var has_active_threat: bool = false
+	var best_urg: float = 0.0
+	var best_dir: Vector2 = Vector2.ZERO
+	if m != null and not m.player_ent.is_empty():
+		var p_w2: Vector2 = m.player_ent.get("wpos", Vector2.ZERO)
+		for e_t in m.entities:
+			if e_t.get("kind") != "MONSTER" or int(e_t.get("hp", 0)) <= 0:
+				continue
+			if str(e_t.get("alert", "UNWARY")) == "HOSTILE":
+				has_active_threat = true
+			var wt_t: float = float(e_t.get("windup_timer", 0.0))
+			if wt_t <= 0.001:
+				continue
+			has_active_threat = true
+			var wtot_t: float = maxf(0.1, float(e_t.get("windup_total", 0.7)))
+			var urg_t: float = clampf(1.0 - (wt_t / wtot_t), 0.0, 1.0)
+			var ew_t: Vector2 = e_t.get("wpos", Vector2.ZERO)
+			var dx_t: float = (ew_t.x - p_w2.x) * SCALE_2D_TO_3D
+			var dz_t: float = (ew_t.y - p_w2.y) * SCALE_2D_TO_3D
+			var de_sq: float = dx_t * dx_t + dz_t * dz_t
+			if de_sq > 2.25 and urg_t > best_urg:
+				best_urg = urg_t
+				var inv_l: float = 1.0 / sqrt(de_sq)
+				best_dir = Vector2(dx_t * inv_l, dz_t * inv_l)
+	var focus_goal: float = 1.0 if ((m != null and m.realtime != null and m.realtime.focus_blend > 0.05) or has_active_threat) else 0.0
+	_action_focus_env = lerpf(_action_focus_env, focus_goal, minf(1.0, dt * (5.0 if focus_goal > _action_focus_env else 3.0)))
+	if _action_focus_env < 0.001 and focus_goal == 0.0:
+		_action_focus_env = 0.0
+	if best_urg > 0.0:
+		if _threat_arc_amt_smooth < 0.01:
+			_threat_arc_dir_smooth = best_dir
+		else:
+			var bl_d: Vector2 = _threat_arc_dir_smooth.lerp(best_dir, minf(1.0, dt * 12.0))
+			_threat_arc_dir_smooth = bl_d.normalized() if bl_d.length_squared() > 0.0001 else best_dir
+		_threat_arc_amt_smooth = lerpf(_threat_arc_amt_smooth, best_urg, minf(1.0, dt * 10.0))
+	else:
+		_threat_arc_amt_smooth = lerpf(_threat_arc_amt_smooth, 0.0, minf(1.0, dt * 8.0))
+		if _threat_arc_amt_smooth < 0.002:
+			_threat_arc_amt_smooth = 0.0
+			_threat_arc_dir_smooth = Vector2.ZERO
 	if m != null and m.vig_mat != null:
-		var fl_v: float = (_impact_flash_strength * clampf(_impact_flash_t / _impact_flash_dur, 0.0, 1.0)) if (_impact_flash_t > 0.0 and impact_flash_enabled) else 0.0
-		var wu: float = clampf(_warp_pulse_t / _warp_pulse_dur, 0.0, 1.0) if _warp_pulse_t > 0.0 else 0.0
-		var wp_v: float = wu * wu * (3.0 - 2.0 * wu)
-		var base_streak: float = 0.44 if atmosphere_preset == "CINEMATIC" else (0.24 if atmosphere_preset == "CRISP" else 0.0)
+		var base_streak: float = (0.44 if atmosphere_preset == "CINEMATIC" else (0.24 if atmosphere_preset == "CRISP" else 0.0)) * lerpf(1.0, 0.65, _visual_fatigue)
 		m.vig_mat.set_shader_parameter("impact_flash", fl_v)
 		m.vig_mat.set_shader_parameter("warp_pulse", wp_v)
 		m.vig_mat.set_shader_parameter("beat_phase", _get_music_beat_phase())
 		m.vig_mat.set_shader_parameter("anamorphic_streak", base_streak)
+		m.vig_mat.set_shader_parameter("hero_uv", _hero_uv_smooth)
+		m.vig_mat.set_shader_parameter("action_focus", _action_focus_env)
+		m.vig_mat.set_shader_parameter("threat_arc_dir", _threat_arc_dir_smooth)
+		m.vig_mat.set_shader_parameter("threat_arc_amt", _threat_arc_amt_smooth)
+		m.vig_mat.set_shader_parameter("pre_impact_dip", dip_v)
+		m.vig_mat.set_shader_parameter("high_vis_ui", 1.0 if bool(m.get("high_vis_telegraphs_enabled")) else 0.0)
 	_update_fore_frame_visibility()
 	if _fore_frame_layer != null and _fore_frame_layer.visible and not _fore_frame_rects.is_empty():
 		var map_cx: float = float(maxi(1, _fov_w)) * TILE_3D * 0.5

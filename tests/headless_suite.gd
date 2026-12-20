@@ -18143,6 +18143,171 @@ func _run_30af_and_finish(arch_scn: PackedScene, failures: int) -> void:
 			print("  [30ak-4 dbg] bad=%s" % str(ak4_bad))
 		failures += _assert_eq(ak4_bad.is_empty(), true, "Campaign A2 Audio 30ak-4: 488/488 PCM16 & 296 cues (0 raw fallback), breath cues & efforts, 6 ms cochlear-reset vacuum (-7 dB), 3.2 kHz acoustic fatigue guard, Zahorik D/R tail scaling & TVA recovery breath verified!")
 
+		# ======================================================================
+		# 30al-1: Visual Neuroscience Campaign V1+V2
+		# ======================================================================
+		var al1_bad: Array[String] = []
+
+		# 1. Shader sync & Early-Z guard
+		var al_char_src: String = FileAccess.get_file_as_string("res://shaders/diorama_3d_character.gdshader")
+		var al_opq_src: String = FileAccess.get_file_as_string("res://shaders/diorama_3d_character_opaque.gdshader")
+		var al_tel_src: String = FileAccess.get_file_as_string("res://shaders/tactical_telegraph.gdshader")
+		var al_vig_src: String = FileAccess.get_file_as_string("res://shaders/vignette.gdshader")
+		if al_char_src.is_empty() or not al_char_src.contains("windup_glint") or not al_char_src.contains("gi_warmth"):
+			al1_bad.append("char_shader_tok")
+		if al_opq_src.is_empty() or not al_opq_src.contains("windup_glint") or not al_opq_src.contains("gi_warmth"):
+			al1_bad.append("opq_shader_tok")
+		if _shader_has_discard("res://shaders/diorama_3d_character_opaque.gdshader"):
+			al1_bad.append("opq_has_discard")
+		if _shader_light_has_pow_exp("res://shaders/diorama_3d_character.gdshader") or _shader_light_has_pow_exp("res://shaders/diorama_3d_character_opaque.gdshader"):
+			al1_bad.append("char_light_pow_exp")
+		for al_tt in ["windup_progress", "high_vis", "threat_kind"]:
+			if al_tel_src.is_empty() or not al_tel_src.contains(al_tt):
+				al1_bad.append("tel_miss_%s" % al_tt)
+		for al_vt in ["hero_uv", "action_focus", "threat_arc_dir", "threat_arc_amt", "pre_impact_dip", "high_vis_ui", "impact_flash", "beat_phase", "warp_pulse", "anamorphic_streak"]:
+			if al_vig_src.is_empty() or not al_vig_src.contains(al_vt):
+				al1_bad.append("vig_miss_%s" % al_vt)
+
+		# 2. VOR-safe directional camera spring
+		var al_rt_bak: bool = ma.realtime_mode
+		var al_mm_bak: bool = ma.is_map_maker_mode
+		var al_mv_bak: bool = ma.modal_overlay.visible if ma.modal_overlay != null else false
+		var al_rm_bak: bool = bool(ma.reduced_motion_enabled)
+		ma.realtime_mode = false
+		ma.is_map_maker_mode = false
+		ma.intro_pan_active = false
+		if ma.modal_overlay != null:
+			ma.modal_overlay.visible = true
+		ma.reduced_motion_enabled = false
+		ma.shake_strength = 0.0
+		ma._cam_spring_pos = Vector2.ZERO
+		ma._cam_spring_vel = Vector2.ZERO
+		ma.trigger_directional_camera_impulse(Vector2.RIGHT, 6.0)
+		ma._process(0.016)
+		var al_sp_norm: Vector2 = ma._cam_spring_pos
+		if al_sp_norm.x <= 0.0 or absf(al_sp_norm.y) >= 0.001:
+			al1_bad.append("spring_norm=%s" % str(al_sp_norm))
+		ma.shake_strength = 0.0
+		ma._cam_spring_pos = Vector2.ZERO
+		ma._cam_spring_vel = Vector2.ZERO
+		ma.reduced_motion_enabled = true
+		ma.trigger_directional_camera_impulse(Vector2.RIGHT, 6.0)
+		ma._process(0.016)
+		var al_sp_rm: Vector2 = ma._cam_spring_pos
+		if al_sp_rm.x <= 0.0 or al_sp_rm.x >= al_sp_norm.x * 0.5:
+			al1_bad.append("spring_rm=%s/%s" % [str(al_sp_rm), str(al_sp_norm)])
+		ma.reduced_motion_enabled = false
+		ma.shake_strength = 0.0
+		ma._cam_spring_pos = Vector2.ZERO
+		ma._cam_spring_vel = Vector2.ZERO
+		if ma.diorama_3d != null and ma.diorama_3d.cam3d == null:
+			al1_bad.append("d3_cam3d_null")
+		for al_dt in [0.033, 0.05, 0.10]:
+			ma.shake_strength = 0.0
+			ma._cam_spring_pos = Vector2.ZERO
+			ma._cam_spring_vel = Vector2.ZERO
+			if ma.diorama_3d != null:
+				ma.diorama_3d._cam_spring_pos_3d = Vector3.ZERO
+				ma.diorama_3d._cam_spring_vel_3d = Vector3.ZERO
+			for _al_imp in range(3):
+				ma.trigger_directional_camera_impulse(Vector2.RIGHT, 12.0)
+			for al_fi in range(15):
+				ma._process(al_dt)
+				if ma.diorama_3d != null and ma.diorama_3d.cam3d != null:
+					ma.diorama_3d._update_camera_3d(al_dt)
+				if not ma._cam_spring_pos.is_finite() or ma._cam_spring_pos.x < -0.0001 or ma._cam_spring_pos.length() > 10.01:
+					al1_bad.append("sp2_dt=%.3f_f%d=%s" % [al_dt, al_fi, str(ma._cam_spring_pos)])
+					break
+				if ma.diorama_3d != null and ma.diorama_3d.cam3d != null:
+					if not ma.diorama_3d._cam_spring_pos_3d.is_finite() or ma.diorama_3d._cam_spring_pos_3d.x < -0.0001 or ma.diorama_3d._cam_spring_pos_3d.length() > 0.36:
+						al1_bad.append("sp3_dt=%.3f_f%d=%s" % [al_dt, al_fi, str(ma.diorama_3d._cam_spring_pos_3d)])
+						break
+			if ma._cam_spring_pos.length() >= 0.05:
+				al1_bad.append("sp2_settle_dt=%.3f=%s" % [al_dt, str(ma._cam_spring_pos)])
+			if ma.diorama_3d != null and ma.diorama_3d.cam3d != null and ma.diorama_3d._cam_spring_pos_3d.length() >= 0.01:
+				al1_bad.append("sp3_settle_dt=%.3f=%s" % [al_dt, str(ma.diorama_3d._cam_spring_pos_3d)])
+		ma.shake_strength = 0.0
+		ma._cam_spring_pos = Vector2.ZERO
+		ma._cam_spring_vel = Vector2.ZERO
+		if ma.diorama_3d != null:
+			ma.diorama_3d._cam_spring_pos_3d = Vector3.ZERO
+			ma.diorama_3d._cam_spring_vel_3d = Vector3.ZERO
+		ma.realtime_mode = al_rt_bak
+		ma.is_map_maker_mode = al_mm_bak
+		if ma.modal_overlay != null:
+			ma.modal_overlay.visible = al_mv_bak
+
+		# 3. Rolling visual fatigue guard & 4. Chronostasis pre-impact dip
+		var al_d3: Diorama3DRenderer = ma.diorama_3d
+		var al_vm: ShaderMaterial = ma.vig_mat
+		if al_d3 == null or al_vm == null:
+			al1_bad.append("d3_or_vig_null")
+		else:
+			al_d3.reset_visual_neuro_state()
+			al_d3.set_impact_flash_enabled(true)
+			al_d3.trigger_impact_flash(0.9, 0.05)
+			var al_fl_first: float = float(al_vm.get_shader_parameter("impact_flash"))
+			for _al_fi in range(3):
+				al_d3.trigger_impact_flash(0.9, 0.05)
+			var al_fl_last: float = float(al_vm.get_shader_parameter("impact_flash"))
+			var al_fat_hi: float = al_d3.get_visual_fatigue_level()
+			if al_fat_hi <= 0.35 or al_fl_first <= 0.5 or al_fl_last >= al_fl_first:
+				al1_bad.append("fatigue_up=%.3f/%.3f->%.3f" % [al_fat_hi, al_fl_first, al_fl_last])
+			al_d3._step_cinematic_fx(5.0)
+			var al_fat_dec: float = al_d3.get_visual_fatigue_level()
+			if al_fat_dec >= al_fat_hi:
+				al1_bad.append("fatigue_decay=%.3f>=%.3f" % [al_fat_dec, al_fat_hi])
+			al_d3.reset_visual_neuro_state()
+
+			al_d3.trigger_pre_impact_dip(0.016)
+			var al_dip0: float = float(al_vm.get_shader_parameter("pre_impact_dip"))
+			al_d3._step_cinematic_fx(0.03)
+			var al_dip1: float = float(al_vm.get_shader_parameter("pre_impact_dip"))
+			if al_dip0 <= 0.5 or not is_zero_approx(al_dip1):
+				al1_bad.append("pre_impact_dip=%.3f->%.3f" % [al_dip0, al_dip1])
+			al_d3.reset_visual_neuro_state()
+		ma.reduced_motion_enabled = al_rm_bak
+
+		# 5. Pause UI toggles & SaveManager persistence round-trip
+		ma.ui.show_pause_menu_modal()
+		for al_chk in ["ReducedMotionCheck", "HighVisTelegraphsCheck", "ImpactFlashCheck", "ForeFrameCheck"]:
+			if not (_find_node_by_name(ma.modal_overlay, al_chk) is CheckButton):
+				al1_bad.append("ui_miss_%s" % al_chk)
+		ma.ui.clear_pause_muffle()
+		ma.modal_overlay.visible = false
+		var al_cfg_p: String = SaveManager.VISUAL_SETTINGS_PATH
+		var al_had_cfg: bool = FileAccess.file_exists(al_cfg_p)
+		var al_cfg_bak: PackedByteArray = FileAccess.get_file_as_bytes(al_cfg_p) if al_had_cfg else PackedByteArray()
+		var al_sv: bool = SaveManager.save_visual_settings({"reduced_motion_enabled": true, "high_vis_telegraphs_enabled": true})
+		var al_ld: Dictionary = SaveManager.load_visual_settings()
+		if not (al_sv and bool(al_ld.get("reduced_motion_enabled", false)) and bool(al_ld.get("high_vis_telegraphs_enabled", false))):
+			al1_bad.append("vis_cfg_rt=%s/%s" % [str(al_sv), str(al_ld)])
+		if al_had_cfg:
+			var al_fw: FileAccess = FileAccess.open(al_cfg_p, FileAccess.WRITE)
+			if al_fw != null:
+				al_fw.store_buffer(al_cfg_bak)
+				al_fw.close()
+		elif FileAccess.file_exists(al_cfg_p):
+			DirAccess.remove_absolute(ProjectSettings.globalize_path(al_cfg_p))
+
+		# 6. Hard boundaries intact
+		if not (ResourceLoader.load("res://scripts/LivePortrait3D.gd") is Script):
+			al1_bad.append("live_portrait_missing")
+		var al_wav_cnt: Vector2i = _count_pcm16_wav_imports("res://audio/sfx")
+		if al_wav_cnt != Vector2i(488, 488):
+			al1_bad.append("wav=%s" % str(al_wav_cnt))
+		if ma.sfx == null:
+			al1_bad.append("sfx_null")
+		else:
+			if ma.sfx.get_all_cue_ids().size() != 296:
+				al1_bad.append("cues=%d" % ma.sfx.get_all_cue_ids().size())
+			if ma.sfx.used_raw_file_fallback_count != 0:
+				al1_bad.append("raw_fb=%d" % ma.sfx.used_raw_file_fallback_count)
+
+		if not al1_bad.is_empty():
+			print("  [30al-1 dbg] bad=%s" % str(al1_bad))
+		failures += _assert_eq(al1_bad.is_empty(), true, "Visual Neuroscience V1+V2 30al-1: shader sync & Early-Z guard, VOR-safe directional camera spring, rolling visual fatigue guard, chronostasis pre-impact dip, pause toggles & SaveManager round-trip, and LivePortrait3D/488 PCM16/296 cues/0 raw fallback intact!")
+
 		if ma.diorama_3d != null:
 			ma.diorama_3d.active = false
 		Engine.time_scale = 1.0

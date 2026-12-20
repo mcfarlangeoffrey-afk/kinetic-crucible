@@ -1009,7 +1009,7 @@ func style_outlined_label(lbl: Label, out_size: int = 4) -> void:
 	lbl.add_theme_constant_override("shadow_offset_x", 1)
 	lbl.add_theme_constant_override("shadow_offset_y", 2)
 
-func apply_telegraph_mat(line: Line2D, glow_col: Color, speed_val: float = 2.6) -> void:
+func apply_telegraph_mat(line: Line2D, glow_col: Color, speed_val: float = 2.6, windup_progress: float = 0.0, threat_kind: float = 0.0, high_vis: bool = false) -> void:
 	line.joint_mode = Line2D.LINE_JOINT_ROUND
 	line.begin_cap_mode = Line2D.LINE_CAP_ROUND
 	line.end_cap_mode = Line2D.LINE_CAP_ROUND
@@ -1023,6 +1023,9 @@ func apply_telegraph_mat(line: Line2D, glow_col: Color, speed_val: float = 2.6) 
 		tmat.set_shader_parameter("core_color", Color(1.0, 0.97, 0.84, 1.0))
 		tmat.set_shader_parameter("flow_speed", speed_val)
 		tmat.set_shader_parameter("chevron_freq", 4.5)
+		tmat.set_shader_parameter("windup_progress", clampf(windup_progress, 0.0, 1.0))
+		tmat.set_shader_parameter("threat_kind", clampf(threat_kind, 0.0, 1.0))
+		tmat.set_shader_parameter("high_vis", 1.0 if high_vis else 0.0)
 		line.material = tmat
 
 func spawn_popup(grid_pos: Vector2i, text: String, color: Color) -> void:

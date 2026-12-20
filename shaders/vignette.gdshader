@@ -24,6 +24,12 @@ uniform float impact_flash : hint_range(0.0, 1.0) = 0.0;
 uniform float beat_phase : hint_range(0.0, 1.0) = -1.0;
 uniform float warp_pulse : hint_range(0.0, 1.0) = 0.0;
 uniform float anamorphic_streak : hint_range(0.0, 1.0) = 0.0;
+uniform vec2 hero_uv = vec2(0.5, 0.5);
+uniform float action_focus : hint_range(0.0, 1.0) = 0.0;
+uniform vec2 threat_arc_dir = vec2(0.0, 0.0);
+uniform float threat_arc_amt : hint_range(0.0, 1.0) = 0.0;
+uniform float pre_impact_dip : hint_range(0.0, 1.0) = 0.0;
+uniform float high_vis_ui : hint_range(0.0, 1.0) = 0.0;
 
 float hash12(vec2 p) {
 	vec3 p3 = fract(vec3(p.xyx) * 0.1031);
@@ -35,6 +41,8 @@ void fragment() {
 	vec2 uv = SCREEN_UV;
 	vec2 centered = (UV - 0.5) * 2.0;
 	float dist = length(centered * vec2(0.84, 1.0));
+	float fovea_d = length((uv - hero_uv) * vec2(1.0, 0.72));
+	float periph_w = smoothstep(0.24, 0.72, fovea_d) * max(action_focus, focus_pulse);
 
 	// 1) Optional subtle HD-2D Tilt-Shift blur ONLY in top/bottom 11% bands (zero cost in center 78%!)
 	float edge_y = abs(UV.y - 0.5) * 2.0; // 0 at center -> 1 at top/bottom edge
@@ -57,7 +65,8 @@ void fragment() {
 		col = s0 + s1 + s2 + s3 + s4;
 	} else {
 		vec3 c = texture(screen_tex, uv).rgb;
-		if (cas_sharpness > 0.005) {
+		float cas_eff = cas_sharpness * mix(1.0, 0.45, periph_w);
+		if (cas_eff > 0.005) {
 			// Highlight-clamped 5-tap AMD FidelityFX CAS inside center 78% (pure 3D world only, zero HUD text, 0 extra passes!)
 			vec2 px = SCREEN_PIXEL_SIZE;
 			vec3 n = texture(screen_tex, clamp(uv + vec2(0.0, -px.y), vec2(0.001), vec2(0.999))).rgb;
@@ -71,7 +80,7 @@ void fragment() {
 			float a_raw = clamp(min(mn_g, 1.0 - mx_g) / max(mx_g, 0.0001), 0.0, 1.0);
 			// SFU-free concave approximation of sqrt(a_raw) -> crisp halo-free AMD CAS with 0 sqrt() stalls!
 			float amp = a_raw * (1.85 - 0.85 * a_raw);
-			float peak = -1.0 / mix(8.0, 5.0, cas_sharpness);
+			float peak = -1.0 / mix(8.0, 5.0, cas_eff);
 			float hi_damp = 1.0 - smoothstep(0.72, 0.98, mx_g) * 0.75;
 			float wt = amp * peak * hi_damp;
 			vec3 sharp = (c + (n + s + w + e) * wt) / (1.0 + 4.0 * wt);
@@ -105,6 +114,9 @@ void fragment() {
 	col *= mix(1.0, l_ratio, smoothstep(0.002, 0.02, luma_g));
 	// Deep velvety Diablo IV obsidian shadow floor (zero milky-grey wash while preserving dark readability!)
 	col = max(col, vec3(0.004, 0.005, 0.009) * shadow_tint);
+	if (periph_w > 0.005) {
+		col = mix(col, vec3(luma_g), periph_w * 0.13);
+	}
 
 	// 2b) Ultra-cheap 4-tap horizontal anamorphic highlight streak strictly when luma > 0.88 (0.0 in PERFORMANCE!)
 	if (anamorphic_streak > 0.001 && luma_g > 0.88) {
@@ -148,6 +160,26 @@ void fragment() {
 		vec3 cool_grade = mix(col, vec3(f_luma * 0.88, f_luma * 0.98, f_luma * 1.15), 0.34 * focus_pulse);
 		float f_rim = smoothstep(0.52, 1.36, dist) * focus_pulse;
 		col = mix(cool_grade, vec3(0.08, 0.32, 0.58), clamp(f_rim * 0.42, 0.0, 0.42));
+	}
+
+	// 6b) Peripheral magnocellular threat arc (0 cost when threat_arc_amt == 0.0)
+	if (threat_arc_amt > 0.005) {
+		float dir_len = length(threat_arc_dir);
+		if (dir_len > 0.01) {
+			vec2 td = threat_arc_dir / dir_len;
+			float al = max(0.0, dot(normalize(centered + vec2(0.0001)), td));
+			float al5 = al * al * al * al * al;
+			float flick = 0.78 + 0.22 * sin(TIME * 62.83185);
+			float arc_m = smoothstep(0.74, 1.32, dist) * al5 * threat_arc_amt * flick;
+			vec3 arc_col = mix(vec3(0.92, 0.64, 0.24), vec3(0.96, 0.90, 0.72), high_vis_ui);
+			col = mix(col, arc_col, clamp(arc_m * (0.38 + 0.14 * high_vis_ui), 0.0, 0.48));
+		}
+	}
+
+	// 6c) Chronostasis pre-impact breath before chiaroscuro hit-flash
+	if (pre_impact_dip > 0.005) {
+		float pl = dot(col, vec3(0.2126, 0.7152, 0.0722));
+		col = mix(col, vec3(pl), pre_impact_dip * 0.30) * mix(1.0, 0.86, pre_impact_dip);
 	}
 
 	// 7) Stylized 33 ms amber-and-ink chiaroscuro impact flash on mega-impacts & finishers

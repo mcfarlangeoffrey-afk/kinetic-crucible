@@ -3517,6 +3517,44 @@ func show_pause_menu_modal() -> void:
 	vis_bar.add_child(cb_fframe)
 	vbox.add_child(vis_bar)
 
+	# Accessibility / Visual Neuroscience Toggle Bar (Reduced Motion & High-Vis Telegraphs)
+	var vis_bar2 := HBoxContainer.new()
+	vis_bar2.alignment = BoxContainer.ALIGNMENT_CENTER
+	vis_bar2.add_theme_constant_override("separation", 18)
+	var init_rm: bool = bool(m.reduced_motion_enabled)
+	var init_hv: bool = bool(m.high_vis_telegraphs_enabled)
+	var cb_rm := CheckButton.new()
+	cb_rm.name = "ReducedMotionCheck"
+	cb_rm.text = "Reduced Motion"
+	cb_rm.button_pressed = init_rm
+	cb_rm.focus_mode = Control.FOCUS_NONE
+	cb_rm.add_theme_font_size_override("font_size", 11)
+	cb_rm.add_theme_color_override("font_color", Color("#e2e8f0"))
+	cb_rm.toggled.connect(func(on: bool):
+		m.set_reduced_motion(on)
+		m.save_visual_settings()
+		if m.sfx != null:
+			m.sfx.play("ui_click", -9.0)
+	)
+	_wire_btn_audio(cb_rm, false, false, false)
+	vis_bar2.add_child(cb_rm)
+	var cb_hv := CheckButton.new()
+	cb_hv.name = "HighVisTelegraphsCheck"
+	cb_hv.text = "High-Vis Telegraphs"
+	cb_hv.button_pressed = init_hv
+	cb_hv.focus_mode = Control.FOCUS_NONE
+	cb_hv.add_theme_font_size_override("font_size", 11)
+	cb_hv.add_theme_color_override("font_color", Color("#e2e8f0"))
+	cb_hv.toggled.connect(func(on: bool):
+		m.set_high_vis_telegraphs(on)
+		m.save_visual_settings()
+		if m.sfx != null:
+			m.sfx.play("ui_click", -9.0)
+	)
+	_wire_btn_audio(cb_hv, false, false, false)
+	vis_bar2.add_child(cb_hv)
+	vbox.add_child(vis_bar2)
+
 	var grid := GridContainer.new()
 	grid.columns = 2
 	grid.add_theme_constant_override("h_separation", 10)

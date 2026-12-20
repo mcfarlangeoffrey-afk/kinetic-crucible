@@ -53,6 +53,7 @@ uniform float hero_accent_amt : hint_range(0.0, 1.0) = 0.0;
 uniform sampler2D gi_tex : hint_default_black, filter_linear, repeat_disable;
 uniform vec2 map_size_3d = vec2(88.0, 56.0);
 uniform float gi_rim_strength : hint_range(0.0, 2.0) = 0.0;
+uniform float windup_glint : hint_range(0.0, 1.0) = 0.0;
 
 uniform float tempered_amount : hint_range(0.0, 1.0) = 0.0;
 uniform vec3 tempered_axis = vec3(0.0, 1.0, 0.0);
@@ -265,7 +266,10 @@ void fragment() {
 		float f_rim = mix(f_h2, f_h3, 0.45);
 		float up_w = smoothstep(-0.15, 0.72, v_world_nrm.y) * smoothstep(0.22, 0.90, h_above_feet);
 		float fire_damp = 1.0 - fire_glow * 0.35;
-		emit += hero_rim_col * f_rim * (0.30 + 0.70 * up_w) * rim_boost * (0.36 + 0.24 * metal) * (0.45 + 0.55 * ao) * fire_damp;
+		float h_gi_warmth = clamp((v_gi_col.r - v_gi_col.b) * 1.4, -1.0, 1.0);
+		vec3 h_opp_rim = mix(vec3(0.96, 0.78, 0.44), vec3(0.52, 0.78, 1.0), h_gi_warmth * 0.5 + 0.5);
+		vec3 adapt_hero_rim = mix(hero_rim_col, h_opp_rim, 0.32 * clamp(gi_rim_strength, 0.0, 1.0));
+		emit += adapt_hero_rim * f_rim * (0.30 + 0.70 * up_w) * rim_boost * (0.36 + 0.24 * metal) * (0.45 + 0.55 * ao) * fire_damp;
 		if (hero_accent_amt > 0.01) {
 			emit += hero_accent_col * hero_accent_amt * (f_h3 * 0.28 + metal * curv_pos * 0.22) * (0.45 + 0.55 * up_w);
 		}
@@ -304,7 +308,18 @@ void fragment() {
 		if (mat_class == 0) {
 			back_lift = 0.06;
 		}
-		emit += vec3(0.56, 0.68, 0.84) * gf_rim * (0.42 + 0.58 * up_side) * dark_w * back_lift * ao_gate;
+		float gi_warmth = clamp((v_gi_col.r - v_gi_col.b) * 1.4, -1.0, 1.0);
+		vec3 opp_rim = mix(vec3(0.96, 0.78, 0.44), vec3(0.52, 0.78, 1.0), gi_warmth * 0.5 + 0.5);
+		emit += mix(vec3(0.56, 0.68, 0.84), opp_rim, 0.42) * gf_rim * (0.42 + 0.58 * up_side) * dark_w * back_lift * ao_gate;
+	}
+
+	if (!is_hero_doll && windup_glint > 0.005 && mat_class != 5) {
+		float wg_ndv = clamp(dot(normalize(NORMAL), normalize(VIEW)), 0.0, 1.0);
+		float wg_f1 = 1.0 - wg_ndv;
+		float wg_f3 = wg_f1 * wg_f1 * wg_f1;
+		float wg_up = smoothstep(-0.10, 0.65, v_world_nrm.y);
+		float wg_cls = (mat_class == 0) ? 0.14 : (0.28 + 0.34 * metal);
+		emit += min(vec3(1.0, 0.90, 0.64) * wg_f3 * wg_up * windup_glint * wg_cls * (0.50 + 0.50 * ao), vec3(0.65));
 	}
 
 	if (tempered_amount > 0.001) {

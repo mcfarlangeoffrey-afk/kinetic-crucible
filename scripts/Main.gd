@@ -291,6 +291,10 @@ var unwinding_stack: bool = false
 var btn_stack_hold: Button = null
 var braced: bool = false
 var shake_strength: float = 0.0
+var reduced_motion_enabled: bool = false
+var high_vis_telegraphs_enabled: bool = false
+var _cam_spring_pos: Vector2 = Vector2.ZERO
+var _cam_spring_vel: Vector2 = Vector2.ZERO
 var hitstop_timer: float = 0.0
 var cam_look_offset: Vector2 = Vector2.ZERO
 var flicker_time: float = 0.0
@@ -424,6 +428,8 @@ func _ready() -> void:
 	move_child(diorama_3d, 0)
 	diorama_3d.setup(self)
 	diorama_3d.set_enabled(diorama_3d_enabled)
+	if _should_auto_load_visual_settings():
+		load_visual_settings()
 	_start_new_run()
 	_show_title_screen()
 	_boot_init_done = true
@@ -476,15 +482,30 @@ func _process(delta: float) -> void:
 		var m_pos := get_viewport().get_mouse_position()
 		if m_pos.x >= 0.0 and m_pos.y >= 0.0 and m_pos.x <= vp_sz.x and m_pos.y <= vp_sz.y:
 			m_rel = Vector2(clampf((m_pos.x / vp_sz.x - 0.5) * 2.0, -1.0, 1.0), clampf((m_pos.y / vp_sz.y - 0.5) * 2.0, -1.0, 1.0)) * 10.0
+	const CAM_SPRING_OMEGA: float = 24.0
+	if not _cam_spring_pos.is_finite() or not _cam_spring_vel.is_finite():
+		_cam_spring_pos = Vector2.ZERO
+		_cam_spring_vel = Vector2.ZERO
+	var sp_dt: float = clampf(delta, 0.0, 0.10)
+	if sp_dt > 0.0 and (_cam_spring_pos.length_squared() > 0.0 or _cam_spring_vel.length_squared() > 0.0):
+		var sp_e: float = exp(-CAM_SPRING_OMEGA * sp_dt)
+		var sp_j: Vector2 = _cam_spring_vel + _cam_spring_pos * CAM_SPRING_OMEGA
+		_cam_spring_pos = ((_cam_spring_pos + sp_j * sp_dt) * sp_e).limit_length(10.0)
+		_cam_spring_vel = ((_cam_spring_vel - sp_j * (CAM_SPRING_OMEGA * sp_dt)) * sp_e).limit_length(240.0)
+	if _cam_spring_pos.length_squared() < 0.0001 and _cam_spring_vel.length_squared() < 0.0001:
+		_cam_spring_pos = Vector2.ZERO
+		_cam_spring_vel = Vector2.ZERO
 	var shake_off := Vector2.ZERO
 	if shake_strength > 0.1:
+		var shake_k: float = 0.30 if reduced_motion_enabled else 1.0
 		shake_off = Vector2(
 			rng.randf_range(-shake_strength, shake_strength),
 			rng.randf_range(-shake_strength, shake_strength)
-		)
-		shake_strength = lerpf(shake_strength, 0.0, delta * 12.0)
+		) * shake_k
+		shake_strength = lerpf(shake_strength, 0.0, minf(1.0, delta * 12.0))
 	else:
 		shake_strength = 0.0
+	shake_off += _cam_spring_pos
 	if intro_pan_active:
 		_step_intro_pan(delta)
 	elif is_map_maker_mode and map_maker != null and map_maker.is_editing:
@@ -2375,6 +2396,56 @@ func mark_nav_dirty() -> void:
 func trigger_impact_flash(strength: float = 1.0, zoom_punch: float = 0.075) -> void:
 	if diorama_3d != null and diorama_3d.has_method("trigger_impact_flash"):
 		diorama_3d.call("trigger_impact_flash", strength, zoom_punch)
+
+func trigger_directional_camera_impulse(dir_2d: Vector2, magnitude: float, is_seismic: bool = false) -> void:
+	if not dir_2d.is_finite() or not is_finite(magnitude):
+		return
+	var motion_k: float = 0.25 if reduced_motion_enabled else 1.0
+	if is_seismic:
+		shake_strength = maxf(shake_strength, magnitude * motion_k)
+		return
+	var d: Vector2 = dir_2d.normalized() if dir_2d.length_squared() > 0.0001 else Vector2.RIGHT
+	_cam_spring_vel = (_cam_spring_vel + d * clampf(magnitude, 0.5, 16.0) * 18.0 * motion_k).limit_length(240.0)
+	if diorama_3d != null and diorama_3d.has_method("trigger_directional_punch_3d"):
+		diorama_3d.call("trigger_directional_punch_3d", d, magnitude)
+
+func set_reduced_motion(on: bool) -> void:
+	reduced_motion_enabled = on
+	if on:
+		_cam_spring_pos = Vector2.ZERO
+		_cam_spring_vel = Vector2.ZERO
+		if diorama_3d != null:
+			diorama_3d._cam_spring_pos_3d = Vector3.ZERO
+			diorama_3d._cam_spring_vel_3d = Vector3.ZERO
+		shake_strength *= 0.30
+
+func set_high_vis_telegraphs(on: bool) -> void:
+	high_vis_telegraphs_enabled = on
+	if vig_mat != null:
+		vig_mat.set_shader_parameter("high_vis_ui", 1.0 if on else 0.0)
+
+func _should_auto_load_visual_settings() -> bool:
+	if DisplayServer.get_name() == "headless":
+		return false
+	if OS.has_feature("headless"):
+		return false
+	return true
+
+func save_visual_settings() -> bool:
+	return SaveManager.save_visual_settings({
+		"reduced_motion_enabled": reduced_motion_enabled,
+		"high_vis_telegraphs_enabled": high_vis_telegraphs_enabled,
+	})
+
+func load_visual_settings() -> bool:
+	var data: Dictionary = SaveManager.load_visual_settings()
+	if data.is_empty():
+		return false
+	if data.has("reduced_motion_enabled"):
+		set_reduced_motion(bool(data["reduced_motion_enabled"]))
+	if data.has("high_vis_telegraphs_enabled"):
+		set_high_vis_telegraphs(bool(data["high_vis_telegraphs_enabled"]))
+	return true
 
 func trigger_visual_warp(duration: float = 0.55) -> void:
 	if diorama_3d != null and diorama_3d.has_method("trigger_visual_warp"):

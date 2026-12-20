@@ -6,6 +6,7 @@ class_name SaveManager
 
 const SAVE_PATH := "user://kinetic_crucible_save.json"
 const AUDIO_SETTINGS_PATH := "user://audio_settings.cfg"
+const VISUAL_SETTINGS_PATH := "user://visual_settings.cfg"
 
 static func has_save() -> bool:
 	return FileAccess.file_exists(SAVE_PATH)
@@ -52,4 +53,23 @@ static func load_audio_settings() -> Dictionary:
 	var out: Dictionary = {}
 	for k in cfg.get_section_keys("audio"):
 		out[str(k)] = cfg.get_value("audio", k)
+	return out
+
+static func save_visual_settings(settings: Dictionary) -> bool:
+	var cfg := ConfigFile.new()
+	for k in settings.keys():
+		cfg.set_value("visual", str(k), settings[k])
+	return cfg.save(VISUAL_SETTINGS_PATH) == OK
+
+static func load_visual_settings() -> Dictionary:
+	if not FileAccess.file_exists(VISUAL_SETTINGS_PATH):
+		return {}
+	var cfg := ConfigFile.new()
+	if cfg.load(VISUAL_SETTINGS_PATH) != OK:
+		return {}
+	if not cfg.has_section("visual"):
+		return {}
+	var out: Dictionary = {}
+	for k in cfg.get_section_keys("visual"):
+		out[str(k)] = cfg.get_value("visual", k)
 	return out

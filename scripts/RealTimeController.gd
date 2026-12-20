@@ -451,8 +451,7 @@ func _apply_footsies_hit_state(attacker_verb: String, ent: Dictionary, hit_dir: 
 	if f_ref > 0.0:
 		refund_focus(f_ref)
 	_emit_combat_callout_fx(ew_hs, grade, dir_hs, 1)
-	if m.diorama_3d != null and m.diorama_3d.active and m.diorama_3d.has_method("add_camera_punch_3d"):
-		m.diorama_3d.add_camera_punch_3d(dir_hs, 0.28 if grade == "PUNISH" else 0.18)
+	m.trigger_directional_camera_impulse(dir_hs, 4.8 if grade == "PUNISH" else 3.0)
 	return hs
 
 func _drain_buffered_input() -> void:
@@ -4994,7 +4993,7 @@ func trigger_melee() -> void:
 					if m.obstacles_sys.trigger_hoist_snap(pw + aim_dir * 42.0, melee_ob):
 						parried_any = true
 	if parried_any:
-		m.shake_strength = maxf(m.shake_strength, 4.4 if perfect_parry_any else 3.8)
+		m.trigger_directional_camera_impulse(aim_dir, 4.8 if perfect_parry_any else 3.8)
 		m.trigger_hitstop(0.045)
 		if is_instance_valid(p.get("rig3d")):
 			(p["rig3d"] as CharacterRig3D).trigger_impact_recoil(1.15)
@@ -5058,7 +5057,7 @@ func trigger_melee() -> void:
 					var cl_lbl: String = ("⚔ PERFECT CLASH! x%d" % c_chain) if c_chain >= 2 else "⚔ PERFECT CLASH!"
 					m._spawn_popup(ent["pos"], cl_lbl, Color("#fef08a"))
 					_emit_combat_callout_fx(ew, "PERFECT_PARRY", aim_dir, c_chain)
-					m.shake_strength = maxf(m.shake_strength, 4.2)
+					m.trigger_directional_camera_impulse(aim_dir, 4.4)
 					if is_instance_valid(p.get("rig3d")):
 						(p["rig3d"] as CharacterRig3D).trigger_impact_recoil(1.15)
 					if m.ui != null and m.ui.has_method("trigger_portrait_expression"):
@@ -5326,7 +5325,7 @@ func trigger_melee() -> void:
 		_last_swing_verb = "MELEE"
 
 	if hit_any:
-		m.shake_strength = maxf(m.shake_strength, 2.6)
+		m.trigger_directional_camera_impulse(aim_dir, 3.6 if m_quirk == "EARTHBREAKER" else 2.6)
 		if is_instance_valid(p.get("rig3d")):
 			(p["rig3d"] as CharacterRig3D).trigger_impact_recoil(1.20 if m_quirk == "EARTHBREAKER" else 0.78)
 		m.alert_noise_grid(p["pos"], 5.5)
@@ -5778,7 +5777,7 @@ func trigger_kick(dir_override: Vector2 = Vector2.ZERO) -> void:
 			if m.sfx != null:
 				m.sfx.play_at("boom", pw + k_dir * 32.0, -9.5 + kick_pow_frac * 2.5, 0.86 if str_b >= 5 else 1.02)
 			m.trigger_hitstop(0.032 if bool(base_kin["is_max_speed"]) else 0.020)
-		m.shake_strength = maxf(m.shake_strength, lerpf(3.8, 6.8, kick_pow_frac))
+		m.trigger_directional_camera_impulse(k_dir, lerpf(3.8, 6.8, kick_pow_frac))
 		m.alert_noise_grid(p["pos"], 5.5 + kick_pow_frac * 2.0)
 	else:
 		# Honest whiff commitment: NEVER opens hit-cancel or SC2 move-cancel!
@@ -8619,6 +8618,9 @@ func _rebuild_rt_telegraphs() -> void:
 	_clear_telegraphs()
 	if m.surface_layer == null or not is_instance_valid(m.surface_layer):
 		return
+	var hv_on: bool = bool(m.get("high_vis_telegraphs_enabled"))
+	var hv_k: float = 1.0 if hv_on else 0.0
+	var t_ms: float = float(Time.get_ticks_msec())
 	for e in m.entities:
 		if e.get("kind") != "MONSTER" or int(e.get("hp", 0)) <= 0:
 			continue
@@ -8627,6 +8629,8 @@ func _rebuild_rt_telegraphs() -> void:
 			continue
 		var w_tot: float = maxf(0.1, float(e.get("windup_total", 0.7)))
 		var pct: float = clampf(1.0 - (w_rem / w_tot), 0.0, 1.0)
+		var u_loom: float = pow(pct, 1.85)
+		var snap: float = (0.5 + 0.5 * sin(t_ms * 0.06283185)) if pct >= 0.78 else 0.0
 		var wkind: String = str(e.get("windup_kind", ""))
 		var ew: Vector2 = e.get("wpos", _tile_center(e["pos"]))
 		var ey: float = float(e.get("visual_elev_y", 0.0))
@@ -8646,11 +8650,11 @@ func _rebuild_rt_telegraphs() -> void:
 				end_p_bc = test_w_bc
 			var start_bc: Vector2 = base_p + Vector2(0.0, -4.0)
 			var end_bc: Vector2 = end_p_bc + Vector2(0.0, ey - 4.0)
-			var perp_bc: Vector2 = Vector2(-wdir.y, wdir.x) * 18.0
+			var perp_bc: Vector2 = Vector2(-wdir.y, wdir.x) * (18.0 + 2.5 * hv_k)
 			var lane_poly := Polygon2D.new()
 			lane_poly.z_index = 5
 			lane_poly.polygon = PackedVector2Array([start_bc - perp_bc, end_bc - perp_bc, end_bc + perp_bc, start_bc + perp_bc])
-			lane_poly.color = Color(1.0, 0.26, 0.08, 0.22 + pct * 0.34)
+			lane_poly.color = Color(1.0, minf(0.26 + 0.14 * snap + 0.10 * hv_k, 0.90), 0.08 + 0.08 * hv_k, clampf(0.20 + u_loom * 0.34 + 0.08 * hv_k + 0.08 * snap, 0.0, 0.85))
 			if m.add_blend_mat != null:
 				lane_poly.material = m.add_blend_mat
 			m.surface_layer.add_child(lane_poly)
@@ -8658,8 +8662,8 @@ func _rebuild_rt_telegraphs() -> void:
 			for r_side in [-1.0, 1.0]:
 				var rail := Line2D.new()
 				rail.z_index = 6
-				rail.width = lerpf(1.8, 3.4, pct)
-				rail.default_color = Color(1.0, 0.54, 0.16, 0.55 + pct * 0.45)
+				rail.width = lerpf(2.0, 4.0, u_loom) + 0.9 * hv_k + 0.5 * snap
+				rail.default_color = Color(1.0, minf(0.54 + 0.18 * snap + 0.14 * hv_k, 0.95), 0.16 + 0.14 * hv_k, clampf(0.55 + u_loom * 0.40 + 0.10 * hv_k, 0.0, 1.0))
 				rail.points = PackedVector2Array([start_bc + perp_bc * r_side, end_bc + perp_bc * r_side])
 				if m.unshaded_mat != null:
 					rail.material = m.unshaded_mat
@@ -8667,14 +8671,14 @@ func _rebuild_rt_telegraphs() -> void:
 				telegraph_nodes.append(rail)
 			var lane_len_bc: float = start_bc.distance_to(end_bc)
 			if lane_len_bc >= 28.0:
-				var anim_u: float = fmod(pct * 2.2, 1.0)
+				var anim_u: float = fmod(pct * (1.8 + u_loom * 1.4), 1.0)
 				for ci in range(3):
 					var cu: float = fmod((float(ci) / 3.0) + anim_u * 0.33, 1.0)
 					var c_pos: Vector2 = start_bc.lerp(end_bc, clampf(0.12 + cu * 0.78, 0.08, 0.92))
 					var chev := Line2D.new()
 					chev.z_index = 7
-					chev.width = lerpf(2.2, 3.8, pct)
-					chev.default_color = Color(1.0, 0.94, 0.68, 0.65 + pct * 0.35)
+					chev.width = lerpf(2.4, 4.2, u_loom) + 0.8 * hv_k + 0.6 * snap
+					chev.default_color = Color(1.0, minf(0.92 + 0.04 * hv_k, 0.98), minf(0.62 + 0.16 * hv_k + 0.08 * snap, 0.92), clampf(0.64 + u_loom * 0.34 + 0.08 * hv_k, 0.0, 1.0))
 					chev.points = PackedVector2Array([
 						c_pos - wdir * 10.0 - perp_bc * 0.68,
 						c_pos + wdir * 8.0,
@@ -8696,19 +8700,21 @@ func _rebuild_rt_telegraphs() -> void:
 				end_p = test_w
 			var start_v: Vector2 = base_p + Vector2(0.0, -8.0)
 			var end_v: Vector2 = end_p + Vector2(0.0, ey - 8.0)
-			var outer_col: Color = Color(1.0, 0.16, 0.22, 0.34 + pct * 0.42)
-			var core_col: Color = Color(1.0, 0.88, 0.88, 0.65 + pct * 0.35)
+			var outer_a: float = clampf(0.32 + u_loom * 0.44 + 0.10 * hv_k + 0.08 * snap, 0.0, 0.95)
+			var core_a: float = clampf(0.66 + u_loom * 0.32 + 0.08 * hv_k, 0.0, 1.0)
+			var outer_col: Color = Color(1.0, minf(0.16 + 0.14 * hv_k + 0.10 * snap, 0.92), 0.22 + 0.14 * hv_k, outer_a)
+			var core_col: Color = Color(1.0, minf(0.88 + 0.06 * hv_k, 0.96), minf(0.82 + 0.08 * hv_k, 0.94), core_a)
 			if wkind == "ZEALOT_ARC":
-				outer_col = Color(0.18, 0.74, 1.0, 0.34 + pct * 0.42)
-				core_col = Color(0.84, 0.97, 1.0, 0.65 + pct * 0.35)
+				outer_col = Color(0.18 + 0.12 * hv_k, minf(0.74 + 0.10 * hv_k + 0.08 * snap, 0.96), 1.0, outer_a)
+				core_col = Color(0.82, 0.95, 0.98, core_a)
 			elif wkind in ["ZEALOT_PYRE", "BRUTE_CHARGE"]:
-				outer_col = Color(1.0, 0.48, 0.12, 0.34 + pct * 0.42)
-				core_col = Color(1.0, 0.95, 0.72, 0.65 + pct * 0.35)
+				outer_col = Color(1.0, minf(0.48 + 0.14 * hv_k + 0.12 * snap, 0.94), 0.12 + 0.14 * hv_k, outer_a)
+				core_col = Color(1.0, 0.93, 0.72 + 0.12 * hv_k, core_a)
 
-			# Dual-layer additive optical laser sight: wide glowing halo beam + razor white-hot inner core + impact dot!
+			# Double-coded parryable laser sight: wide glowing halo + razor inner core + pulsing diamond reticle!
 			var ln_glow := Line2D.new()
 			ln_glow.z_index = 6
-			ln_glow.width = lerpf(4.8, 10.5, pct)
+			ln_glow.width = lerpf(4.6, 11.2, u_loom) + 1.8 * hv_k + 1.4 * snap
 			ln_glow.default_color = outer_col
 			ln_glow.points = PackedVector2Array([start_v, end_v])
 			if m.add_blend_mat != null:
@@ -8718,7 +8724,7 @@ func _rebuild_rt_telegraphs() -> void:
 
 			var ln_core := Line2D.new()
 			ln_core.z_index = 7
-			ln_core.width = lerpf(1.1, 2.4, pct)
+			ln_core.width = lerpf(1.2, 2.7, u_loom) + 0.65 * hv_k + 0.45 * snap
 			ln_core.default_color = core_col
 			ln_core.points = PackedVector2Array([start_v, end_v])
 			if m.unshaded_mat != null:
@@ -8726,11 +8732,11 @@ func _rebuild_rt_telegraphs() -> void:
 			m.surface_layer.add_child(ln_core)
 			telegraph_nodes.append(ln_core)
 
-			# Shimmering optical reticle impact dot at beam endpoint
+			# Shimmering optical reticle impact diamond at beam endpoint
 			var dot := Polygon2D.new()
 			dot.z_index = 7
 			dot.position = end_v
-			var dr: float = lerpf(2.8, 5.2, pct)
+			var dr: float = lerpf(3.0, 6.0, u_loom) + 1.2 * hv_k + 1.3 * snap
 			dot.polygon = PackedVector2Array([Vector2(-dr, 0), Vector2(0, -dr), Vector2(dr, 0), Vector2(0, dr)])
 			dot.color = core_col
 			if m.add_blend_mat != null:
@@ -8741,13 +8747,14 @@ func _rebuild_rt_telegraphs() -> void:
 			# Melee / Shield Bash floor arc pulse!
 			var ring := Line2D.new()
 			ring.z_index = 6
-			ring.width = lerpf(2.0, 4.8, pct)
-			ring.default_color = Color(1.0, 0.30, 0.22, 0.40 + pct * 0.50)
+			ring.width = lerpf(2.2, 5.2, u_loom) + 1.1 * hv_k + 0.9 * snap
+			ring.default_color = Color(1.0, minf(0.30 + 0.18 * snap + 0.16 * hv_k, 0.92), 0.22 + 0.14 * hv_k, clampf(0.38 + u_loom * 0.50 + 0.10 * hv_k + 0.08 * snap, 0.0, 1.0))
 			var rpts := PackedVector2Array()
 			var center_a: float = wdir.angle()
+			var r_arc: float = lerpf(26.0, 60.0, u_loom) + 4.0 * hv_k
 			for k in range(11):
 				var a: float = center_a - 0.85 + (1.70 * float(k) / 10.0)
-				rpts.append(base_p + Vector2(cos(a), sin(a)) * lerpf(26.0, 58.0, pct))
+				rpts.append(base_p + Vector2(cos(a), sin(a)) * r_arc)
 			ring.points = rpts
 			if m.unshaded_mat != null:
 				ring.material = m.unshaded_mat
@@ -9968,11 +9975,9 @@ func execute_combo_shunt_punt(is_spell_infused: bool, spell_id: String) -> void:
 	if m.sfx != null:
 		m.sfx.play_combo_finisher("COMBO_SHUNT_PUNT", "PERFECT" if is_spell_infused else "GOOD", pw + k_dir * 28.0, spell_id)
 	m.trigger_hitstop(0.042)
-	m.shake_strength = maxf(m.shake_strength, 5.4)
+	m.trigger_directional_camera_impulse(k_dir, 5.4)
 	m._spawn_hit_sparks(tgt["pos"], fx_col, 18)
 	m._spawn_popup(tgt["pos"], "⚡ CATALYST PUNT!" if is_spell_infused else "💥 FORGE SHUNT!", fx_col)
-	if m.diorama_3d != null and m.diorama_3d.active and m.diorama_3d.has_method("add_camera_punch_3d"):
-		m.diorama_3d.add_camera_punch_3d(k_dir, 0.36)
 
 func arm_combo_anvil_drop_plunge(_grade: String) -> void:
 	## Combo #2 (Mid-Air Commit): Space -> [Apex Flash] -> LMB accelerates Torvald downward Maul-first!
@@ -10065,6 +10070,8 @@ func execute_combo_anvil_drop_touchdown(grade: String) -> void:
 	m._spawn_hit_sparks(pp, Color("#fde047") if is_perf else Color("#f59e0b"), 20 if is_perf else 12)
 	m._spawn_popup(pp, "⚒ ANVIL DROP! (★ PERFECT)" if is_perf else "⚒ ANVIL DROP!", Color("#fde047") if is_perf else Color("#f59e0b"))
 	m.shake_strength = maxf(m.shake_strength, 6.2 if is_perf else 4.8)
+	if is_perf and m.diorama_3d != null and m.diorama_3d.has_method("trigger_pre_impact_dip"):
+		m.diorama_3d.call("trigger_pre_impact_dip", 0.016)
 	m.trigger_hitstop(0.048 if is_perf else 0.032)
 	m.alert_noise_grid(pp, 8.0)
 
@@ -10149,7 +10156,9 @@ func execute_combo_siege_breaker(grade: String) -> void:
 		m.combo.register_link("SIEGE-BREAKER!")
 		_record_combo_event("SIEGE_BREAKER", 1.0, grade)
 		m._spawn_hit_sparks(_world_to_tile(pw + k_dir * 38.0), Color("#fde047"), 22)
-		m.shake_strength = maxf(m.shake_strength, 6.4)
+		m.trigger_directional_camera_impulse(k_dir, 6.4)
+		if is_perf and m.diorama_3d != null and m.diorama_3d.has_method("trigger_pre_impact_dip"):
+			m.diorama_3d.call("trigger_pre_impact_dip", 0.016)
 		m.trigger_hitstop(0.052)
 		m.alert_noise_grid(pp, 7.5)
 	else:
@@ -10263,6 +10272,8 @@ func execute_combo_furnace_cyclone(grade: String) -> void:
 		m._spawn_shockwave(pp, 128.0, Color(0.98, 0.56, 0.22, 0.62), 0.016)
 		m._spawn_hit_sparks(pp, Color("#fb923c"), 18)
 		m.shake_strength = maxf(m.shake_strength, 5.2)
+		if is_perf and m.diorama_3d != null and m.diorama_3d.has_method("trigger_pre_impact_dip"):
+			m.diorama_3d.call("trigger_pre_impact_dip", 0.016)
 		m.trigger_hitstop(0.044)
 	else:
 		_active_swing_lock_t = 0.34
@@ -10336,10 +10347,10 @@ func execute_combo_skyhook_dunk(pref_target: Dictionary, grade: String) -> void:
 		m.wow.on_explosion_or_blast(tgt["pos"] as Vector2i, 2, false, true)
 	_record_combo_event("SKYHOOK_DUNK", dunk_spd, grade)
 	m._spawn_hit_sparks(tgt["pos"], Color("#fde047"), 22)
+	if is_perf and m.diorama_3d != null and m.diorama_3d.has_method("trigger_pre_impact_dip"):
+		m.diorama_3d.call("trigger_pre_impact_dip", 0.016)
 	m.trigger_hitstop(0.052)
-	m.shake_strength = maxf(m.shake_strength, 6.2)
-	if m.diorama_3d != null and m.diorama_3d.active and m.diorama_3d.has_method("add_camera_punch_3d"):
-		m.diorama_3d.add_camera_punch_3d(k_dir, 0.44)
+	m.trigger_directional_camera_impulse(k_dir, 6.2)
 
 func execute_combo_skyhook_meteor(pref_target: Dictionary, grade: String) -> void:
 	## Combo #5 Branch B (Apex E): CRUCIBLE METEOR — 780 px/s overpenetrating Slag-Brand human cannonball!
@@ -10373,10 +10384,10 @@ func execute_combo_skyhook_meteor(pref_target: Dictionary, grade: String) -> voi
 	m.combo.register_link("CRUCIBLE METEOR!")
 	_record_combo_event("CRUCIBLE_METEOR", met_spd, grade)
 	m._spawn_hit_sparks(tgt["pos"], Color("#f97316"), 24)
+	if is_perf and m.diorama_3d != null and m.diorama_3d.has_method("trigger_pre_impact_dip"):
+		m.diorama_3d.call("trigger_pre_impact_dip", 0.016)
 	m.trigger_hitstop(0.055)
-	m.shake_strength = maxf(m.shake_strength, 6.6)
-	if m.diorama_3d != null and m.diorama_3d.active and m.diorama_3d.has_method("add_camera_punch_3d"):
-		m.diorama_3d.add_camera_punch_3d(k_dir, 0.48)
+	m.trigger_directional_camera_impulse(k_dir, 6.6)
 
 func _detonate_slag_meteor_impact(meteor_ent: Dictionary, impact_tile: Vector2i) -> void:
 	meteor_ent["slag_meteor_active"] = false
