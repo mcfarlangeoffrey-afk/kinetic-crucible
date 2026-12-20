@@ -16,8 +16,10 @@ const TILE_SIZE := 48
 const GAMEPLAY_ZOOM_MIN: float = 1.12
 const GAMEPLAY_ZOOM_DEFAULT: float = 1.48
 const GAMEPLAY_ZOOM_PRECISION_CAP: float = 1.96
-const GAMEPLAY_ZOOM_MAX: float = 2.65
-const GAMEPLAY_ZOOM_PRESETS := [1.16, 1.48, 1.84, 2.55]
+const GAMEPLAY_ZOOM_OTS: float = 2.65
+const GAMEPLAY_ZOOM_FP: float = 3.20
+const GAMEPLAY_ZOOM_MAX: float = 3.20
+const GAMEPLAY_ZOOM_PRESETS := [1.16, 1.48, 1.84, 2.65, 3.20]
 const RelicSys = preload("res://scripts/RelicSystem.gd")
 const ProgressionSys = preload("res://scripts/ProgressionSystem.gd")
 const PropRig3DScript = preload("res://scripts/PropRig3D.gd")
@@ -310,6 +312,8 @@ var hitstop_timer: float = 0.0
 var cam_look_offset: Vector2 = Vector2.ZERO
 var flicker_time: float = 0.0
 var target_zoom: float = GAMEPLAY_ZOOM_DEFAULT
+var _last_iso_zoom: float = GAMEPLAY_ZOOM_DEFAULT
+var _last_action_zoom: float = GAMEPLAY_ZOOM_OTS
 var hover_tile: Vector2i = Vector2i(-1, -1)
 var last_mouse_vp: Vector2 = Vector2(-1.0, -1.0)
 var _last_hover_preview_key: String = ""
@@ -537,7 +541,7 @@ func _process(delta: float) -> void:
 		var ots_on_m: bool = (diorama_3d != null and diorama_3d.active and bool(diorama_3d.get("_cam_ots_snap_active")))
 		cam_look_offset = cam_look_offset.lerp(Vector2.ZERO if ots_on_m else (m_rel * 1.35), minf(1.0, delta * (14.0 if ots_on_m else 6.8)))
 		cam.offset = cam_look_offset + shake_off
-		var focus_z_cap: float = GAMEPLAY_ZOOM_PRECISION_CAP if target_zoom <= GAMEPLAY_ZOOM_PRECISION_CAP + 0.001 else (GAMEPLAY_ZOOM_MAX + 0.09)
+		var focus_z_cap: float = GAMEPLAY_ZOOM_PRECISION_CAP if target_zoom <= GAMEPLAY_ZOOM_PRECISION_CAP + 0.001 else (GAMEPLAY_ZOOM_OTS + 0.09 if target_zoom < 2.90 else GAMEPLAY_ZOOM_MAX + 0.09)
 		var focus_z: float = clampf(target_zoom + realtime.focus_blend * 0.09, GAMEPLAY_ZOOM_MIN, focus_z_cap)
 		cam.zoom = cam.zoom.lerp(Vector2(focus_z, focus_z), minf(1.0, delta * (14.0 if ots_on_m else 9.5)))
 	else:
@@ -818,6 +822,8 @@ func _input(event: InputEvent) -> void:
 				_show_help_modal()
 			KEY_Z:
 				_cycle_gameplay_zoom_preset()
+			KEY_V:
+				_toggle_action_tactical_view()
 			KEY_F8:
 				toggle_diorama_3d()
 			KEY_F10:
@@ -897,6 +903,9 @@ func _input(event: InputEvent) -> void:
 		KEY_Z:
 			_cycle_gameplay_zoom_preset()
 			return
+		KEY_V:
+			_toggle_action_tactical_view()
+			return
 		KEY_C:
 			cam.position = _grid_to_world(player_ent["pos"])
 			return
@@ -961,19 +970,29 @@ func _unhandled_input(event: InputEvent) -> void:
 			skip_floor_intro_pan()
 			get_viewport().set_input_as_handled()
 		return
-	# Mouse Wheel Smooth Camera Zoom (1.12x..1.96x Isometric, 1 crisp notch past 1.96x snaps into 2.65x Over-the-Shoulder!)
+	# Mouse Wheel Smooth Camera Zoom (Iso 1.12..1.96 -> OTS 2.65 -> 1st-Person 3.20)
 	if mb.button_index == MOUSE_BUTTON_WHEEL_UP:
-		if target_zoom >= GAMEPLAY_ZOOM_PRECISION_CAP - 0.02:
-			target_zoom = GAMEPLAY_ZOOM_MAX
+		if target_zoom >= GAMEPLAY_ZOOM_OTS - 0.05:
+			target_zoom = GAMEPLAY_ZOOM_FP
+			_last_action_zoom = GAMEPLAY_ZOOM_FP
+		elif target_zoom >= GAMEPLAY_ZOOM_PRECISION_CAP - 0.02:
+			target_zoom = GAMEPLAY_ZOOM_OTS
+			_last_action_zoom = GAMEPLAY_ZOOM_OTS
 		else:
 			target_zoom = minf(GAMEPLAY_ZOOM_PRECISION_CAP, target_zoom + 0.10)
+			_last_iso_zoom = target_zoom
 		_apply_camera_zoom()
 		return
 	elif mb.button_index == MOUSE_BUTTON_WHEEL_DOWN:
-		if target_zoom > 2.20:
+		if target_zoom > 2.90:
+			target_zoom = GAMEPLAY_ZOOM_OTS
+			_last_action_zoom = GAMEPLAY_ZOOM_OTS
+		elif target_zoom > 2.20:
 			target_zoom = GAMEPLAY_ZOOM_PRECISION_CAP
+			_last_iso_zoom = GAMEPLAY_ZOOM_PRECISION_CAP
 		else:
 			target_zoom = maxf(GAMEPLAY_ZOOM_MIN, target_zoom - 0.10)
+			_last_iso_zoom = target_zoom
 		_apply_camera_zoom()
 		return
 
@@ -2473,18 +2492,37 @@ func _cycle_gameplay_zoom_preset() -> void:
 	var mode_tag: String = ""
 	if target_zoom < 1.32:
 		target_zoom = float(GAMEPLAY_ZOOM_PRESETS[1])
+		_last_iso_zoom = target_zoom
 		mode_tag = "BALANCED"
 	elif target_zoom < 1.66:
 		target_zoom = float(GAMEPLAY_ZOOM_PRESETS[2])
+		_last_iso_zoom = target_zoom
 		mode_tag = "PRECISION"
 	elif target_zoom < 2.20:
 		target_zoom = float(GAMEPLAY_ZOOM_PRESETS[3])
-		mode_tag = "HEROIC OTS"
+		_last_action_zoom = target_zoom
+		mode_tag = "3RD-PERSON OTS"
+	elif target_zoom < 2.90:
+		target_zoom = float(GAMEPLAY_ZOOM_PRESETS[4])
+		_last_action_zoom = target_zoom
+		mode_tag = "FIRST-PERSON"
 	else:
 		target_zoom = float(GAMEPLAY_ZOOM_PRESETS[0])
+		_last_iso_zoom = target_zoom
 		mode_tag = "TACTICAL"
 	_apply_camera_zoom()
-	_log("🔍 Camera Zoom: %s %d%% (Mouse Wheel or Z)" % [mode_tag, int(round(target_zoom * 100.0))])
+	_log("🔍 Camera Zoom: %s %d%% (Mouse Wheel, Z, or V)" % [mode_tag, int(round(target_zoom * 100.0))])
+
+func _toggle_action_tactical_view() -> void:
+	if target_zoom > 2.20:
+		_last_action_zoom = target_zoom
+		target_zoom = clampf(_last_iso_zoom, GAMEPLAY_ZOOM_MIN, GAMEPLAY_ZOOM_PRECISION_CAP)
+	else:
+		_last_iso_zoom = target_zoom
+		target_zoom = clampf(_last_action_zoom, GAMEPLAY_ZOOM_OTS, GAMEPLAY_ZOOM_FP)
+	var mode_tag: String = "FIRST-PERSON" if target_zoom > 2.90 else ("OTS" if target_zoom > 2.20 else "TACTICAL")
+	_apply_camera_zoom()
+	_log("🎥 Camera View: %s %d%% (V to toggle, Wheel/Z to step)" % [mode_tag, int(round(target_zoom * 100.0))])
 
 func _should_auto_load_visual_settings() -> bool:
 	if DisplayServer.get_name() == "headless":

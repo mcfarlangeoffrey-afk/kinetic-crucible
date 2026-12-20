@@ -1891,6 +1891,77 @@ func _step_forge_piston(ob: Dictionary, sim_dt: float) -> void:
 					if not p_pr_p: m.begin_env_autonomous()
 					m.elemental.ignite_oil_cask_fuse(e)
 					if not p_pr_p: m.end_env_autonomous()
+			# Push surviving actors cleanly outside the lowered piston head (<= 22 px -> 30 px).
+			var push_dirs: Array[Vector2] = [
+				Vector2(1.0, 0.0),
+				Vector2(-1.0, 0.0),
+				Vector2(0.0, 1.0),
+				Vector2(0.0, -1.0),
+			]
+			var diag_dirs: Array[Vector2] = [
+				Vector2(1.0, 1.0).normalized(),
+				Vector2(1.0, -1.0).normalized(),
+				Vector2(-1.0, 1.0).normalized(),
+				Vector2(-1.0, -1.0).normalized(),
+			]
+			for e_pc in m.entities:
+				if int(e_pc.get("hp", 0)) <= 0 or bool(e_pc.get("dead_handled", false)):
+					continue
+				var ek_pc: String = str(e_pc.get("kind", ""))
+				if ek_pc != "PLAYER" and ek_pc != "MONSTER":
+					continue
+				var ew_pc: Vector2 = e_pc.get("wpos", _tile_center(e_pc.get("pos", Vector2i(-99, -99)))) as Vector2
+				if ew_pc.distance_squared_to(op_w) > 22.0 * 22.0:
+					continue
+				var d_pc: Vector2 = ew_pc - op_w
+				var pref_pc: Vector2 = d_pc.normalized() if d_pc.length_squared() > 0.01 else Vector2(1.0, 0.0)
+				var chosen_ok: bool = false
+				var best_w_pc: Vector2 = ew_pc
+				var best_t_pc: Vector2i = e_pc.get("pos", op) as Vector2i
+				if d_pc.length_squared() > 0.01:
+					var rad_w: Vector2 = op_w + pref_pc * 30.0
+					var rad_t := Vector2i(int(floor(rad_w.x / TILE_SIZE)), int(floor(rad_w.y / TILE_SIZE)))
+					if rad_t != op and rad_t.x >= 0 and rad_t.y >= 0 and rad_t.x < m.map_w and rad_t.y < m.map_h and not m.walls.has(rad_t) and not m.chasms.has(rad_t) and not (m.doors.has(rad_t) and not bool(m.doors[rad_t].get("open", false))):
+						best_w_pc = rad_w
+						best_t_pc = rad_t
+						chosen_ok = true
+				if not chosen_ok:
+					var best_dot: float = -2.0
+					for pd_c in push_dirs:
+						var cw_c: Vector2 = op_w + pd_c * 30.0
+						var ct_c := Vector2i(int(floor(cw_c.x / TILE_SIZE)), int(floor(cw_c.y / TILE_SIZE)))
+						if ct_c.x < 0 or ct_c.y < 0 or ct_c.x >= m.map_w or ct_c.y >= m.map_h:
+							continue
+						if m.walls.has(ct_c) or m.chasms.has(ct_c):
+							continue
+						if m.doors.has(ct_c) and not bool(m.doors[ct_c].get("open", false)):
+							continue
+						var dot_c: float = pd_c.dot(pref_pc)
+						if dot_c > best_dot:
+							best_dot = dot_c
+							best_w_pc = cw_c
+							best_t_pc = ct_c
+							chosen_ok = true
+				if not chosen_ok:
+					var best_dot_d: float = -2.0
+					for dd_c in diag_dirs:
+						var cw_d: Vector2 = op_w + dd_c * 30.0
+						var ct_d := Vector2i(int(floor(cw_d.x / TILE_SIZE)), int(floor(cw_d.y / TILE_SIZE)))
+						if ct_d.x < 0 or ct_d.y < 0 or ct_d.x >= m.map_w or ct_d.y >= m.map_h:
+							continue
+						if m.walls.has(ct_d) or m.chasms.has(ct_d):
+							continue
+						if m.doors.has(ct_d) and not bool(m.doors[ct_d].get("open", false)):
+							continue
+						var dot_d: float = dd_c.dot(pref_pc)
+						if dot_d > best_dot_d:
+							best_dot_d = dot_d
+							best_w_pc = cw_d
+							best_t_pc = ct_d
+							chosen_ok = true
+				if chosen_ok:
+					e_pc["wpos"] = best_w_pc
+					e_pc["pos"] = best_t_pc
 		else:
 			var cur_rt_a: float = float(ob.get("_piston_rebound_t", -1.0))
 			ob["_piston_warn_t"] = 1.0 if (cur_rt_a >= 0.0 and cur_rt_a < 0.08) else 0.0

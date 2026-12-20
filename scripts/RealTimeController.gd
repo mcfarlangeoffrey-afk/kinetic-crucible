@@ -160,6 +160,11 @@ var _lmb_sweet_glint_emitted: bool = false
 var _inertia_super_glint_emitted: bool = false
 var _inertia_trail_cd: float = 0.0
 var _charge_coil_loop_active: bool = false
+var _fp_swing_t: float = 0.0
+var _fp_swing_dur: float = 0.24
+var _fp_swing_dir: float = 1.0
+var _fp_swing_heavy: bool = false
+var _fp_parry_flash_t: float = 0.0
 var player_arc_height_z: float = 0.0     # 3D parabolic jump height (Universal Jump & Nyx Vault-Kick)
 var player_arc_vel_z: float = 0.0
 var jump_takeoff_deck_z: float = 0.0     # Deck elevation (m) at Space Jump takeoff (0.0 from floor, 0.42 from SAW_TRACK)
@@ -248,6 +253,56 @@ func get_precision_jump_preview() -> Dictionary:
 
 func is_near_moving_platform_or_chasm() -> bool:
 	return _near_platform_or_chasm
+
+func get_fp_weapon_state() -> Dictionary:
+	var ch01: float = clampf((lmb_charge_t - 0.16) / 0.26, 0.0, 1.0) if lmb_charging else 0.0
+	var is_sw: bool = (lmb_charging and lmb_charge_t >= 0.42 and lmb_charge_t <= 0.62)
+	var move01: float = 0.0
+	if m != null and not m.player_ent.is_empty() and not is_player_airborne():
+		var pvel: Vector2 = m.player_ent.get("vel", Vector2.ZERO)
+		move01 = clampf(pvel.length() / maxf(PLAYER_SPEED, 1.0), 0.0, 1.0)
+	return {
+		"hero_id": _get_active_hero_id(),
+		"swing_t": _fp_swing_t,
+		"swing_dur": _fp_swing_dur,
+		"swing_dir": _fp_swing_dir,
+		"swing_heavy": _fp_swing_heavy,
+		"charge_01": ch01,
+		"sweet_spot": is_sw,
+		"guard_active": guard_active,
+		"parry_flash_t": _fp_parry_flash_t,
+		"move_01": move01,
+	}
+
+func is_crosshair_on_target() -> bool:
+	if m == null or m.player_ent.is_empty() or int(m.player_ent.get("hp", 0)) <= 0:
+		return false
+	var pw: Vector2 = m.player_ent.get("wpos", _tile_center(m.player_ent["pos"]))
+	var pe: int = m._get_elev(m.player_ent["pos"])
+	var aim_n: Vector2 = aim_dir.normalized() if aim_dir.length_squared() > 0.001 else Vector2.RIGHT
+	var m_reach: float = float(_pstat("melee_reach", MELEE_REACH)) + 16.0
+	for ent in m.entities:
+		if ent == m.player_ent or int(ent.get("hp", 0)) <= 0 or ent.get("kind") != "MONSTER":
+			continue
+		if absi(pe - m._get_elev(ent["pos"])) >= 2:
+			continue
+		var ew: Vector2 = ent.get("wpos", _tile_center(ent["pos"]))
+		var er: float = _get_body_radius(ent)
+		var d_p: float = ew.distance_to(pw)
+		if d_p > m_reach + er:
+			continue
+		var to_e: Vector2 = ew - pw
+		var aligned: bool = (d_p < 18.0 or (to_e / maxf(d_p, 0.001)).dot(aim_n) >= 0.72)
+		var near_aim: bool = (ew.distance_to(aim_world) <= er + 28.0)
+		if (aligned or near_aim) and _has_world_los(pw, ew):
+			return true
+	var inter: Dictionary = _find_nearest_interactable()
+	if not inter.is_empty():
+		var iw: Vector2 = inter.get("wpos", _tile_center(inter.get("pos", Vector2i.ZERO)))
+		var di: float = iw.distance_to(pw)
+		if di <= 28.0 or iw.distance_to(aim_world) <= 44.0 or ((iw - pw) / maxf(di, 0.001)).dot(aim_n) >= 0.55:
+			return true
+	return false
 
 func _get_zoom_precision_factor() -> float:
 	if m != null and m.has_method("get_zoom_precision_factor"):
@@ -583,6 +638,7 @@ func _resolve_player_incoming_hit(
 	if parry_window_t > 0.0 and not is_unblockable and is_frontal:
 		parry_window_t = 0.0
 		_last_parry_riposte_t = 1.8
+		_fp_parry_flash_t = 0.28
 		var p_inertia: float = _add_inertia_burst(55.0, 0.85)
 		refund_focus(16.0)
 		m.combo.register_link("TIMED PARRY!")
@@ -834,6 +890,11 @@ func reset_floor_state() -> void:
 	_lmb_sweet_glint_emitted = false
 	_inertia_super_glint_emitted = false
 	_inertia_trail_cd = 0.0
+	_fp_swing_t = 0.0
+	_fp_swing_dur = 0.24
+	_fp_swing_dir = 1.0
+	_fp_swing_heavy = false
+	_fp_parry_flash_t = 0.0
 	player_arc_height_z = 0.0
 	player_arc_vel_z = 0.0
 	jump_takeoff_deck_z = 0.0
@@ -1374,6 +1435,10 @@ func step(real_dt: float) -> void:
 		_last_parry_riposte_t = maxf(0.0, _last_parry_riposte_t - real_dt)
 	if _ram_cleave_prime_t > 0.0:
 		_ram_cleave_prime_t = maxf(0.0, _ram_cleave_prime_t - real_dt)
+	if _fp_swing_t > 0.0:
+		_fp_swing_t = maxf(0.0, _fp_swing_t - real_dt)
+	if _fp_parry_flash_t > 0.0:
+		_fp_parry_flash_t = maxf(0.0, _fp_parry_flash_t - real_dt)
 
 	# 2) Cooldowns & pair-collision debounce timers (jump_cd ticks only while grounded -> zero bunnyhop!)
 	if not is_player_airborne():
@@ -1416,7 +1481,16 @@ func step(real_dt: float) -> void:
 		if ots_cap_aim:
 			var yr_ca: float = deg_to_rad(float(m.diorama_3d.get("_cam_yaw_deg")))
 			aim_dir = Vector2(-sin(yr_ca), -cos(yr_ca))
-			aim_world = p_wpos + aim_dir * 120.0
+			var hit_w_ca: Vector2 = p_wpos + aim_dir * 160.0
+			if m.diorama_3d.cam3d != null and m.diorama_3d.cam3d.is_inside_tree():
+				var ray_hit_ca: Vector2 = m.diorama_3d.screen_to_sim_world(vp_sz_rt * 0.5, false)
+				if ray_hit_ca.is_finite():
+					var to_hit_ca: Vector2 = ray_hit_ca - p_wpos
+					if to_hit_ca.dot(aim_dir) > 16.0:
+						var hit_d_ca: float = to_hit_ca.length()
+						var clamped_d_ca: float = clampf(hit_d_ca, 40.0, 420.0)
+						hit_w_ca = p_wpos + (to_hit_ca / maxf(hit_d_ca, 0.001)) * clamped_d_ca
+			aim_world = hit_w_ca
 			m.last_move_dir = Vector2i(signi(int(round(aim_dir.x))), signi(int(round(aim_dir.y))))
 			if is_instance_valid(aim_reticle):
 				aim_reticle.visible = false
@@ -1452,6 +1526,7 @@ func step(real_dt: float) -> void:
 
 	# 7) Real-Time Hitman-Style Enemy AI & Live Windup Telegraphs
 	_step_enemies(sim_dt)
+	_resolve_all_actor_overlaps()
 	_rebuild_rt_telegraphs()
 
 	# 8) Conserved Real-Time Fluid, Fire, Gas & Hazard Heartbeat
@@ -2874,28 +2949,226 @@ func _move_body_with_tile_collision(ent: Dictionary, pos: Vector2, delta_v: Vect
 				if not _collides_world(ent, cur, align_x, rad, allow_chasm_cross, false):
 					cur = align_x
 
-	# Soft separation against solid props & living monsters (jumping does NOT phase through solid enemy torsos!)
-	if is_player or is_monster:
-		for other in m.entities:
-			if other == ent or int(other.get("hp", 0)) <= 0:
-				continue
-			if is_monster and other.get("kind") != "PROP":
-				continue
-			var ow: Vector2 = other.get("wpos", _tile_center(other["pos"]))
-			var orad: float = float(other.get("radius", 14.0))
-			var shrink: float = 2.0
-			if is_monster and not m._is_immovable(other):
-				shrink = 5.0
-			var min_d: float = rad + orad - shrink
-			var diff: Vector2 = cur - ow
-			var d_sq: float = diff.length_squared()
-			if d_sq > 0.01 and d_sq < min_d * min_d:
-				var d: float = sqrt(d_sq)
-				var push_out: Vector2 = (diff / d) * (min_d - d)
-				var pushed: Vector2 = cur + push_out
-				if not _collides_world(ent, cur, pushed, rad, allow_chasm_cross, false):
-					cur = pushed
+	# 2-pass hard separation against solid props, living actors & solid 3D decor (jumping does NOT phase through solid enemy torsos!)
+	if (is_player or is_monster) and not bool(ent.get("overpenetrate", false)) and not bool(ent.get("charge_active", false)):
+		var self_body_r: float = _get_body_radius(ent)
+		var hz_a: float = float(ent.get("height_z", 0.0))
+		var decor_cols: Array = []
+		if not allow_chasm_cross and m.diorama_3d != null and m.diorama_3d.has_method("get_solid_decor_colliders"):
+			decor_cols = m.diorama_3d.get_solid_decor_colliders()
+		for _sep_pass in range(2):
+			for other in m.entities:
+				if other == ent or int(other.get("hp", 0)) <= 0:
+					continue
+				if bool(other.get("overpenetrate", false)) or bool(other.get("charge_active", false)):
+					continue
+				if absf(hz_a - float(other.get("height_z", 0.0))) > 0.8:
+					continue
+				var okind: String = str(other.get("kind", ""))
+				if not (okind in ["PLAYER", "MONSTER", "PROP"]):
+					continue
+				var ow: Vector2 = other.get("wpos", _tile_center(other["pos"]))
+				if absf(cur.x - ow.x) > 72.0 or absf(cur.y - ow.y) > 72.0:
+					continue
+				var min_d: float = self_body_r + _get_body_radius(other) - (2.0 if (is_monster and okind == "MONSTER") else 0.0)
+				var diff: Vector2 = cur - ow
+				var d_sq: float = diff.length_squared()
+				if d_sq < min_d * min_d:
+					if _share_moving_platform(ent, cur, other, ow):
+						continue
+					var d: float = sqrt(d_sq)
+					var dir_sep: Vector2 = (diff / d) if d > 0.1 else Vector2(1.0, 0.0)
+					cur = _try_push_clear(ent, cur, dir_sep * (min_d - d), rad, allow_chasm_cross)
+			if not decor_cols.is_empty():
+				for dc_v in decor_cols:
+					var dc: Dictionary = dc_v
+					var dc_w: Vector2 = dc["wpos"]
+					if absf(cur.x - dc_w.x) >= 60.0 or absf(cur.y - dc_w.y) >= 60.0:
+						continue
+					var min_dc: float = self_body_r + float(dc.get("radius", 12.0))
+					var ddiff: Vector2 = cur - dc_w
+					var dd_sq: float = ddiff.length_squared()
+					if dd_sq < min_dc * min_dc:
+						var dd: float = sqrt(dd_sq)
+						var ddir: Vector2 = (ddiff / dd) if dd > 0.1 else Vector2(1.0, 0.0)
+						cur = _try_push_clear(ent, cur, ddir * (min_dc - dd), rad, allow_chasm_cross)
 	return cur
+
+func _get_body_radius(ent: Dictionary) -> float:
+	if int(ent.get("size_tiles", 1)) >= 2:
+		return 32.0
+	var kind_r: String = str(ent.get("kind", ""))
+	if kind_r == "PLAYER":
+		return 15.0
+	if kind_r == "MONSTER":
+		return 18.5 if str(ent.get("archetype", "")) in ["FOUNDRY_BRUTE", "BOSS"] else 15.0
+	if kind_r == "PROP":
+		match str(ent.get("prop_kind", "")):
+			"SHRINE", "CRUMBLING_PILLAR":
+				return 19.0
+			"BOULDER":
+				return 18.0
+			"FORGE_ANVIL":
+				return 17.0
+			"BRAZIER", "OIL_CASK", "PRISM", "ARC_PYLON":
+				return 15.5
+			_:
+				return 14.5
+	return float(ent.get("radius", 14.5))
+
+func _share_moving_platform(a: Dictionary, aw: Vector2, b: Dictionary, bw: Vector2) -> bool:
+	var ap: String = str(a.get("platform_id", ""))
+	var bp: String = str(b.get("platform_id", ""))
+	if ap != "" and ap == bp:
+		return true
+	if m != null and m.obstacles_sys != null and m.obstacles_sys.has_method("get_rideable_platform_under"):
+		var a_y3: float = float(a.get("platform_base_y3", _elev_to_y3(m._get_elev(a.get("pos", _world_to_tile(aw))))))
+		var b_y3: float = float(b.get("platform_base_y3", _elev_to_y3(m._get_elev(b.get("pos", _world_to_tile(bw))))))
+		var pa: Dictionary = m.obstacles_sys.get_rideable_platform_under(aw, a_y3, 0.0, 0.0, ap, true)
+		if not pa.is_empty() and str(pa.get("kind", "")) in ["RAIL_SHUTTLE", "FORGE_HOIST"]:
+			var pb: Dictionary = m.obstacles_sys.get_rideable_platform_under(bw, b_y3, 0.0, 0.0, bp, true)
+			if not pb.is_empty() and str(pb.get("id", "")) == str(pa.get("id", "")):
+				return true
+	return false
+
+func _is_push_tile_safe(ent: Dictionary, cur: Vector2, cand: Vector2, allow_chasm_cross: bool) -> bool:
+	if allow_chasm_cross:
+		return true
+	var ctp: Vector2i = _world_to_tile(cand)
+	if not _is_tile_chasm_or_dyn(ctp):
+		return true
+	if m.obstacles_sys != null and m.obstacles_sys.has_method("is_point_on_rideable_platform"):
+		var cur_pid: String = str(ent.get("platform_id", ""))
+		var cur_y3: float = _elev_to_y3(m._get_elev(_world_to_tile(cur)))
+		if cur_pid != "" and m.obstacles_sys.has_method("get_platform_by_id"):
+			var ep: Dictionary = m.obstacles_sys.get_platform_by_id(cur_pid)
+			if not ep.is_empty():
+				cur_y3 = float(ep.get("plat_base_y3", cur_y3))
+		if m.obstacles_sys.is_point_on_rideable_platform(cand, cur_y3, false):
+			return true
+	return false
+
+func _try_push_clear(ent: Dictionary, cur: Vector2, push_out: Vector2, rad: float, allow_chasm_cross: bool) -> Vector2:
+	if push_out.length_squared() < 0.0001:
+		return cur
+	var cands: Array[Vector2] = [
+		cur + push_out,
+		Vector2(cur.x + push_out.x, cur.y),
+		Vector2(cur.x, cur.y + push_out.y),
+	]
+	for cand in cands:
+		if cand.distance_squared_to(cur) < 0.0001:
+			continue
+		if _is_push_tile_safe(ent, cur, cand, allow_chasm_cross) and not _collides_world(ent, cur, cand, rad, allow_chasm_cross, false):
+			return cand
+	return cur
+
+func _resolve_all_actor_overlaps() -> void:
+	if m == null:
+		return
+	var actors: Array[Dictionary] = []
+	for e in m.entities:
+		if int(e.get("hp", 0)) <= 0:
+			continue
+		var ek: String = str(e.get("kind", ""))
+		if ek != "PLAYER" and ek != "MONSTER":
+			continue
+		if bool(e.get("charge_active", false)) or bool(e.get("overpenetrate", false)):
+			continue
+		if float(e.get("height_z", 0.0)) > 0.6:
+			continue
+		if ek == "PLAYER" and flume_ride_active:
+			continue
+		actors.append(e)
+	var n: int = actors.size()
+	if n < 2:
+		return
+	for _iter in range(2):
+		for i in range(n):
+			var a: Dictionary = actors[i]
+			var aw: Vector2 = a.get("wpos", _tile_center(a["pos"]))
+			var ea: int = m._get_elev(a["pos"])
+			var ra_body: float = _get_body_radius(a)
+			var ra_wall: float = float(a.get("radius", 14.0))
+			var a_is_mon: bool = (str(a.get("kind", "")) == "MONSTER")
+			for j in range(i + 1, n):
+				var b: Dictionary = actors[j]
+				var bw: Vector2 = b.get("wpos", _tile_center(b["pos"]))
+				if absf(aw.x - bw.x) > 72.0 or absf(aw.y - bw.y) > 72.0:
+					continue
+				if absi(ea - m._get_elev(b["pos"])) >= 2:
+					continue
+				var b_is_mon: bool = (str(b.get("kind", "")) == "MONSTER")
+				var min_d: float = ra_body + _get_body_radius(b) - (2.0 if (a_is_mon and b_is_mon) else 0.0)
+				var diff: Vector2 = bw - aw
+				var d_sq: float = diff.length_squared()
+				if d_sq >= min_d * min_d:
+					continue
+				if _share_moving_platform(a, aw, b, bw):
+					continue
+				var d: float = sqrt(d_sq)
+				var dir_ab: Vector2
+				if d > 0.1:
+					dir_ab = diff / d
+				else:
+					var ang: float = float((i * 7 + j * 13) % 8) * (PI * 0.25)
+					dir_ab = Vector2(cos(ang), sin(ang))
+				var overlap: float = min_d - d
+				var half_push: Vector2 = dir_ab * (overlap * 0.5)
+				var rb_wall: float = float(b.get("radius", 14.0))
+				var na: Vector2 = _try_push_clear(a, aw, -half_push, ra_wall, false)
+				var nb: Vector2 = _try_push_clear(b, bw, half_push, rb_wall, false)
+				var moved_a: float = na.distance_to(aw)
+				var moved_b: float = nb.distance_to(bw)
+				if moved_a < 0.01 and moved_b < overlap - 0.1:
+					nb = _try_push_clear(b, bw, dir_ab * overlap, rb_wall, false)
+				elif moved_b < 0.01 and moved_a < overlap - 0.1:
+					na = _try_push_clear(a, aw, -dir_ab * overlap, ra_wall, false)
+				else:
+					var rem_d: float = nb.distance_to(na)
+					if rem_d < min_d - 0.1:
+						var rem: float = min_d - rem_d
+						if moved_a < overlap * 0.45:
+							nb = _try_push_clear(b, nb, dir_ab * rem, rb_wall, false)
+						elif moved_b < overlap * 0.45:
+							na = _try_push_clear(a, na, -dir_ab * rem, ra_wall, false)
+				if na.distance_squared_to(aw) >= 0.0001:
+					a["wpos"] = na
+					var nat: Vector2i = _world_to_tile(na)
+					if nat != a["pos"] and _is_push_tile_safe(a, aw, na, false):
+						a["pos"] = nat
+					aw = na
+					ea = m._get_elev(a["pos"])
+				if nb.distance_squared_to(bw) >= 0.0001:
+					b["wpos"] = nb
+					var nbt: Vector2i = _world_to_tile(nb)
+					if nbt != b["pos"] and _is_push_tile_safe(b, bw, nb, false):
+						b["pos"] = nbt
+
+func nudge_actors_from_door(door_tile: Vector2i) -> void:
+	if m == null:
+		return
+	var dc: Vector2 = _tile_center(door_tile)
+	var wall_x: int = int(m.walls.has(door_tile + Vector2i(-1, 0))) + int(m.walls.has(door_tile + Vector2i(1, 0)))
+	var wall_y: int = int(m.walls.has(door_tile + Vector2i(0, -1))) + int(m.walls.has(door_tile + Vector2i(0, 1)))
+	var perp: Vector2 = Vector2(0.0, 1.0) if wall_x >= wall_y else Vector2(1.0, 0.0)
+	for ent in m.entities:
+		if int(ent.get("hp", 0)) <= 0 or not (str(ent.get("kind", "")) in ["PLAYER", "MONSTER"]):
+			continue
+		var ew: Vector2 = ent.get("wpos", _tile_center(ent["pos"]))
+		var diff: Vector2 = ew - dc
+		if diff.length_squared() > 22.0 * 22.0:
+			continue
+		var sgn: float = 1.0 if diff.dot(perp) >= 0.0 else -1.0
+		var rad: float = float(ent.get("radius", 14.0))
+		var cand: Vector2 = _try_push_clear(ent, ew, perp * (sgn * 14.0), rad, false)
+		if cand.distance_squared_to(ew) < 0.01:
+			cand = _try_push_clear(ent, ew, perp * (-sgn * 14.0), rad, false)
+		if cand.distance_squared_to(ew) >= 0.01:
+			ent["wpos"] = cand
+			var nt: Vector2i = _world_to_tile(cand)
+			if nt != ent["pos"] and _is_push_tile_safe(ent, ew, cand, false):
+				ent["pos"] = nt
 
 func _dist_sq_point_to_tile(pt: Vector2, tp: Vector2i) -> float:
 	var rx0: float = float(tp.x) * TILE_SIZE
@@ -4483,11 +4756,26 @@ func _check_kinetic_entity_collisions(ent: Dictionary, cur_force: int, is_boulde
 	var m1: float = get_entity_mass(ent)
 
 	for other in m.entities.duplicate():
-		if other == ent or int(other.get("hp", 0)) <= 0 or other.get("kind") == "PLAYER":
+		if other == ent or int(other.get("hp", 0)) <= 0:
 			continue
 		if not other.has("wpos"):
 			init_entity(other)
 		var ow: Vector2 = other["wpos"]
+		if other.get("kind") == "PLAYER":
+			if (is_boulder or is_cask) and float(ent.get("height_z", 0.0)) <= 0.6 and float(other.get("height_z", 0.0)) <= 0.6:
+				var min_dp: float = _get_body_radius(ent) + 15.0
+				var dp_sq: float = ew.distance_squared_to(ow)
+				if dp_sq < min_dp * min_dp and not _share_moving_platform(ent, ew, other, ow):
+					var dp: float = sqrt(dp_sq)
+					var n_pl: Vector2 = ((ow - ew) / dp) if dp > 0.1 else Vector2(1.0, 0.0)
+					var p_rad_w: float = float(other.get("radius", 11.0))
+					var p_new: Vector2 = _try_push_clear(other, ow, n_pl * (min_dp - dp), p_rad_w, false)
+					if p_new.distance_squared_to(ow) >= 0.0001:
+						other["wpos"] = p_new
+						var pnt: Vector2i = _world_to_tile(p_new)
+						if pnt != other["pos"] and _is_push_tile_safe(other, ow, p_new, false):
+							other["pos"] = pnt
+			continue
 		var orad: float = float(other.get("radius", 14.0))
 		var min_d: float = erad + orad
 		var dist_sq: float = ew.distance_squared_to(ow)
@@ -4497,6 +4785,33 @@ func _check_kinetic_entity_collisions(ent: Dictionary, cur_force: int, is_boulde
 		var oid: String = str(other.get("id", ""))
 		var pair_key: String = ("%s|%s" % [eid, oid]) if eid < oid else ("%s|%s" % [oid, eid])
 		if pair_hit_cd.has(pair_key):
+			if not bool(ent.get("overpenetrate", false)) and not bool(ent.get("charge_active", false)) and not bool(other.get("overpenetrate", false)) and not bool(other.get("charge_active", false)) and not (is_boulder and other.get("kind") == "MONSTER") and absf(float(ent.get("height_z", 0.0)) - float(other.get("height_z", 0.0))) <= 0.8:
+				var sep_d: float = sqrt(dist_sq)
+				var sep_n: Vector2 = ((ow - ew) / sep_d) if sep_d > 0.1 else Vector2(1.0, 0.0)
+				var sep_ov: float = min_d - sep_d
+				if sep_ov > 0.05:
+					if m._is_immovable(other):
+						var e_push: Vector2 = _try_push_clear(ent, ew, -sep_n * sep_ov, erad, false)
+						if e_push.distance_squared_to(ew) >= 0.0001:
+							ent["wpos"] = e_push
+							var ent_nt: Vector2i = _world_to_tile(e_push)
+							if ent_nt != ent["pos"] and _is_push_tile_safe(ent, ew, e_push, false):
+								ent["pos"] = ent_nt
+							ew = e_push
+					else:
+						var o_push: Vector2 = _try_push_clear(other, ow, sep_n * (sep_ov * 0.5), orad, false)
+						var e_push2: Vector2 = _try_push_clear(ent, ew, -sep_n * (sep_ov * 0.5), erad, false)
+						if o_push.distance_squared_to(ow) >= 0.0001:
+							other["wpos"] = o_push
+							var oth_nt: Vector2i = _world_to_tile(o_push)
+							if oth_nt != other["pos"] and _is_push_tile_safe(other, ow, o_push, false):
+								other["pos"] = oth_nt
+						if e_push2.distance_squared_to(ew) >= 0.0001:
+							ent["wpos"] = e_push2
+							var ent_nt2: Vector2i = _world_to_tile(e_push2)
+							if ent_nt2 != ent["pos"] and _is_push_tile_safe(ent, ew, e_push2, false):
+								ent["pos"] = ent_nt2
+							ew = e_push2
 			continue
 		pair_hit_cd[pair_key] = 0.24
 
@@ -5427,6 +5742,9 @@ func trigger_charged_heavy(is_sweet_spot: bool = false) -> void:
 	var atk_mult_h: float = float(atk_foot_h.get("atk_mult", 1.0))
 	var rec_mult_h: float = float(atk_foot_h.get("rec_mult", 1.0))
 	melee_cd = hero_m_cd * (1.15 if is_sweet_spot else 1.28) * rec_mult_h
+	_fp_swing_heavy = true
+	_fp_swing_dur = 0.34
+	_fp_swing_t = _fp_swing_dur
 
 	# Consume Physical Inertia Burst for charged heavy lunge!
 	var pi_res: Dictionary = {}
@@ -5655,6 +5973,10 @@ func trigger_melee() -> void:
 	var rec_mult_m: float = float(atk_foot_m.get("rec_mult", 1.0))
 	var recoil_px_m: float = float(atk_foot_m.get("recoil_px", 0.0))
 	melee_cd = hero_m_cd * rec_mult_m
+	_fp_swing_heavy = false
+	_fp_swing_dir = -_fp_swing_dir
+	_fp_swing_dur = 0.24
+	_fp_swing_t = _fp_swing_dur
 	var pw: Vector2 = p.get("wpos", _tile_center(p["pos"]))
 	if recoil_px_m > 0.0:
 		p["vel"] = (p.get("vel", Vector2.ZERO) as Vector2) - aim_dir * recoil_px_m
@@ -5698,6 +6020,7 @@ func trigger_melee() -> void:
 				proj["owner_kind"] = "PLAYER"
 				_sync_projectile_stasis_arrow(proj)
 				parried_any = true
+				_fp_parry_flash_t = 0.28
 				m.sfx.play_at("stasis_tick", pr_w, -6.5, minf(1.30, 1.0 + float(sh_p) * 0.10), true)
 				m._spawn_hit_sparks(_world_to_tile(pr_w), Color("#fbbf24"), 12)
 				m._spawn_popup(_world_to_tile(pr_w), "RAILGUN ×%d!" % sh_p, Color("#fbbf24"))
@@ -5710,6 +6033,7 @@ func trigger_melee() -> void:
 			var tti: float = pr_dist / pr_speed
 			var pp_res: Dictionary = footsies.evaluate_perfect_parry("PROJECTILE", tti) if footsies != null else {}
 			parried_any = true
+			_fp_parry_flash_t = 0.28
 			if bool(pp_res.get("is_perfect", false)):
 				perfect_parry_any = true
 				if bool(pp_res.get("reset_cd", false)):
@@ -5763,6 +6087,7 @@ func trigger_melee() -> void:
 				m._spawn_popup(_world_to_tile(pr_w), "☀ SOLAR RIPOSTE!" if m_quirk == "SOLAR_RIPOSTE" else "⚔ PARRIED!", Color("#fde047") if m_quirk == "SOLAR_RIPOSTE" else Color("#38bdf8"))
 	if m.obstacles_sys != null and m.obstacles_sys.try_parry_saw(pw, aim_dir, hero_m_reach):
 		parried_any = true
+		_fp_parry_flash_t = 0.28
 	# Melee strike on Foundry interactive levers (BELLOWS_DAMPER -> Over-Stoke, SLAG_SLUICE -> Pour, FORGE_HOIST -> Snap-Latch!)
 	if m.obstacles_sys != null and m.obstacles_sys.has_method("find_interactive_obstacle_near"):
 		var melee_ob: Dictionary = m.obstacles_sys.find_interactive_obstacle_near(pw + aim_dir * (hero_m_reach * 0.55), hero_m_reach * 0.72)
@@ -5826,6 +6151,7 @@ func trigger_melee() -> void:
 				if bool(clash_res.get("is_perfect", false)):
 					hit_any = true
 					clash_parried_any = true
+					_fp_parry_flash_t = 0.28
 					if bool(clash_res.get("reset_cd", false)):
 						perfect_parry_reset_cd = true
 					var c_chain: int = int(clash_res.get("chain_count", 1))

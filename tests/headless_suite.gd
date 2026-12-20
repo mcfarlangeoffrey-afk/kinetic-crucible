@@ -18364,6 +18364,8 @@ func _run_30af_and_finish(arch_scn: PackedScene, failures: int) -> void:
 		var am_rt_bak: bool = ma.realtime_mode
 		var am_mm_bak: bool = ma.is_map_maker_mode
 		var am_tz_bak: float = ma.target_zoom
+		var am_li_bak: float = float(ma._last_iso_zoom)
+		var am_la_bak: float = float(ma._last_action_zoom)
 		var am_cz_bak: Vector2 = ma.cam.zoom if ma.cam != null else Vector2(1.48, 1.48)
 		var am_sz_bak: bool = bool(ma.smart_zoom_enabled)
 		var am_rm_bak: bool = bool(ma.reduced_motion_enabled)
@@ -18371,6 +18373,7 @@ func _run_30af_and_finish(arch_scn: PackedScene, failures: int) -> void:
 		var am_mv_bak: bool = ma.modal_overlay.visible if ma.modal_overlay != null else false
 		var am_d3: Diorama3DRenderer = ma.diorama_3d
 		var am_d3_act_bak: bool = am_d3.active if am_d3 != null else false
+		var am_near_bak: float = am_d3.cam3d.near if (am_d3 != null and am_d3.cam3d != null) else 0.6
 		var am_mm_ed_bak: bool = ma.map_maker.is_editing if ma.map_maker != null else false
 		var am_foc_bak: bool = ma.realtime.focus_active if ma.realtime != null else false
 		var am_ad_bak: Vector2 = ma.realtime.aim_dir if ma.realtime != null else Vector2.RIGHT
@@ -18401,9 +18404,9 @@ func _run_30af_and_finish(arch_scn: PackedScene, failures: int) -> void:
 
 		var am_pe_bak: Dictionary = ma.player_ent.duplicate(true)
 
-		# (a) Zoom bounds, presets, precision factor & Map Maker Edit wide zoom
-		if not is_equal_approx(ma.GAMEPLAY_ZOOM_MIN, 1.12) or not is_equal_approx(ma.GAMEPLAY_ZOOM_DEFAULT, 1.48) or not is_equal_approx(ma.GAMEPLAY_ZOOM_PRECISION_CAP, 1.96) or not is_equal_approx(ma.GAMEPLAY_ZOOM_MAX, 2.65):
-			am1_bad.append("bounds=%.2f/%.2f/%.2f/%.2f" % [ma.GAMEPLAY_ZOOM_MIN, ma.GAMEPLAY_ZOOM_DEFAULT, ma.GAMEPLAY_ZOOM_PRECISION_CAP, ma.GAMEPLAY_ZOOM_MAX])
+		# (a) Zoom bounds, 5-step presets, [V] Action<->Tactical toggle, precision factor & Map Maker Edit wide zoom
+		if not is_equal_approx(ma.GAMEPLAY_ZOOM_MIN, 1.12) or not is_equal_approx(ma.GAMEPLAY_ZOOM_DEFAULT, 1.48) or not is_equal_approx(ma.GAMEPLAY_ZOOM_PRECISION_CAP, 1.96) or not is_equal_approx(ma.GAMEPLAY_ZOOM_OTS, 2.65) or not is_equal_approx(ma.GAMEPLAY_ZOOM_FP, 3.20) or not is_equal_approx(ma.GAMEPLAY_ZOOM_MAX, 3.20):
+			am1_bad.append("bounds=%.2f/%.2f/%.2f/%.2f/%.2f/%.2f" % [ma.GAMEPLAY_ZOOM_MIN, ma.GAMEPLAY_ZOOM_DEFAULT, ma.GAMEPLAY_ZOOM_PRECISION_CAP, ma.GAMEPLAY_ZOOM_OTS, ma.GAMEPLAY_ZOOM_FP, ma.GAMEPLAY_ZOOM_MAX])
 		ma.target_zoom = 1.16
 		ma._cycle_gameplay_zoom_preset()
 		var am_p1: float = ma.target_zoom
@@ -18413,8 +18416,24 @@ func _run_30af_and_finish(arch_scn: PackedScene, failures: int) -> void:
 		var am_p3: float = ma.target_zoom
 		ma._cycle_gameplay_zoom_preset()
 		var am_p4: float = ma.target_zoom
-		if not is_equal_approx(am_p1, 1.48) or not is_equal_approx(am_p2, 1.84) or not is_equal_approx(am_p3, 2.55) or not is_equal_approx(am_p4, 1.16):
-			am1_bad.append("presets=%.2f->%.2f->%.2f->%.2f" % [am_p1, am_p2, am_p3, am_p4])
+		ma._cycle_gameplay_zoom_preset()
+		var am_p5: float = ma.target_zoom
+		if not is_equal_approx(am_p1, 1.48) or not is_equal_approx(am_p2, 1.84) or not is_equal_approx(am_p3, 2.65) or not is_equal_approx(am_p4, 3.20) or not is_equal_approx(am_p5, 1.16):
+			am1_bad.append("presets=%.2f->%.2f->%.2f->%.2f->%.2f" % [am_p1, am_p2, am_p3, am_p4, am_p5])
+		ma.target_zoom = 1.48
+		ma._last_iso_zoom = 1.48
+		ma._last_action_zoom = 2.65
+		ma._toggle_action_tactical_view()
+		var am_v1: float = ma.target_zoom
+		ma._toggle_action_tactical_view()
+		var am_v2: float = ma.target_zoom
+		ma.target_zoom = 3.20
+		ma._toggle_action_tactical_view()
+		var am_v3: float = ma.target_zoom
+		ma._toggle_action_tactical_view()
+		var am_v4: float = ma.target_zoom
+		if not is_equal_approx(am_v1, 2.65) or not is_equal_approx(am_v2, 1.48) or not is_equal_approx(am_v3, 1.48) or not is_equal_approx(am_v4, 3.20):
+			am1_bad.append("v_toggle=%.2f->%.2f/%.2f->%.2f" % [am_v1, am_v2, am_v3, am_v4])
 		ma.cam.zoom = Vector2(1.12, 1.12)
 		var am_zf_lo: float = ma.get_zoom_precision_factor()
 		ma.cam.zoom = Vector2(1.48, 1.48)
@@ -18423,8 +18442,10 @@ func _run_30af_and_finish(arch_scn: PackedScene, failures: int) -> void:
 		var am_zf_hi: float = ma.get_zoom_precision_factor()
 		ma.cam.zoom = Vector2(2.65, 2.65)
 		var am_zf_ots: float = ma.get_zoom_precision_factor()
-		if not is_zero_approx(am_zf_lo) or not is_zero_approx(am_zf_def) or not is_equal_approx(am_zf_hi, 1.0) or not is_equal_approx(am_zf_ots, 1.0):
-			am1_bad.append("z_prec=%.3f/%.3f/%.3f/%.3f" % [am_zf_lo, am_zf_def, am_zf_hi, am_zf_ots])
+		ma.cam.zoom = Vector2(3.20, 3.20)
+		var am_zf_fp: float = ma.get_zoom_precision_factor()
+		if not is_zero_approx(am_zf_lo) or not is_zero_approx(am_zf_def) or not is_equal_approx(am_zf_hi, 1.0) or not is_equal_approx(am_zf_ots, 1.0) or not is_equal_approx(am_zf_fp, 1.0):
+			am1_bad.append("z_prec=%.3f/%.3f/%.3f/%.3f/%.3f" % [am_zf_lo, am_zf_def, am_zf_hi, am_zf_ots, am_zf_fp])
 		ma.is_map_maker_mode = true
 		ma.map_maker.is_editing = true
 		var am_mm_wide: float = am_d3._zoom_to_cam_dist(0.42) if am_d3 != null else 0.0
@@ -18497,7 +18518,7 @@ func _run_30af_and_finish(arch_scn: PackedScene, failures: int) -> void:
 				if absf(am_d3._cam_pitch_deg - am_exp_p) >= 0.25:
 					am1_bad.append("pitch_z%.2f=%.2f!=%.2f" % [am_zv, am_d3._cam_pitch_deg, am_exp_p])
 
-			# Band-3 Heroic OTS camera curve, ACT3_BREATH non-stomp, horizon raycast, ReducedMotion & shader guard
+			# Band-3 3rd-Person OTS (2.65) & True First-Person (3.20) checks, ACT3_BREATH non-stomp, ReducedMotion & shader guard
 			var am_d_265: float = am_d3._zoom_to_cam_dist(2.65)
 			if am_d_265 < 3.1 or am_d_265 > 4.2:
 				am1_bad.append("cam_dist_265=%.3f" % am_d_265)
@@ -18511,6 +18532,7 @@ func _run_30af_and_finish(arch_scn: PackedScene, failures: int) -> void:
 			am_d3._act3_breath_t = 0.0
 			ma.realtime.aim_dir = Vector2.RIGHT
 			ma.player_ent["vel"] = Vector2.ZERO
+			ma.player_ent["height_z"] = 0.0
 			ma.cam.zoom = Vector2(2.65, 2.65)
 			ma.target_zoom = 2.65
 			for _am_si in range(30):
@@ -18520,41 +18542,94 @@ func _run_30af_and_finish(arch_scn: PackedScene, failures: int) -> void:
 				am1_bad.append("ots_cam_h=%.3f" % (am_d3.cam3d.position.y - am_flat_hy))
 			if absf(am_d3._cam_pitch_deg - am_d3.CAM_OTS_PITCH_DEG) >= 0.35:
 				am1_bad.append("ots_pitch=%.2f!=%.2f" % [am_d3._cam_pitch_deg, am_d3.CAM_OTS_PITCH_DEG])
-			if absf(am_d3.cam3d.fov - am_d3.CAM_OTS_FOV_DEG) >= 0.4:
+			if absf(am_d3.cam3d.fov - 58.0) >= 0.4:
 				am1_bad.append("ots_fov=%.2f" % am_d3.cam3d.fov)
+			if am_d3.cam3d.near > 0.16:
+				am1_bad.append("ots_near=%.3f" % am_d3.cam3d.near)
 			if am_d3._cam_focus_3d.y < am_flat_hy + 1.35:
 				am1_bad.append("ots_focus_y=%.3f<%.3f" % [am_d3._cam_focus_3d.y, am_flat_hy + 1.35])
-			am_d3.trigger_act3_breath()
-			am_d3._step_living_fx(0.25)
-			am_d3._update_camera_3d(0.05)
-			if am_d3.cam3d.fov <= am_d3.CAM_OTS_FOV_DEG + 0.5:
-				am1_bad.append("ots_breath_peak_fov=%.2f" % am_d3.cam3d.fov)
-			for _am_bi in range(12):
-				am_d3._step_living_fx(0.1)
-				am_d3._update_camera_3d(0.1)
-			if absf(am_d3.cam3d.fov - am_d3.CAM_OTS_FOV_DEG) >= 0.4:
-				am1_bad.append("ots_breath_settle_fov=%.2f" % am_d3.cam3d.fov)
+			var am_wc_ots := am_d3._mats.get("wall_cathedral") as ShaderMaterial
+			if am_wc_ots == null or not is_zero_approx(float(am_wc_ots.get_shader_parameter("cutaway_enabled"))):
+				am1_bad.append("ots_cutaway=%s" % str(am_wc_ots.get_shader_parameter("cutaway_enabled") if am_wc_ots != null else null))
+			if am_d3._cam_fp_hide_hero:
+				am1_bad.append("ots_hide_hero")
+			if am_d3._fp_weapon_root != null:
+				am1_bad.append("ots_fp_wpn_not_lazy")
 			if am_d3.cam3d.is_inside_tree():
 				am_d3._update_camera_3d(0.05)
 				var am_hor: Vector2 = am_d3.screen_to_sim_world(Vector2(640.0, 4.0))
 				if not am_hor.is_finite() or am_hor.x <= am_flat_w.x + 100.0:
 					am1_bad.append("ots_horizon=%s_hero_x=%.1f" % [str(am_hor), am_flat_w.x])
+
+			# True First-Person (3.20)
+			var am_d_320: float = am_d3._zoom_to_cam_dist(3.20)
+			if am_d_320 > 0.05:
+				am1_bad.append("cam_dist_320=%.3f" % am_d_320)
+			ma.cam.zoom = Vector2(3.20, 3.20)
+			ma.target_zoom = 3.20
+			for _am_si in range(30):
+				am_d3._update_camera_3d(0.1)
+			if absf(am_d3.cam3d.fov - 72.0) >= 0.4:
+				am1_bad.append("fp_fov=%.2f" % am_d3.cam3d.fov)
+			if am_d3.cam3d.near > 0.14:
+				am1_bad.append("fp_near=%.3f" % am_d3.cam3d.near)
+			if not am_d3._cam_fp_hide_hero:
+				am1_bad.append("fp_hero_not_hidden")
+			if am_d3._fp_weapon_root == null:
+				am1_bad.append("fp_wpn_null")
+			var am_wc_fp := am_d3._mats.get("wall_cathedral") as ShaderMaterial
+			if am_wc_fp == null or not is_zero_approx(float(am_wc_fp.get_shader_parameter("cutaway_enabled"))):
+				am1_bad.append("fp_cutaway=%s" % str(am_wc_fp.get_shader_parameter("cutaway_enabled") if am_wc_fp != null else null))
+			am_d3.trigger_act3_breath()
+			am_d3._step_living_fx(0.25)
+			am_d3._update_camera_3d(0.05)
+			if am_d3.cam3d.fov <= 72.5:
+				am1_bad.append("fp_breath_peak_fov=%.2f" % am_d3.cam3d.fov)
+			for _am_bi in range(12):
+				am_d3._step_living_fx(0.1)
+				am_d3._update_camera_3d(0.1)
+			if absf(am_d3.cam3d.fov - 72.0) >= 0.4:
+				am1_bad.append("fp_breath_settle_fov=%.2f" % am_d3.cam3d.fov)
 			ma.reduced_motion_enabled = true
+			ma.player_ent["vel"] = Vector2(160.0, 0.0)
+			var am_bob_pre: float = am_d3._fp_bob_phase
 			am_d3._update_camera_3d(0.1)
 			if not is_zero_approx(am_d3._cam_ots_shoulder_x):
-				am1_bad.append("ots_rm_shoulder=%.3f" % am_d3._cam_ots_shoulder_x)
+				am1_bad.append("fp_rm_shoulder=%.3f" % am_d3._cam_ots_shoulder_x)
+			if not is_equal_approx(am_d3._fp_bob_phase, am_bob_pre) or absf(am_d3._cam_focus_3d.y - (am_flat_hy + am_d3.CAM_FP_EYE_H)) > 0.02:
+				am1_bad.append("fp_rm_bob(dphase=%.3f,fy=%.3f,want=%.3f)" % [am_d3._fp_bob_phase - am_bob_pre, am_d3._cam_focus_3d.y, am_flat_hy + am_d3.CAM_FP_EYE_H])
+			ma.player_ent["vel"] = Vector2.ZERO
 			ma.reduced_motion_enabled = false
 			for am_sh_path in ["res://shaders/diorama_3d_world_wall.gdshader", "res://shaders/diorama_3d_vault_arch.gdshader"]:
 				var am_sh_txt: String = FileAccess.get_file_as_string(am_sh_path)
 				if not am_sh_txt.contains("CAMERA_POSITION_WORLD.y - hero_world_pos.y) > 2.2"):
 					am1_bad.append("ots_sh_guard=%s" % am_sh_path.get_file())
+
+			# Return to 1.96 and verify cutaway, hero visibility & FP weapon hide restore cleanly
 			ma.cam.zoom = Vector2(1.96, 1.96)
 			ma.target_zoom = 1.96
-			am_d3._cam_base_fov_deg = am_d3.CAM_BASE_FOV_DEG
-			am_d3.cam3d.fov = am_d3.CAM_BASE_FOV_DEG
-			am_d3._cam_ots_shoulder_x = 0.0
 			am_d3._act3_breath_t = 0.0
 			am_d3._act3_breath_fov_applied = false
+			for _am_ri in range(25):
+				am_d3._update_camera_3d(0.1)
+			if am_d3._cam_fp_hide_hero:
+				am1_bad.append("ret196_hide_hero")
+			if am_d3._fp_weapon_root != null and am_d3._fp_weapon_root.visible:
+				am1_bad.append("ret196_fp_wpn_vis")
+			var am_wc_ret := am_d3._mats.get("wall_cathedral") as ShaderMaterial
+			if am_wc_ret == null or not is_equal_approx(float(am_wc_ret.get_shader_parameter("cutaway_enabled")), 1.0):
+				am1_bad.append("ret196_cutaway=%s" % str(am_wc_ret.get_shader_parameter("cutaway_enabled") if am_wc_ret != null else null))
+
+			am_d3._cam_base_fov_deg = am_d3.CAM_BASE_FOV_DEG
+			am_d3.cam3d.fov = am_d3.CAM_BASE_FOV_DEG
+			am_d3.cam3d.near = am_near_bak
+			am_d3._cam_ots_shoulder_x = 0.0
+			am_d3._cam_yaw_deg = 0.0
+			am_d3._cam_fp_active = false
+			am_d3._cam_fp_blend = 0.0
+			am_d3._cam_fp_hide_hero = false
+			am_d3._fp_bob_phase = 0.0
+			am_d3._last_cutaway_enabled = 1.0
 			am_d3._cam_breath_dist = 0.0
 			am_d3._cam_breath_pitch = 0.0
 			am_d3._cam_platform_dist = 0.0
@@ -18732,6 +18807,8 @@ func _run_30af_and_finish(arch_scn: PackedScene, failures: int) -> void:
 		if ma.map_maker != null:
 			ma.map_maker.is_editing = am_mm_ed_bak
 		ma.target_zoom = am_tz_bak
+		ma._last_iso_zoom = am_li_bak
+		ma._last_action_zoom = am_la_bak
 		if ma.cam != null:
 			ma.cam.zoom = am_cz_bak
 		ma.smart_zoom_enabled = am_sz_bak
@@ -18755,7 +18832,16 @@ func _run_30af_and_finish(arch_scn: PackedScene, failures: int) -> void:
 			am_d3._cam_base_fov_deg = am_d3.CAM_BASE_FOV_DEG
 			if am_d3.cam3d != null:
 				am_d3.cam3d.fov = am_d3.CAM_BASE_FOV_DEG
+				am_d3.cam3d.near = am_near_bak
 			am_d3._cam_ots_shoulder_x = 0.0
+			am_d3._cam_yaw_deg = 0.0
+			am_d3._cam_fp_active = false
+			am_d3._cam_fp_blend = 0.0
+			am_d3._cam_fp_hide_hero = false
+			am_d3._fp_bob_phase = 0.0
+			am_d3._last_cutaway_enabled = 1.0
+			if is_instance_valid(am_d3._fp_weapon_root):
+				am_d3._fp_weapon_root.visible = false
 			am_d3._act3_breath_t = 0.0
 			am_d3._act3_breath_fov_applied = false
 			am_d3.active = am_d3_act_bak
@@ -18765,7 +18851,7 @@ func _run_30af_and_finish(arch_scn: PackedScene, failures: int) -> void:
 
 		if not am1_bad.is_empty():
 			print("  [30am-1 dbg] bad=%s" % str(am1_bad))
-		failures += _assert_eq(am1_bad.is_empty(), true, "Gameplay Zoom Overhaul 30am-1: bounds/4-step presets/precision cap, 3D cam curve/pitch/Band-3 Heroic OTS/ACT3_BREATH non-stomp/horizon raycast/ReducedMotion/cutaway guard/smart ease-in/look-ahead, rim catch/hover jump/landing preview, SmartZoomCheck, SaveManager round-trip, MI=%d<=290, omni=%d<=10 & 488 PCM16/296 cues/0 raw fallback verified!" % [am_mi, am_omni])
+		failures += _assert_eq(am1_bad.is_empty(), true, "Gameplay Zoom Overhaul 30am-1: bounds/5-step presets/[V] toggle/precision cap, 3D cam curve/pitch/OTS 2.65 & FP 3.20/lazy viewmodel/cutaway toggle/ACT3_BREATH non-stomp/horizon raycast/ReducedMotion/shader guard/smart ease-in/look-ahead, rim catch/hover jump/landing preview, SmartZoomCheck, SaveManager round-trip, MI=%d<=290, omni=%d<=10 & 488 PCM16/296 cues/0 raw fallback verified!" % [am_mi, am_omni])
 
 		# ======================================================================
 		# 30an-1: Nano Banana V1 Phase 1 Assets, BC7 Imports, UI/3D Wiring & Ch. I Isolation
@@ -20517,6 +20603,429 @@ func _run_30af_and_finish(arch_scn: PackedScene, failures: int) -> void:
 		if not ap3_bad.is_empty():
 			print("  [30ap-3 dbg] bad=%s" % str(ap3_bad))
 		failures += _assert_eq(ap3_bad.is_empty(), true, "Foundry Campaign 4 30ap-3: FoundryWowVFX3D mi_count==2, MicroDrips/ChasmBats vr=0.0 & 0 in entities, brazier snuff moth scatter, 0 SceneTreeTimers & BC7+mips vista import verified!")
+
+		# ======================================================================
+		# Section 30aq: 3D Collision & Overlap Integrity
+		# ======================================================================
+		var aq1_bad: Array[String] = []
+		var aq_d3: Diorama3DRenderer = ma.diorama_3d
+		var aq_prev_active: bool = aq_d3.active if aq_d3 != null else false
+		var aq_prev_mm: bool = ma.is_map_maker_mode
+		var aq_prev_rt: bool = ma.realtime_mode
+		var aq_prev_depth: int = ma.depth
+		var aq_prev_biome: Dictionary = ma.current_biome.duplicate(true)
+		var aq_prev_ip: bool = bool(ma.intro_pan_active)
+		var aq_prev_mv: bool = ma.modal_overlay.visible if ma.modal_overlay != null else false
+		var aq_prev_rng_seed: int = ma.rng.seed
+		var aq_prev_pe: Dictionary = ma.player_ent.duplicate(true)
+
+		# (a) Load Ch. V Foundry cleanly for decor colliders, stockades, thralls, monster depenetration & wall-side prop slide
+		ma.selected_hero_idx = 0
+		ma.start_map_maker_mode("crucible_foundry_grand_01", true, true)
+		ma.realtime_mode = true
+		ma.intro_pan_active = false
+		if ma.modal_overlay != null:
+			ma.modal_overlay.visible = false
+		if aq_d3 != null:
+			aq_d3.active = true
+			for aq_pn in [aq_d3.level_root, aq_d3.clutter_root, aq_d3.chandeliers_root, aq_d3.obstacles_root, aq_d3.vfx_root]:
+				if aq_pn != null:
+					for aq_old in aq_pn.get_children():
+						aq_pn.remove_child(aq_old)
+						aq_old.free()
+			aq_d3.rebuild_for_current_floor()
+			aq_d3._sync_entities_3d(0.016)
+
+		var aq_f_dc: Array = aq_d3.get_solid_decor_colliders() if aq_d3 != null else []
+		if aq_f_dc.is_empty():
+			aq1_bad.append("foundry_decor_empty")
+		else:
+			var aq_f_bad_clr: int = 0
+			for aq_dc_v in aq_f_dc:
+				if aq_dc_v is Dictionary:
+					var aq_dc_w: Vector2 = (aq_dc_v as Dictionary).get("wpos", Vector2.ZERO) as Vector2
+					for aq_dt_v in ma.doors.keys():
+						if aq_dc_w.distance_to(ma._grid_to_world(aq_dt_v as Vector2i)) < float(ma.TILE_SIZE):
+							aq_f_bad_clr += 1
+					for aq_rt_v in ma.ramps.keys():
+						if aq_dc_w.distance_to(ma._grid_to_world(aq_rt_v as Vector2i)) < float(ma.TILE_SIZE):
+							aq_f_bad_clr += 1
+			if aq_f_bad_clr > 0:
+				aq1_bad.append("foundry_decor_door_ramp=%d" % aq_f_bad_clr)
+
+			var aq_pe_f_pos: Vector2i = ma.player_ent.get("pos", Vector2i.ZERO) as Vector2i
+			var aq_pe_f_wpos: Vector2 = ma.player_ent.get("wpos", Vector2.ZERO) as Vector2
+			var aq_pe_f_vel: Vector2 = ma.player_ent.get("vel", Vector2.ZERO) as Vector2
+			var aq_pe_f_hz: float = float(ma.player_ent.get("height_z", 0.0))
+			var aq_pe_f_pid: String = str(ma.player_ent.get("platform_id", ""))
+			var aq_p_rad_f: float = float(ma.player_ent.get("radius", 11.0))
+			var aq_f_pushed: bool = false
+			for aq_dc_v in aq_f_dc:
+				if not (aq_dc_v is Dictionary):
+					continue
+				var aq_dc := aq_dc_v as Dictionary
+				var aq_dc_w: Vector2 = aq_dc.get("wpos", Vector2.ZERO) as Vector2
+				var aq_dc_r: float = float(aq_dc.get("radius", 10.0))
+				for aq_dir in [Vector2i(1, 0), Vector2i(-1, 0), Vector2i(0, 1), Vector2i(0, -1)]:
+					var aq_app_w: Vector2 = aq_dc_w + Vector2(aq_dir) * (aq_dc_r + 18.0)
+					var aq_app_t: Vector2i = ma.realtime._world_to_tile(aq_app_w)
+					var aq_mid_t: Vector2i = ma.realtime._world_to_tile(aq_dc_w + Vector2(aq_dir) * (aq_dc_r + 4.0))
+					if aq_app_t.x < 1 or aq_app_t.y < 1 or aq_app_t.x >= ma.map_w - 1 or aq_app_t.y >= ma.map_h - 1:
+						continue
+					if ma.walls.has(aq_app_t) or ma.chasms.has(aq_app_t) or ma.doors.has(aq_app_t) or ma.ramps.has(aq_app_t):
+						continue
+					if ma.walls.has(aq_mid_t) or ma.chasms.has(aq_mid_t) or ma.doors.has(aq_mid_t):
+						continue
+					var aq_blocked_app: bool = false
+					for aq_odc_v in aq_f_dc:
+						if aq_odc_v is Dictionary and aq_odc_v != aq_dc:
+							var aq_odc := aq_odc_v as Dictionary
+							if aq_app_w.distance_to(aq_odc.get("wpos", Vector2.ZERO) as Vector2) < float(aq_odc.get("radius", 10.0)) + 22.0:
+								aq_blocked_app = true
+								break
+					if aq_blocked_app:
+						continue
+					for aq_ev in ma.entities:
+						if aq_ev is Dictionary and aq_ev != ma.player_ent and int((aq_ev as Dictionary).get("hp", 0)) > 0:
+							var aq_ew: Vector2 = (aq_ev as Dictionary).get("wpos", ma._grid_to_world((aq_ev as Dictionary).get("pos", Vector2i.ZERO) as Vector2i)) as Vector2
+							if aq_ew.distance_to(aq_app_w) < 44.0 or aq_ew.distance_to(aq_dc_w) < 36.0:
+								aq_blocked_app = true
+								break
+					if aq_blocked_app:
+						continue
+					ma.player_ent["pos"] = aq_app_t
+					ma.player_ent["wpos"] = aq_app_w
+					ma.player_ent["vel"] = Vector2.ZERO
+					ma.player_ent["height_z"] = 0.0
+					ma.player_ent["platform_id"] = ""
+					if ma.realtime._collides_world(ma.player_ent, aq_app_w, aq_app_w, aq_p_rad_f, false, false):
+						continue
+					var aq_res_w: Vector2 = ma.realtime._move_body_with_tile_collision(ma.player_ent, aq_app_w, -Vector2(aq_dir) * 26.0, false)
+					if aq_res_w.distance_to(aq_dc_w) < aq_dc_r + aq_p_rad_f - 2.0:
+						aq1_bad.append("foundry_decor_clip(d=%.2f<min=%.2f)" % [aq_res_w.distance_to(aq_dc_w), aq_dc_r + aq_p_rad_f - 2.0])
+					aq_f_pushed = true
+					break
+				if aq_f_pushed:
+					break
+			ma.player_ent["pos"] = aq_pe_f_pos
+			ma.player_ent["wpos"] = aq_pe_f_wpos
+			ma.player_ent["vel"] = aq_pe_f_vel
+			ma.player_ent["height_z"] = aq_pe_f_hz
+			ma.player_ent["platform_id"] = aq_pe_f_pid
+			if not aq_f_pushed:
+				aq1_bad.append("foundry_decor_no_approach")
+
+		# Find a clean flat open 3x3 patch (away from entities, decor & player)
+		var aq_open_t := Vector2i(-1, -1)
+		var aq_open_w := Vector2.ZERO
+		for aq_oy in range(2, ma.map_h - 2):
+			for aq_ox in range(2, ma.map_w - 2):
+				var aq_ct := Vector2i(aq_ox, aq_oy)
+				if ma.walls.has(aq_ct) or ma.chasms.has(aq_ct) or ma.doors.has(aq_ct) or ma.ramps.has(aq_ct):
+					continue
+				var aq_ce: int = int(ma.elevation.get(aq_ct, 1))
+				var aq_patch_ok: bool = true
+				for aq_dy in range(-1, 2):
+					for aq_dx in range(-1, 2):
+						var aq_nt := Vector2i(aq_ox + aq_dx, aq_oy + aq_dy)
+						if ma.walls.has(aq_nt) or ma.chasms.has(aq_nt) or ma.doors.has(aq_nt) or ma.ramps.has(aq_nt):
+							aq_patch_ok = false
+							break
+						if int(ma.elevation.get(aq_nt, 1)) != aq_ce:
+							aq_patch_ok = false
+							break
+					if not aq_patch_ok:
+						break
+				if not aq_patch_ok:
+					continue
+				var aq_cw: Vector2 = ma._grid_to_world(aq_ct)
+				for aq_ev in ma.entities:
+					if aq_ev is Dictionary and int((aq_ev as Dictionary).get("hp", 0)) > 0:
+						var aq_ew: Vector2 = (aq_ev as Dictionary).get("wpos", ma._grid_to_world((aq_ev as Dictionary).get("pos", Vector2i.ZERO) as Vector2i)) as Vector2
+						if aq_ew.distance_to(aq_cw) < 96.0:
+							aq_patch_ok = false
+							break
+				if not aq_patch_ok:
+					continue
+				for aq_dc_v in aq_f_dc:
+					if aq_dc_v is Dictionary and ((aq_dc_v as Dictionary).get("wpos", Vector2.ZERO) as Vector2).distance_to(aq_cw) < 72.0:
+						aq_patch_ok = false
+						break
+				if aq_patch_ok:
+					aq_open_t = aq_ct
+					aq_open_w = aq_cw
+					break
+			if aq_open_t.x >= 0:
+				break
+		if aq_open_t.x < 0:
+			aq1_bad.append("no_open_patch")
+		else:
+			# (b) Monster-vs-monster hard depenetration in BOTH UNWARY and HOSTILE states
+			var aq_m0: Dictionary = {
+				"id": "_aq_tmp_m0", "kind": "MONSTER", "archetype": "GOBLIN",
+				"hp": 30, "max_hp": 30, "size_tiles": 1, "radius": 12.0,
+				"pos": aq_open_t, "wpos": aq_open_w, "vel": Vector2.ZERO,
+				"height_z": 0.0, "platform_id": "", "alert": "UNWARY",
+				"charge_active": false, "overpenetrate": false,
+			}
+			var aq_m1: Dictionary = {
+				"id": "_aq_tmp_m1", "kind": "MONSTER", "archetype": "GOBLIN",
+				"hp": 30, "max_hp": 30, "size_tiles": 1, "radius": 12.0,
+				"pos": aq_open_t, "wpos": aq_open_w, "vel": Vector2.ZERO,
+				"height_z": 0.0, "platform_id": "", "alert": "UNWARY",
+				"charge_active": false, "overpenetrate": false,
+			}
+			ma.entities.append(aq_m0)
+			ma.entities.append(aq_m1)
+			var aq_m_min_d: float = ma.realtime._get_body_radius(aq_m0) + ma.realtime._get_body_radius(aq_m1) - 2.0
+			var aq_m_half_sep: float = maxf(2.0, (aq_m_min_d - 12.0) * 0.5)
+			for aq_al in ["UNWARY", "HOSTILE"]:
+				aq_m0["alert"] = aq_al
+				aq_m1["alert"] = aq_al
+				aq_m0["pos"] = aq_open_t
+				aq_m1["pos"] = aq_open_t
+				aq_m0["wpos"] = aq_open_w - Vector2(aq_m_half_sep, 0.0)
+				aq_m1["wpos"] = aq_open_w + Vector2(aq_m_half_sep, 0.0)
+				ma.realtime._resolve_all_actor_overlaps()
+				var aq_m_sep: float = (aq_m0["wpos"] as Vector2).distance_to(aq_m1["wpos"] as Vector2)
+				if aq_m_sep < aq_m_min_d - 1.5:
+					aq1_bad.append("mob_overlap_%s=%.2f<%.2f" % [aq_al, aq_m_sep, aq_m_min_d - 1.5])
+			ma.entities.erase(aq_m0)
+			ma.entities.erase(aq_m1)
+
+			# (c) FoundryLivingSystem stockade colliders + thrall-vs-thrall separation
+			if ma.living == null:
+				aq1_bad.append("living_null")
+			else:
+				var aq_stk_c: Array = ma.living.get_stockade_colliders()
+				if aq_stk_c.is_empty():
+					aq1_bad.append("stockade_colliders_empty")
+				var aq_th_pair: Array[Dictionary] = []
+				for aq_th_v in ma.living._thralls:
+					if aq_th_v is Dictionary and bool((aq_th_v as Dictionary).get("active", false)) and not bool((aq_th_v as Dictionary).get("shackled", false)):
+						aq_th_pair.append(aq_th_v as Dictionary)
+						if aq_th_pair.size() >= 2:
+							break
+				if aq_th_pair.size() < 2:
+					aq1_bad.append("thralls_lt2=%d" % aq_th_pair.size())
+				else:
+					var aq_th0: Dictionary = aq_th_pair[0]
+					var aq_th1: Dictionary = aq_th_pair[1]
+					var aq_th0_bak: Dictionary = aq_th0.duplicate(true)
+					var aq_th1_bak: Dictionary = aq_th1.duplicate(true)
+					var aq_th_orig_w: Array = []
+					for aq_ot_v in ma.living._thralls:
+						if aq_ot_v is Dictionary and aq_ot_v != aq_th0 and aq_ot_v != aq_th1:
+							var aq_ot := aq_ot_v as Dictionary
+							if ((aq_ot.get("wpos", Vector2.ZERO) as Vector2).distance_to(aq_open_w) < 60.0):
+								aq_th_orig_w.append([aq_ot, aq_ot["wpos"]])
+								aq_ot["wpos"] = aq_open_w + Vector2(300.0, 300.0)
+					aq_th0["state"] = "WORK"
+					aq_th0["returning"] = false
+					aq_th0["wpos"] = aq_open_w - Vector2(5.0, 0.0)
+					aq_th1["state"] = "WORK"
+					aq_th1["returning"] = false
+					aq_th1["wpos"] = aq_open_w + Vector2(5.0, 0.0)
+					var aq_th_d0: float = (aq_th0["wpos"] as Vector2).distance_to(aq_th1["wpos"] as Vector2)
+					ma.living._step_thralls(0.1)
+					var aq_th_d1: float = (aq_th0["wpos"] as Vector2).distance_to(aq_th1["wpos"] as Vector2)
+					if aq_th_d1 <= aq_th_d0 + 1.0:
+						aq1_bad.append("thrall_sep=%.2f->%.2f" % [aq_th_d0, aq_th_d1])
+					for aq_rb in aq_th_orig_w:
+						(aq_rb[0] as Dictionary)["wpos"] = aq_rb[1]
+					for aq_tk in aq_th0_bak.keys():
+						aq_th0[aq_tk] = aq_th0_bak[aq_tk]
+					for aq_tk in aq_th1_bak.keys():
+						aq_th1[aq_tk] = aq_th1_bak[aq_tk]
+
+		# (d) Player-vs-wall-side SHRINE/BRAZIER slide fallback
+		var aq_wt := Vector2i(-1, -1)
+		var aq_wdir := Vector2i(0, -1)
+		var aq_tdir := Vector2i(1, 0)
+		for aq_wy in range(2, ma.map_h - 2):
+			for aq_wx in range(2, ma.map_w - 2):
+				var aq_cwt := Vector2i(aq_wx, aq_wy)
+				if ma.walls.has(aq_cwt) or ma.chasms.has(aq_cwt) or ma.doors.has(aq_cwt) or ma.ramps.has(aq_cwt):
+					continue
+				var aq_cew: int = int(ma.elevation.get(aq_cwt, 1))
+				var aq_cww: Vector2 = ma._grid_to_world(aq_cwt)
+				var aq_clear_spot: bool = true
+				for aq_ev in ma.entities:
+					if aq_ev is Dictionary and int((aq_ev as Dictionary).get("hp", 0)) > 0:
+						var aq_ew: Vector2 = (aq_ev as Dictionary).get("wpos", ma._grid_to_world((aq_ev as Dictionary).get("pos", Vector2i.ZERO) as Vector2i)) as Vector2
+						if aq_ew.distance_to(aq_cww) < 84.0:
+							aq_clear_spot = false
+							break
+				if not aq_clear_spot:
+					continue
+				for aq_dc_v in aq_f_dc:
+					if aq_dc_v is Dictionary and ((aq_dc_v as Dictionary).get("wpos", Vector2.ZERO) as Vector2).distance_to(aq_cww) < 64.0:
+						aq_clear_spot = false
+						break
+				if not aq_clear_spot:
+					continue
+				for aq_cand_d in [Vector2i(0, -1), Vector2i(0, 1), Vector2i(-1, 0), Vector2i(1, 0)]:
+					var aq_cd: Vector2i = aq_cand_d as Vector2i
+					var aq_ctd := Vector2i(-aq_cd.y, aq_cd.x)
+					if not ma.walls.has(aq_cwt + aq_cd):
+						continue
+					var aq_open_sides: bool = true
+					for aq_sd in [-aq_cd, aq_ctd, -aq_ctd]:
+						var aq_st: Vector2i = aq_cwt + (aq_sd as Vector2i)
+						if ma.walls.has(aq_st) or ma.chasms.has(aq_st) or ma.doors.has(aq_st) or ma.ramps.has(aq_st):
+							aq_open_sides = false
+							break
+						if int(ma.elevation.get(aq_st, 1)) != aq_cew:
+							aq_open_sides = false
+							break
+					if aq_open_sides:
+						aq_wt = aq_cwt
+						aq_wdir = aq_cd
+						aq_tdir = aq_ctd
+						break
+				if aq_wt.x >= 0:
+					break
+			if aq_wt.x >= 0:
+				break
+		if aq_wt.x < 0:
+			aq1_bad.append("no_wall_prop_spot")
+		else:
+			var aq_pe_s_pos: Vector2i = ma.player_ent.get("pos", Vector2i.ZERO) as Vector2i
+			var aq_pe_s_wpos: Vector2 = ma.player_ent.get("wpos", Vector2.ZERO) as Vector2
+			var aq_pe_s_vel: Vector2 = ma.player_ent.get("vel", Vector2.ZERO) as Vector2
+			var aq_pe_s_hz: float = float(ma.player_ent.get("height_z", 0.0))
+			var aq_pe_s_pid: String = str(ma.player_ent.get("platform_id", ""))
+			var aq_prop_w: Vector2 = ma._grid_to_world(aq_wt) + Vector2(aq_wdir) * 4.0
+			for aq_pk in ["SHRINE", "BRAZIER"]:
+				var aq_pr_ent: Dictionary = {
+					"id": "_aq_tmp_" + aq_pk.to_lower(), "kind": "PROP", "prop_kind": aq_pk,
+					"hp": 50, "max_hp": 50, "size_tiles": 1, "radius": 18.0 if aq_pk == "SHRINE" else 15.0,
+					"pos": aq_wt, "wpos": aq_prop_w, "used": false, "height_z": 0.0,
+				}
+				ma.entities.append(aq_pr_ent)
+				var aq_pr_min: float = ma.realtime._get_body_radius(ma.player_ent) + ma.realtime._get_body_radius(aq_pr_ent)
+				var aq_p_start: Vector2 = aq_prop_w - Vector2(aq_wdir) * (aq_pr_min - 2.0) + Vector2(aq_tdir) * 8.0
+				ma.player_ent["pos"] = ma.realtime._world_to_tile(aq_p_start)
+				ma.player_ent["wpos"] = aq_p_start
+				ma.player_ent["vel"] = Vector2.ZERO
+				ma.player_ent["height_z"] = 0.0
+				ma.player_ent["platform_id"] = ""
+				var aq_push_delta: Vector2 = Vector2(aq_wdir) * 18.0 - Vector2(aq_tdir) * 4.0
+				var aq_sl_res: Vector2 = ma.realtime._move_body_with_tile_collision(ma.player_ent, aq_p_start, aq_push_delta, false)
+				var aq_sl_t: Vector2i = ma.realtime._world_to_tile(aq_sl_res)
+				if aq_sl_res.distance_to(aq_prop_w) < aq_pr_min - 1.5 or ma.walls.has(aq_sl_t) or ma.chasms.has(aq_sl_t):
+					aq1_bad.append("wall_prop_slide_%s(d=%.2f<%.2f,w=%s,c=%s)" % [aq_pk, aq_sl_res.distance_to(aq_prop_w), aq_pr_min - 1.5, str(ma.walls.has(aq_sl_t)), str(ma.chasms.has(aq_sl_t))])
+				ma.entities.erase(aq_pr_ent)
+			ma.player_ent["pos"] = aq_pe_s_pos
+			ma.player_ent["wpos"] = aq_pe_s_wpos
+			ma.player_ent["vel"] = aq_pe_s_vel
+			ma.player_ent["height_z"] = aq_pe_s_hz
+			ma.player_ent["platform_id"] = aq_pe_s_pid
+
+		# (e) Ch. I Abbey solid_decor_colliders clearance & push-clear
+		ma.selected_hero_idx = 0
+		ma.is_map_maker_mode = false
+		ma.depth = 1
+		ma.current_biome = BiomeSystem.get_biome_for_depth(1)
+		ma._start_new_run()
+		ma.realtime_mode = true
+		ma.intro_pan_active = false
+		if ma.modal_overlay != null:
+			ma.modal_overlay.visible = false
+		if aq_d3 != null:
+			aq_d3.active = true
+			for aq_pn2 in [aq_d3.level_root, aq_d3.clutter_root, aq_d3.chandeliers_root, aq_d3.obstacles_root, aq_d3.vfx_root]:
+				if aq_pn2 != null:
+					for aq_old2 in aq_pn2.get_children():
+						aq_pn2.remove_child(aq_old2)
+						aq_old2.free()
+			aq_d3.rebuild_for_current_floor()
+			aq_d3._sync_entities_3d(0.016)
+		var aq_a_dc: Array = aq_d3.get_solid_decor_colliders() if aq_d3 != null else []
+		if aq_a_dc.is_empty():
+			aq1_bad.append("abbey_decor_empty")
+		else:
+			var aq_a_bad_clr: int = 0
+			for aq_dc_v in aq_a_dc:
+				if aq_dc_v is Dictionary:
+					var aq_dc_w: Vector2 = (aq_dc_v as Dictionary).get("wpos", Vector2.ZERO) as Vector2
+					for aq_dt_v in ma.doors.keys():
+						if aq_dc_w.distance_to(ma._grid_to_world(aq_dt_v as Vector2i)) < float(ma.TILE_SIZE):
+							aq_a_bad_clr += 1
+					for aq_rt_v in ma.ramps.keys():
+						if aq_dc_w.distance_to(ma._grid_to_world(aq_rt_v as Vector2i)) < float(ma.TILE_SIZE):
+							aq_a_bad_clr += 1
+			if aq_a_bad_clr > 0:
+				aq1_bad.append("abbey_decor_door_ramp=%d" % aq_a_bad_clr)
+
+			var aq_p_rad_a: float = float(ma.player_ent.get("radius", 11.0))
+			var aq_a_pushed: bool = false
+			for aq_dc_v in aq_a_dc:
+				if not (aq_dc_v is Dictionary):
+					continue
+				var aq_dc := aq_dc_v as Dictionary
+				var aq_dc_w: Vector2 = aq_dc.get("wpos", Vector2.ZERO) as Vector2
+				var aq_dc_r: float = float(aq_dc.get("radius", 10.0))
+				for aq_dir in [Vector2i(1, 0), Vector2i(-1, 0), Vector2i(0, 1), Vector2i(0, -1)]:
+					var aq_app_w: Vector2 = aq_dc_w + Vector2(aq_dir) * (aq_dc_r + 18.0)
+					var aq_app_t: Vector2i = ma.realtime._world_to_tile(aq_app_w)
+					var aq_mid_t: Vector2i = ma.realtime._world_to_tile(aq_dc_w + Vector2(aq_dir) * (aq_dc_r + 4.0))
+					if aq_app_t.x < 1 or aq_app_t.y < 1 or aq_app_t.x >= ma.map_w - 1 or aq_app_t.y >= ma.map_h - 1:
+						continue
+					if ma.walls.has(aq_app_t) or ma.chasms.has(aq_app_t) or ma.doors.has(aq_app_t) or ma.ramps.has(aq_app_t):
+						continue
+					if ma.walls.has(aq_mid_t) or ma.chasms.has(aq_mid_t) or ma.doors.has(aq_mid_t):
+						continue
+					var aq_blocked_app: bool = false
+					for aq_odc_v in aq_a_dc:
+						if aq_odc_v is Dictionary and aq_odc_v != aq_dc:
+							var aq_odc := aq_odc_v as Dictionary
+							if aq_app_w.distance_to(aq_odc.get("wpos", Vector2.ZERO) as Vector2) < float(aq_odc.get("radius", 10.0)) + 22.0:
+								aq_blocked_app = true
+								break
+					if aq_blocked_app:
+						continue
+					for aq_ev in ma.entities:
+						if aq_ev is Dictionary and aq_ev != ma.player_ent and int((aq_ev as Dictionary).get("hp", 0)) > 0:
+							var aq_ew: Vector2 = (aq_ev as Dictionary).get("wpos", ma._grid_to_world((aq_ev as Dictionary).get("pos", Vector2i.ZERO) as Vector2i)) as Vector2
+							if aq_ew.distance_to(aq_app_w) < 44.0 or aq_ew.distance_to(aq_dc_w) < 36.0:
+								aq_blocked_app = true
+								break
+					if aq_blocked_app:
+						continue
+					ma.player_ent["pos"] = aq_app_t
+					ma.player_ent["wpos"] = aq_app_w
+					ma.player_ent["vel"] = Vector2.ZERO
+					ma.player_ent["height_z"] = 0.0
+					ma.player_ent["platform_id"] = ""
+					if ma.realtime._collides_world(ma.player_ent, aq_app_w, aq_app_w, aq_p_rad_a, false, false):
+						continue
+					var aq_res_w: Vector2 = ma.realtime._move_body_with_tile_collision(ma.player_ent, aq_app_w, -Vector2(aq_dir) * 26.0, false)
+					if aq_res_w.distance_to(aq_dc_w) < aq_dc_r + aq_p_rad_a - 2.0:
+						aq1_bad.append("abbey_decor_clip(d=%.2f<min=%.2f)" % [aq_res_w.distance_to(aq_dc_w), aq_dc_r + aq_p_rad_a - 2.0])
+					aq_a_pushed = true
+					break
+				if aq_a_pushed:
+					break
+			if not aq_a_pushed:
+				aq1_bad.append("abbey_decor_no_approach")
+
+		# Restore state cleanly
+		ma.rng.seed = aq_prev_rng_seed
+		ma.player_ent = aq_prev_pe
+		ma.depth = aq_prev_depth
+		ma.current_biome = aq_prev_biome
+		ma.is_map_maker_mode = aq_prev_mm
+		ma.realtime_mode = aq_prev_rt
+		ma.intro_pan_active = aq_prev_ip
+		if ma.modal_overlay != null:
+			ma.modal_overlay.visible = aq_prev_mv
+		if aq_d3 != null:
+			aq_d3.active = aq_prev_active
+
+		if not aq1_bad.is_empty():
+			print("  [30aq-1 dbg] bad=%s" % str(aq1_bad))
+		failures += _assert_eq(aq1_bad.is_empty(), true, "3D Collision & Overlap Integrity 30aq-1: UNWARY/HOSTILE monster depenetration, wall-side SHRINE/BRAZIER slide, Abbey(%d)/Foundry(%d) solid_decor_colliders (0 door/ramp overlap + push-clear) & Foundry stockade colliders + thrall separation verified!" % [aq_a_dc.size(), aq_f_dc.size()])
 
 		if ma.diorama_3d != null:
 			ma.diorama_3d.active = false

@@ -2455,6 +2455,22 @@ func _step_rooted_entities(dt: float) -> void:
 # Feature 4: Neutral Pressed Forge-Hands / Iron-Thralls & Stockades
 # ==============================================================================
 
+func get_stockade_colliders() -> Array:
+	var out: Array = []
+	if _stockades.is_empty():
+		return out
+	for st: Dictionary in _stockades:
+		if not bool(st.get("active", false)):
+			continue
+		var st_tile: Vector2i = st["tile"] as Vector2i
+		out.append({
+			"wpos": _grid_to_world(st_tile),
+			"radius": 18.0,
+			"tile": st_tile,
+		})
+	return out
+
+
 func _free_stockade(stockade_idx: int) -> bool:
 	if stockade_idx < 0 or stockade_idx >= _stockades.size():
 		return false
@@ -2637,6 +2653,65 @@ func _step_thralls(dt: float) -> void:
 		_play_cue_at(best_work_cue, best_work_w, {"spatial": true, "bus": &"Foley", "gain_db": -4.0})
 	elif want_work_sfx:
 		_thrall_work_sfx_cd = 0.5
+
+	# Lightweight separation between active non-shackled thralls and living player/monsters
+	var sep_blend: float = clampf(dt * 8.0, 0.0, 1.0)
+	if sep_blend > 0.0:
+		var sep_indices: Array[int] = []
+		var sep_pushes: Array[Vector2] = []
+		for ti_s in range(_thralls.size()):
+			var th_s: Dictionary = _thralls[ti_s]
+			if bool(th_s.get("active", false)) and not bool(th_s.get("shackled", false)):
+				sep_indices.append(ti_s)
+				sep_pushes.append(Vector2.ZERO)
+		var min_d: float = 26.0
+		var min_d_sq: float = min_d * min_d
+		var sep_n: int = sep_indices.size()
+		for i in range(sep_n):
+			var wi: Vector2 = _thralls[sep_indices[i]]["wpos"] as Vector2
+			for j in range(i + 1, sep_n):
+				var wj: Vector2 = _thralls[sep_indices[j]]["wpos"] as Vector2
+				var diff_t: Vector2 = wi - wj
+				var d2_t: float = diff_t.length_squared()
+				if d2_t < min_d_sq:
+					var d_t: float = sqrt(d2_t)
+					var nrm_t: Vector2 = (diff_t / d_t) if d_t > 0.001 else Vector2(cos(float(i + 1) * 1.618), sin(float(i + 1) * 1.618))
+					var half_ov: float = (min_d - d_t) * 0.5
+					sep_pushes[i] += nrm_t * half_ov
+					sep_pushes[j] -= nrm_t * half_ov
+			for ew_s: Vector2 in enemy_wpos:
+				var diff_e: Vector2 = wi - ew_s
+				var d2_e: float = diff_e.length_squared()
+				if d2_e < min_d_sq:
+					var d_e: float = sqrt(d2_e)
+					var nrm_e: Vector2 = (diff_e / d_e) if d_e > 0.001 else Vector2(cos(float(i + 1) * 2.399), sin(float(i + 1) * 2.399))
+					sep_pushes[i] += nrm_e * (min_d - d_e)
+			if has_pl_th:
+				var diff_p: Vector2 = wi - pw_th
+				var d2_p: float = diff_p.length_squared()
+				if d2_p < min_d_sq:
+					var d_p: float = sqrt(d2_p)
+					var nrm_p: Vector2 = (diff_p / d_p) if d_p > 0.001 else Vector2(cos(float(i + 1) * 2.399), sin(float(i + 1) * 2.399))
+					sep_pushes[i] += nrm_p * (min_d - d_p)
+		for i in range(sep_n):
+			var push_v: Vector2 = sep_pushes[i] * sep_blend
+			if push_v.length_squared() < 0.0001:
+				continue
+			var th_u: Dictionary = _thralls[sep_indices[i]]
+			var cur_u: Vector2 = th_u["wpos"] as Vector2
+			var cand_full: Vector2 = cur_u + push_v
+			var ct_full: Vector2i = _world_to_grid(cand_full)
+			if _is_in_bounds(ct_full) and not _is_wall(ct_full) and not _is_chasm(ct_full):
+				th_u["wpos"] = cand_full
+			else:
+				var cand_x := Vector2(cur_u.x + push_v.x, cur_u.y)
+				var ct_x: Vector2i = _world_to_grid(cand_x)
+				var cand_y := Vector2(cur_u.x, cur_u.y + push_v.y)
+				var ct_y: Vector2i = _world_to_grid(cand_y)
+				if absf(push_v.x) > 0.01 and _is_in_bounds(ct_x) and not _is_wall(ct_x) and not _is_chasm(ct_x):
+					th_u["wpos"] = cand_x
+				elif absf(push_v.y) > 0.01 and _is_in_bounds(ct_y) and not _is_wall(ct_y) and not _is_chasm(ct_y):
+					th_u["wpos"] = cand_y
 
 
 func _advance_thrall_along_path(th: Dictionary, step_px: float) -> bool:

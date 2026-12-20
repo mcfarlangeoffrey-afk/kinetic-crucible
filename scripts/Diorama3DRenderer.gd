@@ -297,6 +297,23 @@ var _cam_ots_mouse_captured: bool = false
 var _cam_ots_capture_guard_t: float = 0.0
 var _cam_ots_arm_dist: float = 3.45
 var _cam_ots_reticle: Control = null
+var _cam_fp_active: bool = false
+var _cam_fp_blend: float = 0.0
+var _cam_fp_hide_hero: bool = false
+var _last_cutaway_enabled: float = 1.0
+var _fp_weapon_root: Node3D = null
+var _fp_weapon_pivot: Node3D = null
+var _fp_weapon_hero_id: String = ""
+var _fp_bob_phase: float = 0.0
+var _fp_swing_vis_t: float = 0.0
+var _fp_parry_vis_t: float = 0.0
+var _fp_charge_mat: StandardMaterial3D = null
+var _fp_charge_mat_base_albedo: Color = Color.WHITE
+var _fp_charge_mat_base_em_on: bool = false
+var _fp_charge_mat_base_em_col: Color = Color.BLACK
+var _fp_charge_mat_base_em_e: float = 0.0
+var _solid_decor_cache: Array = []
+var _solid_decor_dirty: bool = true
 var _last_cutaway_rz: float = 6.4
 var _time: float = 0.0
 var _light_sort_accum: float = 0.0
@@ -490,9 +507,12 @@ var _exit_iris_open_sfx_played: bool = false
 const CAM_BASE_FOV_DEG: float = 31.0
 const CAM_OTS_DIST_M: float = 3.45
 const CAM_OTS_PITCH_DEG: float = 12.0
-const CAM_OTS_FOV_DEG: float = 56.0
+const CAM_OTS_FOV_DEG: float = 58.0
 const CAM_OTS_FOCUS_Y_ADD: float = 1.52
 const CAM_OTS_SHOULDER_MAX_M: float = 0.56
+const CAM_FP_FOV_DEG: float = 72.0
+const CAM_FP_EYE_H: float = 1.62
+const CAM_FP_ZOOM_THRESH: float = 2.95
 var _cam_base_fov_deg: float = CAM_BASE_FOV_DEG
 const LADLE_TILT_MAX_RAD: float = 0.7330382858 # 42 deg
 const ACT3_BREATH_DUR: float = 1.0
@@ -3138,6 +3158,7 @@ func rebuild_for_current_floor() -> void:
 
 	apply_biome(m.current_biome)
 	_level_data = Builder.build_dungeon(m, level_root, _mats, true, clutter_root)
+	_solid_decor_dirty = true
 	_notify_wow_diorama_built()
 	_ingest_cathedral_data()
 	_apply_4tone_godray_materials()
@@ -3424,6 +3445,7 @@ func rebuild_static_architecture_3d(dirty_tiles: Array = []) -> void:
 			ch.queue_free()
 		_level_data = Builder.build_dungeon(m, level_root, _mats, false, null)
 		_level_data["dress_nodes"] = saved_dress
+		_solid_decor_dirty = true
 		_wow_plate_base_y.clear()
 		_wow_plate_offset.clear()
 		_wow_bellows_slams.clear()
@@ -5485,7 +5507,7 @@ func _tint_prop_3d_materials(node: Node, tint: Color) -> void:
 		_tint_prop_3d_materials(ch, tint)
 
 func _zoom_to_cam_dist(zoom_val: float) -> float:
-	# Maps Main's 2D zoom (0.42 editor overview .. 0.84 wide pan .. 1.48 gameplay .. 1.96 precision .. 2.65 Heroic OTS) to 3D dolly distance!
+	# Maps Main's 2D zoom (0.42 editor overview .. 1.48 gameplay .. 1.96 precision .. 2.65 Heroic OTS .. 3.20 First-Person) to 3D dolly distance!
 	var is_mm_ed: bool = (m != null and m.is_map_maker_mode and m.map_maker != null and m.map_maker.is_editing)
 	if is_mm_ed:
 		var z_ed: float = clampf(zoom_val, 0.34, 2.2)
@@ -5493,10 +5515,13 @@ func _zoom_to_cam_dist(zoom_val: float) -> float:
 	if zoom_val <= 1.96:
 		var z: float = clampf(zoom_val, 0.55, 1.96)
 		return clampf(30.8 / z, 13.8, 48.0)
-	var u: float = clampf((zoom_val - 1.96) / (2.65 - 1.96), 0.0, 1.0)
-	var s: float = u * u * (3.0 - 2.0 * u)
-	var base_d: float = lerpf(30.8 / 1.96, CAM_OTS_DIST_M, s)
-	return maxf(3.0, base_d - maxf(0.0, zoom_val - 2.65) * 2.5)
+	if zoom_val <= 2.65:
+		var u: float = clampf((zoom_val - 1.96) / (2.65 - 1.96), 0.0, 1.0)
+		var s: float = u * u * (3.0 - 2.0 * u)
+		return lerpf(30.8 / 1.96, CAM_OTS_DIST_M, s)
+	var u_fp: float = clampf((zoom_val - 2.65) / (3.20 - 2.65), 0.0, 1.0)
+	var s_fp: float = u_fp * u_fp * (3.0 - 2.0 * u_fp)
+	return lerpf(CAM_OTS_DIST_M, 0.0, s_fp)
 
 func add_camera_punch_3d(dir_2d: Vector2, strength: float = 0.30) -> void:
 	if not active:
@@ -5569,6 +5594,7 @@ func _sync_ots_reticle(show_pip: bool) -> void:
 		bg.mouse_filter = Control.MOUSE_FILTER_IGNORE
 		ctr.add_child(bg)
 		var dot := ColorRect.new()
+		dot.name = "Dot"
 		dot.color = Color(0.98, 0.92, 0.78, 0.92)
 		dot.size = Vector2(4.0, 4.0)
 		dot.position = Vector2(-2.0, -2.0)
@@ -5577,6 +5603,38 @@ func _sync_ots_reticle(show_pip: bool) -> void:
 		m.hud.add_child(ctr)
 		_cam_ots_reticle = ctr
 	_cam_ots_reticle.visible = true
+	_update_ots_reticle_tint()
+
+func _update_ots_reticle_tint() -> void:
+	if not is_instance_valid(_cam_ots_reticle) or not _cam_ots_reticle.visible:
+		return
+	var dot: ColorRect = _cam_ots_reticle.get_node_or_null("Dot") as ColorRect
+	if dot == null:
+		return
+	var on_tgt: bool = false
+	if m != null and m.realtime != null:
+		if m.realtime.has_method("is_crosshair_on_target"):
+			on_tgt = bool(m.realtime.call("is_crosshair_on_target"))
+		else:
+			var aw_r: Vector2 = m.realtime.aim_world
+			for e_r in m.entities:
+				if int(e_r.get("hp", 0)) <= 0:
+					continue
+				var ek_r: String = str(e_r.get("kind", ""))
+				if ek_r == "MONSTER":
+					if not m.is_entity_in_fov(e_r):
+						continue
+				elif ek_r == "PROP":
+					var pk_r: String = str(e_r.get("prop_kind", ""))
+					if pk_r not in ["SHRINE", "BRAZIER", "OIL_CASK", "FORGE_ANVIL", "PRISM", "ARC_PYLON", "CROWN"]:
+						continue
+				else:
+					continue
+				var ew_r: Vector2 = e_r["wpos"] if e_r.has("wpos") else m._grid_to_world(e_r.get("pos", Vector2i.ZERO))
+				if ew_r.distance_squared_to(aw_r) < 1296.0:
+					on_tgt = true
+					break
+	dot.color = Color(0.99, 0.88, 0.28, 0.96) if on_tgt else Color(0.98, 0.92, 0.78, 0.92)
 
 func _set_ots_mouse_captured(want: bool) -> void:
 	if want == _cam_ots_mouse_captured:
@@ -5602,12 +5660,17 @@ func _input(event: InputEvent) -> void:
 			const OTS_SENS_X: float = 0.18
 			const OTS_SENS_Y: float = 0.14
 			_cam_ots_snap_yaw_deg = rad_to_deg(wrapf(deg_to_rad(_cam_ots_snap_yaw_deg - rel.x * OTS_SENS_X), -PI, PI))
-			_cam_ots_pitch_offset_deg = clampf(_cam_ots_pitch_offset_deg + rel.y * OTS_SENS_Y, -28.0, 28.0)
+			var p_off_min: float = -45.0 if _cam_fp_active else -28.0
+			var p_off_max: float = 55.0 if _cam_fp_active else 28.0
+			_cam_ots_pitch_offset_deg = clampf(_cam_ots_pitch_offset_deg + rel.y * OTS_SENS_Y, p_off_min, p_off_max)
 			# 1:1 zero-lag mouselook once entry glide finishes!
 			var ots_settled: bool = (m != null and m.cam != null and m.cam.zoom.x >= 2.45)
 			if ots_settled:
 				_cam_yaw_deg = _cam_ots_snap_yaw_deg
-				_cam_pitch_deg = clampf(CAM_OTS_PITCH_DEG + _cam_ots_pitch_offset_deg, -16.0, 40.0)
+				var base_p_in: float = 0.0 if _cam_fp_active else CAM_OTS_PITCH_DEG
+				var p_min_in: float = -45.0 if _cam_fp_active else -16.0
+				var p_max_in: float = 55.0 if _cam_fp_active else 40.0
+				_cam_pitch_deg = clampf(base_p_in + _cam_ots_pitch_offset_deg, p_min_in, p_max_in)
 	if not _crane_glide_active:
 		return
 	if event is InputEventKey:
@@ -5625,9 +5688,17 @@ func _update_camera_3d(delta: float) -> void:
 	if _cam_ots_capture_guard_t > 0.0:
 		_cam_ots_capture_guard_t = maxf(0.0, _cam_ots_capture_guard_t - maxf(0.0, delta))
 	var is_mm_edit: bool = (m.is_map_maker_mode and m.map_maker != null and m.map_maker.is_editing)
+	var rm_on: bool = bool(m.get("reduced_motion_enabled"))
 	var ots_u: float = clampf((m.cam.zoom.x - 1.96) / (2.65 - 1.96), 0.0, 1.0)
 	var ots_t: float = 0.0 if (is_mm_edit or m.intro_pan_active) else (ots_u * ots_u * (3.0 - 2.0 * ots_u))
 	var want_ots_mode: bool = (m.target_zoom >= 2.25 and not is_mm_edit and not m.intro_pan_active and not _crane_glide_active and not m.player_ent.is_empty())
+	var want_fp_mode: bool = (want_ots_mode and m.target_zoom >= CAM_FP_ZOOM_THRESH)
+	_cam_fp_active = want_fp_mode
+	_cam_fp_blend = lerpf(_cam_fp_blend, 1.0 if want_fp_mode else 0.0, minf(1.0, delta * 14.0))
+	if not want_ots_mode and _cam_fp_blend < 0.005:
+		_cam_fp_blend = 0.0
+	elif want_fp_mode and _cam_fp_blend > 0.995:
+		_cam_fp_blend = 1.0
 	if want_ots_mode:
 		var ots_modal_open: bool = (m.modal_overlay != null and m.modal_overlay.visible)
 		var ots_ctx_open: bool = (m.ctx_menu != null and m.ctx_menu.visible)
@@ -5651,6 +5722,7 @@ func _update_camera_3d(delta: float) -> void:
 			and not ots_ctx_open
 			and not ots_demo_on
 			and not bool(m.get("clip_mode"))
+			and not Input.is_key_pressed(KEY_ALT)
 			and ots_win_focused
 			and DisplayServer.get_name() != "headless"
 		)
@@ -5707,7 +5779,13 @@ func _update_camera_3d(delta: float) -> void:
 		elif cam_air and _is_wpos_over_chasm_3d(pw, m.player_ent.get("pos", Vector2i(-1, -1))):
 			cam_hy = float(m.player_ent.get("platform_jump_y3", cam_hy))
 		hero_ground_y = cam_hy
-		focus_y = cam_hy + lerpf(0.85, CAM_OTS_FOCUS_Y_ADD, ots_t)
+		var hz_p: float = maxf(0.0, float(m.player_ent.get("height_z", 0.0)))
+		var p_spd_fp: float = (m.player_ent.get("vel", Vector2.ZERO) as Vector2).length()
+		var move_ratio_fp: float = clampf(p_spd_fp / 180.0, 0.0, 1.0) if (hz_p <= 0.05) else 0.0
+		if move_ratio_fp > 0.05 and not rm_on:
+			_fp_bob_phase += delta * 10.5
+		var bob_y: float = (sin(_fp_bob_phase) * 0.024 * move_ratio_fp * _cam_fp_blend) if not rm_on else 0.0
+		focus_y = cam_hy + lerpf(lerpf(0.85, CAM_OTS_FOCUS_Y_ADD, ots_t), CAM_FP_EYE_H, _cam_fp_blend) + hz_p * _cam_fp_blend + bob_y
 		_intro_focus_y_init = false
 	elif is_mm_edit:
 		focus_y = clampf(sample_height_3d(target_2d) + 0.55, 1.15, 5.15)
@@ -5758,7 +5836,6 @@ func _update_camera_3d(delta: float) -> void:
 	_cam_overlook_look_z = _cam_overlook_blend * 0.8
 
 	var z_prec: float = clampf(float(m.call("get_zoom_precision_factor")), 0.0, 1.0) if m.has_method("get_zoom_precision_factor") else 0.0
-	var rm_on: bool = bool(m.get("reduced_motion_enabled"))
 	var goal_plat_dist: float = 0.0
 	var goal_plat_pitch: float = 0.0
 	var smart_zoom_v: Variant = m.get("smart_zoom_enabled")
@@ -5827,7 +5904,7 @@ func _update_camera_3d(delta: float) -> void:
 	else:
 		var goal_shoulder_x: float = 0.0
 		if not is_mm_edit and not m.intro_pan_active and not modal_up and not m.player_ent.is_empty():
-			goal_shoulder_x = CAM_OTS_SHOULDER_MAX_M * ots_t if _cam_ots_snap_active else 0.0
+			goal_shoulder_x = (CAM_OTS_SHOULDER_MAX_M * ots_t * (1.0 - _cam_fp_blend)) if _cam_ots_snap_active else 0.0
 		_cam_ots_shoulder_x = lerpf(_cam_ots_shoulder_x, goal_shoulder_x, minf(1.0, delta * 4.5))
 
 	var ots_right_yr: float = deg_to_rad(_cam_yaw_deg)
@@ -5937,7 +6014,7 @@ func _update_camera_3d(delta: float) -> void:
 	if _overlook_lean_01 > 0.001 and not _cam_ots_snap_active and not crane_override and not is_mm_edit:
 		goal_dist = minf(goal_dist * lerpf(1.0, 1.0 / OVERLOOK_ZOOM_MULT, _overlook_lean_01), 42.0)
 	if not is_mm_edit and not crane_override:
-		goal_dist = maxf(goal_dist, 3.0 if _cam_ots_snap_active else 4.95)
+		goal_dist = maxf(goal_dist, lerpf(3.0, 0.0, _cam_fp_blend) if _cam_ots_snap_active else 4.95)
 	if crane_override:
 		goal_dist = lerpf(28.5, _zoom_to_cam_dist(1.48), crane_eu)
 	_cam_dist = lerpf(_cam_dist, goal_dist, minf(1.0, delta * (18.0 if zoom_punch_off > 0.001 else (12.0 if crane_override else (11.0 if _cam_ots_snap_active else 8.5)))))
@@ -5946,10 +6023,10 @@ func _update_camera_3d(delta: float) -> void:
 	var z_norm_p: float = clampf((m.cam.zoom.x - 1.12) / (1.96 - 1.12), 0.0, 1.0)
 	var base_pitch_z: float = lerpf(42.5, 35.5, z_norm_p) # equals 39.5 deg at default 1.48!
 	if ots_eff > 0.0001:
-		base_pitch_z = lerpf(base_pitch_z, CAM_OTS_PITCH_DEG, ots_eff)
+		base_pitch_z = lerpf(base_pitch_z, lerpf(CAM_OTS_PITCH_DEG, 0.0, _cam_fp_blend), ots_eff)
 	var goal_pitch: float = (base_pitch_z + eff_breath_pitch + _cam_overlook_pitch * iso_mod_w + eff_plat_pitch) if not m.intro_pan_active else lerpf(45.5, 34.0, clampf((m.cam.zoom.x - 0.85) / 0.75, 0.0, 1.0))
 	if _cam_ots_snap_active and not is_mm_edit and not crane_override:
-		goal_pitch = clampf(goal_pitch + _cam_ots_pitch_offset_deg * ots_eff, -16.0, 40.0)
+		goal_pitch = clampf(goal_pitch + _cam_ots_pitch_offset_deg * ots_eff, lerpf(-16.0, -45.0, _cam_fp_blend), lerpf(40.0, 55.0, _cam_fp_blend))
 	elif not is_mm_edit and not crane_override:
 		goal_pitch = maxf(goal_pitch, 15.5)
 	if crane_override:
@@ -5991,11 +6068,24 @@ func _update_camera_3d(delta: float) -> void:
 	if absf(_cam_yaw_deg) > 0.05:
 		cam_off_dir = cam_off_dir.rotated(Vector3.UP, deg_to_rad(_cam_yaw_deg))
 	var eff_arm_dist: float = _cam_dist
-	if _cam_ots_snap_active and not is_mm_edit and not m.intro_pan_active and not crane_override and not m.player_ent.is_empty() and m.map_w > 0 and m.map_h > 0:
-		# Smooth 24-step wall spring-arm with lateral clearance: fast pull-in on stone, silky ease-out when clear!
+	if _cam_ots_snap_active and _cam_dist > 0.25 and not is_mm_edit and not m.intro_pan_active and not crane_override and not m.player_ent.is_empty() and m.map_w > 0 and m.map_h > 0:
+		# Smooth 24-step spring-arm (walls + closed doors + large immovable props) with lateral clearance!
 		var arm_orig := Vector3(_cam_focus_3d.x, hero_ground_y + 1.48, _cam_focus_3d.z)
 		var arm_right := Vector3(cos(deg_to_rad(_cam_yaw_deg)), 0.0, -sin(deg_to_rad(_cam_yaw_deg))) * 0.26
 		var probe_len: float = _cam_dist + 0.35
+		var max_prop_r2: float = (_cam_dist + 2.0) * (_cam_dist + 2.0)
+		var block_props_xz: Array[Vector2] = []
+		for e_bp in m.entities:
+			if e_bp.get("kind") == "PROP" and int(e_bp.get("hp", 1)) > 0:
+				var pk_bp: String = str(e_bp.get("prop_kind", ""))
+				if pk_bp in ["CRUMBLING_PILLAR", "SHRINE", "FORGE_ANVIL", "BOULDER"]:
+					var pw_bp: Vector2 = e_bp["wpos"] if e_bp.has("wpos") else m._grid_to_world(e_bp.get("pos", Vector2i.ZERO))
+					var px_bp: float = pw_bp.x * SCALE_2D_TO_3D
+					var pz_bp: float = pw_bp.y * SCALE_2D_TO_3D
+					var dx_fbp: float = px_bp - _cam_focus_3d.x
+					var dz_fbp: float = pz_bp - _cam_focus_3d.z
+					if dx_fbp * dx_fbp + dz_fbp * dz_fbp <= max_prop_r2:
+						block_props_xz.append(Vector2(px_bp, pz_bp))
 		var target_arm: float = _cam_dist
 		for si_arm in range(1, 25):
 			var d_arm: float = probe_len * (float(si_arm) / 24.0)
@@ -6004,33 +6094,58 @@ func _update_camera_3d(delta: float) -> void:
 			for lat_off in [Vector3.ZERO, arm_right, -arm_right]:
 				var sp_chk: Vector3 = sp_c + (lat_off as Vector3)
 				var gp_arm := Vector2i(int(floor(sp_chk.x / TILE_3D)), int(floor(sp_chk.z / TILE_3D)))
-				if gp_arm.x >= 0 and gp_arm.y >= 0 and gp_arm.x < m.map_w and gp_arm.y < m.map_h and m.walls.has(gp_arm):
-					var wt_arm: float = float(m.elevation.get(gp_arm, 1)) * 1.15 + 4.2
-					if sp_chk.y < wt_arm:
-						hit_w = true
+				if gp_arm.x >= 0 and gp_arm.y >= 0 and gp_arm.x < m.map_w and gp_arm.y < m.map_h:
+					if m.walls.has(gp_arm):
+						var wt_arm: float = float(m.elevation.get(gp_arm, 1)) * 1.15 + 4.2
+						if sp_chk.y < wt_arm:
+							hit_w = true
+							break
+					elif m.doors.has(gp_arm) and not bool(m.doors[gp_arm].get("open", false)):
+						var dt_arm: float = float(m.elevation.get(gp_arm, 1)) * 1.15 + 3.2
+						if sp_chk.y < dt_arm:
+							hit_w = true
+							break
+				if sp_chk.y < hero_ground_y + 2.4 and not block_props_xz.is_empty():
+					for bp_xz in block_props_xz:
+						var dx_bp: float = sp_chk.x - bp_xz.x
+						var dz_bp: float = sp_chk.z - bp_xz.y
+						if dx_bp * dx_bp + dz_bp * dz_bp <= 0.7225:
+							hit_w = true
+							break
+					if hit_w:
 						break
 			if hit_w:
-				target_arm = clampf(d_arm - 0.32, 1.35, _cam_dist)
+				target_arm = clampf(d_arm - 0.32, lerpf(1.35, 0.0, _cam_fp_blend), _cam_dist)
 				break
 		var arm_spd: float = 30.0 if target_arm < _cam_ots_arm_dist else 7.5
 		_cam_ots_arm_dist = lerpf(_cam_ots_arm_dist, target_arm, minf(1.0, delta * arm_spd))
 		eff_arm_dist = minf(_cam_dist, _cam_ots_arm_dist)
 	else:
 		_cam_ots_arm_dist = _cam_dist
-	var cam_off: Vector3 = cam_off_dir * eff_arm_dist
 	var cam_imp: Vector3 = _cam_punch_3d + _cam_nudge_3d + _cam_spring_pos_3d
-	var cam_pos_3d: Vector3 = _cam_focus_3d + cam_off + cam_imp
-	if _overlook_lean_01 > 0.001 and not _cam_ots_snap_active and not is_mm_edit and not m.player_ent.is_empty():
-		var min_cam_y: float = hero_ground_y + OVERLOOK_MIN_CAM_HEIGHT_ABOVE_PLAYER_M
-		if cam_pos_3d.y < min_cam_y:
-			cam_pos_3d.y = min_cam_y
-	if not is_mm_edit and not m.intro_pan_active and not crane_override and not m.player_ent.is_empty():
-		cam_pos_3d.y = maxf(cam_pos_3d.y, hero_ground_y + (0.55 if _cam_ots_snap_active else 2.55))
-	cam3d.look_at_from_position(cam_pos_3d, _cam_focus_3d + cam_imp * 0.45, Vector3.UP)
+	var cam_pos_3d: Vector3
+	if eff_arm_dist < 0.08:
+		cam_pos_3d = _cam_focus_3d + cam_imp * 0.28
+		cam3d.look_at_from_position(cam_pos_3d, cam_pos_3d - cam_off_dir * 8.0, Vector3.UP)
+	else:
+		var cam_off: Vector3 = cam_off_dir * eff_arm_dist
+		cam_pos_3d = _cam_focus_3d + cam_off + cam_imp
+		if _overlook_lean_01 > 0.001 and not _cam_ots_snap_active and not is_mm_edit and not m.player_ent.is_empty():
+			var min_cam_y: float = hero_ground_y + OVERLOOK_MIN_CAM_HEIGHT_ABOVE_PLAYER_M
+			if cam_pos_3d.y < min_cam_y:
+				cam_pos_3d.y = min_cam_y
+		if not is_mm_edit and not m.intro_pan_active and not crane_override and not m.player_ent.is_empty():
+			cam_pos_3d.y = maxf(cam_pos_3d.y, hero_ground_y + (0.55 if _cam_ots_snap_active else 2.55))
+		cam3d.look_at_from_position(cam_pos_3d, _cam_focus_3d + cam_imp * 0.45, Vector3.UP)
+	cam3d.near = lerpf(0.60, lerpf(0.15, 0.10, _cam_fp_blend), ots_eff)
 
-	var goal_fov: float = lerpf(CAM_BASE_FOV_DEG, CAM_OTS_FOV_DEG, ots_eff)
+	var goal_fov: float = lerpf(lerpf(CAM_BASE_FOV_DEG, CAM_OTS_FOV_DEG, ots_eff), CAM_FP_FOV_DEG, _cam_fp_blend)
 	_cam_base_fov_deg = lerpf(_cam_base_fov_deg, goal_fov, minf(1.0, delta * (12.0 if _cam_ots_snap_active else 7.5)))
-	cam3d.fov = clampf(_cam_base_fov_deg + ACT3_BREATH_FOV_DEG * _get_act3_breath_weight(), 28.0, 64.0)
+	cam3d.fov = clampf(_cam_base_fov_deg + ACT3_BREATH_FOV_DEG * _get_act3_breath_weight(), 28.0, 78.0)
+
+	var want_cut_en: float = 0.0 if _cam_ots_snap_active else 1.0
+	if absf(want_cut_en - _last_cutaway_enabled) > 0.01:
+		_apply_cutaway_enabled(want_cut_en)
 
 	var want_rz: float = lerpf(6.4, 7.4, ots_eff)
 	if absf(want_rz - _last_cutaway_rz) > 0.02:
@@ -6042,6 +6157,11 @@ func _update_camera_3d(delta: float) -> void:
 			var mw_rz: ShaderMaterial = _mats.get(mk_rz) as ShaderMaterial
 			if mw_rz != null and is_instance_valid(mw_rz) and not _cutaway_shader_mats.has(mw_rz):
 				mw_rz.set_shader_parameter("cutaway_rz", want_rz)
+
+	_cam_fp_hide_hero = (_cam_ots_snap_active and eff_arm_dist < 0.72 and not is_mm_edit and not m.intro_pan_active)
+	if _cam_ots_mouse_captured and is_instance_valid(_cam_ots_reticle) and _cam_ots_reticle.visible:
+		_update_ots_reticle_tint()
+	_step_fp_weapon_viewmodel(delta)
 
 	# Keep orthogonal real-time shadow frustum centered & texel-snapped in light-space X/Y (kills shadow-edge crawl!)
 	if key_light != null:
@@ -6055,6 +6175,245 @@ func _update_camera_3d(delta: float) -> void:
 			key_light.global_position = lb.x * lx + lb.y * ly + lb.z * lz
 		else:
 			key_light.position = raw_lp
+
+func _apply_cutaway_enabled(want_cut_en: float) -> void:
+	_last_cutaway_enabled = want_cut_en
+	for sm_ce in _cutaway_shader_mats:
+		if sm_ce != null and is_instance_valid(sm_ce):
+			sm_ce.set_shader_parameter("cutaway_enabled", want_cut_en)
+	for mk_ce in ["wall_cathedral", "wall_cap"]:
+		var mw_ce: ShaderMaterial = _mats.get(mk_ce) as ShaderMaterial
+		if mw_ce != null and is_instance_valid(mw_ce) and not _cutaway_shader_mats.has(mw_ce):
+			mw_ce.set_shader_parameter("cutaway_enabled", want_cut_en)
+	var va_ce_v: Variant = _cat_data.get("vault_arch_mats")
+	if va_ce_v is Array:
+		for vam_ce_v in va_ce_v as Array:
+			if vam_ce_v is ShaderMaterial and is_instance_valid(vam_ce_v):
+				(vam_ce_v as ShaderMaterial).set_shader_parameter("cutaway_enabled", want_cut_en)
+
+func _reset_fp_camera_state() -> void:
+	_cam_fp_active = false
+	_cam_fp_blend = 0.0
+	_cam_fp_hide_hero = false
+	_fp_bob_phase = 0.0
+	_fp_swing_vis_t = 0.0
+	_fp_parry_vis_t = 0.0
+	_fp_weapon_hero_id = ""
+	_fp_charge_mat = null
+	_fp_charge_mat_base_albedo = Color.WHITE
+	_fp_charge_mat_base_em_on = false
+	_fp_charge_mat_base_em_col = Color.BLACK
+	_fp_charge_mat_base_em_e = 0.0
+	if is_instance_valid(_fp_weapon_root):
+		_fp_weapon_root.queue_free()
+	_fp_weapon_root = null
+	_fp_weapon_pivot = null
+	_solid_decor_cache.clear()
+	_solid_decor_dirty = true
+	_apply_cutaway_enabled(1.0)
+	if cam3d != null and is_instance_valid(cam3d):
+		cam3d.near = 0.60
+
+func get_solid_decor_colliders() -> Array:
+	if _solid_decor_dirty:
+		_solid_decor_cache.clear()
+		var raw_dc: Variant = _level_data.get("solid_decor_colliders", [])
+		if raw_dc is Array:
+			for it_dc in raw_dc as Array:
+				_solid_decor_cache.append(it_dc)
+		_solid_decor_dirty = false
+	if m != null:
+		var lv_dc: Variant = m.get("living")
+		if lv_dc != null and lv_dc.has_method("get_stockade_colliders"):
+			var st_v: Variant = lv_dc.call("get_stockade_colliders")
+			if st_v is Array and not (st_v as Array).is_empty():
+				var merged_dc: Array = _solid_decor_cache.duplicate()
+				for st_it in st_v as Array:
+					merged_dc.append(st_it)
+				return merged_dc
+	return _solid_decor_cache
+
+func _build_fp_fallback_maul_mesh() -> ArrayMesh:
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var bm := BoxMesh.new()
+	bm.size = Vector3(0.055, 1.05, 0.055)
+	st.append_from(bm, 0, Transform3D(Basis.IDENTITY, Vector3(0.0, 0.35, 0.0)))
+	var hm := BoxMesh.new()
+	hm.size = Vector3(0.36, 0.19, 0.18)
+	st.append_from(hm, 0, Transform3D(Basis.IDENTITY, Vector3(0.0, 0.88, 0.0)))
+	var mesh_out: ArrayMesh = st.commit()
+	var fmat := StandardMaterial3D.new()
+	fmat.albedo_color = Color(0.55, 0.54, 0.58)
+	fmat.metallic = 0.72
+	fmat.roughness = 0.42
+	mesh_out.surface_set_material(0, fmat)
+	return mesh_out
+
+func _rebuild_fp_weapon_mesh(hero_id: String) -> void:
+	if not is_instance_valid(_fp_weapon_pivot):
+		return
+	for ch_w in _fp_weapon_pivot.get_children():
+		_fp_weapon_pivot.remove_child(ch_w)
+		ch_w.queue_free()
+	_fp_charge_mat = null
+	_fp_charge_mat_base_albedo = Color.WHITE
+	_fp_charge_mat_base_em_on = false
+	_fp_charge_mat_base_em_col = Color.BLACK
+	_fp_charge_mat_base_em_e = 0.0
+	_fp_weapon_hero_id = hero_id
+
+	var glb_path: String = "res://models/weapons/war_hammer.glb"
+	var sc_w: float = 0.44
+	var off_w := Vector3(0.0, -0.08, 0.0)
+	var rot_deg_w := Vector3(-18.0, 28.0, 8.0)
+	match hero_id:
+		"night_veil":
+			glb_path = "res://models/weapons/dagger.glb"
+			sc_w = 0.80
+			off_w = Vector3(0.0, 0.02, 0.0)
+			rot_deg_w = Vector3(-22.0, 18.0, 10.0)
+		"cinder_pact":
+			glb_path = "res://models/weapons/alchemist_bellows.glb"
+			sc_w = 0.44
+			off_w = Vector3(0.0, -0.04, 0.0)
+			rot_deg_w = Vector3(-18.0, -14.0, 6.0)
+		"rime_court":
+			glb_path = "res://models/weapons/spire_staff.glb"
+			sc_w = 0.34
+			off_w = Vector3(0.0, -0.10, 0.0)
+			rot_deg_w = Vector3(-16.0, 8.0, 6.0)
+
+	var w_mesh: Mesh = _extract_glb_mesh(glb_path) if ResourceLoader.exists(glb_path) else null
+	if w_mesh == null:
+		w_mesh = _build_fp_fallback_maul_mesh()
+		sc_w = 0.50
+		off_w = Vector3(0.0, -0.06, 0.0)
+		rot_deg_w = Vector3(-18.0, 28.0, 8.0)
+
+	var mi_w := MeshInstance3D.new()
+	mi_w.name = "FPWeaponMesh"
+	mi_w.mesh = w_mesh
+	mi_w.position = off_w
+	mi_w.rotation_degrees = rot_deg_w
+	mi_w.scale = Vector3.ONE * sc_w
+	mi_w.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	mi_w.layers = 2
+	var sc_cnt: int = w_mesh.get_surface_count()
+	if sc_cnt > 0:
+		var tip_si: int = sc_cnt - 1
+		var src_mat: Material = mi_w.get_active_material(tip_si)
+		if src_mat is StandardMaterial3D:
+			var dup_m: StandardMaterial3D = (src_mat as StandardMaterial3D).duplicate() as StandardMaterial3D
+			_fp_charge_mat = dup_m
+			_fp_charge_mat_base_albedo = dup_m.albedo_color
+			_fp_charge_mat_base_em_on = dup_m.emission_enabled
+			_fp_charge_mat_base_em_col = dup_m.emission
+			_fp_charge_mat_base_em_e = dup_m.emission_energy_multiplier
+			mi_w.set_surface_override_material(tip_si, dup_m)
+	_fp_weapon_pivot.add_child(mi_w)
+	_disable_shadows_recursive(_fp_weapon_root)
+	_set_visual_layers_recursive(_fp_weapon_root, 2)
+
+func _step_fp_weapon_viewmodel(delta: float) -> void:
+	if not _cam_fp_hide_hero or cam3d == null or not is_instance_valid(cam3d):
+		if is_instance_valid(_fp_weapon_root):
+			_fp_weapon_root.visible = false
+		return
+	if not is_instance_valid(_fp_weapon_root):
+		_fp_weapon_root = Node3D.new()
+		_fp_weapon_root.name = "FirstPersonWeaponRoot"
+		cam3d.add_child(_fp_weapon_root)
+		_fp_weapon_pivot = Node3D.new()
+		_fp_weapon_pivot.name = "WeaponPivot"
+		_fp_weapon_pivot.position = Vector3(0.58, -0.56, -0.66)
+		_fp_weapon_root.add_child(_fp_weapon_pivot)
+	_fp_weapon_root.visible = true
+
+	var fp_state: Dictionary = {}
+	if m != null and m.realtime != null and m.realtime.has_method("get_fp_weapon_state"):
+		var st_v: Variant = m.realtime.call("get_fp_weapon_state")
+		if st_v is Dictionary:
+			fp_state = st_v as Dictionary
+	var hero_id: String = str(fp_state.get("hero_id", ""))
+	if hero_id == "" and m != null and not m.player_ent.is_empty():
+		hero_id = str(m.player_ent.get("hero_id", ""))
+	if hero_id == "" and m != null:
+		var hd_fp: Variant = m.get("hero_data")
+		if hd_fp is Dictionary:
+			hero_id = str((hd_fp as Dictionary).get("id", ""))
+	if hero_id == "" and m != null:
+		var sh_fp: Variant = m.get("selected_hero")
+		if sh_fp is Dictionary:
+			hero_id = str((sh_fp as Dictionary).get("id", ""))
+	if hero_id == "":
+		hero_id = "crag_forge"
+	if hero_id != _fp_weapon_hero_id:
+		_rebuild_fp_weapon_mesh(hero_id)
+
+	var swing_t: float = float(fp_state.get("swing_t", 0.0))
+	var swing_dur: float = maxf(0.08, float(fp_state.get("swing_dur", 0.24)))
+	var swing_dir: float = float(fp_state.get("swing_dir", 1.0))
+	var swing_heavy: bool = bool(fp_state.get("swing_heavy", false))
+	var charge_01: float = clampf(float(fp_state.get("charge_01", 0.0)), 0.0, 1.0)
+	var sweet_spot: bool = bool(fp_state.get("sweet_spot", false))
+	var guard_active: bool = bool(fp_state.get("guard_active", false))
+	var parry_flash_t: float = float(fp_state.get("parry_flash_t", 0.0))
+	var move_01: float = clampf(float(fp_state.get("move_01", 0.0)), 0.0, 1.0)
+	_fp_swing_vis_t = swing_t
+	_fp_parry_vis_t = parry_flash_t
+
+	var rm_fp: bool = (m != null and bool(m.get("reduced_motion_enabled")))
+	var sway_x: float = (cos(_fp_bob_phase * 0.5) * 0.018 * move_01) if not rm_fp else 0.0
+	var sway_y: float = (sin(_fp_bob_phase) * 0.016 * move_01) if not rm_fp else 0.0
+	var target_pos := Vector3(0.58 + sway_x, -0.56 + sway_y, -0.66)
+	var target_rot := Vector3.ZERO
+	var lerp_spd: float = 14.0
+
+	if swing_t > 0.001:
+		var u_sw: float = clampf(1.0 - swing_t / swing_dur, 0.0, 1.0)
+		lerp_spd = 26.0
+		if not swing_heavy:
+			var sweep: float = lerpf(swing_dir * 0.36, -swing_dir * 0.52, sin(minf(1.0, u_sw * 1.15) * PI * 0.5))
+			var arc_fwd: float = -0.18 * sin(u_sw * PI)
+			target_pos = Vector3(0.44 + sweep * 0.56, -0.50 + 0.06 * sin(u_sw * PI), -0.68 + arc_fwd)
+			target_rot = Vector3(-0.32 * sin(u_sw * PI), sweep * 1.25, swing_dir * lerpf(-0.45, 0.85, u_sw))
+		else:
+			var slam_u: float = clampf(u_sw / 0.45, 0.0, 1.0)
+			var slam_w: float = (slam_u * slam_u) if u_sw < 0.45 else maxf(0.0, 1.0 - (u_sw - 0.45) / 0.55)
+			target_pos = Vector3(lerpf(0.58, 0.22, slam_w), lerpf(-0.34, -0.62, slam_w), lerpf(-0.68, -0.88, slam_w))
+			target_rot = Vector3(lerpf(0.21, -0.91, slam_w), lerpf(-0.17, 0.21, slam_w), lerpf(-0.24, 0.17, slam_w))
+	elif charge_01 > 0.01:
+		var jit: float = (sin(_time * 42.0) * 0.004) if (sweet_spot and not rm_fp) else 0.0
+		target_pos = Vector3(0.58, -0.56, -0.66).lerp(Vector3(0.62 + jit, -0.34 + jit, -0.68), charge_01)
+		target_rot = Vector3(0.21 * charge_01, -0.17 * charge_01, -0.24 * charge_01)
+	elif guard_active or parry_flash_t > 0.001:
+		var pf_u: float = clampf(parry_flash_t / 0.28, 0.0, 1.0)
+		lerp_spd = 26.0 if parry_flash_t > 0.001 else 16.0
+		target_pos = Vector3(0.14, -0.38 + 0.05 * pf_u, -0.72 - 0.14 * pf_u)
+		target_rot = Vector3(-0.17 - 0.24 * pf_u, 0.42, 0.66 - 0.20 * pf_u)
+
+	if is_instance_valid(_fp_weapon_pivot):
+		var blend_w: float = minf(1.0, delta * lerp_spd)
+		_fp_weapon_pivot.position = _fp_weapon_pivot.position.lerp(target_pos, blend_w)
+		_fp_weapon_pivot.rotation = _fp_weapon_pivot.rotation.lerp(target_rot, blend_w)
+
+	if _fp_charge_mat != null and is_instance_valid(_fp_charge_mat):
+		if sweet_spot:
+			_fp_charge_mat.albedo_color = _fp_charge_mat_base_albedo.lerp(Color(1.0, 0.86, 0.62), 0.14)
+			_fp_charge_mat.emission_enabled = true
+			_fp_charge_mat.emission = Color(0.82, 0.38, 0.06)
+			_fp_charge_mat.emission_energy_multiplier = 0.16 + 0.06 * sin(_time * 18.0)
+		elif charge_01 > 0.02:
+			_fp_charge_mat.albedo_color = _fp_charge_mat_base_albedo.lerp(Color(1.0, 0.88, 0.68), 0.06 * charge_01)
+			_fp_charge_mat.emission_enabled = true
+			_fp_charge_mat.emission = Color(0.75, 0.32, 0.05)
+			_fp_charge_mat.emission_energy_multiplier = minf(0.10, charge_01 * 0.10)
+		else:
+			_fp_charge_mat.albedo_color = _fp_charge_mat_base_albedo
+			_fp_charge_mat.emission_enabled = _fp_charge_mat_base_em_on
+			_fp_charge_mat.emission = _fp_charge_mat_base_em_col
+			_fp_charge_mat.emission_energy_multiplier = _fp_charge_mat_base_em_e
 
 func _sync_entities_3d(_delta: float) -> void:
 	_live_ids_scratch.clear()
@@ -6119,6 +6478,8 @@ func _sync_entities_3d(_delta: float) -> void:
 			var rr_n: Variant = md.get("rig_root")
 			if is_instance_valid(rr_n):
 				var rn3 := rr_n as Node3D
+				if e_kind == "PLAYER":
+					rn3.visible = not _cam_fp_hide_hero
 				var mf_act: bool = (rig_c != null and rig_c.is_motion_foundation_active())
 				var live_bank: float = rig_c.get_live_bank_rad() if (not mf_act and rig_c != null) else 0.0
 				var live_lean: float = rig_c.get_live_lean_rad() if (not mf_act and rig_c != null) else 0.0
@@ -7174,8 +7535,11 @@ func _sync_dynamic_architecture_3d(delta: float) -> void:
 		pivot.visible = true
 		var is_open: bool = bool(m.doors[dp].get("open", false))
 		if _door_open_cache.has(dp) and bool(_door_open_cache[dp]) != is_open:
+			var was_open_d: bool = bool(_door_open_cache[dp])
 			_door_open_cache[dp] = is_open
 			mark_gi_dirty(true)
+			if (not was_open_d) and is_open and m.realtime != null and m.realtime.has_method("nudge_actors_from_door"):
+				m.realtime.call("nudge_actors_from_door", dp)
 		elif not _door_open_cache.has(dp):
 			_door_open_cache[dp] = is_open
 		var target_ang: float = -1.52 if is_open else 0.0
@@ -9932,6 +10296,8 @@ func _draw_micro_hud() -> void:
 		var w2: Vector2 = e["wpos"] if e.has("wpos") else m._grid_to_world(e.get("pos", Vector2i.ZERO))
 		var top_h: float = (3.45 if sz_t >= 2 else 2.38) + maxf(0.0, float(e.get("height_z", 0.0)))
 		var p3 := Vector3(w2.x * SCALE_2D_TO_3D, sample_height_3d(w2) + top_h, w2.y * SCALE_2D_TO_3D)
+		if _cam_ots_snap_active and cam3d.global_position.distance_squared_to(p3) > 324.0:
+			continue
 		if cam3d.is_position_behind(p3):
 			continue
 		var sp: Vector2 = cam3d.unproject_position(p3)
@@ -14141,6 +14507,9 @@ func sync_apex_indicators_3d(indicators: Array) -> void:
 	var used_rings: int = 0
 	var used_tethers: int = 0
 	var used_lines: int = 0
+	var fp_hide_self_ind: bool = _cam_fp_hide_hero
+	var fp_has_pw2: bool = (fp_hide_self_ind and m != null and not m.player_ent.is_empty())
+	var fp_pw2: Vector2 = m.player_ent.get("wpos", Vector2.ZERO) if fp_has_pw2 else Vector2.ZERO
 
 	for raw_ind in indicators:
 		if not (raw_ind is Dictionary):
@@ -14150,10 +14519,12 @@ func sync_apex_indicators_3d(indicators: Array) -> void:
 		if kind == "RING":
 			if used_rings >= APEX_RING_POOL_CAP:
 				continue
+			var wpos_r: Vector2 = ind.get("wpos", Vector2.ZERO)
+			if fp_has_pw2 and wpos_r.distance_squared_to(fp_pw2) <= 256.0:
+				continue
 			var slot_r: Dictionary = _acquire_apex_pool_slot(_apex_ring_pool, used_rings, _apex_ring_mesh, "ApexRing3D")
 			var mi_r: MeshInstance3D = slot_r["node"] as MeshInstance3D
 			var mat_r: StandardMaterial3D = slot_r["mat"] as StandardMaterial3D
-			var wpos_r: Vector2 = ind.get("wpos", Vector2.ZERO)
 			var hz_r: float = maxf(0.0, float(ind.get("height_z", 0.0)))
 			var rad_px: float = maxf(6.0, float(ind.get("radius_px", 36.0)))
 			var col_r: Color = ind.get("color", Color("#fbbf24"))
@@ -14161,7 +14532,9 @@ func sync_apex_indicators_3d(indicators: Array) -> void:
 			var pulse_r: float = clampf(float(ind.get("pulse", 0.0)), 0.0, 2.0)
 			var p_sin: float = sin(_time * 8.5)
 			var r3d: float = rad_px * SCALE_2D_TO_3D * (1.0 + pulse_r * 0.055 * p_sin)
-			var hdr_r: float = 1.55 + pulse_r * 0.65 * (0.5 + 0.5 * p_sin)
+			var hdr_r: float = 0.85 if fp_hide_self_ind else (1.55 + pulse_r * 0.65 * (0.5 + 0.5 * p_sin))
+			if fp_hide_self_ind:
+				alpha_r = minf(alpha_r, 0.35)
 			mi_r.position = Vector3(wpos_r.x * SCALE_2D_TO_3D, sample_height_3d(wpos_r) + hz_r + 0.08, wpos_r.y * SCALE_2D_TO_3D)
 			mi_r.rotation = Vector3.ZERO
 			mi_r.scale = Vector3(r3d, 0.22, r3d)
@@ -14189,13 +14562,18 @@ func sync_apex_indicators_3d(indicators: Array) -> void:
 		elif kind == "LINE":
 			if used_lines >= APEX_LINE_POOL_CAP:
 				continue
+			var from_w: Vector2 = ind.get("from_w", Vector2.ZERO)
+			if fp_has_pw2 and from_w.distance_squared_to(fp_pw2) <= 256.0:
+				continue
 			var slot_l: Dictionary = _acquire_apex_pool_slot(_apex_line_pool, used_lines, _apex_line_mesh, "ApexLine3D")
 			var mi_l: MeshInstance3D = slot_l["node"] as MeshInstance3D
 			var mat_l: StandardMaterial3D = slot_l["mat"] as StandardMaterial3D
-			var from_w: Vector2 = ind.get("from_w", Vector2.ZERO)
 			var to_w: Vector2 = ind.get("to_w", Vector2.ZERO)
 			var col_l: Color = ind.get("color", Color("#38bdf8"))
 			var alpha_l: float = clampf(float(ind.get("alpha", 0.85)), 0.0, 1.0)
+			var hdr_l: float = 0.85 if fp_hide_self_ind else 1.75
+			if fp_hide_self_ind:
+				alpha_l = minf(alpha_l, 0.35)
 			var a3 := Vector3(from_w.x * SCALE_2D_TO_3D, sample_height_3d(from_w) + 0.35, from_w.y * SCALE_2D_TO_3D)
 			var b3 := Vector3(to_w.x * SCALE_2D_TO_3D, sample_height_3d(to_w) + 0.35, to_w.y * SCALE_2D_TO_3D)
 			var diff_l: Vector3 = b3 - a3
@@ -14211,7 +14589,7 @@ func sync_apex_indicators_3d(indicators: Array) -> void:
 					mi_l.position = mid3
 					mi_l.rotation = Vector3.ZERO
 				mi_l.scale = Vector3(1.0, 1.0, dlen_l)
-				mat_l.albedo_color = Color(col_l.r * 1.75, col_l.g * 1.75, col_l.b * 1.75, alpha_l)
+				mat_l.albedo_color = Color(col_l.r * hdr_l, col_l.g * hdr_l, col_l.b * hdr_l, alpha_l)
 				mi_l.visible = true
 			used_lines += 1
 
@@ -15939,6 +16317,10 @@ func _step_cinematic_fx(delta: float) -> void:
 	var best_dir: Vector2 = Vector2.ZERO
 	if m != null and not m.player_ent.is_empty():
 		var p_w2: Vector2 = m.player_ent.get("wpos", Vector2.ZERO)
+		var min_de_sq: float = 0.36 if _cam_ots_snap_active else 2.25
+		var yr_ta: float = deg_to_rad(_cam_yaw_deg)
+		var cam_r := Vector2(cos(yr_ta), -sin(yr_ta))
+		var cam_b := Vector2(sin(yr_ta), cos(yr_ta))
 		for e_t in m.entities:
 			if e_t.get("kind") != "MONSTER" or int(e_t.get("hp", 0)) <= 0:
 				continue
@@ -15954,10 +16336,11 @@ func _step_cinematic_fx(delta: float) -> void:
 			var dx_t: float = (ew_t.x - p_w2.x) * SCALE_2D_TO_3D
 			var dz_t: float = (ew_t.y - p_w2.y) * SCALE_2D_TO_3D
 			var de_sq: float = dx_t * dx_t + dz_t * dz_t
-			if de_sq > 2.25 and urg_t > best_urg:
+			if de_sq > min_de_sq and urg_t > best_urg:
 				best_urg = urg_t
 				var inv_l: float = 1.0 / sqrt(de_sq)
-				best_dir = Vector2(dx_t * inv_l, dz_t * inv_l)
+				var world_d := Vector2(dx_t * inv_l, dz_t * inv_l)
+				best_dir = Vector2(world_d.dot(cam_r), world_d.dot(cam_b))
 	var focus_goal: float = 1.0 if ((m != null and m.realtime != null and m.realtime.focus_blend > 0.05) or has_active_threat) else 0.0
 	_action_focus_env = lerpf(_action_focus_env, focus_goal, minf(1.0, dt * (5.0 if focus_goal > _action_focus_env else 3.0)))
 	if _action_focus_env < 0.001 and focus_goal == 0.0:
@@ -16187,6 +16570,7 @@ func _reset_campaign4_overlook_state() -> void:
 	_cam_ots_pitch_offset_deg = 0.0
 	_cam_ots_capture_guard_t = 0.0
 	_cam_ots_arm_dist = CAM_OTS_DIST_M
+	_reset_fp_camera_state()
 	_set_ots_mouse_captured(false)
 	if is_instance_valid(_cam_ots_reticle):
 		_cam_ots_reticle.visible = false

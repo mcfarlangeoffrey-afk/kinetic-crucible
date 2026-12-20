@@ -59,6 +59,41 @@ static func grid_to_3d_center(p: Vector2i, elev: int = 1) -> Vector3:
 static func sim_to_3d_xz(wpos: Vector2) -> Vector2:
 	return Vector2(wpos.x * SCALE_2D_TO_3D, wpos.y * SCALE_2D_TO_3D)
 
+static func _append_solid_decor_collider(arr: Array, m: Node2D, pos_3d: Vector3, rad_m: float, tile: Vector2i) -> void:
+	var scale_3d_to_2d: float = float(TILE_SIZE) / TILE_3D
+	var clear_r: float = 1.25 * TILE_3D
+	var clear_r_sq: float = clear_r * clear_r
+	var px: float = pos_3d.x
+	var pz: float = pos_3d.z
+	if m != null:
+		for dt_v in m.doors.keys():
+			if dt_v is Vector2i:
+				var dt: Vector2i = dt_v as Vector2i
+				var dcx: float = (float(dt.x) + 0.5) * TILE_3D
+				var dcz: float = (float(dt.y) + 0.5) * TILE_3D
+				if (px - dcx) * (px - dcx) + (pz - dcz) * (pz - dcz) <= clear_r_sq:
+					return
+		for rt_v in m.ramps.keys():
+			if rt_v is Vector2i:
+				var rt: Vector2i = rt_v as Vector2i
+				var rcx: float = (float(rt.x) + 0.5) * TILE_3D
+				var rcz: float = (float(rt.y) + 0.5) * TILE_3D
+				if (px - rcx) * (px - rcx) + (pz - rcz) * (pz - rcz) <= clear_r_sq:
+					return
+		var p_pos: Vector2i = m.player_ent.get("pos", Vector2i(-99, -99)) as Vector2i
+		for ct: Vector2i in [m.stairs_pos, m.entry_pos, p_pos]:
+			if ct.x < 0 or ct.y < 0:
+				continue
+			var ccx: float = (float(ct.x) + 0.5) * TILE_3D
+			var ccz: float = (float(ct.y) + 0.5) * TILE_3D
+			if (px - ccx) * (px - ccx) + (pz - ccz) * (pz - ccz) <= clear_r_sq:
+				return
+	arr.append({
+		"wpos": Vector2(px * scale_3d_to_2d, pz * scale_3d_to_2d),
+		"radius": rad_m * scale_3d_to_2d,
+		"tile": tile,
+	})
+
 # ==============================================================================
 # Low-Level CW-Guaranteed SurfaceTool Primitives (exact normals + world UVs)
 # ==============================================================================
@@ -3758,6 +3793,8 @@ static func build_dungeon(m: Node2D, root: Node3D, mats: Dictionary, build_clutt
 	var living_bridge_tile_nodes: Dictionary = {}
 	var foundry_bridge_xforms: Array[Transform3D] = []
 
+	var solid_decor_colliders: Array = []
+
 	var result := {
 		"door_nodes": {},          # Vector2i -> Dictionary { root, pivot, leaf, material, angle }
 		"bridge_nodes": {},        # Vector2i -> Dictionary { root, flames }
@@ -3784,6 +3821,7 @@ static func build_dungeon(m: Node2D, root: Node3D, mats: Dictionary, build_clutt
 		"wow_data": wow_data,
 		"cathedral_data": cathedral_data,
 		"living_data": {},
+		"solid_decor_colliders": solid_decor_colliders,
 		"expansion_seam_count": 0,
 		"overlook_vista_root": null,
 		"chasm_omen_mat": null,
@@ -5352,6 +5390,7 @@ static func build_dungeon(m: Node2D, root: Node3D, mats: Dictionary, build_clutt
 						var cs_xfo: Transform3D = _make_xform(dpos + Vector3(-tuck_x * 0.58, 0.11, 0.36), cs_yaw1 + 1.1, Vector3(0.23, 0.17, 0.22))
 						foundry_ore_xforms.append(cs_xfo)
 						_add_decor_mm_pending(decor_mm_pending, dpp, "FoundryOreBouldersMM3D", foundry_ore_xforms.size() - 1, cs_xfo, dpk)
+					_append_solid_decor_collider(solid_decor_colliders, m, dpos, 0.50, dpp)
 				"SUPPLY_BARRELS":
 					if is_foundry_chap:
 						if not pitch_cask_checked:
@@ -5386,6 +5425,7 @@ static func build_dungeon(m: Node2D, root: Node3D, mats: Dictionary, build_clutt
 						_add_decor_mm_pending(decor_mm_pending, dpp, "FoundryBucketsMM3D", foundry_bucket_xforms.size() - 1, sb_xf2, dpk)
 					else:
 						_add_foundry_perimeter_prop(st_iron, st_brass, st_trim, st_wood, 3, dpos, dyaw)
+					_append_solid_decor_collider(solid_decor_colliders, m, dpos, 0.50, dpp)
 				"WEAPON_RACK":
 					_add_box(st_iron, dpos + Vector3(0.0, 0.46, 0.0), Vector3(0.96, 0.07, 0.08), Color(0.28, 0.30, 0.36), 0.5)
 					for rpost_x in [-0.44, 0.44]:
@@ -5399,6 +5439,7 @@ static func build_dungeon(m: Node2D, root: Node3D, mats: Dictionary, build_clutt
 						var wr_xfh := Transform3D(hm_b.scaled(Vector3(0.84, 0.84, 0.84)), dpos + Vector3(0.22, 0.46, 0.12))
 						foundry_hammer_xforms.append(wr_xfh)
 						_add_decor_mm_pending(decor_mm_pending, dpp, "FoundryHammersMM3D", foundry_hammer_xforms.size() - 1, wr_xfh, dpk)
+					_append_solid_decor_collider(solid_decor_colliders, m, dpos, 0.46, dpp)
 				"ORE_CART":
 					var rail_axis: String = ""
 					for r_off_v in [Vector2i.ZERO, Vector2i(1, 0), Vector2i(-1, 0), Vector2i(0, 1), Vector2i(0, -1)]:
@@ -5434,6 +5475,7 @@ static func build_dungeon(m: Node2D, root: Node3D, mats: Dictionary, build_clutt
 							var ocf_o: Transform3D = _make_xform(oc_pos + Vector3(0.0, 0.44, 0.0), oc_yaw + 0.7, Vector3(0.28, 0.22, 0.28))
 							foundry_ore_xforms.append(ocf_o)
 							_add_decor_mm_pending(decor_mm_pending, dpp, "FoundryOreBouldersMM3D", foundry_ore_xforms.size() - 1, ocf_o, dpk)
+					_append_solid_decor_collider(solid_decor_colliders, m, oc_pos, 0.56, dpp)
 				_:
 					if m_cc0_crate != null:
 						var fb_xf: Transform3D = _make_xform(dpos, dyaw, Vector3(0.88, 0.86, 0.88))
@@ -5506,6 +5548,7 @@ static func build_dungeon(m: Node2D, root: Node3D, mats: Dictionary, build_clutt
 							foundry_ore_xforms.append(_make_xform(fp_cpos + Vector3(0.0, 0.30, 0.0), fp_yaw + 0.6, Vector3(0.24, 0.19, 0.22)))
 					_add_contact_ao_quad(st_contact_ao, fp_cpos.x, pty, fp_cpos.z, 0.62, 0.62, 0.014)
 					contact_ao_count += 1
+					_append_solid_decor_collider(solid_decor_colliders, m, fp_cpos, 0.45, pt)
 					used_dress_tiles[pt] = true
 					foundry_props_placed += 1
 					continue
@@ -5543,6 +5586,7 @@ static func build_dungeon(m: Node2D, root: Node3D, mats: Dictionary, build_clutt
 								foundry_ore_xforms.append(_make_xform(fp_pos + Vector3(0.0, 0.28, 0.0), fp_wyaw + 0.4, Vector3(0.23, 0.18, 0.22)))
 						_add_contact_ao_quad(st_contact_ao, fp_pos.x, pty, fp_pos.z, 0.58, 0.58, 0.014)
 						contact_ao_count += 1
+						_append_solid_decor_collider(solid_decor_colliders, m, fp_pos, 0.45, pt)
 						used_dress_tiles[pt] = true
 						foundry_props_placed += 1
 						continue
@@ -5557,6 +5601,7 @@ static func build_dungeon(m: Node2D, root: Node3D, mats: Dictionary, build_clutt
 				column_xforms.append(_make_xform(Vector3(tcx + c_ox, pty, tcz + c_oz), c_yaw, Vector3(0.92, 0.92, 0.92)))
 				_add_contact_ao_quad(st_contact_ao, tcx + c_ox, pty, tcz + c_oz, 0.64, 0.64, 0.014)
 				contact_ao_count += 1
+				_append_solid_decor_collider(solid_decor_colliders, m, Vector3(tcx + c_ox, pty, tcz + c_oz), 0.46, pt)
 				used_dress_tiles[pt] = true
 				continue
 
@@ -5582,6 +5627,7 @@ static func build_dungeon(m: Node2D, root: Node3D, mats: Dictionary, build_clutt
 					sarcophagus_xforms.append(_make_xform(s_pos, s_yaw, Vector3(0.92, 0.92, 0.92)))
 					_add_contact_ao_quad(st_contact_ao, s_pos.x, pty, s_pos.z, 0.85, 0.52, 0.014, s_yaw)
 					contact_ao_count += 1
+					_append_solid_decor_collider(solid_decor_colliders, m, s_pos, 0.54, pt)
 					used_dress_tiles[pt] = true
 					continue
 
@@ -5655,6 +5701,8 @@ static func build_dungeon(m: Node2D, root: Node3D, mats: Dictionary, build_clutt
 							var cl_sh := make_contact_shadow_quad(sh_r, mats["contact_shadow"], 0.014)
 							dr_root.add_child(cl_sh)
 						result["dress_nodes"].append({"pos": p, "node": dr_root, "kind": ckey})
+						if ckey == "chest" or ckey == "crate":
+							_append_solid_decor_collider(solid_decor_colliders, m, dr_root.position, 0.44, p)
 						used_dress_tiles[p] = true
 						clutter_placed += 1
 				# B) Flat-Wall Cathedral Furniture (Gothic Altars with flickering candles & weathered Bookshelves hugging open walls!)
@@ -5697,6 +5745,8 @@ static func build_dungeon(m: Node2D, root: Node3D, mats: Dictionary, build_clutt
 							var f_sh := make_contact_shadow_quad(f_shr, mats["contact_shadow"], 0.015)
 							dr_f.add_child(f_sh)
 						result["dress_nodes"].append({"pos": p, "node": dr_f, "kind": fkey})
+						if fkey == "gothic_altar" or fkey == "bookshelf":
+							_append_solid_decor_collider(solid_decor_colliders, m, dr_f.position, 0.50, p)
 						used_dress_tiles[p] = true
 						furniture_placed += 1
 						clutter_placed += 1
@@ -5715,6 +5765,8 @@ static func build_dungeon(m: Node2D, root: Node3D, mats: Dictionary, build_clutt
 					var sg_pos: Vector3 = sg_base + Vector3(float(side_x_sg), 0.0, -0.38)
 					if m_shrine_guardian != null:
 						foundry_trim_xforms.append({"mesh": m_shrine_guardian, "xf": _make_xform(sg_pos + Vector3(0.0, 0.060, 0.0), 0.0, Vector3.ONE)})
+						var sg_tile := Vector2i(clampi(int(floor(sg_pos.x / TILE_3D)), 0, map_w - 1), clampi(int(floor(sg_pos.z / TILE_3D)), 0, map_h - 1))
+						_append_solid_decor_collider(solid_decor_colliders, m, sg_pos, 0.48, sg_tile)
 					_add_contact_ao_quad(st_contact_ao, sg_pos.x, sg_fy, sg_pos.z, 0.88, 0.88, 0.016)
 					contact_ao_count += 1
 					var sg_seed: float = float((sg_p.x * 37 + sg_p.y * 71 + (13 if side_x_sg > 0.0 else 5)) % 97) / 97.0
@@ -5750,6 +5802,7 @@ static func build_dungeon(m: Node2D, root: Node3D, mats: Dictionary, build_clutt
 						dress_parent.add_child(st_holder)
 						var st_tile := Vector2i(clampi(int(floor(st_holder.position.x / TILE_3D)), 0, map_w - 1), clampi(int(floor(st_holder.position.z / TILE_3D)), 0, map_h - 1))
 						result["dress_nodes"].append({"pos": st_tile, "node": st_holder, "kind": "gothic_statue"})
+						_append_solid_decor_collider(solid_decor_colliders, m, st_holder.position, 0.48, st_tile)
 
 	# ------------------------------------------------------------------
 	# 4b. DYNAMIC GLOWING SEAL-LOCK LEYLINE CONDUITS & AUTHORED SCENIC LANDMARKS
@@ -5945,6 +5998,7 @@ static func build_dungeon(m: Node2D, root: Node3D, mats: Dictionary, build_clutt
 					var swb_n := _build_saboteur_workbench_3d(m, spos, sdir, sscale, mats, static_buckets)
 					_add_contact_ao_quad(st_contact_ao, swb_n.position.x, swb_n.position.y, swb_n.position.z, 0.96 * sscale, 0.96 * sscale, 0.013)
 					contact_ao_count += 1
+					_append_solid_decor_collider(solid_decor_colliders, m, swb_n.position, 0.54, spos)
 					if is_foundry_chap:
 						_add_floor_decal_quad(st_decals, swb_n.position.x, swb_n.position.y, swb_n.position.z, 1.38 * sscale, 0.0, 0.48, float((spos.x * 41 + spos.y * 83) % 97) / 97.0)
 						floor_decal_count += 1
@@ -6796,6 +6850,7 @@ static func build_dungeon(m: Node2D, root: Node3D, mats: Dictionary, build_clutt
 	result["static_mesh_count"] = meshes_added
 	result["multimesh_count"] = mm_count
 	result["organic_counts"] = organic_counts
+	result["solid_decor_colliders"] = solid_decor_colliders
 	return result
 
 # ==============================================================================

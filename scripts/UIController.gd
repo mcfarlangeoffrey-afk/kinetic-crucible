@@ -4323,7 +4323,7 @@ func show_help_modal() -> void:
   ↳ Honest physical jump: zero free i-frames, minimal air steering & anti-bunnyhop landing settle.
 • Hold Shift : CRUCIBLE FOCUS (0.2× Bullet-Time Slow-Mo + Hitman Instinct + Spell Aim Preview!)
 • Q / Middle-Click : Hitman Slag Coin Lure — distracts the nearest Unwary guard into traps!
-• L : Lantern Stealth   ·   U : Level-Up Draft   ·   Wheel / Z : Zoom (Tactical → Heroic OTS)   ·   T : Log"""
+• L : Lantern Stealth   ·   U : Level-Up Draft   ·   Wheel / Z : Zoom (Iso → OTS → 1st-Person)   ·   V : Toggle View   ·   Alt : Cursor   ·   T : Log"""
 	vbox.add_child(txt)
 	var cb := Button.new()
 	cb.text = "Close (Esc)"
