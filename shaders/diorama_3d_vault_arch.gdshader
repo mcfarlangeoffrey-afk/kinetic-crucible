@@ -70,8 +70,8 @@ void vertex() {
 
 void fragment() {
 	// 1. Camera-proximity & hero-sightline IGN dither cutaway.
-	//    Camera-height guard ensures eye-level _portrait_bg_cam never dissolves overhead arches.
-	if (cutaway_enabled > 0.5 && (CAMERA_POSITION_WORLD.y - hero_world_pos.y) > 4.5) {
+	//    Camera-height guard (> 2.2m): Heroic OTS >= 2.55m enables cutaway, while _portrait_bg_cam fixed at 1.56m keeps solid arches.
+	if (cutaway_enabled > 0.5 && (CAMERA_POSITION_WORLD.y - hero_world_pos.y) > 2.2) {
 		vec3 seg_a = CAMERA_POSITION_WORLD;
 		vec3 seg_b = hero_world_pos + vec3(0.0, 1.2, 0.0);
 		vec3 ab = seg_b - seg_a;

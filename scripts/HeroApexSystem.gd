@@ -93,6 +93,8 @@ func step(real_dt: float, sim_dt: float, focus_active: bool, was_focus_active: b
 		seraphina.append_indicators(_indicators_buf)
 	if rt != null and rt.get("martial_combos") != null:
 		rt.martial_combos.append_indicators(_indicators_buf)
+	if rt != null and rt.has_method("append_combat_indicators"):
+		rt.append_combat_indicators(_indicators_buf)
 
 	if m.diorama_3d != null and m.diorama_3d.active and m.diorama_3d.has_method("sync_apex_indicators_3d"):
 		m.diorama_3d.sync_apex_indicators_3d(_indicators_buf)

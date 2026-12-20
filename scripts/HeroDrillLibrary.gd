@@ -373,7 +373,7 @@ static func apply_drill_setup(m: Node2D, setup_tag: String) -> void:
 			# Bay 1 (Central Hub, player at 20,14): Sturdy Punt Dummy at (21,14) over Oil -> downstream target at (24,14)!
 			_paint_drill_surface(m, Vector2i(21, 14), "OIL", 3)
 			_paint_drill_surface(m, Vector2i(22, 14), "OIL", 3)
-			_spawn_drill_entity(m, DungeonGen._make_monster("cd_torv1_punt", "Catalyst Dummy", "GOBLIN", Vector2i(21, 14), 42, 4, 0), "bay_hub", "UNWARY")
+			_spawn_drill_entity(m, DungeonGen._make_monster("cd_torv1_punt", "Catalyst Dummy", "GOBLIN", Vector2i(21, 14), 96, 4, 0), "bay_hub", "UNWARY")
 			_spawn_drill_entity(m, DungeonGen._make_monster("cd_torv1_down", "Downstream Dummy", "GOBLIN", Vector2i(24, 14), 24, 4, 0), "bay_hub", "UNWARY")
 
 		"combo_torv_2":

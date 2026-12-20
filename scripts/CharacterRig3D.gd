@@ -308,6 +308,7 @@ var is_braced: bool = false
 var showcase_spin: bool = false
 var target_yaw: float = 0.0
 var current_yaw: float = 0.0
+var ots_snappy_turn: bool = false
 var _last_glb_anim: String = ""
 var _attack_combo_step: int = 0
 var _cast_variant: int = 0
@@ -2898,7 +2899,7 @@ func play_attack(dir: Vector2i) -> void:
 		var clip: String = "Attack_Sword_1"
 		var force_full: bool = false
 		if hero_id == "crag_forge" or hero_style == "2H":
-			clip = "Torvald_2H_Cleave" if step == 0 else ("Torvald_2H_Reverse" if step == 1 else "Torvald_2H_Slam")
+			clip = "Torvald_2H_Cleave" if (step % 2 == 0) else "Torvald_2H_Reverse"
 			force_full = true
 		elif hero_id == "night_veil" or hero_style == "DUAL":
 			clip = "Nyx_Dual_Slash_L" if step == 0 else ("Nyx_Dual_Slash_R" if step == 1 else "Nyx_Dual_XFinish")
@@ -2916,6 +2917,26 @@ func play_attack(dir: Vector2i) -> void:
 		attack_timer = dur
 		return
 	attack_timer = 0.56
+	_last_glb_anim = ""
+	_urgent_render = true
+
+func play_heavy_attack(dir: Vector2i, is_sweet_spot: bool = false) -> void:
+	face_direction(dir)
+	_exertion = clampf(_exertion + (0.34 if is_sweet_spot else 0.26), 0.0, 1.0)
+	if _aaa_lib_mounted:
+		var clip: String = "Attack_Sword_1"
+		if hero_id == "crag_forge" or hero_style == "2H" or archetype in ["BOSS", "FOUNDRY_BRUTE"]:
+			clip = "Torvald_2H_Slam"
+		elif hero_id == "night_veil" or hero_style == "DUAL":
+			clip = "Nyx_Dual_XFinish"
+		elif hero_id == "cinder_pact":
+			clip = "Attack_Punch_2"
+		elif hero_id == "rime_court":
+			clip = "Seraphina_Staff_Lance"
+		var dur: float = _start_action_clip(clip, true)
+		attack_timer = dur
+		return
+	attack_timer = 0.68
 	_last_glb_anim = ""
 	_urgent_render = true
 
@@ -4637,6 +4658,8 @@ func _process(delta: float) -> void:
 	var turn_rate: float = 15.5 if hero_id == "night_veil" else (10.5 if (hero_id == "crag_forge" or archetype in ["BOSS", "FOUNDRY_BRUTE"]) else 13.5)
 	if not is_moving_now:
 		turn_rate = 7.5 # Calm composed idle foot-pivot when cursor sweeps far off-axis!
+	if ots_snappy_turn:
+		turn_rate = 26.0
 	if attack_timer > 0.0 or dash_timer > 0.0 or kick_timer > 0.0 or cast_timer > 0.0:
 		turn_rate = 24.0
 	if showcase_spin:
@@ -4841,13 +4864,19 @@ func _process(delta: float) -> void:
 				else:
 					full_body_busy = true
 					var w_clip: String = "aaa/Enemy_Windup_Heavy"
-					if _windup_kind == "MARKSMAN_SHOT":
+					var w_spd: float = 0.92
+					var w_blend: float = 0.12
+					if _windup_kind == "HEAVY_CHARGE":
+						w_clip = "aaa/Enemy_Windup_Heavy"
+						w_spd = 0.55
+						w_blend = 0.10
+					elif _windup_kind == "MARKSMAN_SHOT":
 						w_clip = "aaa/Ranged_Aim"
 					elif _windup_kind in ["ZEALOT_ARC", "ZEALOT_PYRE"]:
 						w_clip = "aaa/Spell_Channel"
 					elif _windup_kind == "SHIELD_BASH":
 						w_clip = "aaa/Enemy_Windup_Bash"
-					_play_glb_anim_if_exists([w_clip, "blocking", "idle"], 0.92, 0.12)
+					_play_glb_anim_if_exists([w_clip, "blocking", "idle"], w_spd, w_blend)
 
 			# 3) Turn-in-Place Foot Pivot (for sharp >85 deg turns on Motion-Foundation heroes so casual aim stays on Standing Aim-Step IK!)
 			var hero_uses_ik_turn: bool = (archetype == "HERO" and _motion_matcher != null and _motion_matcher.active and _ik_solver != null)

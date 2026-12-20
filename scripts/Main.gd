@@ -15,9 +15,11 @@ extends Node2D
 const TILE_SIZE := 48
 const GAMEPLAY_ZOOM_MIN: float = 1.12
 const GAMEPLAY_ZOOM_DEFAULT: float = 1.48
-const GAMEPLAY_ZOOM_MAX: float = 1.96
-const GAMEPLAY_ZOOM_PRESETS := [1.16, 1.48, 1.84]
+const GAMEPLAY_ZOOM_PRECISION_CAP: float = 1.96
+const GAMEPLAY_ZOOM_MAX: float = 2.65
+const GAMEPLAY_ZOOM_PRESETS := [1.16, 1.48, 1.84, 2.55]
 const RelicSys = preload("res://scripts/RelicSystem.gd")
+const ProgressionSys = preload("res://scripts/ProgressionSystem.gd")
 const PropRig3DScript = preload("res://scripts/PropRig3D.gd")
 const FluidPhys = preload("res://scripts/FluidPhysics.gd")
 const KineticPhys = preload("res://scripts/KineticPhysics.gd")
@@ -271,6 +273,10 @@ var current_abyss_glow: Variant = null
 var _heartbeat_accum: float = 0.0
 var combat_log_history: Array[String] = []
 var xp_total: int = 0
+var hero_level: int = 1
+var pending_level_ups: int = 0
+var unlocked_combos: Dictionary = {}
+var ability_morphs: Dictionary = {}
 var shove_mode: bool = false
 var shared_abilities: Array = []
 var hero_abilities: Array = []
@@ -528,10 +534,12 @@ func _process(delta: float) -> void:
 		if preview_badge != null and is_instance_valid(preview_badge):
 			preview_badge.visible = false
 		# Restore silky 60 FPS cursor look-ahead parallax + dynamic Shift Crucible Focus zoom breathe!
-		cam_look_offset = cam_look_offset.lerp(m_rel * 1.35, minf(1.0, delta * 6.8))
+		var ots_on_m: bool = (diorama_3d != null and diorama_3d.active and bool(diorama_3d.get("_cam_ots_snap_active")))
+		cam_look_offset = cam_look_offset.lerp(Vector2.ZERO if ots_on_m else (m_rel * 1.35), minf(1.0, delta * (14.0 if ots_on_m else 6.8)))
 		cam.offset = cam_look_offset + shake_off
-		var focus_z: float = target_zoom + realtime.focus_blend * 0.09
-		cam.zoom = cam.zoom.lerp(Vector2(focus_z, focus_z), minf(1.0, delta * 9.5))
+		var focus_z_cap: float = GAMEPLAY_ZOOM_PRECISION_CAP if target_zoom <= GAMEPLAY_ZOOM_PRECISION_CAP + 0.001 else (GAMEPLAY_ZOOM_MAX + 0.09)
+		var focus_z: float = clampf(target_zoom + realtime.focus_blend * 0.09, GAMEPLAY_ZOOM_MIN, focus_z_cap)
+		cam.zoom = cam.zoom.lerp(Vector2(focus_z, focus_z), minf(1.0, delta * (14.0 if ots_on_m else 9.5)))
 	else:
 		cam_look_offset = cam_look_offset.lerp(m_rel, minf(1.0, delta * 6.0))
 		cam.offset = cam_look_offset + shake_off
@@ -819,10 +827,13 @@ func _input(event: InputEvent) -> void:
 					_descend_stairs()
 				else:
 					_log("Walk onto the golden Descending Stairs and press E or Enter!")
+			KEY_U:
+				if pending_level_ups > 0 and ui != null and ui.has_method("show_progression_draft_modal"):
+					ui.show_progression_draft_modal()
 			KEY_1, KEY_2, KEY_3, KEY_4, KEY_5, KEY_6, KEY_7, KEY_8:
 				var idx_rt: int = int(key_ev.keycode) - int(KEY_1)
 				if idx_rt >= 0 and idx_rt < active_spell_bar.size():
-					realtime.bind_rmb_ability(active_spell_bar[idx_rt], false, false)
+					realtime.cast_direct_slot(idx_rt)
 		return
 
 	# Any manual key press cancels mouse auto-walk & fast-forwards long beat playback cleanly!
@@ -939,19 +950,30 @@ func _unhandled_input(event: InputEvent) -> void:
 			get_viewport().set_input_as_handled()
 		return
 	if not mb.pressed:
+		if realtime_mode and realtime != null and not (is_sandbox_mode and sandbox != null and (sandbox.is_demo_active() or sandbox.active_brush_id != "")):
+			if mb.button_index == MOUSE_BUTTON_LEFT:
+				realtime.on_lmb_released()
+			elif mb.button_index == MOUSE_BUTTON_RIGHT:
+				realtime.on_rmb_released()
 		return
 	if intro_pan_active:
 		if mb.button_index in [MOUSE_BUTTON_LEFT, MOUSE_BUTTON_RIGHT, MOUSE_BUTTON_MIDDLE]:
 			skip_floor_intro_pan()
 			get_viewport().set_input_as_handled()
 		return
-	# Mouse Wheel Smooth Camera Zoom (1.12x Tactical -> 1.48x Balanced -> 1.96x Precision Platforming)
+	# Mouse Wheel Smooth Camera Zoom (1.12x..1.96x Isometric, 1 crisp notch past 1.96x snaps into 2.65x Over-the-Shoulder!)
 	if mb.button_index == MOUSE_BUTTON_WHEEL_UP:
-		target_zoom = clampf(target_zoom + 0.10, GAMEPLAY_ZOOM_MIN, GAMEPLAY_ZOOM_MAX)
+		if target_zoom >= GAMEPLAY_ZOOM_PRECISION_CAP - 0.02:
+			target_zoom = GAMEPLAY_ZOOM_MAX
+		else:
+			target_zoom = minf(GAMEPLAY_ZOOM_PRECISION_CAP, target_zoom + 0.10)
 		_apply_camera_zoom()
 		return
 	elif mb.button_index == MOUSE_BUTTON_WHEEL_DOWN:
-		target_zoom = clampf(target_zoom - 0.10, GAMEPLAY_ZOOM_MIN, GAMEPLAY_ZOOM_MAX)
+		if target_zoom > 2.20:
+			target_zoom = GAMEPLAY_ZOOM_PRECISION_CAP
+		else:
+			target_zoom = maxf(GAMEPLAY_ZOOM_MIN, target_zoom - 0.10)
 		_apply_camera_zoom()
 		return
 
@@ -959,15 +981,17 @@ func _unhandled_input(event: InputEvent) -> void:
 	# only guard the bottom-center spell tray band so world clicks anywhere else stay crisp!
 	var vp_sz_u: Vector2 = get_viewport_rect().size
 	if realtime_mode and realtime != null:
-		if is_map_maker_mode and map_maker_ui != null and map_maker_ui.is_point_over_panel(mb.position):
-			return
-		if mb.position.y > vp_sz_u.y - 96.0 and absf(mb.position.x - vp_sz_u.x * 0.5) < 460.0:
-			return
-		if is_sandbox_mode and sandbox_ui != null:
-			if sandbox_ui.drawer_open and mb.position.x > vp_sz_u.x - 332.0 and mb.position.y > 58.0 and mb.position.y < vp_sz_u.y - 104.0:
+		var ots_cap_u: bool = (diorama_3d != null and diorama_3d.active and bool(diorama_3d.get("_cam_ots_mouse_captured")))
+		if not ots_cap_u:
+			if is_map_maker_mode and map_maker_ui != null and map_maker_ui.is_point_over_panel(mb.position):
 				return
-			if not sandbox_ui.drawer_open and mb.position.x > vp_sz_u.x - 190.0 and mb.position.y > 60.0 and mb.position.y < 104.0:
+			if mb.position.y > vp_sz_u.y - 96.0 and absf(mb.position.x - vp_sz_u.x * 0.5) < 460.0:
 				return
+			if is_sandbox_mode and sandbox_ui != null:
+				if sandbox_ui.drawer_open and mb.position.x > vp_sz_u.x - 332.0 and mb.position.y > 58.0 and mb.position.y < vp_sz_u.y - 104.0:
+					return
+				if not sandbox_ui.drawer_open and mb.position.x > vp_sz_u.x - 190.0 and mb.position.y > 60.0 and mb.position.y < 104.0:
+					return
 		if is_sandbox_mode and sandbox != null and sandbox.is_demo_active():
 			return
 		if is_sandbox_mode and sandbox != null and sandbox.active_brush_id != "":
@@ -980,12 +1004,12 @@ func _unhandled_input(event: InputEvent) -> void:
 			if not realtime.armed_ability.is_empty():
 				realtime.fire_armed_ability()
 			else:
-				realtime.trigger_melee()
+				realtime.on_lmb_pressed()
 		elif mb.button_index == MOUSE_BUTTON_RIGHT:
 			if not realtime.armed_ability.is_empty():
 				realtime.cancel_armed_ability()
 			else:
-				realtime.fire_rmb_ability()
+				realtime.on_rmb_pressed()
 		elif mb.button_index == MOUSE_BUTTON_MIDDLE:
 			realtime.trigger_lure()
 		return
@@ -1777,6 +1801,10 @@ func _start_new_run() -> void:
 	has_crown = false
 	combat_log_history.clear()
 	xp_total = 0
+	hero_level = 1
+	pending_level_ups = 0
+	unlocked_combos.clear()
+	ability_morphs.clear()
 	braced = false
 	shove_mode = false
 
@@ -1802,6 +1830,7 @@ func _start_new_run() -> void:
 		"dex": st_dex,
 		"con": st_con,
 		"arc": st_arc,
+		"inertia_cap_bonus": 0,
 		"light_color": Color("#ffbe6b"),
 		"light_energy": 1.95,
 		"light_scale": 4.0,
@@ -1818,7 +1847,10 @@ func _start_new_run() -> void:
 			sfx.set_music_state("EXPLORE", 0.0)
 	if _boot_init_done and intro_pan_enabled:
 		_pending_intro_pan = true
-	_log("⚔ %s [%s] — 1–%d Starting Spells · Draft new spells at Leyline Shrines & Floor Clears!" % [player_ent["name"], str(hero_profile.get("quirk_name", "Crucible Hero")), active_spell_bar.size()])
+	if hid_run == "crag_forge":
+		_log("⚔ %s [%s] — Pure Steel Start! LMB Cleave/Hold · RMB Guard/Parry · E Kick · [U] on Level-Up!" % [player_ent["name"], str(hero_profile.get("quirk_name", "Crucible Hero"))])
+	else:
+		_log("⚔ %s [%s] — 1–%d Starting Spells · Draft new spells at Leyline Shrines & Floor Clears!" % [player_ent["name"], str(hero_profile.get("quirk_name", "Crucible Hero")), active_spell_bar.size()])
 
 func _start_puzzle_trial(trial_num: int = 1) -> void:
 	if ui != null:
@@ -1877,6 +1909,10 @@ func _start_puzzle_trial(trial_num: int = 1) -> void:
 	floor_kills = 0
 	lantern_lit = true
 	has_crown = false
+	hero_level = 1
+	pending_level_ups = 0
+	unlocked_combos.clear()
+	ability_morphs.clear()
 	braced = false
 	shove_mode = false
 	combat_log_history.clear()
@@ -1903,6 +1939,7 @@ func _start_puzzle_trial(trial_num: int = 1) -> void:
 		"dex": st_dex,
 		"con": st_con,
 		"arc": st_arc,
+		"inertia_cap_bonus": 0,
 		"light_color": Color("#ffbe6b"),
 		"light_energy": 2.05,
 		"light_scale": 4.4,
@@ -1967,6 +2004,10 @@ func start_sandbox_mode(hero_idx: int = -1) -> void:
 	floor_kills = 0
 	lantern_lit = true
 	has_crown = false
+	hero_level = 1
+	pending_level_ups = 0
+	unlocked_combos.clear()
+	ability_morphs.clear()
 	braced = false
 	shove_mode = false
 	combat_log_history.clear()
@@ -1993,6 +2034,7 @@ func start_sandbox_mode(hero_idx: int = -1) -> void:
 		"dex": st_dex,
 		"con": st_con,
 		"arc": st_arc,
+		"inertia_cap_bonus": 0,
 		"light_color": Color("#ffbe6b"),
 		"light_energy": 2.05,
 		"light_scale": 4.4,
@@ -2048,6 +2090,10 @@ func start_map_maker_mode(load_slug: String = "", start_in_playtest: bool = fals
 	ability_cooldowns.clear()
 	targeting_ability = {}
 	targeting_is_belt = false
+	hero_level = 1
+	pending_level_ups = 0
+	unlocked_combos.clear()
+	ability_morphs.clear()
 	if realtime != null:
 		realtime.rmb_ability = {}
 		realtime.rmb_is_belt = false
@@ -2064,6 +2110,7 @@ func start_map_maker_mode(load_slug: String = "", start_in_playtest: bool = fals
 		"id": "player", "kind": "PLAYER", "name": str(hero_data.get("heroName", "Hero")),
 		"pos": Vector2i(4, 10), "hp": base_hp, "max_hp": base_hp, "ward": 0,
 		"atk": 7, "eva": 6, "armor": base_arm, "str_bonus": st_str_mm, "dex": st_dex_mm, "con": st_con_mm, "arc": st_arc_mm,
+		"inertia_cap_bonus": 0,
 		"light_color": Color("#ffbe6b"), "light_energy": 2.05, "light_scale": 4.4,
 	}
 	lantern_lit = true
@@ -2195,7 +2242,7 @@ func complete_accident_challenge(cid: String) -> bool:
 		if str(ch.get("id", "")) == cid and not bool(ch.get("done", false)):
 			ch["done"] = true
 			var rew: int = int(ch.get("reward_slag", 50))
-			xp_total += rew
+			add_xp(rew, "Accident Challenge")
 			if realtime_mode and realtime != null:
 				realtime.refund_focus(25.0)
 			if sfx != null:
@@ -2417,7 +2464,7 @@ func set_high_vis_telegraphs(on: bool) -> void:
 		vig_mat.set_shader_parameter("high_vis_ui", 1.0 if on else 0.0)
 
 func get_zoom_precision_factor() -> float:
-	return clampf(((cam.zoom.x if cam != null else target_zoom) - GAMEPLAY_ZOOM_DEFAULT) / (GAMEPLAY_ZOOM_MAX - GAMEPLAY_ZOOM_DEFAULT), 0.0, 1.0)
+	return clampf(((cam.zoom.x if cam != null else target_zoom) - GAMEPLAY_ZOOM_DEFAULT) / (GAMEPLAY_ZOOM_PRECISION_CAP - GAMEPLAY_ZOOM_DEFAULT), 0.0, 1.0)
 
 func set_smart_zoom(on: bool) -> void:
 	smart_zoom_enabled = on
@@ -2430,6 +2477,9 @@ func _cycle_gameplay_zoom_preset() -> void:
 	elif target_zoom < 1.66:
 		target_zoom = float(GAMEPLAY_ZOOM_PRESETS[2])
 		mode_tag = "PRECISION"
+	elif target_zoom < 2.20:
+		target_zoom = float(GAMEPLAY_ZOOM_PRESETS[3])
+		mode_tag = "HEROIC OTS"
 	else:
 		target_zoom = float(GAMEPLAY_ZOOM_PRESETS[0])
 		mode_tag = "TACTICAL"
@@ -2596,7 +2646,7 @@ func _descend_stairs() -> void:
 	var xp_style: int = floor_combos * 10
 	var xp_kills: int = floor_kills * 5
 	var perf_xp: int = xp_exit + xp_speed + xp_ghost + xp_style + xp_kills
-	xp_total += perf_xp
+	add_xp(perf_xp, "Floor Clear")
 
 	var perf_parts := PackedStringArray(["Exit +%d" % xp_exit])
 	if xp_speed > 0:
@@ -2633,12 +2683,17 @@ func _descend_stairs() -> void:
 	_log("⬇ Depth %d — Full HP Restored! Crucible Slag: +%d (%s)" % [depth, perf_xp, " · ".join(perf_parts)])
 	if not modal_overlay.visible:
 		var hid_d: String = str(hero_data.get("id", "sun_vanguard"))
-		var spell_cands: Array = AbilitySystem.roll_spell_draft_choices(hid_d, unlocked_spell_ids, rng, 3)
+		var cap_d: int = int(hero_profile.get("active_cap", 8))
 		var relic_title: String = "✨ FLOOR %d CLEARED — CHOOSE A CRUCIBLE RELIC!" % (depth - 1)
-		if active_spell_bar.size() < 8 and not spell_cands.is_empty():
-			_show_spell_draft_modal("📖 FLOOR %d CLEARED — LEARN A NEW SPELL!" % (depth - 1), func(): _show_relic_draft_modal(relic_title))
+		var after_lvl: Callable = func(): _show_relic_draft_modal(relic_title)
+		if hid_d != "crag_forge":
+			var spell_cands: Array = AbilitySystem.roll_spell_draft_choices(hid_d, unlocked_spell_ids, rng, 3)
+			if active_spell_bar.size() < cap_d and not spell_cands.is_empty():
+				after_lvl = func(): _show_spell_draft_modal("📖 FLOOR %d CLEARED — LEARN A NEW SPELL!" % (depth - 1), func(): _show_relic_draft_modal(relic_title))
+		if pending_level_ups > 0 and ui != null and ui.has_method("show_progression_draft_modal"):
+			ui.show_progression_draft_modal(after_lvl)
 		else:
-			_show_relic_draft_modal(relic_title)
+			after_lvl.call()
 
 func _generate_and_build_floor() -> void:
 	rime_ice_timers.clear()
@@ -3764,13 +3819,26 @@ func _spawn_entity(spec: Dictionary) -> Dictionary:
 			tk.size = Vector2(1, 5)
 			tk.color = Color(0.02, 0.03, 0.06, 0.45)
 			node.add_child(tk)
-		# Steel armor pips tucked right below HP bar for armored Shield Wardens / Brutes / Bosses!
+		# Golden-amber Poise / Stagger bar tucked cleanly beneath HP bar (+0 3D draw calls!)
+		var poise_bg := ColorRect.new()
+		poise_bg.position = Vector2(-20, hp_y + 7.0)
+		poise_bg.size = Vector2(40, 3)
+		poise_bg.color = Color(0.05, 0.04, 0.03, 0.94)
+		node.add_child(poise_bg)
+		spec["poise_bg"] = poise_bg
+		var poise_fill := ColorRect.new()
+		poise_fill.position = Vector2(-19, hp_y + 7.0)
+		poise_fill.size = Vector2(38, 3)
+		poise_fill.color = Color("#f59e0b")
+		node.add_child(poise_fill)
+		spec["poise_fill"] = poise_fill
+		# Steel armor pips tucked right below Poise bar for armored Shield Wardens / Brutes / Bosses!
 		var arm_v: int = int(spec.get("armor", 0))
 		if arm_v > 0:
 			var pips_n: int = mini(5, arm_v)
 			for pi in range(pips_n):
 				var apip := ColorRect.new()
-				apip.position = Vector2(-19.0 + float(pi) * 7.5, hp_y + 7.5)
+				apip.position = Vector2(-19.0 + float(pi) * 7.5, hp_y + 11.5)
 				apip.size = Vector2(5.5, 2.5)
 				apip.color = Color("#93c5fd")
 				node.add_child(apip)
@@ -7647,6 +7715,24 @@ func _run_kinetic_kind(kkind: String, gp: Vector2i) -> void:
 				sfx.play("prism", -5.5, 1.25)
 				_spawn_shockwave(gp, 105.0, Color("#38bdf8"), 0.015)
 				_spawn_popup(gp, "◈ RICOCHET WARD!", Color("#38bdf8"))
+		"CHAIN_YANK":
+			combo.register_link("CHAIN YANK")
+			_spawn_beam_vfx([pp, gp], Color("#60a5fa"))
+			if not target_ent.is_empty() and target_ent != player_ent and not _is_immovable(target_ent):
+				var pull_d := Vector2i(signi(pp.x - gp.x), 0) if absi(pp.x - gp.x) >= absi(pp.y - gp.y) else Vector2i(0, signi(pp.y - gp.y))
+				if pull_d != Vector2i.ZERO:
+					_slide_entity(target_ent, pull_d, 2, 0, 2)
+			_spawn_popup(gp, "⛓ CHAIN YANK!", Color("#60a5fa"))
+		"BULL_CHARGE_RAM":
+			combo.register_link("BULL-CHARGE RAM")
+			if not target_ent.is_empty() and target_ent != player_ent and not _is_immovable(target_ent):
+				_slide_entity(target_ent, aim_dir, 3, 0, 4)
+			_spawn_popup(gp, "🐂 BULL-CHARGE!", Color("#fb923c"))
+		"SIEGE_WARCRY":
+			combo.register_link("SIEGE WARCRY")
+			player_ent["ward"] = int(player_ent.get("ward", 0)) + 4
+			_spawn_shockwave(pp, 140.0, Color("#fbbf24"), 0.015)
+			_spawn_popup(pp, "📯 WARCRY!", Color("#fbbf24"))
 
 func _spawn_waterfall_fx(high_p: Vector2i, low_p: Vector2i, kind: String, flow_amt: int = 2, burst_turns: int = 0, to_chasm: bool = false) -> void: vfx.spawn_waterfall_fx(high_p, low_p, kind, flow_amt, burst_turns, to_chasm)
 func _sync_waterfall_connections() -> void: vfx.sync_waterfall_connections()
@@ -7763,7 +7849,7 @@ func _flush_combo_chain() -> void:
 		floor_combos += 1
 		var rew: Dictionary = combo.get_chain_rewards()
 		var bonus_xp: int = int(rew["xp"])
-		xp_total += bonus_xp
+		add_xp(bonus_xp, "Combo Chain")
 		var bonus_tags := PackedStringArray(["+%d XP" % bonus_xp])
 		var cd_shave_rew: int = int(rew.get("cd_shave", 0))
 		if cd_shave_rew > 0:
@@ -8745,11 +8831,24 @@ func _save_current_run(silent: bool) -> void:
 	var saved_bar_ids: Array = []
 	for sp_b in active_spell_bar:
 		saved_bar_ids.append(str(sp_b.get("id", "")))
+	var saved_belt_items: Array = []
+	for bi_s in belt_items:
+		if bi_s is Dictionary:
+			var bid_d: Dictionary = bi_s as Dictionary
+			saved_belt_items.append({
+				"id": str(bid_d.get("id", "")),
+				"charges": int(bid_d.get("charges", 0)),
+				"max_charges": int(bid_d.get("max_charges", 2)),
+			})
 	var payload := {
 		"selected_hero_idx": selected_hero_idx,
 		"depth": depth,
 		"turn_num": turn_num,
 		"xp_total": xp_total,
+		"hero_level": hero_level,
+		"pending_level_ups": pending_level_ups,
+		"unlocked_combos": unlocked_combos.duplicate(true),
+		"ability_morphs": ability_morphs.duplicate(true),
 		"monsters_slain": monsters_slain,
 		"spells_cast": spells_cast,
 		"forge_weapon_lvl": forge_weapon_lvl,
@@ -8762,8 +8861,10 @@ func _save_current_run(silent: bool) -> void:
 		"eva": int(player_ent.get("eva", 5)),
 		"armor": int(player_ent.get("armor", 2)),
 		"str_bonus": int(player_ent.get("str_bonus", 3)),
+		"inertia_cap_bonus": int(player_ent.get("inertia_cap_bonus", 0)),
 		"relic_ids": active_relic_ids.keys(),
 		"active_spell_ids": saved_bar_ids,
+		"belt_item_ids": saved_belt_items,
 	}
 	if SaveManager.save_run(payload) and not silent:
 		_log("💾 Run saved to disk! (Depth %d · %s)" % [depth, player_ent.get("name", "Hero")])
@@ -8783,6 +8884,21 @@ func _load_saved_run() -> void:
 	depth = int(data.get("depth", 1))
 	turn_num = int(data.get("turn_num", 1))
 	xp_total = int(data.get("xp_total", 0))
+	hero_level = maxi(1, int(data.get("hero_level", 1)))
+	pending_level_ups = maxi(0, int(data.get("pending_level_ups", 0)))
+	unlocked_combos.clear()
+	var saved_uc: Variant = data.get("unlocked_combos", {})
+	if saved_uc is Dictionary:
+		for uck in (saved_uc as Dictionary).keys():
+			if bool((saved_uc as Dictionary)[uck]):
+				unlocked_combos[str(uck)] = true
+	ability_morphs.clear()
+	var saved_am: Variant = data.get("ability_morphs", {})
+	if saved_am is Dictionary:
+		for amk in (saved_am as Dictionary).keys():
+			var amv: String = str((saved_am as Dictionary)[amk])
+			if amv != "":
+				ability_morphs[str(amk)] = amv
 	monsters_slain = int(data.get("monsters_slain", 0))
 	spells_cast = int(data.get("spells_cast", 0))
 	forge_weapon_lvl = int(data.get("forge_weapon_lvl", 0))
@@ -8795,14 +8911,16 @@ func _load_saved_run() -> void:
 	hero_passive = AbilitySystem.get_hero_passive(hid_ld)
 	active_spell_bar.clear()
 	unlocked_spell_ids.clear()
-	var saved_sp_ids: Array = data.get("active_spell_ids", [])
+	var has_saved_bar: bool = data.has("active_spell_ids")
+	var saved_sp_ids: Array = data.get("active_spell_ids", []) if data.get("active_spell_ids") is Array else []
 	for sid_v in saved_sp_ids:
 		var sid_s: String = str(sid_v)
 		var sp_f: Dictionary = AbilitySystem.find_spell_by_id(sid_s, hid_ld)
-		if not sp_f.is_empty() and not unlocked_spell_ids.has(sid_s):
+		var resolved_id: String = str(sp_f.get("id", sid_s))
+		if not sp_f.is_empty() and not unlocked_spell_ids.has(resolved_id):
 			active_spell_bar.append(sp_f)
-			unlocked_spell_ids[sid_s] = true
-	if active_spell_bar.is_empty():
+			unlocked_spell_ids[resolved_id] = true
+	if not has_saved_bar and active_spell_bar.is_empty():
 		active_spell_bar = AbilitySystem.get_starting_spell_bar(hid_ld)
 		for sp_def in active_spell_bar:
 			unlocked_spell_ids[str(sp_def.get("id", ""))] = true
@@ -8818,7 +8936,28 @@ func _load_saved_run() -> void:
 			if relic_lookup.has(rid_s) and not active_relic_ids.has(rid_s):
 				active_relics.append(relic_lookup[rid_s])
 				active_relic_ids[rid_s] = true
-	belt_items = AbilitySystem.get_hero_starter_belt(hid_ld)
+	belt_items.clear()
+	active_belt_idx = 0
+	if data.has("belt_item_ids") and data.get("belt_item_ids") is Array:
+		var belt_lookup: Dictionary = {}
+		for bt_v in AbilitySystem.get_starter_belt():
+			if bt_v is Dictionary:
+				belt_lookup[str((bt_v as Dictionary).get("id", ""))] = bt_v
+		for saved_b in (data["belt_item_ids"] as Array):
+			if saved_b is Dictionary:
+				var bid_s: String = str((saved_b as Dictionary).get("id", ""))
+				if belt_lookup.has(bid_s):
+					var bcopy: Dictionary = (belt_lookup[bid_s] as Dictionary).duplicate(true)
+					var bmax: int = maxi(1, int((saved_b as Dictionary).get("max_charges", bcopy.get("max_charges", 2))))
+					bcopy["max_charges"] = bmax
+					bcopy["charges"] = clampi(int((saved_b as Dictionary).get("charges", bmax)), 0, bmax)
+					belt_items.append(bcopy)
+			elif saved_b is String:
+				var bid_str: String = str(saved_b)
+				if belt_lookup.has(bid_str):
+					belt_items.append((belt_lookup[bid_str] as Dictionary).duplicate(true))
+	else:
+		belt_items = AbilitySystem.get_hero_starter_belt(hid_ld)
 	ability_cooldowns.clear()
 	targeting_ability = {}
 	spell_stack.clear()
@@ -8835,6 +8974,7 @@ func _load_saved_run() -> void:
 	player_ent["eva"] = int(data.get("eva", 5))
 	player_ent["armor"] = int(data.get("armor", 2))
 	player_ent["str_bonus"] = int(data.get("str_bonus", 3))
+	player_ent["inertia_cap_bonus"] = int(data.get("inertia_cap_bonus", 0))
 	_generate_and_build_floor()
 	_last_mm_editing_audio = -1
 	if sfx != null:
@@ -8936,8 +9076,54 @@ func _start_auto_explore() -> void:
 	walk_step_timer = 0.0
 	_log("🧭 Auto-Exploring...")
 
+func add_xp(amount: int, reason: String = "") -> void:
+	if amount <= 0:
+		return
+	xp_total += amount
+	var target_lvl: int = ProgressionSys.get_level_for_xp(xp_total)
+	var hid: String = str(hero_data.get("id", "crag_forge"))
+	var leveled_up: bool = false
+	while hero_level < target_lvl:
+		hero_level += 1
+		leveled_up = true
+		var gain_info: Dictionary = ProgressionSys.apply_level_up_stats(player_ent, hid, hero_level)
+		pending_level_ups += 1
+		var summary_txt: String = str(gain_info.get("summary", ""))
+		if not player_ent.is_empty():
+			_spawn_popup(player_ent["pos"], "LEVEL %d! [U]" % hero_level, Color("#fef08a"))
+		if sfx != null:
+			sfx.play_stinger("relic_found", -5.0)
+		var r_tag: String = (" · %s" % reason) if reason != "" else ""
+		_log("★ LEVEL %d! %s%s — Press [U] for Class Draft!" % [hero_level, summary_txt, r_tag])
+	if leveled_up and realtime != null and realtime.get("footsies") != null:
+		var base_cap: float = float(hero_profile.get("inertia_cap", 100.0))
+		var cap_bonus: float = float(player_ent.get("inertia_cap_bonus", 0.0))
+		var mass_m: float = float(hero_profile.get("inertia_mass_mult", 1.0))
+		realtime.footsies.configure_hero_inertia(base_cap + cap_bonus, mass_m)
+	if ui != null:
+		_refresh_hud()
+
+func has_ability_morph(aid: String, morph_id: String) -> bool:
+	return str(ability_morphs.get(aid, "")) == morph_id
+
+func _update_enemy_poise_bar(ent: Dictionary) -> void:
+	if ent.is_empty():
+		return
+	var pf_v: Variant = ent.get("poise_fill")
+	if pf_v == null or not is_instance_valid(pf_v):
+		return
+	var pf: ColorRect = pf_v as ColorRect
+	var pmax: float = maxf(1.0, float(ent.get("poise_max", 10.0)))
+	var pcur: float = float(ent.get("poise", pmax))
+	pf.size.x = 38.0 * clampf(pcur / pmax, 0.0, 1.0)
+	if float(ent.get("stagger_timer", 0.0)) > 0.0:
+		pf.color = Color("#fef08a")
+	else:
+		pf.color = Color("#f59e0b")
+
 func unlock_spell(ab: Dictionary) -> bool:
-	if ab.is_empty() or active_spell_bar.size() >= 8:
+	var cap: int = int(hero_profile.get("active_cap", 8))
+	if ab.is_empty() or active_spell_bar.size() >= cap:
 		return false
 	var aid: String = str(ab.get("id", ""))
 	if aid == "" or unlocked_spell_ids.has(aid):
@@ -9060,16 +9246,23 @@ func _use_leyline_shrine(shrine: Dictionary) -> void:
 	if shrine.get("sprite") != null and is_instance_valid(shrine["sprite"]):
 		(shrine["sprite"] as Sprite2D).modulate = Color(0.52, 0.54, 0.60, 1.0)
 	floor_dread = 0
-	player_ent["hp"] = mini(int(player_ent["max_hp"]), int(player_ent["hp"]) + 10)
+	var hid_sh: String = str(hero_data.get("id", "sun_vanguard"))
+	var heal_amt: int = 12 if hid_sh == "crag_forge" else 10
+	player_ent["hp"] = mini(int(player_ent["max_hp"]), int(player_ent["hp"]) + heal_amt)
 	ability_cooldowns.clear()
 	refill_belt_for_floor(true)
 	if realtime != null:
 		realtime.ability_cd_sec.clear()
 	if sfx != null:
 		sfx.play_stinger("relic_found", -2.5)
-	var hid_sh: String = str(hero_data.get("id", "sun_vanguard"))
+	if hid_sh == "crag_forge":
+		_spawn_popup(shrine["pos"], "⚒ FORGE RELIC!", Color("#fb923c"))
+		_log("⚒ Forge Shrine claimed: +12 HP, Cooldowns Reset, & Choose a Crucible Relic!")
+		_show_relic_draft_modal("⚒ FORGE SHRINE — CHOOSE 1 OF 3 CRUCIBLE RELICS")
+		return
+	var cap_sh: int = int(hero_profile.get("active_cap", 8))
 	var sh_cands: Array = AbilitySystem.roll_spell_draft_choices(hid_sh, unlocked_spell_ids, rng, 3)
-	if active_spell_bar.size() < 8 and not sh_cands.is_empty():
+	if active_spell_bar.size() < cap_sh and not sh_cands.is_empty():
 		_spawn_popup(shrine["pos"], "📖 SHRINE SPELL!", Color("#38bdf8"))
 		_log("✨ Leyline Shrine claimed: +10 HP, Cooldowns Reset, & Learn 1 of 3 New Spells!")
 		_show_spell_draft_modal("📖 LEYLINE SHRINE — LEARN 1 OF 3 NEW SPELLS!")

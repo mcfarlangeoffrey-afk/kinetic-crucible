@@ -55,6 +55,14 @@ const BOSS_BANNER_RULE_COLOR: Color = Color("#c89b52")
 const BOSS_BANNER_TITLE_COLOR: Color = Color("#f4e2c1")
 const BOSS_BANNER_SUBTITLE_COLOR: Color = Color("#d4a662")
 
+const WHISPER_DURATION_SEC: float = 4.8
+const WHISPER_FADE_IN_SEC: float = 0.65
+const WHISPER_FADE_OUT_SEC: float = 1.25
+const WHISPER_BOTTOM_CLEAR_PX: float = 118.0
+const WHISPER_MAX_W: float = 680.0
+const WHISPER_FONT_SIZE: int = 15
+const WHISPER_TEXT_COLOR: Color = Color(0.86, 0.80, 0.68, 0.94)
+
 var allow_in_clip_mode: bool = false
 var blueprint_backdrop: ColorRect = null
 
@@ -102,6 +110,12 @@ var _blueprint_elapsed: float = 0.0
 var _blueprint_duration: float = 0.0
 var _opening_key_e_event: InputEvent = null
 var _last_vp_size: Vector2 = Vector2.ZERO
+
+var _whisper_root: Control = null
+var _whisper_lbl: Label = null
+var _whisper_open: bool = false
+var _whisper_elapsed: float = 0.0
+var _whisper_duration: float = WHISPER_DURATION_SEC
 
 
 class _BarkSlot extends RefCounted:
@@ -158,6 +172,7 @@ func setup(host: Node2D) -> void:
 	_apply_fonts_to_nodes()
 	_sync_boss_banner_layout()
 	_sync_blueprint_layout()
+	_sync_whisper_layout()
 	_sync_clip_visibility()
 
 
@@ -166,6 +181,7 @@ func reset_floor() -> void:
 	for slot: _BarkSlot in _bark_slots:
 		_clear_bark_slot(slot)
 	hide_boss_banner()
+	hide_overlook_whisper()
 	close_blueprint()
 
 
@@ -355,6 +371,36 @@ func get_boss_banner_rect(pad_px: float = 0.0) -> Rect2:
 	return Rect2(pos, sz).grow(grow_px) if grow_px > 0.0 else Rect2(pos, sz)
 
 
+func show_overlook_whisper(text: String) -> void:
+	var clean_text: String = text.strip_edges()
+	if clean_text.is_empty():
+		hide_overlook_whisper()
+		return
+	_ensure_built()
+	_whisper_open = true
+	_whisper_elapsed = 0.0
+	_whisper_duration = WHISPER_DURATION_SEC
+	if is_instance_valid(_whisper_lbl) and _whisper_lbl is Label:
+		_whisper_lbl.text = clean_text
+	_sync_whisper_layout()
+	_sync_clip_visibility()
+	if is_instance_valid(_whisper_root) and _whisper_root is Control:
+		_whisper_root.visible = true
+	_update_whisper_visuals()
+
+
+func hide_overlook_whisper() -> void:
+	_whisper_open = false
+	_whisper_elapsed = 0.0
+	if is_instance_valid(_whisper_root) and _whisper_root is Control:
+		_whisper_root.visible = false
+		_whisper_root.modulate = Color(1.0, 1.0, 1.0, 0.0)
+
+
+func is_overlook_whisper_open() -> bool:
+	return _whisper_open
+
+
 func get_active_bark_count() -> int:
 	var count: int = 0
 	for slot: _BarkSlot in _bark_slots:
@@ -379,6 +425,11 @@ func _process(delta: float) -> void:
 		if _boss_banner_elapsed >= _boss_banner_duration:
 			hide_boss_banner()
 
+	if _whisper_open:
+		_whisper_elapsed += dt
+		if _whisper_elapsed >= _whisper_duration:
+			hide_overlook_whisper()
+
 	var any_bark: bool = false
 	for slot: _BarkSlot in _bark_slots:
 		if not slot.active:
@@ -393,13 +444,15 @@ func _process(delta: float) -> void:
 	if hidden_for_clip:
 		return
 
-	if _blueprint_open or _boss_banner_open:
+	if _blueprint_open or _boss_banner_open or _whisper_open:
 		var vp_sz: Vector2 = _get_viewport_size()
 		var vp_changed: bool = (vp_sz != _last_vp_size)
 		if vp_changed:
 			_last_vp_size = vp_sz
 			if _blueprint_open:
 				_sync_blueprint_layout()
+			if _whisper_open:
+				_sync_whisper_layout()
 		if _boss_banner_open:
 			var cur_safe_top: float = _get_safe_top_margin()
 			if vp_changed or absf(cur_safe_top - _last_banner_safe_top) > 0.5:
@@ -408,6 +461,8 @@ func _process(delta: float) -> void:
 			_update_blueprint_visuals()
 		if _boss_banner_open:
 			_update_boss_banner_visuals()
+		if _whisper_open:
+			_update_whisper_visuals()
 
 	if any_bark:
 		_update_barks(anim_dt)
@@ -516,6 +571,7 @@ func _ensure_built() -> void:
 		_bark_slots.append(slot)
 
 	_build_boss_banner()
+	_build_overlook_whisper()
 	_build_blueprint_overlay()
 	_apply_fonts_to_nodes()
 
@@ -1145,6 +1201,63 @@ func _update_boss_banner_visuals() -> void:
 			_boss_banner_bg.queue_redraw()
 
 
+func _build_overlook_whisper() -> void:
+	_whisper_root = Control.new()
+	_whisper_root.name = "OverlookWhisperRoot"
+	_whisper_root.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_whisper_root.visible = false
+	_whisper_root.modulate = Color(1.0, 1.0, 1.0, 0.0)
+	add_child(_whisper_root)
+
+	_whisper_lbl = Label.new()
+	_whisper_lbl.name = "OverlookWhisperLabel"
+	_whisper_lbl.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_whisper_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_whisper_lbl.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	_whisper_lbl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	_whisper_lbl.add_theme_font_size_override("font_size", WHISPER_FONT_SIZE)
+	_whisper_lbl.add_theme_color_override("font_color", WHISPER_TEXT_COLOR)
+	_whisper_lbl.add_theme_color_override("font_shadow_color", Color(0.0, 0.0, 0.0, 0.94))
+	_whisper_lbl.add_theme_color_override("font_outline_color", Color(0.03, 0.025, 0.02, 0.88))
+	_whisper_lbl.add_theme_constant_override("outline_size", 2)
+	_whisper_lbl.add_theme_constant_override("shadow_offset_x", 0)
+	_whisper_lbl.add_theme_constant_override("shadow_offset_y", 2)
+	_whisper_lbl.add_theme_constant_override("shadow_outline_size", 2)
+	_whisper_lbl.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	_whisper_root.add_child(_whisper_lbl)
+	_sync_whisper_layout()
+
+
+func _sync_whisper_layout() -> void:
+	if not (is_instance_valid(_whisper_root) and _whisper_root is Control):
+		return
+	var vp_sz: Vector2 = _get_viewport_size()
+	var w: float = minf(WHISPER_MAX_W, maxf(260.0, vp_sz.x - 160.0))
+	var h: float = 34.0
+	var x: float = (vp_sz.x - w) * 0.5
+	var y: float = maxf(_get_safe_top_margin() + 90.0, vp_sz.y - WHISPER_BOTTOM_CLEAR_PX - h)
+	_whisper_root.set_anchors_preset(Control.PRESET_TOP_LEFT, true)
+	_whisper_root.size = Vector2(w, h)
+	_whisper_root.position = Vector2(x, y)
+	if is_instance_valid(_whisper_lbl) and _whisper_lbl is Control:
+		_whisper_lbl.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+
+
+func _update_whisper_visuals() -> void:
+	if not _whisper_open or not (is_instance_valid(_whisper_root) and _whisper_root is Control):
+		return
+	var dur: float = maxf(0.001, _whisper_duration)
+	var rem: float = maxf(0.0, dur - _whisper_elapsed)
+	var alpha: float = 1.0
+	if _whisper_elapsed < WHISPER_FADE_IN_SEC:
+		var u: float = clampf(_whisper_elapsed / WHISPER_FADE_IN_SEC, 0.0, 1.0)
+		alpha = u * u * (3.0 - 2.0 * u)
+	elif rem < WHISPER_FADE_OUT_SEC:
+		var v: float = clampf(rem / WHISPER_FADE_OUT_SEC, 0.0, 1.0)
+		alpha = v * v * (3.0 - 2.0 * v)
+	_whisper_root.modulate = Color(1.0, 1.0, 1.0, alpha)
+
+
 func _apply_fonts_to_nodes() -> void:
 	for slot: _BarkSlot in _bark_slots:
 		if is_instance_valid(slot.kicker_lbl) and _display_font != null:
@@ -1178,6 +1291,10 @@ func _apply_fonts_to_nodes() -> void:
 		var bs_f: Font = _banner_subtitle_font if _banner_subtitle_font != null else (_italic_font if _italic_font != null else _body_font)
 		if bs_f != null:
 			_boss_banner_subtitle_lbl.add_theme_font_override("font", bs_f)
+	if is_instance_valid(_whisper_lbl):
+		var wf: Font = _italic_font if _italic_font != null else _body_font
+		if wf != null:
+			_whisper_lbl.add_theme_font_override("font", wf)
 	_refresh_blueprint_legend_text()
 
 

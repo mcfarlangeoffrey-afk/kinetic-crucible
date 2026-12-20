@@ -829,19 +829,23 @@ func start_drill(drill_id: String, reset_completion: bool = false, from_demo: bo
 		var seen_ids: Dictionary = {}
 		for sid_v in rec_spells:
 			var sid: String = str(sid_v)
-			if seen_ids.has(sid):
-				continue
-			var sp_found: Dictionary = _find_sandbox_spell(sid, cur_hid)
-			if not sp_found.is_empty():
-				new_bar.append(sp_found)
-				seen_ids[sid] = true
+			var sp_found: Dictionary = AbilitySystem.find_spell_by_id(sid, cur_hid)
+			if sp_found.is_empty():
+				sp_found = _find_sandbox_spell(sid, cur_hid)
+			var resolved_id: String = str(sp_found.get("id", sid))
+			if not sp_found.is_empty() and not seen_ids.has(resolved_id):
+				new_bar.append(sp_found.duplicate(true))
+				seen_ids[resolved_id] = true
 		for existing_ab in m.active_spell_bar:
 			if new_bar.size() >= 8:
 				break
 			var eid: String = str((existing_ab as Dictionary).get("id", ""))
-			if eid != "" and not seen_ids.has(eid):
+			var res_e_sp: Dictionary = AbilitySystem.find_spell_by_id(eid, cur_hid)
+			var res_eid: String = str(res_e_sp.get("id", eid))
+			if eid != "" and not seen_ids.has(eid) and not seen_ids.has(res_eid):
 				new_bar.append((existing_ab as Dictionary).duplicate(true))
 				seen_ids[eid] = true
+				seen_ids[res_eid] = true
 		if not new_bar.is_empty():
 			m.active_spell_bar = new_bar
 			m.unlocked_spell_ids.clear()
@@ -865,8 +869,12 @@ func start_drill(drill_id: String, reset_completion: bool = false, from_demo: bo
 		if pref_rmb == "" and not rec_spells.is_empty():
 			pref_rmb = str(rec_spells[0])
 		if pref_rmb != "":
+			var cur_hid_rmb: String = str(m.hero_data.get("id", "crag_forge"))
+			var res_rmb_sp: Dictionary = AbilitySystem.find_spell_by_id(pref_rmb, cur_hid_rmb)
+			var pref_rmb_id: String = str(res_rmb_sp.get("id", pref_rmb))
 			for ab_r in m.active_spell_bar:
-				if str((ab_r as Dictionary).get("id", "")) == pref_rmb:
+				var ab_rid: String = str((ab_r as Dictionary).get("id", ""))
+				if ab_rid == pref_rmb or ab_rid == pref_rmb_id:
 					m.realtime.rmb_ability = ab_r
 					m.realtime.rmb_is_belt = false
 					break

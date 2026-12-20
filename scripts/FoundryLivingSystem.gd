@@ -179,9 +179,10 @@ var _kael_phase2: bool = false
 var _kael_slain: bool = false
 var _kael_cinder_acc: float = 0.0
 
-# 7. Molten footprints & distant chain clinks
+# 7. Molten footprints, distant chain clinks & overlook vista whisper
 var _molten_boot_steps: Dictionary = {}   # String uid -> int remaining steps
 var _chain_sfx_timer: float = 10.5
+var _overlook_whisper_played: bool = false
 
 # Re-entrancy guards
 var _in_blast_hook: bool = false
@@ -236,6 +237,7 @@ func reset_floor(living_data: Dictionary = {}) -> void:
 	_kael_cinder_acc = 0.0
 
 	_molten_boot_steps.clear()
+	_overlook_whisper_played = false
 	_in_blast_hook = false
 	_in_fire_hook = false
 
@@ -762,6 +764,43 @@ func on_thermal_shock(_tile: Vector2i) -> void:
 	if not is_active_foundry():
 		return
 	_advance_to_act2()
+
+
+func get_foundry_act_heat() -> float:
+	if not is_active_foundry():
+		return 0.0
+	if _act >= ActState.ACT_3_UNSEALED:
+		return 1.0
+	if _act == ActState.ACT_2_OVERSTOKE:
+		return 0.55
+	return 0.0
+
+
+func on_overlook_vista_enter(hero_id: String, world_pos: Vector3) -> bool:
+	if not is_active_foundry() or _overlook_whisper_played:
+		return false
+	_overlook_whisper_played = true
+
+	var line: String = "The foundry remembers what sleeps below."
+	match hero_id.strip_edges().to_lower():
+		"crag_forge", "torvald":
+			line = "By the Mountain... that's my clan's ore."
+		"night_veil", "nyx":
+			line = "They're building an army down here."
+		"cinder_pact", "vesper":
+			line = "That crucible could burn a kingdom."
+		"rime_court", "seraphina":
+			line = "The leyline feeds something waking below."
+
+	var sfx_n: Node = _get_sfx()
+	if sfx_n != null and sfx_n.has_method("play_machinery_at"):
+		var w2 := Vector2(world_pos.x / SCALE_2D_TO_3D, world_pos.z / SCALE_2D_TO_3D)
+		sfx_n.call("play_machinery_at", "bridge_groan_telegraph", w2, -16.5, 0.78, false)
+
+	var ui_n: Control = _get_wow_ui()
+	if ui_n != null and ui_n.has_method("show_overlook_whisper"):
+		ui_n.call("show_overlook_whisper", line)
+	return true
 
 
 func on_seal_lock_released(ob: Dictionary, remaining_locks: int) -> void:

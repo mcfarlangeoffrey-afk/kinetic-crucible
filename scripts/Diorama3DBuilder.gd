@@ -2225,8 +2225,8 @@ static func _rebuild_arch_shell_chunk_fast(
 						var x0_ch: float = float(x) * TILE_3D
 						var x1_ch: float = x0_ch + TILE_3D
 						if st_bchasm_mist == null: st_bchasm_mist = SurfaceTool.new(); st_bchasm_mist.begin(Mesh.PRIMITIVE_TRIANGLES)
-						_emit_quad_known(st_bchasm_mist, Vector3(x0_ch - 0.18, -2.85, z0 - 0.18), Vector3(x1_ch + 0.18, -2.85, z0 - 0.18), Vector3(x1_ch + 0.18, -2.85, z1 + 0.18), Vector3(x0_ch - 0.18, -2.85, z1 + 0.18), Vector3.UP, TAN_UP, Color.WHITE, Vector2(0, 0), Vector2(1, 0), Vector2(1, 1), Vector2(0, 1))
-						_emit_quad_known(st_bchasm_mist, Vector3(x0_ch - 0.35, -6.55, z0 - 0.35), Vector3(x1_ch + 0.35, -6.55, z0 - 0.35), Vector3(x1_ch + 0.35, -6.55, z1 + 0.35), Vector3(x0_ch - 0.35, -6.55, z1 + 0.35), Vector3.UP, TAN_UP, Color(0.82, 0.85, 0.94, 0.72), Vector2(0.37, 0.21), Vector2(1.37, 0.21), Vector2(1.37, 1.21), Vector2(0.37, 1.21))
+						_emit_quad_known(st_bchasm_mist, Vector3(x0_ch, -2.85, z0), Vector3(x1_ch, -2.85, z0), Vector3(x1_ch, -2.85, z1), Vector3(x0_ch, -2.85, z1), Vector3.UP, TAN_UP, Color.WHITE, Vector2(0, 0), Vector2(1, 0), Vector2(1, 1), Vector2(0, 1))
+						_emit_quad_known(st_bchasm_mist, Vector3(x0_ch, -6.55, z0), Vector3(x1_ch, -6.55, z0), Vector3(x1_ch, -6.55, z1), Vector3(x0_ch, -6.55, z1), Vector3.UP, TAN_UP, Color(0.82, 0.85, 0.94, 0.72), Vector2(0.37, 0.21), Vector2(1.37, 0.21), Vector2(1.37, 1.21), Vector2(0.37, 1.21))
 					continue
 				# _TK_FLOOR (0) or _TK_DOOR (7)
 				var im_fl: int = s_init_mask_f[idx_f]
@@ -2509,8 +2509,10 @@ static func _rebuild_arch_shell_chunk_fast(
 			if chasms_d.has(p) or dynamic_void_set.has(p):
 				if has_cmist_mat and chasms_d.has(p) and not initial_chasm_tiles.has(p):
 					if st_bchasm_mist == null: st_bchasm_mist = SurfaceTool.new(); st_bchasm_mist.begin(Mesh.PRIMITIVE_TRIANGLES)
-					_emit_quad_known(st_bchasm_mist, Vector3(x0 - 0.18, -2.85, z0 - 0.18), Vector3(x1 + 0.18, -2.85, z0 - 0.18), Vector3(x1 + 0.18, -2.85, z1 + 0.18), Vector3(x0 - 0.18, -2.85, z1 + 0.18), Vector3.UP, TAN_UP, Color.WHITE, Vector2(0, 0), Vector2(1, 0), Vector2(1, 1), Vector2(0, 1))
-					_emit_quad_known(st_bchasm_mist, Vector3(x0 - 0.35, -6.55, z0 - 0.35), Vector3(x1 + 0.35, -6.55, z0 - 0.35), Vector3(x1 + 0.35, -6.55, z1 + 0.35), Vector3(x0 - 0.35, -6.55, z1 + 0.35), Vector3.UP, TAN_UP, Color(0.82, 0.85, 0.94, 0.72), Vector2(0.37, 0.21), Vector2(1.37, 0.21), Vector2(1.37, 1.21), Vector2(0.37, 1.21))
+					var mp_f1: float = 0.0 if is_foundry_chap else 0.18
+					var mp_f2: float = 0.0 if is_foundry_chap else 0.35
+					_emit_quad_known(st_bchasm_mist, Vector3(x0 - mp_f1, -2.85, z0 - mp_f1), Vector3(x1 + mp_f1, -2.85, z0 - mp_f1), Vector3(x1 + mp_f1, -2.85, z1 + mp_f1), Vector3(x0 - mp_f1, -2.85, z1 + mp_f1), Vector3.UP, TAN_UP, Color.WHITE, Vector2(0, 0), Vector2(1, 0), Vector2(1, 1), Vector2(0, 1))
+					_emit_quad_known(st_bchasm_mist, Vector3(x0 - mp_f2, -6.55, z0 - mp_f2), Vector3(x1 + mp_f2, -6.55, z0 - mp_f2), Vector3(x1 + mp_f2, -6.55, z1 + mp_f2), Vector3(x0 - mp_f2, -6.55, z1 + mp_f2), Vector3.UP, TAN_UP, Color(0.82, 0.85, 0.94, 0.72), Vector2(0.37, 0.21), Vector2(1.37, 0.21), Vector2(1.37, 1.21), Vector2(0.37, 1.21))
 				continue
 
 			if ramps_d.has(p):
@@ -3201,17 +3203,19 @@ static func _build_arch_shell_chunk(
 							(init_c["result"]["chain_nodes"] as Array).append({"node": ch_chain, "phase": float(x * 1.3 + y * 0.7)})
 				elif chasms_d.has(p) and not initial_chasm_tiles.has(p) and mats.has("chasm_mist"):
 					has_bmist_v = true
+					var mp_i1: float = 0.0 if is_foundry_chap else 0.18
+					var mp_i2: float = 0.0 if is_foundry_chap else 0.35
 					_emit_quad_known(
 						st_bchasm_mist,
-						Vector3(x0 - 0.18, -2.85, z0 - 0.18), Vector3(x1 + 0.18, -2.85, z0 - 0.18),
-						Vector3(x1 + 0.18, -2.85, z1 + 0.18), Vector3(x0 - 0.18, -2.85, z1 + 0.18),
+						Vector3(x0 - mp_i1, -2.85, z0 - mp_i1), Vector3(x1 + mp_i1, -2.85, z0 - mp_i1),
+						Vector3(x1 + mp_i1, -2.85, z1 + mp_i1), Vector3(x0 - mp_i1, -2.85, z1 + mp_i1),
 						Vector3.UP, Plane(1.0, 0.0, 0.0, -1.0), Color.WHITE,
 						Vector2(0, 0), Vector2(1, 0), Vector2(1, 1), Vector2(0, 1)
 					)
 					_emit_quad_known(
 						st_bchasm_mist,
-						Vector3(x0 - 0.35, -6.55, z0 - 0.35), Vector3(x1 + 0.35, -6.55, z0 - 0.35),
-						Vector3(x1 + 0.35, -6.55, z1 + 0.35), Vector3(x0 - 0.35, -6.55, z1 + 0.35),
+						Vector3(x0 - mp_i2, -6.55, z0 - mp_i2), Vector3(x1 + mp_i2, -6.55, z0 - mp_i2),
+						Vector3(x1 + mp_i2, -6.55, z1 + mp_i2), Vector3(x0 - mp_i2, -6.55, z1 + mp_i2),
 						Vector3.UP, Plane(1.0, 0.0, 0.0, -1.0), Color(0.82, 0.85, 0.94, 0.72),
 						Vector2(0.37, 0.21), Vector2(1.37, 0.21), Vector2(1.37, 1.21), Vector2(0.37, 1.21)
 					)
@@ -3781,6 +3785,11 @@ static func build_dungeon(m: Node2D, root: Node3D, mats: Dictionary, build_clutt
 		"cathedral_data": cathedral_data,
 		"living_data": {},
 		"expansion_seam_count": 0,
+		"overlook_vista_root": null,
+		"chasm_omen_mat": null,
+		"abyss_vista_banner_mi": null,
+		"overlook_rail_tiles": [],
+		"overlook_vista_center": Vector3.ZERO,
 		"arch_chunks_root": null,
 		"dynamic_root": null,
 		"_arch_meta": {},
@@ -4991,6 +5000,8 @@ static func build_dungeon(m: Node2D, root: Node3D, mats: Dictionary, build_clutt
 						if fx_g % 5 == 0:
 							seam_ns_tiles[gp_f] = g_ev
 		# Emit flush riveted expansion-seam strips ONLY when aligned continuously across >= 2 adjacent open floor tiles (no isolated 1-tile stubs!).
+		var ew_seam_covered: Dictionary = {}
+		var ns_seam_covered: Dictionary = {}
 		for sy_r in range(2, map_h - 2):
 			if sy_r % 5 != 0:
 				continue
@@ -5010,11 +5021,12 @@ static func build_dungeon(m: Node2D, root: Node3D, mats: Dictionary, build_clutt
 					var rcx_s: float = (float(sx_r + sx_end) * 0.5) * TILE_3D
 					var rcz_s: float = (float(sy_r) + 0.5) * TILE_3D
 					var rlen_m: float = float(run_len) * TILE_3D - 0.14
-					_add_box(st_iron, Vector3(rcx_s, ry_s + 0.009, rcz_s), Vector3(rlen_m, 0.018, 0.14), Color(0.24, 0.26, 0.31), 0.5)
+					_add_box(st_iron, Vector3(rcx_s, ry_s + 0.009, rcz_s), Vector3(rlen_m, 0.018, 0.14), Color(0.11, 0.12, 0.15), 0.5)
 					for rt_i in range(sx_r, sx_end):
+						ew_seam_covered[Vector2i(rt_i, sy_r)] = run_ev
 						var rtx: float = (float(rt_i) + 0.5) * TILE_3D
 						for jb_off in [-0.62, 0.0, 0.62]:
-							_add_box(st_brass, Vector3(rtx + float(jb_off), ry_s + 0.018, rcz_s), Vector3(0.044, 0.010, 0.044), Color(0.84, 0.66, 0.30), 0.6)
+							_add_box(st_brass, Vector3(rtx + float(jb_off), ry_s + 0.018, rcz_s), Vector3(0.044, 0.010, 0.044), Color(0.52, 0.40, 0.20), 0.6)
 					expansion_seam_count += 1
 				sx_r = sx_end
 		for sx_c in range(2, map_w - 2):
@@ -5036,29 +5048,49 @@ static func build_dungeon(m: Node2D, root: Node3D, mats: Dictionary, build_clutt
 					var rcx_sc: float = (float(sx_c) + 0.5) * TILE_3D
 					var rcz_sc: float = (float(sy_c + sy_end) * 0.5) * TILE_3D
 					var rlen_mc: float = float(run_lenc) * TILE_3D - 0.14
-					_add_box(st_iron, Vector3(rcx_sc, ry_sc + 0.007, rcz_sc), Vector3(0.14, 0.014, rlen_mc), Color(0.24, 0.26, 0.31), 0.5)
+					_add_box(st_iron, Vector3(rcx_sc, ry_sc + 0.007, rcz_sc), Vector3(0.14, 0.014, rlen_mc), Color(0.11, 0.12, 0.15), 0.5)
 					for rt_j in range(sy_c, sy_end):
+						ns_seam_covered[Vector2i(sx_c, rt_j)] = run_evc
 						var rtz: float = (float(rt_j) + 0.5) * TILE_3D
 						for jb_offc in [-0.62, 0.62]:
-							_add_box(st_brass, Vector3(rcx_sc, ry_sc + 0.014, rtz + float(jb_offc)), Vector3(0.044, 0.010, 0.044), Color(0.84, 0.66, 0.30), 0.6)
+							_add_box(st_brass, Vector3(rcx_sc, ry_sc + 0.014, rtz + float(jb_offc)), Vector3(0.044, 0.010, 0.044), Color(0.52, 0.40, 0.20), 0.6)
 					expansion_seam_count += 1
 				sy_c = sy_end
-		# Forged-iron octagonal hearth curb ring + soot halo grounding every Foundry Brazier prop!
+		# Subtle soot grounding decals at weathered expansion-seam intersections (+0 draws!)
+		for ix_pv in ew_seam_covered.keys():
+			if ns_seam_covered.has(ix_pv):
+				var ix_p: Vector2i = ix_pv as Vector2i
+				var ix_fy: float = elev_to_y(int(ew_seam_covered[ix_p]))
+				var ix_seed: float = float((ix_p.x * 31 + ix_p.y * 67) % 97) / 97.0
+				_add_floor_decal_quad(st_decals, (float(ix_p.x) + 0.5) * TILE_3D, ix_fy, (float(ix_p.y) + 0.5) * TILE_3D, 0.92, 0.0, 0.36, ix_seed)
+				floor_decal_count += 1
+		# Forged-iron octagonal hearth curb ring + soot/ash contact grime halos grounding Foundry props!
 		for ent_bz in m.entities:
-			if str((ent_bz as Dictionary).get("kind", "")) == "PROP" and str((ent_bz as Dictionary).get("prop_kind", "")) == "BRAZIER":
-				var bzp: Vector2i = (ent_bz as Dictionary).get("pos", Vector2i(-1, -1))
-				if bzp.x > 0 and bzp.y > 0 and bzp.x < map_w - 1 and bzp.y < map_h - 1 and not m.walls.has(bzp) and not m.chasms.has(bzp):
-					var bfy: float = elev_to_y(int(m.elevation.get(bzp, 1)))
-					var bcx: float = (float(bzp.x) + 0.5) * TILE_3D
-					var bcz: float = (float(bzp.y) + 0.5) * TILE_3D
-					_add_floor_decal_quad(st_decals, bcx, bfy, bcz, 1.44, 0.0, 0.74, float((bzp.x * 19 + bzp.y * 43) % 97) / 97.0)
-					floor_decal_count += 1
-					for hsi in range(8):
-						var hang: float = float(hsi) * (TAU / 8.0)
-						var hb := Basis(Vector3.UP, -hang)
-						_add_oriented_box(st_iron, Vector3(bcx + cos(hang) * 0.72, bfy + 0.028, bcz + sin(hang) * 0.72), Vector3(0.115, 0.056, 0.62), hb, Color(0.24, 0.26, 0.31), 0.5)
-						if hsi % 2 == 0:
-							_add_box(st_brass, Vector3(bcx + cos(hang) * 0.72, bfy + 0.056, bcz + sin(hang) * 0.72), Vector3(0.064, 0.018, 0.064), Color(0.86, 0.68, 0.32), 0.6)
+			if str((ent_bz as Dictionary).get("kind", "")) != "PROP":
+				continue
+			var bzp: Vector2i = (ent_bz as Dictionary).get("pos", Vector2i(-1, -1))
+			if bzp.x <= 0 or bzp.y <= 0 or bzp.x >= map_w - 1 or bzp.y >= map_h - 1 or m.walls.has(bzp) or m.chasms.has(bzp):
+				continue
+			var pk_bz: String = str((ent_bz as Dictionary).get("prop_kind", ""))
+			var bfy: float = elev_to_y(int(m.elevation.get(bzp, 1)))
+			var bcx: float = (float(bzp.x) + 0.5) * TILE_3D
+			var bcz: float = (float(bzp.y) + 0.5) * TILE_3D
+			var b_seed: float = float((bzp.x * 19 + bzp.y * 43) % 97) / 97.0
+			if pk_bz == "BRAZIER":
+				_add_floor_decal_quad(st_decals, bcx, bfy, bcz, 1.44, 0.0, 0.74, b_seed)
+				floor_decal_count += 1
+				for hsi in range(8):
+					var hang: float = float(hsi) * (TAU / 8.0)
+					var hb := Basis(Vector3.UP, -hang)
+					_add_oriented_box(st_iron, Vector3(bcx + cos(hang) * 0.72, bfy + 0.028, bcz + sin(hang) * 0.72), Vector3(0.115, 0.056, 0.62), hb, Color(0.24, 0.26, 0.31), 0.5)
+					if hsi % 2 == 0:
+						_add_box(st_brass, Vector3(bcx + cos(hang) * 0.72, bfy + 0.056, bcz + sin(hang) * 0.72), Vector3(0.064, 0.018, 0.064), Color(0.86, 0.68, 0.32), 0.6)
+			elif pk_bz == "OIL_CASK":
+				_add_floor_decal_quad(st_decals, bcx, bfy, bcz, 0.96, 0.0, 0.38, b_seed)
+				floor_decal_count += 1
+			elif pk_bz == "CRUMBLING_PILLAR":
+				_add_floor_decal_quad(st_decals, bcx, bfy, bcz, 1.32, 0.0, 0.34, b_seed)
+				floor_decal_count += 1
 
 	# ------------------------------------------------------------------
 	# 3. ENTRY ARRIVAL STAIR THRESHOLD & GRAND EXIT PORTAL STAIRCASE
@@ -5410,6 +5442,12 @@ static func build_dungeon(m: Node2D, root: Node3D, mats: Dictionary, build_clutt
 			(wow_data["decor_kind_by_tile"] as Dictionary)[dpp] = dpk
 			_add_contact_ao_quad(st_contact_ao, ao_pos.x, dpy, ao_pos.z, 0.68, 0.68, 0.014)
 			contact_ao_count += 1
+			if is_foundry_chap:
+				var dp_seed: float = float((dpp.x * 29 + dpp.y * 61) % 97) / 97.0
+				var dp_rad: float = 1.06 if dpk == "ORE_CART" else (0.98 if dpk in ["SUPPLY_BARRELS", "CRATE_STACK"] else 0.88)
+				var dp_kind: float = 0.0 if dpk in ["SUPPLY_BARRELS", "ORE_CART"] else 0.33
+				_add_floor_decal_quad(st_decals, ao_pos.x, dpy, ao_pos.z, dp_rad, dp_kind, 0.40, dp_seed)
+				floor_decal_count += 1
 			used_dress_tiles[dpp] = true
 			foundry_props_placed += 1
 
@@ -5663,20 +5701,25 @@ static func build_dungeon(m: Node2D, root: Node3D, mats: Dictionary, build_clutt
 						furniture_placed += 1
 						clutter_placed += 1
 
-	# Monumental Poly Haven CC0 Gothic Warrior-Saint Statues (Ch. I-IV ONLY) OR Forged-Iron Shrine Guardian Sentinels merged into FoundryStaticQuad_* (Ch. V+ ONLY, -2 MIs, -2 dc)!
+	# Monumental Poly Haven CC0 Gothic Warrior-Saint Statues (Ch. I-IV ONLY) OR Forged-Iron Shrine Guardian Sentinels + 2-tier basalt ritual dais merged into FoundryStaticQuad_* (Ch. V+ ONLY, +0 extra MIs/dc)!
 	if is_foundry_chap:
 		var m_shrine_guardian: ArrayMesh = _load_foundry_glb_mesh("res://models/foundry/foundry_shrine_guardian.glb")
-		if m_shrine_guardian != null:
-			for ent_sg in m.entities:
-				if str(ent_sg.get("kind", "")) == "PROP" and str(ent_sg.get("prop_kind", "")) == "SHRINE":
-					var sg_p: Vector2i = ent_sg["pos"] as Vector2i
-					var sg_fy: float = elev_to_y(int(m.elevation.get(sg_p, 1)))
-					var sg_base := Vector3((float(sg_p.x) + 0.5) * TILE_3D, sg_fy, (float(sg_p.y) + 0.5) * TILE_3D)
-					for side_x_sg in [-1.45, 1.45]:
-						var sg_pos: Vector3 = sg_base + Vector3(float(side_x_sg), 0.0, -0.38)
-						foundry_trim_xforms.append({"mesh": m_shrine_guardian, "xf": _make_xform(sg_pos, 0.0, Vector3.ONE)})
-						_add_contact_ao_quad(st_contact_ao, sg_pos.x, sg_fy, sg_pos.z, 0.88, 0.88, 0.016)
-						contact_ao_count += 1
+		for ent_sg in m.entities:
+			if str(ent_sg.get("kind", "")) == "PROP" and str(ent_sg.get("prop_kind", "")) == "SHRINE":
+				var sg_p: Vector2i = ent_sg["pos"] as Vector2i
+				var sg_fy: float = elev_to_y(int(m.elevation.get(sg_p, 1)))
+				var sg_base := Vector3((float(sg_p.x) + 0.5) * TILE_3D, sg_fy, (float(sg_p.y) + 0.5) * TILE_3D)
+				_emit_foundry_shrine_dais(st_caisson_trim, st_iron, st_brass, st_foundry_glow_vc, st_decals, sg_base, sg_p)
+				floor_decal_count += 1
+				for side_x_sg in [-1.45, 1.45]:
+					var sg_pos: Vector3 = sg_base + Vector3(float(side_x_sg), 0.0, -0.38)
+					if m_shrine_guardian != null:
+						foundry_trim_xforms.append({"mesh": m_shrine_guardian, "xf": _make_xform(sg_pos + Vector3(0.0, 0.060, 0.0), 0.0, Vector3.ONE)})
+					_add_contact_ao_quad(st_contact_ao, sg_pos.x, sg_fy, sg_pos.z, 0.88, 0.88, 0.016)
+					contact_ao_count += 1
+					var sg_seed: float = float((sg_p.x * 37 + sg_p.y * 71 + (13 if side_x_sg > 0.0 else 5)) % 97) / 97.0
+					_add_floor_decal_quad(st_decals, sg_pos.x, sg_fy, sg_pos.z, 1.04, 0.33, 0.44, sg_seed)
+					floor_decal_count += 1
 	elif build_clutter and ResourceLoader.exists("res://models/props/gothic_statue.glb"):
 		var st_packed := load("res://models/props/gothic_statue.glb") as PackedScene
 		if st_packed != null:
@@ -5902,6 +5945,9 @@ static func build_dungeon(m: Node2D, root: Node3D, mats: Dictionary, build_clutt
 					var swb_n := _build_saboteur_workbench_3d(m, spos, sdir, sscale, mats, static_buckets)
 					_add_contact_ao_quad(st_contact_ao, swb_n.position.x, swb_n.position.y, swb_n.position.z, 0.96 * sscale, 0.96 * sscale, 0.013)
 					contact_ao_count += 1
+					if is_foundry_chap:
+						_add_floor_decal_quad(st_decals, swb_n.position.x, swb_n.position.y, swb_n.position.z, 1.38 * sscale, 0.0, 0.48, float((spos.x * 41 + spos.y * 83) % 97) / 97.0)
+						floor_decal_count += 1
 					if _has_mesh_child(swb_n):
 						dynamic_root.add_child(swb_n)
 						result["scenic_landmark_nodes"].append({"pos": spos, "node": swb_n, "kind": "SABOTEUR_WORKBENCH"})
@@ -6021,6 +6067,8 @@ static func build_dungeon(m: Node2D, root: Node3D, mats: Dictionary, build_clutt
 						fch_used[cr + Vector2i(dx_f2, dy_f2)] = true
 			caisson_shore_pts.append(Vector3(rcx, -18.5, rcz))
 			fch_count += 1
+		# Sculpted chasm rims (beveled basalt lip trim, dark iron I-beam under-girders, hanging slag stalactites) batched into FoundryStaticQuad (+0 draws, +0 MIs!)
+		_emit_foundry_chasm_rims(m, map_w, map_h, dynamic_void_set, obs_boarding_set, grate_set, st_caisson_trim, st_iron)
 
 	# Also collect any WARPLATE_STAGING / INGOT_STACK / DERAILED_CART authored inside decor_prop_specs or m.entities (deduped)
 	for dp_wv in decor_prop_specs:
@@ -6253,20 +6301,21 @@ static func build_dungeon(m: Node2D, root: Node3D, mats: Dictionary, build_clutt
 		st_cmist.begin(Mesh.PRIMITIVE_TRIANGLES)
 		for cp_k in mist_void_tiles.keys():
 			var cp_v: Vector2i = cp_k
-			var cx0: float = float(cp_v.x) * TILE_3D - (0.0 if mist_void_tiles.has(cp_v + Vector2i(-1, 0)) else 0.18)
-			var cx1: float = float(cp_v.x + 1) * TILE_3D + (0.0 if mist_void_tiles.has(cp_v + Vector2i(1, 0)) else 0.18)
-			var cz0: float = float(cp_v.y) * TILE_3D - (0.0 if mist_void_tiles.has(cp_v + Vector2i(0, -1)) else 0.18)
-			var cz1: float = float(cp_v.y + 1) * TILE_3D + (0.0 if mist_void_tiles.has(cp_v + Vector2i(0, 1)) else 0.18)
+			var cx0: float = float(cp_v.x) * TILE_3D - (0.0 if (is_foundry_chap or mist_void_tiles.has(cp_v + Vector2i(-1, 0))) else 0.18)
+			var cx1: float = float(cp_v.x + 1) * TILE_3D + (0.0 if (is_foundry_chap or mist_void_tiles.has(cp_v + Vector2i(1, 0))) else 0.18)
+			var cz0: float = float(cp_v.y) * TILE_3D - (0.0 if (is_foundry_chap or mist_void_tiles.has(cp_v + Vector2i(0, -1))) else 0.18)
+			var cz1: float = float(cp_v.y + 1) * TILE_3D + (0.0 if (is_foundry_chap or mist_void_tiles.has(cp_v + Vector2i(0, 1))) else 0.18)
 			_add_quad(
 				st_cmist,
 				Vector3(cx0, -2.85, cz0), Vector3(cx1, -2.85, cz0),
 				Vector3(cx1, -2.85, cz1), Vector3(cx0, -2.85, cz1),
 				Vector3.UP, Color.WHITE
 			)
-			var cx0b: float = float(cp_v.x) * TILE_3D - 0.35
-			var cx1b: float = float(cp_v.x + 1) * TILE_3D + 0.35
-			var cz0b: float = float(cp_v.y) * TILE_3D - 0.35
-			var cz1b: float = float(cp_v.y + 1) * TILE_3D + 0.35
+			var mist_b_pad: float = 0.0 if is_foundry_chap else 0.35
+			var cx0b: float = float(cp_v.x) * TILE_3D - mist_b_pad
+			var cx1b: float = float(cp_v.x + 1) * TILE_3D + mist_b_pad
+			var cz0b: float = float(cp_v.y) * TILE_3D - mist_b_pad
+			var cz1b: float = float(cp_v.y + 1) * TILE_3D + mist_b_pad
 			_add_quad(
 				st_cmist,
 				Vector3(cx0b, -6.55, cz0b), Vector3(cx1b, -6.55, cz0b),
@@ -6285,6 +6334,13 @@ static func build_dungeon(m: Node2D, root: Node3D, mats: Dictionary, build_clutt
 		var ab_node := build_abyss_backdrop_3d(m, root, mats, ab_props_arr, ab_wfs_arr, cat_abyss_sway_nodes, caisson_shore_pts)
 		if ab_node != null:
 			result["abyss_backdrop"] = ab_node
+		var ov_data: Dictionary = _build_foundry_overlook_vista_3d(m, root, map_w, map_h, FOUNDRY_CAVERN_HAZE, island_bounds, ab_props_arr)
+		result["overlook_vista_root"] = ov_data.get("overlook_vista_root")
+		result["chasm_omen_mat"] = ov_data.get("chasm_omen_mat")
+		result["abyss_vista_banner_mi"] = ov_data.get("abyss_vista_banner_mi")
+		result["overlook_rail_tiles"] = ov_data.get("overlook_rail_tiles", [])
+		result["overlook_vista_center"] = ov_data.get("overlook_vista_center", Vector3.ZERO)
+		meshes_added += int(ov_data.get("mi_count", 0))
 
 	# Monumental Sunken Chasm Ruins (Ch. I-IV ONLY — collapsed subterranean Gothic viaduct arches & piers rising through chasm mist!)
 	if not is_foundry_chap and not m.chasms.is_empty() and (m_chasm_arch != null or m_chasm_pillar != null):
@@ -6846,13 +6902,48 @@ static func _build_wall_hazard_3d(cx: float, cz: float, base_y: float, wh: Dicti
 	var wh_tile: Vector2i = wp if wp.x >= 0 else Vector2i(int(floor(cx / TILE_3D)), int(floor(cz / TILE_3D)))
 	_wrap_valve_wheel_pivot(valve_pivot, wh_tile, Vector3.BACK)
 
-	# Batched Static Housing (pipe OR beveled sluice frame + grate bars + glowing aquamarine mouth + valve stem in 1 MI, 0 shadows!)
+	# Batched Static Housing (pipe OR arched culvert / beveled sluice frame + grate bars + glowing/shadowed mouth + valve stem in 1 MI, 0 shadows!)
+	var eff_drop: float = maxf(0.55, drop_h)
 	var st_hi := SurfaceTool.new(); st_hi.begin(Mesh.PRIMITIVE_TRIANGLES)
 	var st_ha := SurfaceTool.new(); st_ha.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var st_hb := SurfaceTool.new(); st_hb.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var has_foundry_culvert: bool = false
 	if kind == "OIL_PIPE":
 		_add_cylinder_st(st_hi, Vector3.ZERO, 0.24, 0.26, 0.58, 12, rot_x90, Color(0.26, 0.28, 0.34), true, true)
 		_add_torus_st(st_hi, Vector3(0.0, 0.0, 0.22), 0.26, 0.04, 14, 6, rot_x90, Color(0.34, 0.36, 0.42))
 		valve_pivot.position = Vector3(0.0, 0.34, 0.22)
+	elif is_foundry:
+		has_foundry_culvert = true
+		var stone_d := Color(0.11, 0.11, 0.13)
+		var iron_d := Color(0.14, 0.15, 0.18)
+		var rivet_b := Color(0.50, 0.38, 0.19)
+		# Dark weathered stone side piers & recessed back collar + lower drip apron
+		_add_beveled_box(st_hi, Vector3(-0.50, -0.06, 0.09), Vector3(0.24, 0.78, 0.26), 0.032, stone_d, 0.5, false)
+		_add_beveled_box(st_hi, Vector3(0.50, -0.06, 0.09), Vector3(0.24, 0.78, 0.26), 0.032, stone_d, 0.5, false)
+		_add_beveled_box(st_hi, Vector3(0.0, -0.44, 0.12), Vector3(1.26, 0.14, 0.30), 0.028, stone_d, 0.5, false)
+		_add_box(st_hi, Vector3(0.0, 0.02, -0.02), Vector3(1.06, 0.96, 0.08), Color(0.06, 0.06, 0.08), 0.5, false)
+		# Arched cast-iron & stone culvert brow (7 voussoirs + aged bronze keystone studs)
+		for vi_c in range(7):
+			var vt_c: float = lerpf(-0.92, 0.92, float(vi_c) / 6.0)
+			var vang_c: float = vt_c * (PI * 0.48)
+			var vx_c: float = sin(vang_c) * 0.50
+			var vy_c: float = 0.06 + cos(vang_c) * 0.46
+			var vrot_c := Basis(Vector3.BACK, -vang_c)
+			_add_oriented_beveled_box(st_hi, Vector3(vx_c, vy_c, 0.12), Vector3(0.22, 0.18, 0.26), vrot_c, 0.024, iron_d if (vi_c % 2 == 1) else stone_d, 0.5, false)
+			if vi_c == 3 or vi_c == 1 or vi_c == 5:
+				_add_oriented_box(st_hb, Vector3(vx_c, vy_c, 0.255), Vector3(0.055, 0.055, 0.025), vrot_c, rivet_b, 0.6, false)
+		# Deep shadowed culvert recess interior
+		_add_box(st_ha, Vector3(0.0, -0.02, 0.03), Vector3(0.76, 0.72, 0.06), Color.WHITE, 0.5, false)
+		# Angled heavy cast-iron grate bars over dark tunnel + recessed horizontal straps
+		var bar_tilt := Basis(Vector3.RIGHT, deg_to_rad(18.0))
+		for gx_c in [-0.28, -0.14, 0.0, 0.14, 0.28]:
+			_add_oriented_box(st_hi, Vector3(float(gx_c), -0.04, 0.15), Vector3(0.042, 0.68, 0.052), bar_tilt, iron_d, 0.5, false)
+		for gy_c in [-0.18, 0.10]:
+			_add_box(st_hi, Vector3(0.0, float(gy_c), 0.11), Vector3(0.76, 0.042, 0.055), Color(0.18, 0.19, 0.22), 0.5, false)
+		# Darkened wet-stone culvert splash basin ring on the floor directly beneath the pour
+		_add_torus_st(st_hi, Vector3(0.0, -eff_drop + 0.022, 0.56), 0.58, 0.055, 14, 6, Basis.IDENTITY, Color(0.08, 0.09, 0.10))
+		_add_cylinder_st(st_hi, Vector3(0.62, 0.08, 0.12), 0.055, 0.065, 0.26, 8, rot_x90, Color(0.18, 0.19, 0.22), true, false)
+		valve_pivot.position = Vector3(0.62, 0.08, 0.26)
 	else:
 		_add_beveled_box(st_hi, Vector3.ZERO, Vector3(0.98, 0.86, 0.22), 0.035, Color(0.26, 0.28, 0.34), 0.5, false)
 		for bi in [-0.22, 0.0, 0.22]:
@@ -6860,12 +6951,14 @@ static func _build_wall_hazard_3d(cx: float, cz: float, base_y: float, wh: Dicti
 		_add_box(st_ha, Vector3(0.0, 0.0, 0.09), Vector3(0.78, 0.68, 0.08), Color.WHITE, 0.5, false)
 		_add_cylinder_st(st_hi, Vector3(0.62, 0.08, 0.12), 0.055, 0.065, 0.26, 8, rot_x90, Color(0.28, 0.30, 0.35), true, false)
 		valve_pivot.position = Vector3(0.62, 0.08, 0.26)
-	var aqua_mat: Material = _get_cached_mat(mats, "_std_sluice_aqua_foundry", Color(0.08, 0.22, 0.34), 0.48, 0.0, Color(0.10, 0.32, 0.46), 0.44) if is_foundry else _get_cached_mat(mats, "_std_sluice_aqua", Color(0.14, 0.54, 0.78), 0.28, 0.0, Color(0.22, 0.74, 0.98), 1.45)
-	_commit_multi_surface(root, [[st_hi, mat_iron], [st_ha, aqua_mat]], "WallHazardHousing", GeometryInstance3D.SHADOW_CASTING_SETTING_OFF, 2)
+	var aqua_mat: Material = _get_cached_mat(mats, "_std_sluice_aqua_foundry", Color(0.02, 0.05, 0.08), 0.52, 0.0, Color(0.04, 0.14, 0.22), 0.08) if is_foundry else _get_cached_mat(mats, "_std_sluice_aqua", Color(0.14, 0.54, 0.78), 0.28, 0.0, Color(0.22, 0.74, 0.98), 1.45)
+	var housing_surfs: Array = [[st_hi, mat_iron], [st_ha, aqua_mat]]
+	if has_foundry_culvert:
+		housing_surfs.append([st_hb, mat_brass])
+	_commit_multi_surface(root, housing_surfs, "WallHazardHousing", GeometryInstance3D.SHADOW_CASTING_SETTING_OFF, 2)
 	root.add_child(valve_pivot)
 
 	# Flowing pour stream (shown once valve opened / ruptured; sized to reach floor of wp + flow_dir with zero floating gap!)
-	var eff_drop: float = maxf(0.55, drop_h)
 	var stream := MeshInstance3D.new()
 	if kind == "OIL_PIPE":
 		# Open-ended parabolic tapered viscous wet-black oil stream reaching cleanly into the target floor
@@ -6918,6 +7011,57 @@ static func _build_wall_hazard_3d(cx: float, cz: float, base_y: float, wh: Dicti
 		stream.rotation_degrees = Vector3.ZERO
 		var oil_fb_mat: Material = _get_cached_mat(mats, "_std_oil_stream", Color(0.04, 0.035, 0.05), 0.18, 0.24, Color(0.06, 0.045, 0.07), 0.18)
 		stream.material_override = mats.get("waterfall_oil", oil_fb_mat)
+	elif is_foundry:
+		# Foamy parabolic arched-culvert water sheet flaring cleanly into the wet-stone splash ring
+		var st_ws := SurfaceTool.new()
+		st_ws.begin(Mesh.PRIMITIVE_TRIANGLES)
+		var segs_xw: int = 8
+		var segs_vw: int = 9
+		var end_yw: float = -eff_drop - 0.04
+		var w_pts: Array = []
+		var w_nrms: Array = []
+		var w_cols: Array = []
+		var w_vs: Array = []
+		for viw in range(segs_vw + 1):
+			var tvw: float = float(viw) / float(segs_vw)
+			var cy_w: float = lerpf(-0.18, end_yw, tvw * tvw * 0.62 + tvw * 0.38)
+			var cz_w: float = 0.22 + 0.36 * sqrt(tvw)
+			var half_xw: float = lerpf(0.32, 0.42, tvw) + (0.14 * pow(maxf(0.0, (tvw - 0.72) / 0.28), 1.5))
+			var foam_k: float = clampf(1.0 - tvw * 4.5, 0.0, 1.0) + clampf((tvw - 0.78) / 0.22, 0.0, 1.0)
+			var row_col := Color(lerpf(0.62, 0.92, clampf(foam_k, 0.0, 1.0)), lerpf(0.76, 0.96, clampf(foam_k, 0.0, 1.0)), lerpf(0.86, 1.0, clampf(foam_k, 0.0, 1.0)), 1.0)
+			var rp_w: Array[Vector3] = []
+			var rn_w: Array[Vector3] = []
+			for riw in range(segs_xw + 1):
+				var txw: float = float(riw) / float(segs_xw) * 2.0 - 1.0
+				var arch_bulge: float = (1.0 - txw * txw) * (0.095 + 0.035 * foam_k)
+				rp_w.append(Vector3(txw * half_xw, cy_w, cz_w + arch_bulge))
+				rn_w.append(Vector3(txw * 0.38, 0.28, 0.90).normalized())
+			w_pts.append(rp_w)
+			w_nrms.append(rn_w)
+			w_cols.append(row_col)
+			w_vs.append(lerpf(0.06, 0.96, tvw))
+		for viw in range(segs_vw):
+			var pt0_w: Array = w_pts[viw]
+			var pt1_w: Array = w_pts[viw + 1]
+			var nm0_w: Array = w_nrms[viw]
+			var nm1_w: Array = w_nrms[viw + 1]
+			var c0_w: Color = w_cols[viw]
+			var c1_w: Color = w_cols[viw + 1]
+			var v0_w: float = float(w_vs[viw])
+			var v1_w: float = float(w_vs[viw + 1])
+			for riw in range(segs_xw):
+				var u0_w: float = float(riw) / float(segs_xw)
+				var u1_w: float = float(riw + 1) / float(segs_xw)
+				st_ws.set_color(c0_w); st_ws.set_normal(nm0_w[riw]); st_ws.set_uv(Vector2(u0_w, v0_w)); st_ws.add_vertex(pt0_w[riw])
+				st_ws.set_color(c1_w); st_ws.set_normal(nm1_w[riw + 1]); st_ws.set_uv(Vector2(u1_w, v1_w)); st_ws.add_vertex(pt1_w[riw + 1])
+				st_ws.set_color(c0_w); st_ws.set_normal(nm0_w[riw + 1]); st_ws.set_uv(Vector2(u1_w, v0_w)); st_ws.add_vertex(pt0_w[riw + 1])
+				st_ws.set_color(c0_w); st_ws.set_normal(nm0_w[riw]); st_ws.set_uv(Vector2(u0_w, v0_w)); st_ws.add_vertex(pt0_w[riw])
+				st_ws.set_color(c1_w); st_ws.set_normal(nm1_w[riw]); st_ws.set_uv(Vector2(u0_w, v1_w)); st_ws.add_vertex(pt1_w[riw])
+				st_ws.set_color(c1_w); st_ws.set_normal(nm1_w[riw + 1]); st_ws.set_uv(Vector2(u1_w, v1_w)); st_ws.add_vertex(pt1_w[riw + 1])
+		stream.mesh = st_ws.commit()
+		stream.position = Vector3.ZERO
+		stream.rotation_degrees = Vector3.ZERO
+		stream.material_override = mats.get("waterfall_water", mats["water"])
 	else:
 		var scyl := CylinderMesh.new()
 		scyl.top_radius = 0.18
@@ -11361,6 +11505,345 @@ static func build_abyss_backdrop_3d(m: Node2D, root: Node3D, mats: Dictionary, a
 				_apply_foundry_slot_mats(f_mi, {"iron": ab_body, "stone": ab_body, "ember": ab_ember})
 			backdrop.add_child(f_mi)
 	return backdrop
+
+static func _emit_foundry_shrine_dais(
+	st_stone: SurfaceTool,
+	st_iron: SurfaceTool,
+	st_brass: SurfaceTool,
+	st_glow_vc: SurfaceTool,
+	st_decals: SurfaceTool,
+	sg_base: Vector3,
+	sg_p: Vector2i
+) -> void:
+	# 2-tier chamfered dark-basalt ritual dais (+0 draws, +0 MIs, +0 lights) framing FoundryShrinePedestal & flanking guardians.
+	var cx: float = sg_base.x
+	var fy: float = sg_base.y
+	var cz: float = sg_base.z
+	var basalt_lo := Color(0.28, 0.27, 0.30)
+	var basalt_hi := Color(0.36, 0.35, 0.39)
+	var iron_dk := Color(0.12, 0.13, 0.16)
+	var brass_age := Color(0.54, 0.42, 0.22)
+	# Tier 1 outer dais (top at fy + 0.060, seats both guardians at +/-1.45, -0.38)
+	_add_beveled_box(st_stone, Vector3(cx, fy + 0.030, cz - 0.08), Vector3(4.24, 0.060, 1.84), 0.026, basalt_lo, 0.38)
+	# Tier 2 inner ritual step (top at fy + 0.110, frames 1.10x1.10 FoundryShrinePedestal cleanly)
+	_add_beveled_box(st_stone, Vector3(cx, fy + 0.085, cz - 0.06), Vector3(1.82, 0.050, 1.48), 0.022, basalt_hi, 0.42)
+	# Subtle aged brass border inlay on Tier 2 perimeter
+	_add_box(st_brass, Vector3(cx, fy + 0.111, cz - 0.72), Vector3(1.64, 0.008, 0.035), brass_age, 0.6)
+	_add_box(st_brass, Vector3(cx, fy + 0.111, cz + 0.60), Vector3(1.64, 0.008, 0.035), brass_age, 0.6)
+	_add_box(st_brass, Vector3(cx - 0.80, fy + 0.111, cz - 0.06), Vector3(0.035, 0.008, 1.32), brass_age, 0.6)
+	_add_box(st_brass, Vector3(cx + 0.80, fy + 0.111, cz - 0.06), Vector3(0.035, 0.008, 1.32), brass_age, 0.6)
+	# Forged-iron corner tie-brackets & aged bronze corner studs on Tier 1
+	for sx_d in [-2.06, 2.06]:
+		for sz_d in [-0.94, 0.78]:
+			_add_oriented_beveled_box(st_iron, Vector3(cx + float(sx_d), fy + 0.034, cz + float(sz_d)), Vector3(0.18, 0.068, 0.18), Basis(Vector3.UP, PI * 0.25), 0.014, iron_dk, 0.5)
+			_add_box(st_brass, Vector3(cx + float(sx_d), fy + 0.070, cz + float(sz_d)), Vector3(0.055, 0.014, 0.055), brass_age, 0.6)
+	# Subtle soot/ash perimeter grounding halo beneath dais
+	_add_floor_decal_quad(st_decals, cx, fy, cz - 0.06, 2.25, 0.0, 0.38, float((sg_p.x * 17 + sg_p.y * 53) % 97) / 97.0)
+	# Low forged-iron votive candles (zero OmniLights, gentle warm amber tips in StaticFoundryGlow3D)
+	var candle_pts: Array = [
+		[Vector3(-0.98, 0.060, 0.58), 0.17],
+		[Vector3(0.98, 0.060, 0.58), 0.15],
+		[Vector3(-1.24, 0.060, 0.34), 0.12],
+		[Vector3(1.24, 0.060, 0.34), 0.14],
+		[Vector3(-1.08, 0.060, -0.68), 0.13],
+		[Vector3(1.08, 0.060, -0.68), 0.16],
+	]
+	for cp_i in range(candle_pts.size()):
+		var cp_d: Array = candle_pts[cp_i] as Array
+		var cp_off: Vector3 = cp_d[0] as Vector3
+		var ch_f: float = float(cp_d[1])
+		var cv := sg_base + cp_off
+		_add_cylinder_st(st_iron, cv + Vector3(0.0, 0.016, 0.0), 0.075, 0.062, 0.032, 8, Basis.IDENTITY, iron_dk, true, false)
+		_add_cylinder_st(st_stone, cv + Vector3(0.0, 0.032 + ch_f * 0.5, 0.0), 0.030, 0.034, ch_f, 7, Basis.IDENTITY, Color(0.68, 0.62, 0.52), true, false)
+		_add_cylinder_st(st_glow_vc, cv + Vector3(0.0, 0.032 + ch_f + 0.042, 0.0), 0.004, 0.022, 0.084, 5, Basis.IDENTITY, Color(0.95, 0.48, 0.12), true, true)
+	# Angled basalt rubble shards & short iron chain links flanking dais corners
+	var rub_specs: Array = [
+		[Vector3(-1.86, 0.08, 0.68), Vector3(0.20, 0.10, 0.16), 0.52, 11],
+		[Vector3(1.82, 0.075, 0.66), Vector3(0.22, 0.09, 0.17), -0.68, 23],
+		[Vector3(-1.92, 0.075, -0.78), Vector3(0.18, 0.095, 0.15), 1.14, 37],
+		[Vector3(1.90, 0.08, -0.80), Vector3(0.19, 0.09, 0.16), 2.31, 53],
+	]
+	for rs_d in rub_specs:
+		_add_chiseled_rock_st(st_stone, sg_base + (rs_d[0] as Vector3), rs_d[1] as Vector3, Basis(Vector3.UP, float(rs_d[2])), int(rs_d[3]) + sg_p.x, Color(0.24, 0.23, 0.26))
+	for ch_side in [-1.0, 1.0]:
+		for lk_i in range(4):
+			var lt: float = float(lk_i) / 3.0
+			var lx: float = cx + ch_side * lerpf(1.36, 0.88, lt)
+			var lz: float = cz + lerpf(0.04, 0.44, lt)
+			var ly: float = fy + 0.078 + sin(lt * PI) * 0.032
+			var lk_rot := Basis(Vector3.UP, ch_side * 0.72) * (Basis(Vector3.RIGHT, PI * 0.5) if (lk_i % 2 == 1) else Basis.IDENTITY)
+			_add_oriented_box(st_iron, Vector3(lx, ly, lz), Vector3(0.11, 0.042, 0.056), lk_rot, iron_dk, 0.5)
+
+static func _emit_foundry_chasm_rims(
+	m: Node2D,
+	map_w: int,
+	map_h: int,
+	dynamic_void_set: Dictionary,
+	obs_boarding_set: Dictionary,
+	grate_set: Dictionary,
+	st_stone: SurfaceTool,
+	st_iron: SurfaceTool
+) -> void:
+	# Batched sculpted chasm rims (overhanging basalt lip trim, iron I-beam under-girders, hanging slag stalactites; +0 draws, +0 MIs!).
+	var ladders_raw: Variant = m.get("ladders")
+	var ladders_d: Dictionary = ladders_raw as Dictionary if ladders_raw is Dictionary else {}
+	var lip_col := Color(0.36, 0.34, 0.36)
+	var girder_col := Color(0.12, 0.13, 0.16)
+	var stal_col := Color(0.20, 0.19, 0.21)
+	var c_ch: float = FoundryShellCompilerScript.CLIFF_CHAMFER
+	for ry in range(map_h):
+		for rx in range(map_w):
+			var p := Vector2i(rx, ry)
+			if m.walls.has(p) or m.chasms.has(p) or m.wooden_bridges.has(p) or m.ramps.has(p) or m.weak_ledges.has(p):
+				continue
+			if dynamic_void_set.has(p) or obs_boarding_set.has(p) or ladders_d.has(p):
+				continue
+			var fy: float = elev_to_y(int(m.elevation.get(p, 1)))
+			var x0: float = float(rx) * TILE_3D
+			var x1: float = x0 + TILE_3D
+			var z0: float = float(ry) * TILE_3D
+			var z1: float = z0 + TILE_3D
+			var cmask: int = FoundryShellCompilerScript.get_floor_chasm_chamfers(
+				p, map_w, map_h, true, m.walls, m.chasms, dynamic_void_set,
+				m.ramps, m.weak_ledges, m.doors, m.wooden_bridges, obs_boarding_set, grate_set
+			)
+			for off_v in [Vector2i(0, 1), Vector2i(0, -1), Vector2i(1, 0), Vector2i(-1, 0)]:
+				var off: Vector2i = off_v as Vector2i
+				var np: Vector2i = p + off
+				if np.x < 0 or np.y < 0 or np.x >= map_w or np.y >= map_h:
+					continue
+				if not m.chasms.has(np) or m.wooden_bridges.has(np) or m.ramps.has(np) or dynamic_void_set.has(np) or obs_boarding_set.has(np) or ladders_d.has(np):
+					continue
+				var span_a: float = 0.0
+				var span_b: float = 0.0
+				var mid_pos := Vector3.ZERO
+				var lip_sz := Vector3.ZERO
+				var web_sz := Vector3.ZERO
+				var flg_sz := Vector3.ZERO
+				var out_v := Vector3(float(off.x), 0.0, float(off.y))
+				if off == Vector2i(0, 1):
+					span_a = (x0 + c_ch) if (cmask & FoundryShellCompilerScript.CHAMFER_SW) != 0 else x0
+					span_b = (x1 - c_ch) if (cmask & FoundryShellCompilerScript.CHAMFER_SE) != 0 else x1
+					var slen_s: float = maxf(0.32, span_b - span_a)
+					mid_pos = Vector3((span_a + span_b) * 0.5, fy, z1 + 0.02)
+					lip_sz = Vector3(slen_s + 0.04, 0.18, 0.28)
+					web_sz = Vector3(slen_s, 0.22, 0.08)
+					flg_sz = Vector3(slen_s, 0.045, 0.22)
+				elif off == Vector2i(0, -1):
+					span_a = (x0 + c_ch) if (cmask & FoundryShellCompilerScript.CHAMFER_NW) != 0 else x0
+					span_b = (x1 - c_ch) if (cmask & FoundryShellCompilerScript.CHAMFER_NE) != 0 else x1
+					var slen_n: float = maxf(0.32, span_b - span_a)
+					mid_pos = Vector3((span_a + span_b) * 0.5, fy, z0 - 0.02)
+					lip_sz = Vector3(slen_n + 0.04, 0.18, 0.28)
+					web_sz = Vector3(slen_n, 0.22, 0.08)
+					flg_sz = Vector3(slen_n, 0.045, 0.22)
+				elif off == Vector2i(1, 0):
+					span_a = (z0 + c_ch) if (cmask & FoundryShellCompilerScript.CHAMFER_NE) != 0 else z0
+					span_b = (z1 - c_ch) if (cmask & FoundryShellCompilerScript.CHAMFER_SE) != 0 else z1
+					var slen_e: float = maxf(0.32, span_b - span_a)
+					mid_pos = Vector3(x1 + 0.02, fy, (span_a + span_b) * 0.5)
+					lip_sz = Vector3(0.28, 0.18, slen_e + 0.04)
+					web_sz = Vector3(0.08, 0.22, slen_e)
+					flg_sz = Vector3(0.22, 0.045, slen_e)
+				else:
+					span_a = (z0 + c_ch) if (cmask & FoundryShellCompilerScript.CHAMFER_NW) != 0 else z0
+					span_b = (z1 - c_ch) if (cmask & FoundryShellCompilerScript.CHAMFER_SW) != 0 else z1
+					var slen_w: float = maxf(0.32, span_b - span_a)
+					mid_pos = Vector3(x0 - 0.02, fy, (span_a + span_b) * 0.5)
+					lip_sz = Vector3(0.28, 0.18, slen_w + 0.04)
+					web_sz = Vector3(0.08, 0.22, slen_w)
+					flg_sz = Vector3(0.22, 0.045, slen_w)
+				# Beveled overhanging basalt lip trim directly beneath curb (breaks 90-degree box edge)
+				_add_beveled_box(st_stone, mid_pos + Vector3(0.0, -0.21, 0.0) + out_v * 0.03, lip_sz, 0.042, lip_col, 0.34, false)
+				# Dark forged-iron I-beam under-girder tucked beneath basalt overhang
+				_add_box(st_iron, mid_pos + Vector3(0.0, -0.38, 0.0) - out_v * 0.03, web_sz, girder_col, 0.5, false)
+				_add_box(st_iron, mid_pos + Vector3(0.0, -0.49, 0.0) - out_v * 0.03, flg_sz, girder_col, 0.5, false)
+				# Occasional tapered hanging slag stalactites beneath overhang
+				var rhash: int = absi(rx * 73 + ry * 131 + off.x * 17 + off.y * 31) % 100
+				if rhash < 34:
+					var sh_len: float = 0.72 + float(rhash % 9) * 0.11
+					var sr_top: float = 0.15 + float(rhash % 5) * 0.022
+					var stal_pos: Vector3 = mid_pos + out_v * 0.09 + Vector3(0.0, -0.28 - sh_len * 0.5, 0.0)
+					_add_cylinder_st(st_stone, stal_pos, sr_top, 0.02, sh_len, 6, Basis(Vector3.UP, float(rhash) * 0.41), stal_col, false, true)
+					if rhash < 16:
+						var sub_len: float = sh_len * 0.58
+						var lat_v := Vector3(out_v.z, 0.0, -out_v.x) * (0.42 if (rhash % 2 == 0) else -0.42)
+						_add_cylinder_st(st_stone, mid_pos + out_v * 0.06 + lat_v + Vector3(0.0, -0.28 - sub_len * 0.5, 0.0), sr_top * 0.68, 0.018, sub_len, 5, Basis(Vector3.UP, float(rhash) * 0.87), stal_col, false, true)
+
+static func _build_foundry_overlook_vista_3d(
+	m: Node2D,
+	root: Node3D,
+	map_w: int,
+	map_h: int,
+	cavern_haze: Color,
+	island_bounds: Vector4 = Vector4(2.0, 98.0, 2.0, 62.0),
+	abyss_props: Array = []
+) -> Dictionary:
+	# Ch. V+ sibling directly under level_root (NEVER inside AbyssBackdrop3D, which MUST stay 8 MIs!).
+	# Emits exact +2 MIs: FoundryChasmOmenMI + FoundryAbyssVistaBannerMI.
+	var rail_tiles: Array[Vector2i] = []
+	var rail_fallback: Array[Vector2i] = []
+	for ry in range(map_h):
+		for rx in range(map_w):
+			var p := Vector2i(rx, ry)
+			if m.walls.has(p) or m.chasms.has(p) or m.doors.has(p) or m.ramps.has(p) or m.weak_ledges.has(p) or m.wooden_bridges.has(p):
+				continue
+			if int(m.elevation.get(p, 1)) < 3:
+				continue
+			var adj_nes: bool = m.chasms.has(p + Vector2i(0, -1)) or m.chasms.has(p + Vector2i(1, 0)) or m.chasms.has(p + Vector2i(0, 1))
+			if adj_nes:
+				rail_tiles.append(p)
+			elif m.chasms.has(p + Vector2i(-1, 0)):
+				rail_fallback.append(p)
+	if rail_tiles.is_empty():
+		rail_tiles = rail_fallback
+	rail_tiles.sort_custom(func(a: Vector2i, b: Vector2i) -> bool:
+		var na: bool = m.chasms.has(a + Vector2i(0, -1))
+		var nb: bool = m.chasms.has(b + Vector2i(0, -1))
+		if na != nb:
+			return na
+		var ea: int = int(m.elevation.get(a, 1))
+		var eb: int = int(m.elevation.get(b, 1))
+		if ea != eb:
+			return ea > eb
+		return a.y < b.y if a.y != b.y else a.x < b.x
+	)
+
+	var arc_cx: float = float(map_w) * TILE_3D * 0.5
+	var arc_cz: float = float(map_h) * TILE_3D * 0.5
+	# Anchor FoundryChasmOmenMI in the open northern lava abyss bay (z <= -6, y = -18.8), >= 12m clear of Titan & >= 10m clear of blades/gauntlets!
+	var has_titan: bool = false
+	var titan_pos := Vector3(arc_cx + 28.0, -19.4, -21.0)
+	var avoid_xz: Array[Vector2] = []
+	for ap_v in abyss_props:
+		if not (ap_v is Dictionary):
+			continue
+		var apd: Dictionary = ap_v as Dictionary
+		var ap_p: Vector3 = apd.get("pos", Vector3.ZERO) as Vector3
+		avoid_xz.append(Vector2(ap_p.x, ap_p.z))
+		if str(apd.get("kind", "")) == "titan":
+			has_titan = true
+			titan_pos = ap_p
+	var omen_z: float = clampf(titan_pos.z + 10.0, -40.0, minf(island_bounds.z - 14.0, -14.0)) if has_titan else minf(island_bounds.z - 12.0, -12.0)
+	var omen_x: float = titan_pos.x - 10.0 if has_titan else (arc_cx + 12.0)
+	var cand_offsets: Array[float] = [-12.0, 12.0, -18.0, 18.0, -24.0]
+	var found_omen: bool = false
+	for x_off in cand_offsets:
+		var cx_try: float = titan_pos.x + x_off if has_titan else (arc_cx + x_off)
+		var c2 := Vector2(cx_try, omen_z)
+		if has_titan and c2.distance_to(Vector2(titan_pos.x, titan_pos.z)) < 12.0:
+			continue
+		var clear_ok: bool = true
+		for av in avoid_xz:
+			if c2.distance_to(av) < 10.0:
+				clear_ok = false
+				break
+		if clear_ok:
+			omen_x = cx_try
+			found_omen = true
+			break
+	if not found_omen and has_titan:
+		omen_x = titan_pos.x - 12.0
+	var omen_pos := Vector3(omen_x, -18.8, omen_z)
+	var vista_center := Vector3(lerpf(titan_pos.x, arc_cx, 0.10), -6.0, titan_pos.z) if has_titan else Vector3(lerpf(omen_pos.x, arc_cx, 0.25), -12.0, minf(omen_pos.z - 20.0, -32.0))
+
+	_claim_child_name(root, "FoundryOverlookVista3D")
+	var vista_root := Node3D.new()
+	vista_root.name = "FoundryOverlookVista3D"
+	root.add_child(vista_root)
+	vista_root.name = "FoundryOverlookVista3D"
+
+	var mi_cnt: int = 0
+	var omen_mat_out: ShaderMaterial = null
+	var m_ribs: ArrayMesh = _load_foundry_glb_mesh("res://models/foundry/abyss_colossus_ribs.glb")
+	if m_ribs != null:
+		var omen_mi := MeshInstance3D.new()
+		omen_mi.name = "FoundryChasmOmenMI"
+		omen_mi.mesh = m_ribs
+		omen_mi.position = omen_pos
+		omen_mi.rotation = Vector3(0.0, 0.18, 0.0)
+		omen_mi.scale = Vector3(1.12, 1.12, 1.12)
+		omen_mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		omen_mi.layers = 2
+		omen_mi.extra_cull_margin = 4.0
+		omen_mi.visibility_range_end = 0.0
+		if ResourceLoader.exists("res://shaders/diorama_3d_chasm_omen.gdshader"):
+			var sh_omen := ResourceLoader.load("res://shaders/diorama_3d_chasm_omen.gdshader") as Shader
+			if sh_omen != null:
+				var sm_omen := ShaderMaterial.new()
+				sm_omen.shader = sh_omen
+				sm_omen.set_shader_parameter("awakening_01", 0.0)
+				sm_omen.set_shader_parameter("act_heat", 0.0)
+				sm_omen.set_shader_parameter("slag_y", -18.5)
+				sm_omen.set_shader_parameter("ember_col", Color(1.0, 0.28, 0.04))
+				sm_omen.set_shader_parameter("haze_col", cavern_haze)
+				omen_mi.material_override = sm_omen
+				omen_mat_out = sm_omen
+		if omen_mi.material_override == null:
+			var fb_omen := StandardMaterial3D.new()
+			fb_omen.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+			fb_omen.disable_fog = true
+			fb_omen.albedo_color = Color(0.06, 0.05, 0.06)
+			omen_mi.material_override = fb_omen
+		vista_root.add_child(omen_mi)
+		mi_cnt += 1
+
+	# Concave far-horizon matte arc at r=104m, y=-24..+18m facing player/camera (+Z)
+	const ARC_R: float = 104.0
+	const Y_BOT: float = -24.0
+	const Y_TOP: float = 18.0
+	const ARC_SEGS: int = 28
+	var half_ang: float = deg_to_rad(48.0)
+	var st_arc := SurfaceTool.new()
+	st_arc.begin(Mesh.PRIMITIVE_TRIANGLES)
+	for si in range(ARC_SEGS):
+		var u0: float = float(si) / float(ARC_SEGS)
+		var u1: float = float(si + 1) / float(ARC_SEGS)
+		var a0: float = lerpf(-half_ang, half_ang, u0)
+		var a1: float = lerpf(-half_ang, half_ang, u1)
+		var x0_a: float = sin(a0) * ARC_R
+		var z0_a: float = -cos(a0) * ARC_R
+		var x1_a: float = sin(a1) * ARC_R
+		var z1_a: float = -cos(a1) * ARC_R
+		var n0_a := Vector3(-sin(a0), 0.0, cos(a0))
+		var n1_a := Vector3(-sin(a1), 0.0, cos(a1))
+		st_arc.set_normal(n0_a); st_arc.set_uv(Vector2(u0, 0.0)); st_arc.add_vertex(Vector3(x0_a, Y_TOP, z0_a))
+		st_arc.set_normal(n1_a); st_arc.set_uv(Vector2(u1, 1.0)); st_arc.add_vertex(Vector3(x1_a, Y_BOT, z1_a))
+		st_arc.set_normal(n1_a); st_arc.set_uv(Vector2(u1, 0.0)); st_arc.add_vertex(Vector3(x1_a, Y_TOP, z1_a))
+		st_arc.set_normal(n0_a); st_arc.set_uv(Vector2(u0, 0.0)); st_arc.add_vertex(Vector3(x0_a, Y_TOP, z0_a))
+		st_arc.set_normal(n0_a); st_arc.set_uv(Vector2(u0, 1.0)); st_arc.add_vertex(Vector3(x0_a, Y_BOT, z0_a))
+		st_arc.set_normal(n1_a); st_arc.set_uv(Vector2(u1, 1.0)); st_arc.add_vertex(Vector3(x1_a, Y_BOT, z1_a))
+	var vista_mat := StandardMaterial3D.new()
+	vista_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	vista_mat.cull_mode = BaseMaterial3D.CULL_DISABLED
+	vista_mat.disable_fog = true
+	vista_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	vista_mat.albedo_color = Color(0.88, 0.86, 0.84, 0.92)
+	vista_mat.vertex_color_use_as_albedo = false
+	if ResourceLoader.exists("res://art/pbr3d/foundry_abyss_vista.png"):
+		var vtex_r: Resource = ResourceLoader.load("res://art/pbr3d/foundry_abyss_vista.png")
+		if vtex_r is Texture2D:
+			vista_mat.albedo_texture = vtex_r as Texture2D
+	var banner_mi := MeshInstance3D.new()
+	banner_mi.name = "FoundryAbyssVistaBannerMI"
+	banner_mi.mesh = st_arc.commit()
+	banner_mi.position = Vector3(arc_cx, 0.0, arc_cz)
+	banner_mi.material_override = vista_mat
+	banner_mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	banner_mi.layers = 2
+	banner_mi.extra_cull_margin = 8.0
+	banner_mi.visibility_range_end = 0.0
+	vista_root.add_child(banner_mi)
+	mi_cnt += 1
+
+	return {
+		"overlook_vista_root": vista_root,
+		"chasm_omen_mat": omen_mat_out,
+		"abyss_vista_banner_mi": banner_mi,
+		"overlook_rail_tiles": rail_tiles,
+		"overlook_vista_center": vista_center,
+		"mi_count": mi_cnt,
+	}
 
 static func _add_foundry_trim_and_breadcrumbs(
 	m: Node2D,

@@ -10,6 +10,7 @@ const GothicFrame = preload("res://scripts/GothicFrameOverlay.gd")
 const IconBank = preload("res://scripts/IconBank.gd")
 const LivePortraitScript = preload("res://scripts/LivePortrait3D.gd")
 const MapSchemaScript = preload("res://scripts/MapSchema.gd")
+const ProgressionSys = preload("res://scripts/ProgressionSystem.gd")
 
 const PORTRAIT_BEZEL_PATH: String = "res://art/ui/hud_portrait_bezel.png"
 const SLOT_9SLICE_PATH: String = "res://art/ui/hud_slot_frame_9slice.png"
@@ -185,6 +186,10 @@ func _short_spell_label(full_name: String) -> String:
 		"Water Flask": return "Water"
 		"Acid Flask": return "Acid"
 		"Smoke Bomb": return "Smoke"
+		"Seismic Stomp": return "Stomp"
+		"Iron Chain-Yank": return "Chain-Yank"
+		"Bull-Charge Ram": return "Bull Ram"
+		"Siege Warcry": return "Warcry"
 		_:
 			if full_name.length() <= 10:
 				return full_name
@@ -297,6 +302,8 @@ var _dash_gauge_mat: ShaderMaterial = null
 var _boss_trail_fill: ColorRect = null
 var _boss_gauge_mat: ShaderMaterial = null
 var _passive_icon_rect: TextureRect = null
+var _btn_level_up: Button = null
+var _btn_level_up_sb: StyleBoxFlat = null
 
 func _strip_leading_emoji(s: String) -> String:
 	# Strips leading non-ASCII emoji prefixes (e.g. "🌉 Timber!", "🕯 Lights Out", "⚔ Kaelen") so zero Windows emoji appear in Gothic HUD panels!
@@ -441,7 +448,7 @@ func build_hud() -> void:
 	hdr_row.add_child(_make_icon_rect(IconBank.get_icon("verb_cleave"), 16))
 	m.lbl_status = Label.new()
 	m.lbl_status.size_flags_horizontal = Control.SIZE_SHRINK_BEGIN
-	m.lbl_status.add_theme_font_size_override("font_size", 13)
+	m.lbl_status.add_theme_font_size_override("font_size", 12)
 	m.lbl_status.add_theme_color_override("font_color", Color("#f7df9e"))
 	_apply_display_font(m.lbl_status)
 	hdr_row.add_child(m.lbl_status)
@@ -742,6 +749,44 @@ func build_hud() -> void:
 	m.relic_bar.add_theme_constant_override("separation", 6)
 	m.relic_bar.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	tl_stack.add_child(m.relic_bar)
+
+	# Non-intrusive Solar-Gold Level-Up Pill (visible ONLY when pending_level_ups > 0)
+	_btn_level_up = Button.new()
+	_btn_level_up.name = "BtnLevelUp"
+	_btn_level_up.text = "▲ LEVEL UP! (+1) [U]"
+	_btn_level_up.custom_minimum_size = Vector2(198, 32)
+	_btn_level_up.size_flags_horizontal = Control.SIZE_SHRINK_BEGIN
+	_btn_level_up.focus_mode = Control.FOCUS_NONE
+	_btn_level_up.tooltip_text = "Unclaimed Level-Up Draft! Press [U] or click to choose 1 of 3 upgrades."
+	_btn_level_up.add_theme_font_size_override("font_size", 12)
+	_btn_level_up.add_theme_color_override("font_color", Color("#fef08a"))
+	_btn_level_up.add_theme_color_override("font_hover_color", Color("#ffffff"))
+	_btn_level_up.add_theme_color_override("font_pressed_color", Color("#fde047"))
+	_apply_display_font(_btn_level_up)
+	_btn_level_up_sb = make_card_style(Color("#facc15"), Color(0.18, 0.11, 0.02, 0.96), 2)
+	_btn_level_up_sb.content_margin_left = 14
+	_btn_level_up_sb.content_margin_right = 14
+	_btn_level_up_sb.content_margin_top = 5
+	_btn_level_up_sb.content_margin_bottom = 5
+	_btn_level_up_sb.shadow_color = Color(0.98, 0.80, 0.08, 0.56)
+	_btn_level_up_sb.shadow_size = 10
+	_btn_level_up_sb.shadow_offset = Vector2.ZERO
+	var lv_hover_sb: StyleBoxFlat = _btn_level_up_sb.duplicate() as StyleBoxFlat
+	lv_hover_sb.bg_color = Color(0.28, 0.18, 0.04, 0.98)
+	lv_hover_sb.border_color = Color("#ffffff")
+	lv_hover_sb.shadow_color = Color(1.0, 0.92, 0.45, 0.78)
+	var lv_press_sb: StyleBoxFlat = _btn_level_up_sb.duplicate() as StyleBoxFlat
+	lv_press_sb.bg_color = Color(0.12, 0.08, 0.02, 0.98)
+	_btn_level_up.add_theme_stylebox_override("normal", _btn_level_up_sb)
+	_btn_level_up.add_theme_stylebox_override("hover", lv_hover_sb)
+	_btn_level_up.add_theme_stylebox_override("pressed", lv_press_sb)
+	_btn_level_up.visible = false
+	_btn_level_up.pressed.connect(func():
+		if _get_pending_level_ups() > 0:
+			show_progression_draft_modal()
+	)
+	_wire_btn_audio(_btn_level_up, true, false)
+	tl_stack.add_child(_btn_level_up)
 	m.hud.add_child(tl_stack)
 
 	# ==========================================================================
@@ -1499,17 +1544,21 @@ func sync_realtime_hud() -> void:
 			m.dash_pip_lbl.text = "JUMP [Spc]"
 			m.dash_pip_lbl.add_theme_color_override("font_color", Color("#cffafe"))
 	# Adaptive Hero-Specific Signature Resource Readout on Vitality Plate!
+	var in_raw_hud: float = _get_current_inertia_val()
+	var in_cap_hud: float = _get_inertia_cap_val()
+	var in_pct_hud: int = int(round(clampf((in_raw_hud / in_cap_hud) * 100.0, 0.0, 100.0)))
+	var in_super_hud: bool = (in_raw_hud >= 65.0 or in_pct_hud >= 65)
 	if m.lbl_dread != null:
 		var q_hud: String = str(m.hero_profile.get("quirk_id", ""))
 		if q_hud == "EARTHBREAKER":
-			var mom_i: int = int(round(m.realtime.torvald_momentum))
-			var combo_txt: String = "Earthbreaker Maul & Combos"
+			var combo_txt: String = "Pure Steel Maul"
 			if m.realtime.get("martial_combos") != null:
 				var snap_c: Dictionary = m.realtime.martial_combos.get_hud_snapshot()
 				if bool(snap_c.get("active", false)):
 					combo_txt = str(snap_c.get("step_display", combo_txt))
-			m.lbl_dread.text = "MOMENTUM %d%%  ·  %s" % [mom_i, combo_txt]
-			m.lbl_dread.add_theme_color_override("font_color", Color("#fef08a") if (combo_txt.contains("★") or mom_i >= 40) else Color("#d6c7a8"))
+			m.lbl_dread.text = ("INERTIA %d%% ★  ·  %s" if in_super_hud else "INERTIA %d%%  ·  %s") % [in_pct_hud, combo_txt]
+			var in_col: Color = Color("#fef08a") if (in_super_hud or combo_txt.contains("★")) else (Color("#fb923c") if in_pct_hud >= 30 else Color("#d6c7a8"))
+			m.lbl_dread.add_theme_color_override("font_color", in_col)
 		elif q_hud == "VEIL_STEP":
 			m.lbl_dread.text = "PHANTOM ECLIPSE  ·  Smoke Ambush & 3× Crits"
 			m.lbl_dread.add_theme_color_override("font_color", Color("#d8b4fe"))
@@ -1579,8 +1628,13 @@ func sync_realtime_hud() -> void:
 		(_verb_chips["melee"]["name_lbl"] as Label).text = str(m.hero_profile.get("lmb_label", "Cleave"))
 		(_verb_chips["melee"]["btn"] as Button).tooltip_text = "Left-Click (%s):\n%s" % [str(m.hero_profile.get("lmb_label", "Cleave")), str(m.hero_profile.get("lmb_desc", ""))]
 	if _verb_chips.has("kick") and is_instance_valid(_verb_chips["kick"].get("name_lbl")):
-		(_verb_chips["kick"]["name_lbl"] as Label).text = str(m.hero_profile.get("rmb_label", "Kick / Act"))
-		(_verb_chips["kick"]["btn"] as Button).tooltip_text = "E (%s):\n%s" % [str(m.hero_profile.get("rmb_label", "Kick / Act")), str(m.hero_profile.get("rmb_desc", ""))]
+		var cur_hid_rt: String = str(m.hero_data.get("id", "crag_forge"))
+		if cur_hid_rt == "crag_forge":
+			(_verb_chips["kick"]["name_lbl"] as Label).text = "Titan Kick"
+			(_verb_chips["kick"]["btn"] as Button).tooltip_text = "E (Titan Kick / Act):\nSmart Interact & Titan Kick (STR 6) — kick Boulders, Casks, Braziers & foes, or use Doors/Shrines/Valves."
+		else:
+			(_verb_chips["kick"]["name_lbl"] as Label).text = str(m.hero_profile.get("rmb_label", "Kick / Act"))
+			(_verb_chips["kick"]["btn"] as Button).tooltip_text = "E (%s):\n%s" % [str(m.hero_profile.get("rmb_label", "Kick / Act")), str(m.hero_profile.get("rmb_desc", ""))]
 	if _verb_chips.has("lure") and is_instance_valid(_verb_chips["lure"].get("name_lbl")):
 		(_verb_chips["lure"]["name_lbl"] as Label).text = str(m.hero_profile.get("q_label", "Lure"))
 		(_verb_chips["lure"]["btn"] as Button).tooltip_text = "Q / Middle-Click: Hitman Slag Coin Lure!\nPulls the nearest UNWARY patrol right into your traps."
@@ -1603,8 +1657,9 @@ func sync_realtime_hud() -> void:
 				curt.size.y = 58.0 * clampf(rem_v / max_v, 0.0, 1.0)
 			if is_instance_valid(blbl):
 				blbl.text = ("%.1fs" % rem_v) if rem_v > 0.08 else str(vc["bind"])
-	# Smooth cooldown curtains & countdown labels on 1-8 spell cards
+	# Smooth cooldown curtains, countdown labels & Inertia Supercharge border pulse on active cards
 	if m.ability_bar != null:
+		var super_pulse: float = 0.5 + 0.5 * sin(float(Time.get_ticks_msec()) * 0.012)
 		for ch in m.ability_bar.get_children():
 			if ch is Button and ch.has_meta("ab_id") and ch.has_meta("cd_lbl"):
 				var aid_b: String = str(ch.get_meta("ab_id"))
@@ -1621,6 +1676,23 @@ func sync_realtime_hud() -> void:
 						cl_n.add_theme_color_override("font_color", Color("#fbbf24"))
 					else:
 						cl_n.text = ""
+				if bool(ch.get_meta("is_torv_active", false)) and ch.has_meta("slot_normal_sb"):
+					var nsb: StyleBoxFlat = ch.get_meta("slot_normal_sb") as StyleBoxFlat
+					if nsb != null:
+						var base_acol: Color = ch.get_meta("ab_color", Color("#fb923c"))
+						if rem_s <= 0.05 and in_super_hud:
+							nsb.border_color = Color("#fb923c").lerp(Color("#fef08a"), super_pulse)
+							nsb.set_border_width_all(3)
+							nsb.border_width_bottom = 4
+							nsb.shadow_color = Color(0.99, 0.88, 0.35, lerpf(0.36, 0.72, super_pulse))
+							nsb.shadow_size = 11
+						else:
+							nsb.border_color = base_acol.lerp(Color("#c89b44"), 0.35) if rem_s <= 0.05 else Color("#3a363c")
+							nsb.set_border_width_all(2)
+							nsb.border_width_bottom = 3
+							nsb.shadow_color = Color(0.0, 0.0, 0.01, 0.78)
+							nsb.shadow_size = 9
+	_sync_level_up_pill()
 
 func trigger_portrait_expression(kind: String, intensity: float = 1.0, dir_x: float = 0.0) -> void:
 	if live_portrait != null and is_instance_valid(live_portrait):
@@ -1764,6 +1836,94 @@ func tick_combo_portrait_chrome(real_dt: float) -> void:
 		if _combo_border_timer <= 0.0 and _combo_border_phase != "GLINT_OPEN":
 			clear_combo_glint_border()
 
+func _get_pending_level_ups() -> int:
+	if m == null:
+		return 0
+	var v: Variant = m.get("pending_level_ups")
+	return int(v) if v != null else 0
+
+func _get_hero_level() -> int:
+	if m == null:
+		return 1
+	var v: Variant = m.get("hero_level")
+	return maxi(1, int(v)) if v != null else 1
+
+func _get_ability_morph_id(aid: String) -> String:
+	if m == null or aid.is_empty():
+		return ""
+	var am_v: Variant = m.get("ability_morphs")
+	if am_v is Dictionary:
+		return str((am_v as Dictionary).get(aid, ""))
+	return ""
+
+func _get_ability_cd_max_rt(ab: Dictionary) -> float:
+	if ab.has("cooldown_sec") and float(ab.get("cooldown_sec", 0.0)) > 0.0:
+		return maxf(0.75, float(ab["cooldown_sec"]))
+	return maxf(0.75, float(int(ab.get("cooldown", 1))) * 1.45 * float(m.hero_profile.get("spell_cd_mult", 1.0)))
+
+func _get_current_inertia_val() -> float:
+	if m == null or m.realtime == null:
+		return 0.0
+	return maxf(0.0, float(m.realtime.torvald_momentum))
+
+func _get_inertia_cap_val() -> float:
+	if m == null:
+		return 100.0
+	var base_cap: float = float(m.hero_profile.get("inertia_cap", 100.0))
+	var bonus_cap: float = float(m.player_ent.get("inertia_cap_bonus", 0.0)) if (m.player_ent is Dictionary) else 0.0
+	return maxf(1.0, base_cap + bonus_cap)
+
+func _sync_level_up_pill() -> void:
+	if _btn_level_up == null or not is_instance_valid(_btn_level_up):
+		return
+	var pend: int = _get_pending_level_ups()
+	_btn_level_up.visible = (pend > 0)
+	if pend <= 0:
+		return
+	_btn_level_up.text = "▲ LEVEL UP! (+%d) [U]" % pend
+	if _btn_level_up_sb != null:
+		var pulse: float = 0.5 + 0.5 * sin(float(Time.get_ticks_msec()) * 0.008)
+		_btn_level_up_sb.border_color = Color("#f59e0b").lerp(Color("#fef08a"), pulse)
+		_btn_level_up_sb.shadow_color = Color(0.98, 0.80, 0.08, lerpf(0.36, 0.78, pulse))
+
+func _make_core_action_badge(key_txt: String, action_txt: String, accent: Color, tip_txt: String) -> PanelContainer:
+	var badge := PanelContainer.new()
+	badge.custom_minimum_size = Vector2(72, 70)
+	badge.tooltip_text = tip_txt
+	var bsb := make_card_style(accent.darkened(0.34), Color(0.055, 0.048, 0.062, 0.88), 1)
+	bsb.content_margin_left = 4
+	bsb.content_margin_right = 4
+	bsb.content_margin_top = 4
+	bsb.content_margin_bottom = 4
+	badge.add_theme_stylebox_override("panel", bsb)
+	var vb := VBoxContainer.new()
+	vb.alignment = BoxContainer.ALIGNMENT_CENTER
+	vb.add_theme_constant_override("separation", 3)
+	vb.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	var strip := ColorRect.new()
+	strip.custom_minimum_size = Vector2(56, 3)
+	strip.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
+	strip.color = accent
+	strip.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	vb.add_child(strip)
+	var kl := Label.new()
+	kl.text = "[%s]" % key_txt
+	kl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	kl.add_theme_font_size_override("font_size", 10)
+	kl.add_theme_color_override("font_color", accent.lightened(0.30))
+	_apply_display_font(kl)
+	kl.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	vb.add_child(kl)
+	var al := Label.new()
+	al.text = action_txt
+	al.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	al.add_theme_font_size_override("font_size", 10)
+	al.add_theme_color_override("font_color", Color("#e2d9c8"))
+	al.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	vb.add_child(al)
+	badge.add_child(vb)
+	return badge
+
 func refresh_hud() -> void:
 	if m.player_ent.get("brace_ring") != null and is_instance_valid(m.player_ent["brace_ring"]):
 		var ring: Polygon2D = m.player_ent["brace_ring"]
@@ -1783,7 +1943,8 @@ func refresh_hud() -> void:
 	if m.hp_bar_lbl != null:
 		m.hp_bar_lbl.text = "%d / %d HP%s" % [cur_hp, max_hp, ("  ·  +%d WARD" % cur_ward) if cur_ward > 0 else ""]
 
-	m.lbl_status.text = "%s   ✦ %d Slag" % [str(m.player_ent.get("name", "Hero")), m.xp_total]
+	m.lbl_status.text = "%s  Lv %d · ✦ %d Slag" % [str(m.player_ent.get("name", "Hero")), _get_hero_level(), m.xp_total]
+	_sync_level_up_pill()
 	var cur_hid_p: String = str(m.hero_data.get("id", "crag_forge"))
 	if cur_hid_p != _hero_portrait_hid:
 		_hero_portrait_hid = cur_hid_p
@@ -1938,33 +2099,45 @@ func refresh_hud() -> void:
 	for ch in m.ability_bar.get_children():
 		ch.queue_free()
 
-	# Render ONLY the hero's currently unlocked spells (starts lean at 3 on Floor 1, grows up to 8 via Spell Drafts!)
-	for i in range(m.active_spell_bar.size()):
-		m.ability_bar.add_child(make_ability_slot_btn(m.active_spell_bar[i], str(i + 1), false))
+	# Render ONLY unlocked actives/spells (Torvald starts Pure Steel at 0, cap 3; others start at 3, cap 8)
+	if m.active_spell_bar.is_empty():
+		m.ability_bar.add_child(_make_core_action_badge("LMB", "Hold:\nHeavy", Color("#f87171"), "Hold & Release LMB (0.42–0.62s sweet-spot glint) for a lunge-step Charged Heavy Poise break!"))
+		m.ability_bar.add_child(_make_core_action_badge("RMB", "Guard\n/ Parry", Color("#fbbf24"), "Right-Click: Hold to Guard/Brace (50% Amber chip), or Tap for Timed Parry-Clash (0 dmg, +55 Inertia, staggers melee)!"))
+		m.ability_bar.add_child(_make_core_action_badge("Spc", "Jump", Color("#38bdf8"), "Space: Jump straight up or leap with momentum across hazards & 1-tile gaps!"))
+	else:
+		for i in range(m.active_spell_bar.size()):
+			m.ability_bar.add_child(make_ability_slot_btn(m.active_spell_bar[i], str(i + 1), false))
 
-	# Show a subtle locked "+Draft" slot cue when room remains to learn spells at Shrines / Floor Clears!
-	if not m.is_puzzle_mode and m.active_spell_bar.size() < 6:
+	# Show a subtle locked "+Draft" slot cue when room remains under the hero's active cap!
+	var active_cap_hud: int = int(m.hero_profile.get("active_cap", 6))
+	var draft_cue_cap: int = active_cap_hud if cur_hid_p == "crag_forge" else mini(active_cap_hud, 6)
+	if not m.is_puzzle_mode and m.active_spell_bar.size() < draft_cue_cap:
 		var slot_hint := PanelContainer.new()
-		slot_hint.custom_minimum_size = Vector2(56, 70)
-		slot_hint.tooltip_text = "Spell Slot Locked\nClear a Floor or claim a Leyline Shrine to draft 1 of 3 new Spells!"
-		slot_hint.add_theme_stylebox_override("panel", make_card_style(Color("#473d34"), Color(0.035, 0.032, 0.042, 0.70), 1))
+		slot_hint.custom_minimum_size = Vector2(60 if cur_hid_p == "crag_forge" else 56, 70)
+		var pend_lv_hud: int = _get_pending_level_ups()
+		if cur_hid_p == "crag_forge":
+			slot_hint.tooltip_text = "Active Slot Locked (%d / %d)\nEarn XP & press [U] to draft a physical Active, Martial Combo, or Branching Morph!" % [m.active_spell_bar.size(), active_cap_hud]
+		else:
+			slot_hint.tooltip_text = "Spell Slot Locked\nClear a Floor or claim a Leyline Shrine to draft 1 of 3 new Spells!"
+		var sh_border: Color = Color("#facc15") if pend_lv_hud > 0 else Color("#473d34")
+		slot_hint.add_theme_stylebox_override("panel", make_card_style(sh_border, Color(0.035, 0.032, 0.042, 0.70), 1))
 		var sh_vb := VBoxContainer.new()
 		sh_vb.alignment = BoxContainer.ALIGNMENT_CENTER
 		sh_vb.add_theme_constant_override("separation", 2)
 		sh_vb.mouse_filter = Control.MOUSE_FILTER_IGNORE
 		var sh_ic := Label.new()
-		sh_ic.text = "✦"
+		sh_ic.text = "▲" if (cur_hid_p == "crag_forge" and pend_lv_hud > 0) else "✦"
 		sh_ic.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 		sh_ic.add_theme_font_size_override("font_size", 18)
 		_apply_display_font(sh_ic)
-		sh_ic.add_theme_color_override("font_color", Color("#8d7952"))
+		sh_ic.add_theme_color_override("font_color", Color("#fef08a") if pend_lv_hud > 0 else Color("#8d7952"))
 		sh_ic.mouse_filter = Control.MOUSE_FILTER_IGNORE
 		sh_vb.add_child(sh_ic)
 		var sh_tx := Label.new()
-		sh_tx.text = "+Draft"
+		sh_tx.text = "+Draft [U]" if cur_hid_p == "crag_forge" else "+Draft"
 		sh_tx.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-		sh_tx.add_theme_font_size_override("font_size", 10)
-		sh_tx.add_theme_color_override("font_color", Color("#8c8376"))
+		sh_tx.add_theme_font_size_override("font_size", 9 if cur_hid_p == "crag_forge" else 10)
+		sh_tx.add_theme_color_override("font_color", Color("#fef08a") if pend_lv_hud > 0 else Color("#8c8376"))
 		sh_tx.mouse_filter = Control.MOUSE_FILTER_IGNORE
 		sh_vb.add_child(sh_tx)
 		slot_hint.add_child(sh_vb)
@@ -1999,18 +2172,23 @@ func make_ability_slot_btn(ab: Dictionary, key_txt: String, is_belt: bool) -> Bu
 	var stack_open: bool = not m.spell_stack.is_empty()
 	var usable_on_stack: bool = (not stack_open) or (is_inst and (m.stack_reactions_used < 1 or m.is_puzzle_mode))
 	var eff_ready: bool = ready and usable_on_stack
+	var is_torvald: bool = (str(m.hero_data.get("id", "crag_forge")) == "crag_forge")
+	var morph_id: String = _get_ability_morph_id(aid) if (not is_belt) else ""
+	var morph_info: Dictionary = ProgressionSys.get_morph_info(aid, morph_id) if (is_torvald and not morph_id.is_empty()) else {}
 	var is_active_belt: bool = (is_belt and m.realtime_mode and key_txt == "F")
-	var is_rmb_bound: bool = (not is_belt and m.realtime_mode and m.realtime != null and not m.realtime.rmb_ability.is_empty() and str(m.realtime.rmb_ability.get("id", "")) == aid)
+	var is_rmb_bound: bool = (not is_torvald and not is_belt and m.realtime_mode and m.realtime != null and not m.realtime.rmb_ability.is_empty() and str(m.realtime.rmb_ability.get("id", "")) == aid)
 	var is_selected: bool = is_rmb_bound or is_active_belt or (not m.targeting_ability.is_empty() and str(m.targeting_ability.get("id", "")) == aid) or (m.realtime_mode and m.realtime != null and not m.realtime.armed_ability.is_empty() and str(m.realtime.armed_ability.get("id", "")) == aid)
 
-	var border_col: Color = Color("#fde047") if is_selected else (Color("#fde047") if (stack_open and eff_ready) else (acol.lerp(Color("#c89b44"), 0.35) if eff_ready else Color("#3a363c")))
+	var in_super_btn: bool = is_torvald and not is_belt and eff_ready and (_get_current_inertia_val() >= 65.0 or (_get_current_inertia_val() / _get_inertia_cap_val()) >= 0.65)
+	var border_col: Color = Color("#fef08a") if in_super_btn else (Color("#fde047") if is_selected else (Color("#fde047") if (stack_open and eff_ready) else (acol.lerp(Color("#c89b44"), 0.35) if eff_ready else Color("#3a363c"))))
 	var bg_col: Color = Color(0.14, 0.11, 0.08, 0.98) if is_selected else (Color(0.10, 0.09, 0.13, 0.98) if (stack_open and eff_ready) else (Color(0.075, 0.068, 0.082, 0.96) if eff_ready else Color(0.03, 0.028, 0.035, 0.80)))
 
 	var btn := Button.new()
 	var slot_w: int = 78 if not is_belt else 68
 	btn.custom_minimum_size = Vector2(slot_w, 70)
 	btn.focus_mode = Control.FOCUS_NONE
-	btn.add_theme_stylebox_override("normal", make_card_style(border_col, bg_col, 3 if is_selected else 2))
+	var normal_sb: StyleBoxFlat = make_card_style(border_col, bg_col, 3 if (is_selected or in_super_btn) else 2)
+	btn.add_theme_stylebox_override("normal", normal_sb)
 	btn.add_theme_stylebox_override("hover", make_card_style(acol.lightened(0.32), Color(0.14, 0.12, 0.15, 0.98), 2))
 	btn.add_theme_stylebox_override("pressed", make_card_style(Color.WHITE, Color(0.05, 0.045, 0.06, 1.0), 2))
 
@@ -2036,7 +2214,7 @@ func make_ability_slot_btn(ab: Dictionary, key_txt: String, is_belt: bool) -> Bu
 		sheen_r.mouse_filter = Control.MOUSE_FILTER_IGNORE
 		btn.add_child(sheen_r)
 
-	var max_cd_rt: float = maxf(0.75, float(int(ab.get("cooldown", 1))) * 1.45 * float(m.hero_profile.get("spell_cd_mult", 1.0)))
+	var max_cd_rt: float = _get_ability_cd_max_rt(ab)
 	var cd_curtain := ColorRect.new()
 	cd_curtain.position = Vector2(2, 2)
 	cd_curtain.size = Vector2(slot_w - 4, 66.0 * clampf(cd_rt / max_cd_rt, 0.0, 1.0) if m.realtime_mode else (66.0 if cd > 0 else 0.0))
@@ -2048,7 +2226,8 @@ func make_ability_slot_btn(ab: Dictionary, key_txt: String, is_belt: bool) -> Bu
 
 	if m.realtime_mode:
 		var cycle_hint: String = " · [C] Cycle" if (is_belt and m.belt_items.size() > 1) else ""
-		var rt_tip: String = ("\nCharges: %d/%d (Refills each floor) · Press [F] to quick-cast%s!" % [charges, max_charges, cycle_hint]) if is_belt else ("\nCooldown: %.1fs · Press [%s] or Click to assign to Right-Click (RMB)!" % [max_cd_rt, key_txt])
+		var morph_tip: String = ("\n◆ Morph: %s — %s" % [str(morph_info.get("name", morph_id)), str(morph_info.get("desc", ""))]) if not morph_info.is_empty() else ""
+		var rt_tip: String = ("\nCharges: %d/%d (Refills each floor) · Press [F] to quick-cast%s!" % [charges, max_charges, cycle_hint]) if is_belt else (("\nCooldown: %.1fs · Press [1–3] to Direct-Cast!%s" % [max_cd_rt, morph_tip]) if is_torvald else ("\nCooldown: %.1fs · Press [%s] or Click to assign to Right-Click (RMB)!" % [max_cd_rt, key_txt]))
 		btn.tooltip_text = "%s\n%s%s" % [str(ab.get("name", "")), str(ab.get("rules", "")), rt_tip]
 	else:
 		var tip_extra: String = "\nCooldown: %d turn(s)" % cd if cd > 0 else ("\nCharges: %d" % charges if is_belt else "\nCooldown: %d turn(s)" % int(ab.get("cooldown", 0)))
@@ -2068,9 +2247,13 @@ func make_ability_slot_btn(ab: Dictionary, key_txt: String, is_belt: bool) -> Bu
 	top_r.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	var kl := Label.new()
 	var base_k: String = ("%s·%d/%d" % [key_txt, charges, max_charges]) if (is_belt and key_txt != "") else (key_txt if key_txt != "" else ("×%d" % charges))
-	kl.text = ("%s·RMB" % base_k) if is_rmb_bound else base_k
+	if not morph_info.is_empty():
+		kl.text = "%s ◆" % base_k
+		kl.add_theme_color_override("font_color", Color("#fef08a"))
+	else:
+		kl.text = ("%s·RMB" % base_k) if is_rmb_bound else base_k
+		kl.add_theme_color_override("font_color", Color("#fde047") if (is_rmb_bound or is_active_belt) else (Color("#fbbf24") if is_belt else (Color("#fdba74") if is_torvald else Color("#b6ad9d"))))
 	kl.add_theme_font_size_override("font_size", 9)
-	kl.add_theme_color_override("font_color", Color("#fde047") if (is_rmb_bound or is_active_belt) else (Color("#fbbf24") if is_belt else Color("#b6ad9d")))
 	top_r.add_child(kl)
 
 	var sp := Control.new()
@@ -2088,6 +2271,9 @@ func make_ability_slot_btn(ab: Dictionary, key_txt: String, is_belt: bool) -> Bu
 	cl.add_theme_font_size_override("font_size", 9)
 	top_r.add_child(cl)
 	btn.set_meta("ab_id", aid)
+	btn.set_meta("ab_color", acol)
+	btn.set_meta("is_torv_active", is_torvald and not is_belt)
+	btn.set_meta("slot_normal_sb", normal_sb)
 	btn.set_meta("cd_lbl", cl)
 	btn.set_meta("cd_curtain", cd_curtain)
 	btn.set_meta("cd_max", max_cd_rt)
@@ -2106,6 +2292,22 @@ func make_ability_slot_btn(ab: Dictionary, key_txt: String, is_belt: bool) -> Bu
 	vb.add_child(nm)
 
 	btn.add_child(vb)
+	if not morph_info.is_empty():
+		var m_short: String = str(morph_info.get("name", morph_id)).split("-")[0].split(" ")[0].left(9)
+		var m_badge := Label.new()
+		m_badge.name = "MorphTagPip"
+		m_badge.text = "◆ %s" % m_short
+		m_badge.set_anchors_preset(Control.PRESET_BOTTOM_WIDE)
+		m_badge.offset_left = 4
+		m_badge.offset_right = -4
+		m_badge.offset_top = -31
+		m_badge.offset_bottom = -17
+		m_badge.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+		m_badge.add_theme_font_size_override("font_size", 8)
+		m_badge.add_theme_color_override("font_color", Color("#fef08a"))
+		m._style_outlined_label(m_badge, 2)
+		m_badge.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		btn.add_child(m_badge)
 	btn.mouse_entered.connect(func():
 		var htw := m.create_tween()
 		htw.tween_property(btn, "position:y", -5.0, 0.09).set_ease(Tween.EASE_OUT)
@@ -2116,7 +2318,13 @@ func make_ability_slot_btn(ab: Dictionary, key_txt: String, is_belt: bool) -> Bu
 	)
 	var ab_ref: Dictionary = ab
 	var belt_ref: bool = is_belt
-	btn.pressed.connect(func(): m._select_ability(ab_ref, belt_ref))
+	var slot_idx_ref: int = int(key_txt) - 1 if (is_torvald and not is_belt and key_txt.is_valid_int()) else -1
+	btn.pressed.connect(func():
+		if is_torvald and not is_belt and m.realtime_mode and m.realtime != null and slot_idx_ref >= 0 and m.realtime.has_method("cast_direct_slot"):
+			m.realtime.call("cast_direct_slot", slot_idx_ref)
+		else:
+			m._select_ability(ab_ref, belt_ref)
+	)
 	return btn
 
 # ------------------------------------------------------------------------------
@@ -2167,12 +2375,15 @@ func update_hover_inspector(gp: Vector2i, ent: Dictionary, surf: String) -> void
 		elif kind == "PLAYER":
 			accent_col = Color("#fde047")
 			title_txt = "%s (You)" % ent["name"]
-			var rmb_nm: String = str(m.realtime.rmb_ability.get("name", "Spell")) if (m.realtime != null and not m.realtime.rmb_ability.is_empty()) else "Unbound"
-			body_lines.append("WASD Move · LMB %s · E Kick/Act · RMB %s [1-8] · Space %s" % [
-				str(m.hero_profile.get("lmb_label", "Cleave")),
-				rmb_nm,
-				str(m.hero_profile.get("space_label", "Jump")),
-			])
+			if str(m.hero_data.get("id", "crag_forge")) == "crag_forge":
+				body_lines.append("WASD Move · LMB Cleave/Hold · RMB Guard/Parry · E Kick · 1-3 Direct-Cast · Spc Jump")
+			else:
+				var rmb_nm: String = str(m.realtime.rmb_ability.get("name", "Spell")) if (m.realtime != null and not m.realtime.rmb_ability.is_empty()) else "Unbound"
+				body_lines.append("WASD Move · LMB %s · E Kick/Act · RMB %s [1-8] · Space %s" % [
+					str(m.hero_profile.get("lmb_label", "Cleave")),
+					rmb_nm,
+					str(m.hero_profile.get("space_label", "Jump")),
+				])
 		elif kind == "PROP":
 			var p_hp: int = int(ent.get("hp", 1))
 			var p_mhp: int = int(ent.get("max_hp", p_hp))
@@ -2612,6 +2823,49 @@ func open_context_menu(gp: Vector2i, screen_pos: Vector2) -> void:
 # Title Screen & Modal Overlays
 # ------------------------------------------------------------------------------
 
+func _set_modal_overlay_bounds(half_w: float, top_off: float, bot_off: float) -> void:
+	if m == null or m.modal_overlay == null or not is_instance_valid(m.modal_overlay):
+		return
+	m.modal_overlay.set_anchors_preset(Control.PRESET_CENTER)
+	m.modal_overlay.offset_left = -half_w
+	m.modal_overlay.offset_right = half_w
+	m.modal_overlay.offset_top = top_off
+	m.modal_overlay.offset_bottom = bot_off
+
+func _get_draft_card_icon_id(card: Dictionary) -> String:
+	var cid: String = str(card.get("id", ""))
+	var pid: String = str(card.get("parent_id", ""))
+	var key_id: String = pid if not pid.is_empty() else cid
+	match cid:
+		"COMBO_FORGE_SHUNT": return "verb_kick"
+		"COMBO_ANVIL_DROP": return "spell_boulder"
+		"COMBO_SIEGE_BREAKER": return "spell_stomp"
+		"COMBO_FURNACE_CYCLONE": return "verb_cleave"
+		"COMBO_SKYHOOK_CATACLYSM": return "spell_grapple"
+		"belt_siege_stone": return "spell_boulder"
+		"belt_oil_flask": return "belt_oil"
+		"mastery_iron_conditioning": return "ui_crown"
+		"mastery_titan_grip": return "verb_cleave"
+	match key_id:
+		"h_torv_stomp": return "spell_stomp"
+		"h_torv_chain": return "spell_grapple"
+		"h_torv_ram": return "spell_boulder"
+		"h_torv_warcry": return "ui_crown"
+	match str(card.get("kind", "")).to_upper():
+		"ACTIVE": return "spell_stomp"
+		"COMBO": return "verb_cleave"
+		"MORPH": return "spell_prism"
+		"BELT": return "belt_oil"
+		_: return "ui_crown"
+
+func _get_draft_card_rune(card: Dictionary) -> String:
+	match str(card.get("kind", "")).to_upper():
+		"ACTIVE": return "◈"
+		"COMBO": return "▲"
+		"MORPH": return "◆"
+		"BELT": return "◇"
+		_: return "✦"
+
 func dismiss_modal_overlay() -> void:
 	if m == null or m.modal_overlay == null or not is_instance_valid(m.modal_overlay):
 		clear_pause_muffle(false)
@@ -2621,6 +2875,7 @@ func dismiss_modal_overlay() -> void:
 	var was_title: bool = _title_open
 	_title_open = false
 	m.modal_overlay.visible = false
+	_set_modal_overlay_bounds(450.0, -255.0, 255.0)
 	TitleScreenUI.cleanup(m.modal_overlay)
 	if _pause_muffle_active:
 		clear_pause_muffle(was_vis)
@@ -2631,6 +2886,7 @@ func dismiss_title_screen() -> void:
 	dismiss_modal_overlay()
 
 func show_title_screen() -> void:
+	_set_modal_overlay_bounds(450.0, -255.0, 255.0)
 	clear_pause_muffle(false)
 	var was_title: bool = _title_open
 	_title_open = true
@@ -2710,6 +2966,7 @@ func _style_compact_modal_btn(btn: Button, border_col: Color, bg_col: Color, tex
 	btn.focus_mode = Control.FOCUS_NONE
 
 func show_custom_maps_modal() -> void:
+	_set_modal_overlay_bounds(450.0, -255.0, 255.0)
 	_title_open = false
 	TitleScreenUI.cleanup(m.modal_overlay)
 
@@ -2971,6 +3228,7 @@ func show_custom_maps_modal() -> void:
 	m.modal_overlay.visible = true
 
 func show_chronicle_modal(victory: bool) -> void:
+	_set_modal_overlay_bounds(450.0, -255.0, 255.0)
 	_title_open = false
 	TitleScreenUI.cleanup(m.modal_overlay)
 	var wrap := Control.new()
@@ -3070,6 +3328,7 @@ func show_chronicle_modal(victory: bool) -> void:
 	m.modal_overlay.visible = true
 
 func show_hero_picker() -> void:
+	_set_modal_overlay_bounds(450.0, -255.0, 255.0)
 	_title_open = false
 	TitleScreenUI.cleanup(m.modal_overlay)
 	var vbox := VBoxContainer.new()
@@ -3182,7 +3441,10 @@ func show_hero_picker() -> void:
 		info_vb.add_child(kt_lbl)
 
 		var sp_lbl := Label.new()
-		sp_lbl.text = "Start: %s" % " · ".join(sp_tags)
+		if hid_p == "crag_forge":
+			sp_lbl.text = "Pure Steel Start (0 Spells · 4 Physical Actives)"
+		else:
+			sp_lbl.text = "Start: %s" % " · ".join(sp_tags)
 		sp_lbl.add_theme_font_size_override("font_size", 11)
 		sp_lbl.add_theme_color_override("font_color", res_col.lightened(0.18))
 		sp_lbl.mouse_filter = Control.MOUSE_FILTER_IGNORE
@@ -3217,7 +3479,205 @@ func show_hero_picker() -> void:
 	m.modal_overlay.move_to_front()
 	m.modal_overlay.visible = true
 
+func show_progression_draft_modal(on_done: Callable = Callable()) -> void:
+	TitleScreenUI.cleanup(m.modal_overlay)
+	var hid_p: String = str(m.hero_data.get("id", "crag_forge"))
+	var uc_v: Variant = m.get("unlocked_combos")
+	var am_v: Variant = m.get("ability_morphs")
+	var state: Dictionary = {
+		"active_spell_bar": m.active_spell_bar,
+		"unlocked_spell_ids": m.unlocked_spell_ids,
+		"unlocked_combos": uc_v as Dictionary if uc_v is Dictionary else {},
+		"ability_morphs": am_v as Dictionary if am_v is Dictionary else {},
+		"belt_items": m.belt_items,
+		"hero_level": _get_hero_level(),
+	}
+	var choices: Array = ProgressionSys.roll_level_up_draft(hid_p, state, m.rng, 3)
+	if choices.is_empty():
+		dismiss_modal_overlay()
+		if on_done.is_valid():
+			on_done.call()
+		return
+
+	# Compact centered bounds (748x316 -> x:266..1014, y:188..504 at 1280x720):
+	# zero overlap with Vitality Plate, Level-Up pill, OVERSEERS panel, or Dungeon Floor tooltip!
+	_set_modal_overlay_bounds(374.0, -172.0, 144.0)
+
+	var mc := MarginContainer.new()
+	mc.add_theme_constant_override("margin_left", 8)
+	mc.add_theme_constant_override("margin_right", 8)
+	mc.add_theme_constant_override("margin_top", 8)
+	mc.add_theme_constant_override("margin_bottom", 6)
+
+	var vbox := VBoxContainer.new()
+	vbox.add_theme_constant_override("separation", 6)
+	mc.add_child(vbox)
+
+	var cur_lv: int = _get_hero_level()
+	var pend_n: int = _get_pending_level_ups()
+	var head := Label.new()
+	head.text = "▲ LEVEL %d — CHOOSE AN UPGRADE" % cur_lv
+	head.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	head.add_theme_font_size_override("font_size", 18)
+	head.add_theme_color_override("font_color", Color("#fef08a"))
+	_apply_display_font(head)
+	vbox.add_child(head)
+
+	var active_cap_m: int = int(m.hero_profile.get("active_cap", 3 if hid_p == "crag_forge" else 8))
+	var queue_txt: String = ("  ·  %d picks queued" % pend_n) if pend_n > 1 else ""
+	var sub_h := Label.new()
+	sub_h.text = "%s (%d / %d Actives)%s — Forge your combat style!" % [str(m.player_ent.get("name", "Hero")), m.active_spell_bar.size(), active_cap_m, queue_txt]
+	sub_h.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	sub_h.add_theme_font_size_override("font_size", 11)
+	sub_h.add_theme_color_override("font_color", Color("#d6c7a8"))
+	vbox.add_child(sub_h)
+
+	var row := HBoxContainer.new()
+	row.alignment = BoxContainer.ALIGNMENT_CENTER
+	row.add_theme_constant_override("separation", 12)
+
+	for card_v in choices:
+		if not (card_v is Dictionary):
+			continue
+		var card: Dictionary = card_v as Dictionary
+		var kind_s: String = str(card.get("kind", "MASTERY")).to_upper()
+		var kind_col: Color = Color("#94a3b8")
+		var bg_col: Color = Color(0.055, 0.062, 0.088, 0.97)
+		match kind_s:
+			"ACTIVE":
+				kind_col = Color("#fb923c")
+				bg_col = Color(0.095, 0.060, 0.036, 0.97)
+			"COMBO":
+				kind_col = Color("#facc15")
+				bg_col = Color(0.092, 0.078, 0.030, 0.97)
+			"MORPH":
+				kind_col = Color("#f97316")
+				bg_col = Color(0.098, 0.052, 0.032, 0.97)
+			_:
+				kind_col = Color("#94a3b8")
+				bg_col = Color(0.058, 0.066, 0.090, 0.97)
+
+		var card_btn := Button.new()
+		card_btn.custom_minimum_size = Vector2(222, 220)
+		card_btn.focus_mode = Control.FOCUS_NONE
+		var n_sb: StyleBoxFlat = make_accent_card_style(kind_col, bg_col)
+		var h_sb: StyleBoxFlat = make_accent_card_style(kind_col.lightened(0.28), bg_col.lightened(0.09))
+		h_sb.shadow_color = Color(kind_col.r, kind_col.g, kind_col.b, 0.45)
+		h_sb.shadow_size = 12
+		var p_sb: StyleBoxFlat = make_accent_card_style(Color("#fef08a"), bg_col.darkened(0.18))
+		card_btn.add_theme_stylebox_override("normal", n_sb)
+		card_btn.add_theme_stylebox_override("hover", h_sb)
+		card_btn.add_theme_stylebox_override("pressed", p_sb)
+
+		# Match make_accent_card_style iron-rail inner padding (L20 / R18 / T18 / B16)
+		var cvb := VBoxContainer.new()
+		cvb.set_anchors_preset(Control.PRESET_FULL_RECT)
+		cvb.offset_left = 20
+		cvb.offset_right = -18
+		cvb.offset_top = 18
+		cvb.offset_bottom = -16
+		cvb.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		cvb.add_theme_constant_override("separation", 5)
+
+		var tag_l := Label.new()
+		tag_l.text = str(card.get("tag", kind_s))
+		tag_l.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+		tag_l.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		tag_l.add_theme_font_size_override("font_size", 9)
+		tag_l.add_theme_color_override("font_color", kind_col.lightened(0.20))
+		tag_l.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		cvb.add_child(tag_l)
+
+		var card_tex: Texture2D = IconBank.get_icon(_get_draft_card_icon_id(card))
+		if card_tex != null:
+			var ic_frame := PanelContainer.new()
+			ic_frame.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
+			ic_frame.mouse_filter = Control.MOUSE_FILTER_IGNORE
+			var ifs := make_card_style(kind_col.darkened(0.18), Color(0.03, 0.025, 0.035, 0.88), 1)
+			ifs.content_margin_left = 4
+			ifs.content_margin_right = 4
+			ifs.content_margin_top = 4
+			ifs.content_margin_bottom = 4
+			ic_frame.add_theme_stylebox_override("panel", ifs)
+			ic_frame.add_child(_make_icon_rect(card_tex, 32, Color.WHITE.lerp(kind_col.lightened(0.35), 0.25)))
+			cvb.add_child(ic_frame)
+		else:
+			var ic_l := Label.new()
+			ic_l.text = _get_draft_card_rune(card)
+			ic_l.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+			ic_l.add_theme_font_size_override("font_size", 26)
+			ic_l.add_theme_color_override("font_color", kind_col.lightened(0.32))
+			_apply_display_font(ic_l)
+			ic_l.mouse_filter = Control.MOUSE_FILTER_IGNORE
+			cvb.add_child(ic_l)
+
+		var nm_l := Label.new()
+		nm_l.text = str(card.get("name", "Upgrade"))
+		nm_l.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+		nm_l.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		nm_l.add_theme_font_size_override("font_size", 14)
+		nm_l.add_theme_color_override("font_color", kind_col.lightened(0.32))
+		_apply_display_font(nm_l)
+		nm_l.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		cvb.add_child(nm_l)
+
+		var ds_l := Label.new()
+		ds_l.text = str(card.get("desc", ""))
+		ds_l.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+		ds_l.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		ds_l.size_flags_vertical = Control.SIZE_EXPAND_FILL
+		ds_l.add_theme_font_size_override("font_size", 10)
+		ds_l.add_theme_color_override("font_color", Color("#e2e8f0"))
+		ds_l.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		cvb.add_child(ds_l)
+
+		var claim_l := Label.new()
+		claim_l.text = "Click to Claim"
+		claim_l.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+		claim_l.add_theme_font_size_override("font_size", 9)
+		claim_l.add_theme_color_override("font_color", Color("#b6a27b"))
+		claim_l.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		cvb.add_child(claim_l)
+
+		card_btn.add_child(cvb)
+		var card_copy: Dictionary = card.duplicate(true)
+		var cb_done: Callable = on_done
+		var pop_col: Color = kind_col
+		var rune_txt: String = _get_draft_card_rune(card)
+		card_btn.pressed.connect(func():
+			var applied: bool = ProgressionSys.apply_draft_choice(m, card_copy)
+			var k_txt: String = str(card_copy.get("kind", "UPGRADE"))
+			var nm_txt: String = str(card_copy.get("name", "Upgrade"))
+			var cur_pend: int = _get_pending_level_ups()
+			if m.get("pending_level_ups") != null:
+				m.set("pending_level_ups", maxi(0, cur_pend - 1))
+			if applied:
+				if m.sfx != null:
+					m.sfx.play("relic_equip", -4.5)
+					m.sfx.play_stinger("relic_found", -3.0)
+				if m.has_method("_spawn_popup"):
+					m._spawn_popup(m.player_ent["pos"], "%s %s: %s!" % [rune_txt, k_txt, nm_txt], pop_col)
+				m._log("▲ Level-Up [%s]: %s %s — %s" % [k_txt, rune_txt, nm_txt, str(card_copy.get("desc", ""))])
+			else:
+				m._log("⚠ Could not apply Level-Up choice: %s" % nm_txt)
+			refresh_hud()
+			if _get_pending_level_ups() > 0:
+				show_progression_draft_modal(cb_done)
+			else:
+				dismiss_modal_overlay()
+				if cb_done.is_valid():
+					cb_done.call()
+		)
+		_wire_btn_audio(card_btn, false, false, false)
+		row.add_child(card_btn)
+	vbox.add_child(row)
+
+	m.modal_overlay.add_child(mc)
+	m.modal_overlay.move_to_front()
+	m.modal_overlay.visible = true
+
 func show_spell_draft_modal(title_txt: String, on_done: Callable = Callable()) -> void:
+	_set_modal_overlay_bounds(450.0, -255.0, 255.0)
 	TitleScreenUI.cleanup(m.modal_overlay)
 	var hid_d: String = str(m.hero_data.get("id", "crag_forge"))
 	var choices: Array = AbilitySystem.roll_spell_draft_choices(hid_d, m.unlocked_spell_ids, m.rng, 3)
@@ -3334,6 +3794,7 @@ func show_spell_draft_modal(title_txt: String, on_done: Callable = Callable()) -
 	m.modal_overlay.visible = true
 
 func show_relic_draft_modal(title_txt: String) -> void:
+	_set_modal_overlay_bounds(450.0, -255.0, 255.0)
 	TitleScreenUI.cleanup(m.modal_overlay)
 	var vbox := VBoxContainer.new()
 	vbox.add_theme_constant_override("separation", 14)
@@ -3420,6 +3881,7 @@ func show_relic_draft_modal(title_txt: String) -> void:
 	m.modal_overlay.visible = true
 
 func show_combat_log_modal() -> void:
+	_set_modal_overlay_bounds(450.0, -255.0, 255.0)
 	TitleScreenUI.cleanup(m.modal_overlay)
 	var vbox := VBoxContainer.new()
 	var head := Label.new()
@@ -3450,6 +3912,7 @@ func show_combat_log_modal() -> void:
 	m.modal_overlay.visible = true
 
 func show_pause_menu_modal() -> void:
+	_set_modal_overlay_bounds(450.0, -255.0, 255.0)
 	_title_open = false
 	TitleScreenUI.cleanup(m.modal_overlay)
 	if not _pause_muffle_active:
@@ -3840,6 +4303,7 @@ func show_pause_menu_modal() -> void:
 	m.modal_overlay.visible = true
 
 func show_help_modal() -> void:
+	_set_modal_overlay_bounds(450.0, -255.0, 255.0)
 	TitleScreenUI.cleanup(m.modal_overlay)
 	var vbox := VBoxContainer.new()
 	vbox.add_theme_constant_override("separation", 8)
@@ -3851,15 +4315,15 @@ func show_help_modal() -> void:
 	var txt := Label.new()
 	txt.text = """• WASD / Arrows : 60 FPS Continuous Movement (Ramps, Ice Slide, Water Wading)
 • Mouse Aim : 360° Aim Reticle & Live Kick Trajectory Preview
-• Left-Click (LMB) : Instant Weapon Melee Attack & Projectile Parry-Deflect!
-• Right-Click (RMB) : Cast whichever Spell or Belt Flask is assigned to RMB!
-• 1–8 / Click Hotbar : Toggle / Assign Elemental Spells & Belt Flasks onto Right-Click (RMB)
+• Left-Click (LMB) : Tap Cleave / Parry-Deflect · Hold & Release (0.42–0.62s) Sweet-Spot Heavy!
+• Right-Click (RMB) : Torvald: Hold Guard/Brace · Tap Timed Parry-Clash · Others: Cast bound Spell
+• 1–8 / Click Hotbar : Torvald [1–3] Direct-Cast Physical Actives · Others assign/cast Spells
 • E : Smart Interact & Universal Kick — Kick Boulders, Overturn/Kick Oil Casks & Braziers, Kick Enemies, Open Doors, Rotate Prisms, Rupture Pipes, Claim Shrines & Descend
 • Space : Momentum Jump — Stand still to jump straight up; move with momentum to leap floor hazards, traps & 1-tile chasms!
   ↳ Honest physical jump: zero free i-frames, minimal air steering & anti-bunnyhop landing settle.
-• Hold Shift : CRUCIBLE FOCUS (0.2× Bullet-Time Slow-Mo + Hitman Instinct + RMB Spell Aim Preview!)
+• Hold Shift : CRUCIBLE FOCUS (0.2× Bullet-Time Slow-Mo + Hitman Instinct + Spell Aim Preview!)
 • Q / Middle-Click : Hitman Slag Coin Lure — distracts the nearest Unwary guard into traps!
-• L : Toggle Lantern Stealth   ·   Wheel / Z : Zoom   ·   T : Log"""
+• L : Lantern Stealth   ·   U : Level-Up Draft   ·   Wheel / Z : Zoom (Tactical → Heroic OTS)   ·   T : Log"""
 	vbox.add_child(txt)
 	var cb := Button.new()
 	cb.text = "Close (Esc)"

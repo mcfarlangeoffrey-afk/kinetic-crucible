@@ -46,8 +46,9 @@ const _COL_NAVE := Color(0.784314, 0.572549, 0.227451, 1.0)      # #c8923a royal
 const _COL_QUENCH := Color(0.219608, 0.698039, 0.768627, 1.0)    # #38b2c4 glacial moonlight-cyan
 const _COL_CATWALK := Color(0.435294, 0.596078, 0.800000, 1.0)   # #6f98cc high cool-steel moonlight
 const _COL_LOCKHOUSE := Color(0.760784, 0.231373, 0.168627, 1.0) # #c23b2b soot-black & furnace-crimson
-const _COL_SHRINE := Color(0.486275, 0.360784, 0.901961, 1.0)    # #7c5ce6 storm-violet / arcane cobalt
+const _COL_SHRINE := Color(0.415686, 0.470588, 0.721569, 1.0)    # #6a78b8 pale silver-cobalt
 const _COL_FALLBACK_WARM := Color(0.788235, 0.470588, 0.203922, 1.0) # #c97834 warm forge-amber
+const _CH5_SHADOW_FLOOR := Vector3(0.042, 0.048, 0.062) # linear HDR shadow floor on open Ch. V floor tiles
 
 
 static func _elev_to_y(elev: int) -> float:
@@ -383,7 +384,7 @@ static func get_room_mood_color(room_name: String, elev: int) -> Dictionary:
 	if rn.contains("quench") or rn.contains("hoist") or rn.contains("sunken") or rn.contains("sump") or rn.contains("cistern"):
 		return {"tint": _COL_QUENCH, "strength": 0.72}
 	if rn.contains("overseer") or rn.contains("crucible") or rn.contains("nave") or rn.contains("arena") or rn.contains("cathedral") or rn.contains("central"):
-		return {"tint": _COL_NAVE, "strength": 0.34}
+		return {"tint": _COL_NAVE, "strength": 0.50}
 	if rn.contains("lockhouse") or rn.contains("dispatch") or rn.contains("press") or rn.contains("vaulted") or rn.contains("stamping"):
 		return {"tint": _COL_LOCKHOUSE, "strength": 0.56}
 	if rn.contains("sniper") or rn.contains("catwalk") or rn.contains("foreman"):
@@ -748,7 +749,10 @@ static func _rebuild_gi_cache(
 	if stairs_p.x >= 0 and stairs_p.y >= 0 and stairs_p.x < mw and stairs_p.y < mh:
 		_stamp_radial_padded(cbr, cbg, cbb, blk, mw, mh, pw, float(stairs_p.x), float(stairs_p.y), 3.8, 0.88, 0.54, 0.11, false)
 
-	# Chasm magma bed & chasm-adjacent molten rim under-glow (padded grid -> zero bounds checks!).
+	# Chasm magma bed, molten rim under-glow & cached Chasm-Edge Volcanic Up-Bounce (2.2-tile radius, open floor only).
+	var chasm_rim_seen := PackedByteArray()
+	chasm_rim_seen.resize(pcount)
+	chasm_rim_seen.fill(0)
 	for cp in chasms_d:
 		if not (cp is Vector2i):
 			continue
@@ -758,14 +762,20 @@ static func _rebuild_gi_cache(
 		var cidx: int = (cv.y + 1) * pw + (cv.x + 1)
 		if blk[cidx] == 2:
 			sbr[cidx] = maxf(sbr[cidx], 0.34); sbg[cidx] = maxf(sbg[cidx], 0.105); sbb[cidx] = maxf(sbb[cidx], 0.018)
-		for ni in [cidx - 1, cidx + 1, cidx - pw, cidx + pw]:
-			var nidx: int = int(ni)
+		for nd_i in range(4):
+			var nd_v: Vector2i = _CARDINALS[nd_i]
+			var ntx: int = cv.x + nd_v.x
+			var nty: int = cv.y + nd_v.y
+			var nidx: int = (nty + 1) * pw + (ntx + 1)
 			if blk[nidx] == 0:
 				var ek: float = 0.78 if elev_arr[nidx] >= 4 else 1.0
 				var rr0: float = 0.26 * ek; var rg0: float = 0.082 * ek; var rb0: float = 0.015 * ek
 				if rr0 > sbr[nidx]: sbr[nidx] = rr0
 				if rg0 > sbg[nidx]: sbg[nidx] = rg0
 				if rb0 > sbb[nidx]: sbb[nidx] = rb0
+				if blk[cidx] == 2 and chasm_rim_seen[nidx] == 0:
+					chasm_rim_seen[nidx] = 1
+					_stamp_radial_padded(cbr, cbg, cbb, blk, mw, mh, pw, float(ntx), float(nty), 2.2, 0.20, 0.08, 0.025, false)
 
 	_gi_cache_mw = mw
 	_gi_cache_mh = mh
@@ -841,6 +851,7 @@ static func apply_foundry_mood_and_bounce(img: Image, m: Node2D, bellows_pulse: 
 	if fmt == Image.FORMAT_RGBA8 and gw == mw * 2 and gh == mh * 2:
 		var bytes: PackedByteArray = img.get_data()
 		var stride: int = gw * 4
+		var blk_fast: PackedByteArray = _gi_cache_blk
 		var act_idx: PackedInt32Array = _gi_cache_act_idx
 		var act_off: PackedInt32Array = _gi_cache_act_off
 		var ac: int = act_idx.size()
@@ -868,6 +879,10 @@ static func apply_foundry_mood_and_bounce(img: Image, m: Node2D, bellows_pulse: 
 			var fr: float = (brv if er <= 0.0 else (maxf(er, brv) + minf(er, brv) * 0.28)) + mr[idx] * mood_k
 			var fg: float = (bgv if eg <= 0.0 else (maxf(eg, bgv) + minf(eg, bgv) * 0.28)) + mg[idx] * mood_k
 			var fb: float = (bbv if eb <= 0.0 else (maxf(eb, bbv) + minf(eb, bbv) * 0.28)) + mb[idx] * mood_k
+			if blk_fast[idx] == 0:
+				if fr < _CH5_SHADOW_FLOOR.x: fr = _CH5_SHADOW_FLOOR.x
+				if fg < _CH5_SHADOW_FLOOR.y: fg = _CH5_SHADOW_FLOOR.y
+				if fb < _CH5_SHADOW_FLOOR.z: fb = _CH5_SHADOW_FLOOR.z
 			if fr > 1.45:
 				var exr: float = fr - 1.45
 				fr = 1.45 + 0.47 * (exr / (0.47 + exr))
@@ -911,9 +926,16 @@ static func apply_foundry_mood_and_bounce(img: Image, m: Node2D, bellows_pulse: 
 			var brv: float = sbr[idx] * bellows_k + cbr[idx] * calm_k
 			var bgv: float = sbg[idx] * bellows_k + cbg[idx] * calm_k
 			var bbv: float = sbb[idx] * bellows_k + cbb[idx] * calm_k
-			var fr: float = _soft_knee(_merge_bounce(er, brv) + mr[idx] * mood_k)
-			var fg: float = _soft_knee(_merge_bounce(eg, bgv) + mg[idx] * mood_k)
-			var fb: float = _soft_knee(_merge_bounce(eb, bbv) + mb[idx] * mood_k)
+			var raw_fr: float = _merge_bounce(er, brv) + mr[idx] * mood_k
+			var raw_fg: float = _merge_bounce(eg, bgv) + mg[idx] * mood_k
+			var raw_fb: float = _merge_bounce(eb, bbv) + mb[idx] * mood_k
+			if blk[idx] == 0:
+				raw_fr = maxf(raw_fr, _CH5_SHADOW_FLOOR.x)
+				raw_fg = maxf(raw_fg, _CH5_SHADOW_FLOOR.y)
+				raw_fb = maxf(raw_fb, _CH5_SHADOW_FLOOR.z)
+			var fr: float = _soft_knee(raw_fr)
+			var fg: float = _soft_knee(raw_fg)
+			var fb: float = _soft_knee(raw_fb)
 			if is_float:
 				img.set_pixel(px, py, Color(fr, fg, fb, c0.a))
 			else:
@@ -1870,15 +1892,44 @@ static func compute_cathedral_placements(m: Node2D, is_foundry: bool) -> Diction
 	abyss_used_xz.append(gaunt_xz)
 
 	# Pick "titan" (abyss_colossus_titan.glb: local y = 0.0..15.2, x = -6.97..6.97, z = -3.08..3.08, facing +Z).
-	# Sink base slightly below lava (ABYSS_Y - 0.9 = -19.4m) with titan_sc = 1.04 (~15.8m tall, crown ~-3.6m, visor ~-7.7m)
-	# so the chest plunges into the -18.5m lava while the full horned helm & blazing visor slits fit unclipped inside 07_titan_vista!
+	# Anchor opposite real playable north-chasm overlook tiles (elev >= 3 bordering north chasm) so the player can
+	# actually see the awakened Colossus rising out of the outer lava bay instead of hiding behind an unwalkable wall!
+	var north_rail_xs: Array[float] = []
+	var north_rail_zs: Array[float] = []
+	for ry_nr in range(mh):
+		for rx_nr in range(mw):
+			var p_nr := Vector2i(rx_nr, ry_nr)
+			if walls_d.has(p_nr) or chasms_d.has(p_nr) or doors_d.has(p_nr) or ramps_d.has(p_nr):
+				continue
+			if int(elev_d.get(p_nr, 1)) < 3:
+				continue
+			if chasms_d.has(p_nr + Vector2i(0, -1)) and ry_nr <= maxi(6, int(mh * 0.25)):
+				north_rail_xs.append((float(rx_nr) + 0.5) * TILE_3D)
+				north_rail_zs.append((float(ry_nr) + 0.5) * TILE_3D)
+	var has_north_rail: bool = not north_rail_xs.is_empty()
+	var rail_avg_x: float = float(mw) * 0.5 * TILE_3D
+	var rail_min_x: float = rail_avg_x
+	var rail_max_x: float = rail_avg_x
+	var rail_min_z: float = 6.0
+	if has_north_rail:
+		var rsum_x: float = 0.0
+		rail_min_x = 1.0e9
+		rail_max_x = -1.0e9
+		rail_min_z = 1.0e9
+		for i_nr in range(north_rail_xs.size()):
+			var rxv: float = north_rail_xs[i_nr]
+			rsum_x += rxv
+			rail_min_x = minf(rail_min_x, rxv)
+			rail_max_x = maxf(rail_max_x, rxv)
+			rail_min_z = minf(rail_min_z, north_rail_zs[i_nr])
+		rail_avg_x = rsum_x / float(north_rail_xs.size())
 	var titan_base_y: float = ABYSS_Y - 0.9
-	var titan_sc: float = 1.04
-	var titan_xz := Vector2(float(mw) * 0.78 * TILE_3D, -25.0)
+	var titan_sc: float = 1.48 if has_north_rail else 1.04
+	var titan_xz := Vector2(clampf(rail_avg_x - 6.0, 6.0, float(mw - 4) * TILE_3D) if has_north_rail else (float(mw) * 0.78 * TILE_3D), -40.0 if has_north_rail else -25.0)
 	var titan_yaw: float = 0.0
 	var best_titan_score: float = -1.0e9
 	var map_mid_x: float = float(mw) * 0.5 * TILE_3D
-	var titan_pitch_rad: float = deg_to_rad(39.5)
+	var titan_pitch_rad: float = deg_to_rad(15.5 if has_north_rail else 39.5)
 	var titan_sin_p: float = sin(titan_pitch_rad)
 	var titan_cos_p: float = cos(titan_pitch_rad)
 	var titan_tan_v: float = tan(deg_to_rad(15.5)) # fov = 31.0 deg
@@ -1898,112 +1949,155 @@ static func compute_cathedral_placements(m: Node2D, is_foundry: bool) -> Diction
 				col_nh[tx] = (wall_top_map[wp_n] as Vector3).y if wall_top_map.has(wp_n) else (_elev_to_y(int(elev_d.get(wp_n, 1))) + WALL_H)
 				break
 
-	for tx in range(4, mw - 3):
-		var ny: int = col_ny[tx]
-		if ny >= max_north_y:
-			continue
-		# Require a continuous north bay (avoid steep side cliffs) and find nearest playable floor south of the lip
-		var bay_max_h: float = 0.0
-		var bay_min_ny: int = ny
-		var bay_ok: bool = true
-		for dx_b in range(-2, 3):
-			var bx: int = tx + dx_b
-			if bx < 0 or bx >= mw or col_ny[bx] >= max_north_y + 2:
-				bay_ok = false
-				break
-			bay_min_ny = mini(bay_min_ny, col_ny[bx])
-			bay_max_h = maxf(bay_max_h, col_nh[bx])
-		if not bay_ok or (ny - bay_min_ny) > 2:
-			continue
-		var focus_ty: int = -1
-		var focus_y: float = 2.30
-		for ty_f in range(ny + 1, mini(mh - 1, ny + 8)):
-			var fp := Vector2i(tx, ty_f)
-			if not walls_d.has(fp) and not chasms_d.has(fp):
-				focus_ty = ty_f + 1
-				focus_y = _elev_to_y(int(elev_d.get(fp, 2)))
-				break
-		if focus_ty < 0:
-			continue
-		var wx: float = (float(tx) + 0.5) * TILE_3D
-		var focus_z: float = (float(focus_ty) + 0.5) * TILE_3D
-		var lip_z: float = float(ny) * TILE_3D
-
-		var stack_pen: float = 0.0
-		for st_v in smokestacks:
-			var stp: Vector3 = (st_v as Dictionary)["pos"] as Vector3
-			var sdx: float = absf(wx - stp.x)
-			if sdx < 5.0:
-				stack_pen += (5.0 - sdx) * 6.0
-		# Avoid placing the titan directly behind a vertical hanging suspension chain (blade/gauntlet)
-		for ux_c in abyss_used_xz:
-			var cdx: float = absf(wx - ux_c.x)
-			if cdx < 8.0:
-				stack_pen += (8.0 - cdx) * 8.0
-
-		for ty in range(-16, 1):
-			var wz: float = (float(ty) + 0.5) * TILE_3D
-			# Keep colossal titan ~24m+ north of the fortress lip so it frames as a towering abyss vista instead of hugging the wall
-			if (lip_z - wz) < 26.0:
-				continue
-			var clr_t: float = _compute_chasm_clear_radius(float(tx), float(ty), solid_grid, mw, mh, 14)
-			if clr_t < 16.0:
-				continue
-			var cand_xz := Vector2(wx, wz)
-			var ok_t: bool = true
-			for ux in abyss_used_xz:
-				if ux.distance_to(cand_xz) < 20.0:
-					ok_t = false
-					break
-			if not ok_t:
-				continue
-			for ba in titan_backdrop_avoid:
-				if ba.distance_to(cand_xz) < 22.0:
-					ok_t = false
-					break
-			if not ok_t:
-				continue
-
-			var sc_t: float = -stack_pen + float(ny) * 5.5 - bay_max_h * 1.5
-			# Evaluate un-occluded skyline visibility across tight (1.45), standard (1.20), and wide (0.84) iso zooms
-			for z_spec in [[1.45, 48.0, 28.0, 12.0], [1.20, 42.0, 26.0, 18.0], [0.84, 24.0, 26.0, 20.0]]:
-				var zs: Array = z_spec as Array
-				var dist: float = clampf(30.8 / float(zs[0]), 15.5, 48.0)
-				var cam_y: float = focus_y + titan_sin_p * dist
-				var cam_z: float = focus_z + titan_cos_p * dist
-				var dz_tot: float = cam_z - wz
-				if dz_tot <= 4.0:
+	if has_north_rail:
+		# Place Colossus directly inside the open outer bay north-northwest of playable overlook parapet tiles
+		# (e.g., x ≈ 6..18m, z ≈ -36..-44m on Foundry) so crown, glowing visor & chest rise unoccluded beside the hero.
+		var ideal_x: float = maxf(6.0, rail_min_x - 1.0)
+		var ideal_z: float = minf(rail_min_z - 45.0, -38.0)
+		for ty in range(-23, -15):
+			var wz_nr: float = (float(ty) + 0.5) * TILE_3D
+			for tx in range(2, mw - 3):
+				var wx_nr: float = (float(tx) + 0.5) * TILE_3D
+				if absf(wx_nr - ideal_x) > 14.0:
 					continue
-				var t_lip: float = (cam_z - lip_z) / dz_tot
-				if t_lip <= 0.0 or t_lip >= 1.0:
+				if solid_grid[maxi(0, col_ny[tx]) * mw + tx] != 0 and walls_d.has(Vector2i(tx, col_ny[tx])):
 					continue
-				var fwd_y: float = -titan_sin_p
-				var fwd_z: float = -titan_cos_p
-				var up_y: float = titan_cos_p
-				var up_z: float = -titan_sin_p
-				var rel_z: float = wz - cam_z
-				for p_spec in [[y_visor, float(zs[1])], [y_crown, float(zs[2])], [y_hbot, float(zs[3])]]:
-					var ps: Array = p_spec as Array
-					var py: float = float(ps[0])
-					var ray_lip_y: float = cam_y + (py - cam_y) * t_lip
-					if ray_lip_y <= bay_max_h + 0.15:
+				var clr_nr: float = _compute_chasm_clear_radius(float(tx), float(ty), solid_grid, mw, mh, 14)
+				if clr_nr < 16.0:
+					continue
+				var cand_nr := Vector2(wx_nr, wz_nr)
+				var ok_nr: bool = true
+				for ux_nr in abyss_used_xz:
+					if ux_nr.distance_to(cand_nr) < 18.0:
+						ok_nr = false
+						break
+				if not ok_nr:
+					continue
+				for ba_nr in titan_backdrop_avoid:
+					if ba_nr.distance_to(cand_nr) < 16.0:
+						ok_nr = false
+						break
+				if not ok_nr:
+					continue
+				# Score clear sightline toward the rightmost open north-rail tile (arrival overlook framing)
+				var sc_nr: float = -absf(wx_nr - ideal_x) * 2.2 - absf(wz_nr - ideal_z) * 1.4
+				# Penalize columns where a tall northern wall sits between Titan and the overlook parapet
+				var wall_pen: float = 0.0
+				for cx_nr in range(mini(tx, int(rail_max_x / TILE_3D)), maxi(tx, int(rail_max_x / TILE_3D)) + 1):
+					if cx_nr >= 0 and cx_nr < mw and walls_d.has(Vector2i(cx_nr, col_ny[cx_nr])):
+						wall_pen += 6.0
+				sc_nr -= wall_pen
+				if sc_nr > best_titan_score:
+					best_titan_score = sc_nr
+					titan_xz = cand_nr
+					titan_yaw = clampf((rail_max_x - wx_nr) * 0.022, -0.36, 0.36)
+	else:
+		for tx in range(4, mw - 3):
+			var ny: int = col_ny[tx]
+			if ny >= max_north_y:
+				continue
+			# Require a continuous north bay (avoid steep side cliffs) and find nearest playable floor south of the lip
+			var bay_max_h: float = 0.0
+			var bay_min_ny: int = ny
+			var bay_ok: bool = true
+			for dx_b in range(-2, 3):
+				var bx: int = tx + dx_b
+				if bx < 0 or bx >= mw or col_ny[bx] >= max_north_y + 2:
+					bay_ok = false
+					break
+				bay_min_ny = mini(bay_min_ny, col_ny[bx])
+				bay_max_h = maxf(bay_max_h, col_nh[bx])
+			if not bay_ok or (ny - bay_min_ny) > 2:
+				continue
+			var focus_ty: int = -1
+			var focus_y: float = 2.30
+			for ty_f in range(ny + 1, mini(mh - 1, ny + 8)):
+				var fp := Vector2i(tx, ty_f)
+				if not walls_d.has(fp) and not chasms_d.has(fp):
+					focus_ty = ty_f + 1
+					focus_y = _elev_to_y(int(elev_d.get(fp, 2)))
+					break
+			if focus_ty < 0:
+				continue
+			var wx: float = (float(tx) + 0.5) * TILE_3D
+			var focus_z: float = (float(focus_ty) + 0.5) * TILE_3D
+			var lip_z: float = float(ny) * TILE_3D
+
+			var stack_pen: float = 0.0
+			for st_v in smokestacks:
+				var stp: Vector3 = (st_v as Dictionary)["pos"] as Vector3
+				var sdx: float = absf(wx - stp.x)
+				if sdx < 5.0:
+					stack_pen += (5.0 - sdx) * 6.0
+			# Avoid placing the titan directly behind a vertical hanging suspension chain (blade/gauntlet)
+			for ux_c in abyss_used_xz:
+				var cdx: float = absf(wx - ux_c.x)
+				if cdx < 8.0:
+					stack_pen += (8.0 - cdx) * 8.0
+
+			for ty in range(-16, 1):
+				var wz: float = (float(ty) + 0.5) * TILE_3D
+				# Keep colossal titan ~24m+ north of the fortress lip so it frames as a towering abyss vista instead of hugging the wall
+				if (lip_z - wz) < 26.0:
+					continue
+				var clr_t: float = _compute_chasm_clear_radius(float(tx), float(ty), solid_grid, mw, mh, 14)
+				if clr_t < 16.0:
+					continue
+				var cand_xz := Vector2(wx, wz)
+				var ok_t: bool = true
+				for ux in abyss_used_xz:
+					if ux.distance_to(cand_xz) < 20.0:
+						ok_t = false
+						break
+				if not ok_t:
+					continue
+				for ba in titan_backdrop_avoid:
+					if ba.distance_to(cand_xz) < 22.0:
+						ok_t = false
+						break
+				if not ok_t:
+					continue
+
+				var sc_t: float = -stack_pen + float(ny) * 5.5 - bay_max_h * 1.5
+				# Evaluate un-occluded skyline visibility across tight (1.45), standard (1.20), and wide (0.84) iso zooms
+				for z_spec in [[1.45, 48.0, 28.0, 12.0], [1.20, 42.0, 26.0, 18.0], [0.84, 24.0, 26.0, 20.0]]:
+					var zs: Array = z_spec as Array
+					var dist: float = clampf(30.8 / float(zs[0]), 15.5, 48.0)
+					var cam_y: float = focus_y + titan_sin_p * dist
+					var cam_z: float = focus_z + titan_cos_p * dist
+					var dz_tot: float = cam_z - wz
+					if dz_tot <= 4.0:
 						continue
-					var rel_y: float = py - cam_y
-					var zc: float = rel_y * fwd_y + rel_z * fwd_z
-					if zc <= 1.0:
+					var t_lip: float = (cam_z - lip_z) / dz_tot
+					if t_lip <= 0.0 or t_lip >= 1.0:
 						continue
-					var ndc_y: float = (rel_y * up_y + rel_z * up_z) / (zc * titan_tan_v)
-					if ndc_y >= -0.85 and ndc_y <= 0.94:
-						sc_t += float(ps[1]) * (1.0 + clampf(0.94 - ndc_y, 0.0, 0.35) * 0.6)
-					elif is_equal_approx(py, y_crown) and ndc_y > 0.94:
-						sc_t -= (ndc_y - 0.94) * 140.0
-			# Prefer centered clear sightline inside the deepest recessed north bay at crisp vista standoff (lip_z - 31m)
-			sc_t -= absf(wx - map_mid_x) * 0.12
-			sc_t -= absf((lip_z - wz) - 31.0) * 1.4
-			if sc_t > best_titan_score:
-				best_titan_score = sc_t
-				titan_xz = cand_xz
-				titan_yaw = clampf((map_mid_x - wx) * 0.004, -0.18, 0.18)
+					var fwd_y: float = -titan_sin_p
+					var fwd_z: float = -titan_cos_p
+					var up_y: float = titan_cos_p
+					var up_z: float = -titan_sin_p
+					var rel_z: float = wz - cam_z
+					for p_spec in [[y_visor, float(zs[1])], [y_crown, float(zs[2])], [y_hbot, float(zs[3])]]:
+						var ps: Array = p_spec as Array
+						var py: float = float(ps[0])
+						var ray_lip_y: float = cam_y + (py - cam_y) * t_lip
+						if ray_lip_y <= bay_max_h + 0.15:
+							continue
+						var rel_y: float = py - cam_y
+						var zc: float = rel_y * fwd_y + rel_z * fwd_z
+						if zc <= 1.0:
+							continue
+						var ndc_y: float = (rel_y * up_y + rel_z * up_z) / (zc * titan_tan_v)
+						if ndc_y >= -0.85 and ndc_y <= 0.94:
+							sc_t += float(ps[1]) * (1.0 + clampf(0.94 - ndc_y, 0.0, 0.35) * 0.6)
+						elif is_equal_approx(py, y_crown) and ndc_y > 0.94:
+							sc_t -= (ndc_y - 0.94) * 140.0
+				# Prefer centered clear sightline inside the deepest recessed north bay at crisp vista standoff (lip_z - 31m)
+				sc_t -= absf(wx - map_mid_x) * 0.12
+				sc_t -= absf((lip_z - wz) - 31.0) * 1.4
+				if sc_t > best_titan_score:
+					best_titan_score = sc_t
+					titan_xz = cand_xz
+					titan_yaw = clampf((map_mid_x - wx) * 0.004, -0.18, 0.18)
 	abyss_props.append({
 		"kind": "titan",
 		"pos": Vector3(titan_xz.x, titan_base_y, titan_xz.y),

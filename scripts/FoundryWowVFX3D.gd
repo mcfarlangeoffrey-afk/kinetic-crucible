@@ -14,6 +14,9 @@ const ZERO_BASIS: Basis = Basis(Vector3.ZERO, Vector3.ZERO, Vector3.ZERO)
 
 const MAX_CRITTERS: int = 12
 const MOTH_COUNT: int = 6
+const MAX_MICRO_DRIPS: int = 12
+const MAX_CHASM_BATS: int = 8
+const SHUDDER_DURATION_SEC: float = 0.85
 const MAX_DEBRIS: int = 96
 const MAX_PINGS: int = 32
 const MAX_RIPPLES: int = 40
@@ -50,6 +53,8 @@ static var _shared_ping_shader: Shader = null
 static var _shared_ripple_shader: Shader = null
 static var _shared_puff_shader: Shader = null
 static var _shared_ambient_ash_shader: Shader = null
+static var _shared_drip_shader: Shader = null
+static var _shared_bat_shader: Shader = null
 static var _shared_critter_mesh: ArrayMesh = null
 static var _shared_debris_mesh: ArrayMesh = null
 static var _shared_flat_quad: QuadMesh = null
@@ -83,7 +88,7 @@ var _hidden_banners: Dictionary = {}
 var _chain_sway: Dictionary = {}
 var _banner_sway: Dictionary = {}
 
-# Permanent scene nodes: 6 MMIs (0 MIs) + 2 MIs (hidden until triggered)
+# Permanent scene nodes: 8 MMIs (0 MIs) + 2 MIs (hidden until triggered)
 var _pools_ready: bool = false
 var _critters_mmi: MultiMeshInstance3D = null
 var _debris_mmi: MultiMeshInstance3D = null
@@ -91,6 +96,8 @@ var _pings_mmi: MultiMeshInstance3D = null
 var _ripples_mmi: MultiMeshInstance3D = null
 var _puffs_mmi: MultiMeshInstance3D = null
 var _ambient_ash_mmi: MultiMeshInstance3D = null
+var _micro_drips_mmi: MultiMeshInstance3D = null
+var _chasm_bats_mmi: MultiMeshInstance3D = null
 var _ambient_ash_mat: ShaderMaterial = null
 var _ambient_ash_last_count: int = -1
 var _crown_mi: MeshInstance3D = null
@@ -160,6 +167,23 @@ var _act2_ash_boost: bool = false
 var _ash_sim_time: float = 0.0
 var _kael_cinder_last_t: float = -10.0
 var _kael_cinder_last_p2: bool = false
+
+# Campaign 4 ("The Awakening Colossus"): micro-drips, chasm bats, shaft swirl & structural shudder
+var _micro_drip_anchors: Array[Dictionary] = []
+var _micro_drip_cursor: int = 0
+var _micro_drip_emit_accum: float = 0.0
+var _micro_drip_sfx_cd: float = 0.0
+var _drips: Array = []
+var _active_drip_count: int = 0
+var _bats: Array = []
+var _active_bat_count: int = 0
+var _shaft_positions_all: Array[Vector3] = []
+var _last_shaft_focus: Vector3 = Vector3(1e9, 1e9, 1e9)
+var _shudder_t: float = 0.0
+var _shudder_dur: float = SHUDDER_DURATION_SEC
+var _shudder_strength: float = 0.0
+var _shudder_phase: float = 0.0
+var _shudder_offset: float = 0.0
 
 
 func _init() -> void:
@@ -247,8 +271,10 @@ func setup(renderer: Node3D, m: Node2D, wow_data: Dictionary, is_foundry: bool) 
 	_chain_mmi_entries = cme as Array if cme is Array else []
 
 	if _is_foundry:
+		_collect_shaft_positions()
 		_init_critters()
 		_sync_critters_mm()
+		_init_micro_drips()
 		var init_focus := Vector3(span_x * 0.25, 2.0, span_z * 0.25)
 		if is_instance_valid(_m):
 			var pe_v: Variant = _m.get("player_ent")
@@ -259,6 +285,8 @@ func setup(renderer: Node3D, m: Node2D, wow_data: Dictionary, is_foundry: bool) 
 		_sync_ambient_ash(init_focus)
 	else:
 		_hide_mmi(_ambient_ash_mmi)
+		_hide_mmi(_micro_drips_mmi)
+		_hide_mmi(_chasm_bats_mmi)
 		_ambient_ash_last_count = 0
 
 
@@ -311,9 +339,27 @@ func clear_all() -> void:
 	_ash_sim_time = 0.0
 	_kael_cinder_last_t = -10.0
 	_kael_cinder_last_p2 = false
+	_micro_drip_anchors.clear()
+	_micro_drip_cursor = 0
+	_micro_drip_emit_accum = 0.0
+	_micro_drip_sfx_cd = 0.0
+	_drips.clear()
+	_active_drip_count = 0
+	_bats.clear()
+	_active_bat_count = 0
+	_shaft_positions_all.clear()
+	_last_shaft_focus = Vector3(1e9, 1e9, 1e9)
+	_shudder_t = 0.0
+	_shudder_dur = SHUDDER_DURATION_SEC
+	_shudder_strength = 0.0
+	_shudder_phase = 0.0
+	_shudder_offset = 0.0
 	if _ambient_ash_mat != null:
 		_ambient_ash_mat.set_shader_parameter("ash_boost", 0.0)
 		_ambient_ash_mat.set_shader_parameter("ash_time", 0.0)
+		_ambient_ash_mat.set_shader_parameter("bellows_phase", 0.0)
+		for szi in range(4):
+			_ambient_ash_mat.set_shader_parameter("shaft_zone_%d" % szi, Vector4.ZERO)
 	_ambient_ash_last_count = -1
 
 	_hide_mmi(_critters_mmi)
@@ -322,6 +368,8 @@ func clear_all() -> void:
 	_hide_mmi(_ripples_mmi)
 	_hide_mmi(_puffs_mmi)
 	_hide_mmi(_ambient_ash_mmi)
+	_hide_mmi(_micro_drips_mmi)
+	_hide_mmi(_chasm_bats_mmi)
 
 	if is_instance_valid(_crown_mi):
 		_crown_mi.visible = false
@@ -340,7 +388,7 @@ func step(dt: float, player_world_3d: Vector3, player_fast: bool, is_perf_mode: 
 		return
 
 	var crown_resting: bool = (not bool(_crown_anim["active"]) and is_instance_valid(_crown_mi) and _crown_mi.visible)
-	if not _is_foundry and _critters.is_empty() and _active_debris_count == 0 and _ping_positions.is_empty() and _active_ripple_count == 0 and _active_puff_count == 0 and _chain_sway.is_empty() and _banner_sway.is_empty() and _burning_banners.is_empty() and not bool(_crown_anim["active"]) and not crown_resting and not bool(_bust_anim["active"]) and not _victory_draft_active and not _tempered_maul_active:
+	if not _is_foundry and _critters.is_empty() and _active_debris_count == 0 and _ping_positions.is_empty() and _active_ripple_count == 0 and _active_puff_count == 0 and _active_drip_count == 0 and _active_bat_count == 0 and _shudder_strength <= 0.001 and _chain_sway.is_empty() and _banner_sway.is_empty() and _burning_banners.is_empty() and not bool(_crown_anim["active"]) and not crown_resting and not bool(_bust_anim["active"]) and not _victory_draft_active and not _tempered_maul_active:
 		if _ambient_ash_last_count != 0:
 			_hide_mmi(_ambient_ash_mmi)
 			_ambient_ash_last_count = 0
@@ -353,8 +401,26 @@ func step(dt: float, player_world_3d: Vector3, player_fast: bool, is_perf_mode: 
 		_hide_mmi(_ambient_ash_mmi)
 		_ambient_ash_last_count = 0
 
+	if _shudder_strength > 0.001:
+		_step_structural_shudder(step_dt)
+
 	if not _critters.is_empty():
 		_step_critters(step_dt, player_world_3d, player_fast)
+
+	if _is_foundry and not _is_perf_mode:
+		_step_micro_drips(step_dt, player_world_3d)
+	elif _active_drip_count > 0 or (is_instance_valid(_micro_drips_mmi) and _micro_drips_mmi.visible):
+		_drips.clear()
+		_active_drip_count = 0
+		_hide_mmi(_micro_drips_mmi)
+
+	if _active_bat_count > 0:
+		if _is_foundry and not _is_perf_mode:
+			_step_chasm_bats(step_dt)
+		else:
+			_bats.clear()
+			_active_bat_count = 0
+			_hide_mmi(_chasm_bats_mmi)
 
 	if not _burning_banners.is_empty():
 		_step_burning_banners(step_dt)
@@ -1226,6 +1292,64 @@ func emit_kael_cinders(world_pos: Vector3, phase2: bool) -> void:
 		_spawn_puff(world_pos + off, vel, grav, dur, sc0, sc1, c0, c1, PUFF_SPARK, add_m)
 
 
+func trigger_chasm_bats(origin_3d: Vector3 = Vector3.ZERO) -> void:
+	_ensure_pools()
+	if not _is_foundry or _is_perf_mode or not is_instance_valid(_chasm_bats_mmi):
+		return
+	var launch_pos: Vector3 = origin_3d
+	if not launch_pos.is_finite() or launch_pos == Vector3.ZERO:
+		launch_pos = _pick_default_chasm_origin()
+	_bats.clear()
+	for i in range(MAX_CHASM_BATS):
+		var ang: float = (TAU * float(i)) / float(MAX_CHASM_BATS) + _rng.randf_range(-0.28, 0.28)
+		var rad: float = _rng.randf_range(0.6, 2.8)
+		var sp_pos := launch_pos + Vector3(cos(ang) * rad, _rng.randf_range(-1.2, 1.4), sin(ang) * rad)
+		var out_spd: float = _rng.randf_range(2.2, 4.6)
+		_bats.append({
+			"active": true,
+			"pos": sp_pos,
+			"vel": Vector3(cos(ang) * out_spd, _rng.randf_range(5.2, 8.8), sin(ang) * out_spd),
+			"t": 0.0,
+			"dur": _rng.randf_range(2.4, 3.8),
+			"phase": float(i) * 1.13 + _rng.randf_range(0.0, TAU),
+			"swirl": _rng.randf_range(1.6, 3.2) * (1.0 if (i % 2 == 0) else -1.0),
+			"scale": _rng.randf_range(1.15, 1.65),
+			"yaw": ang,
+		})
+	_active_bat_count = _bats.size()
+	_step_chasm_bats(0.0)
+
+
+func trigger_structural_shudder(origin_3d: Vector3, strength: float = 1.0) -> void:
+	if not _is_foundry:
+		return
+	var str_c: float = clampf(strength if is_finite(strength) else 1.0, 0.15, 2.5)
+	_shudder_strength = maxf(_shudder_strength, str_c)
+	_shudder_t = 0.0
+	_shudder_dur = SHUDDER_DURATION_SEC
+	_shudder_offset = sin(_shudder_phase + 0.65) * _shudder_strength * 0.16
+	if origin_3d.is_finite():
+		trigger_chain_sway(origin_3d, str_c)
+		scatter_critters_near(origin_3d, 8.5 * clampf(str_c, 0.8, 1.5))
+		if not _is_perf_mode and _active_puff_count < MAX_PUFFS - 6:
+			var speck_n: int = _rng.randi_range(2, 3)
+			for _si in range(speck_n):
+				var off := Vector3(_rng.randf_range(-1.8, 1.8), _rng.randf_range(3.6, 4.6), _rng.randf_range(-1.8, 1.8))
+				_spawn_puff(
+					origin_3d + off,
+					Vector3(_rng.randf_range(-0.35, 0.35), _rng.randf_range(-1.4, -0.5), _rng.randf_range(-0.35, 0.35)),
+					1.6, _rng.randf_range(0.85, 1.35), _rng.randf_range(0.14, 0.24), _rng.randf_range(0.28, 0.42),
+					Color(0.28, 0.24, 0.22, 0.34), Color(0.16, 0.14, 0.14, 0.0),
+					PUFF_SOFT, 0.0
+				)
+
+
+func get_structural_shudder_offset() -> float:
+	if not _is_foundry or _shudder_strength <= 0.001:
+		return 0.0
+	return _shudder_offset
+
+
 func get_active_stats() -> Dictionary:
 	var mi_cnt: int = 0
 	for ch in get_children():
@@ -1302,10 +1426,24 @@ func _ensure_pools() -> void:
 	_ambient_ash_mat.set_shader_parameter("focus_world_pos", Vector3(16.0, 2.0, 12.0))
 	_ambient_ash_mat.set_shader_parameter("ash_boost", 1.0 if _act2_ash_boost else 0.0)
 	_ambient_ash_mat.set_shader_parameter("ash_time", _ash_sim_time)
+	_ambient_ash_mat.set_shader_parameter("bellows_phase", 0.0)
+	for szi in range(4):
+		_ambient_ash_mat.set_shader_parameter("shaft_zone_%d" % szi, Vector4.ZERO)
 	_ambient_ash_mmi = _create_pool_mmi("FoundryAmbientAshMM3D", _shared_billboard_quad, MAX_AMBIENT_ASH_CINEMATIC, true, _ambient_ash_mat, 2, 0)
 	_populate_ambient_ash_instances()
 
-	# 7. FoundryWowCrownMI (1 permanent MI, hidden until launch_overseer_crown)
+	# 7. FoundryMicroDripsMM3D (periodic single overhead aqueduct/pipe droplets, pooled)
+	var drip_mat := ShaderMaterial.new()
+	drip_mat.shader = _get_drip_shader()
+	drip_mat.render_priority = 4
+	_micro_drips_mmi = _create_pool_mmi("FoundryMicroDripsMM3D", _shared_billboard_quad, MAX_MICRO_DRIPS, true, drip_mat, 2, 0)
+
+	# 8. FoundryChasmBatsMM3D (dark winged abyss silhouettes, hidden until triggered)
+	var bat_mat := ShaderMaterial.new()
+	bat_mat.shader = _get_bat_shader()
+	_chasm_bats_mmi = _create_pool_mmi("FoundryChasmBatsMM3D", _get_critter_mesh(), MAX_CHASM_BATS, true, bat_mat, 2, 0)
+
+	# 9. FoundryWowCrownMI (1 permanent MI, hidden until launch_overseer_crown)
 	_crown_mi = MeshInstance3D.new()
 	_crown_mi.name = "FoundryWowCrownMI"
 	_crown_mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
@@ -1360,7 +1498,7 @@ func _create_pool_mmi(
 
 
 func _apply_map_aabb() -> void:
-	for mmi in [_critters_mmi, _debris_mmi, _pings_mmi, _ripples_mmi, _puffs_mmi, _ambient_ash_mmi]:
+	for mmi in [_critters_mmi, _debris_mmi, _pings_mmi, _ripples_mmi, _puffs_mmi, _ambient_ash_mmi, _micro_drips_mmi, _chasm_bats_mmi]:
 		if is_instance_valid(mmi):
 			(mmi as MultiMeshInstance3D).custom_aabb = _map_aabb
 
@@ -1376,11 +1514,22 @@ func _hide_mmi(mmi: MultiMeshInstance3D) -> void:
 # Critters (6 Cinder-Moths + 6 Soot-Rats)
 # ==============================================================================
 
-func _init_critters() -> void:
-	_critters.clear()
-	var moth_anchors: Array = []
-	var rat_anchors: Array = []
+func _is_brazier_dict_lit(e: Dictionary) -> bool:
+	if e.is_empty():
+		return false
+	if int(e.get("hp", 1)) <= 0 or bool(e.get("dead_handled", false)):
+		return false
+	if str(e.get("prop_kind", "")) != "BRAZIER":
+		return false
+	if bool(e.get("snuffed", false)) or bool(e.get("tipped", false)) or not bool(e.get("lit", true)):
+		return false
+	return true
 
+
+func _collect_moth_anchor_dicts(exclude_ent: Dictionary = {}) -> Dictionary:
+	var braziers: Array[Dictionary] = []
+	var furnaces: Array[Dictionary] = []
+	var sconces: Array[Dictionary] = []
 	if is_instance_valid(_m):
 		var ents_v: Variant = _m.get("entities")
 		if ents_v is Array:
@@ -1388,12 +1537,12 @@ func _init_critters() -> void:
 				if not (raw_e is Dictionary):
 					continue
 				var e := raw_e as Dictionary
-				if str(e.get("kind", "")) == "PROP" and str(e.get("prop_kind", "")) == "BRAZIER":
-					if bool(e.get("snuffed", false)):
-						continue
+				if not exclude_ent.is_empty() and is_same(e, exclude_ent):
+					continue
+				if str(e.get("kind", "")) == "PROP" and _is_brazier_dict_lit(e):
 					var ep_v: Variant = e.get("pos", Vector2i(-1, -1))
 					if ep_v is Vector2i and (ep_v as Vector2i).x >= 0:
-						moth_anchors.append(_tile_to_world_3d(ep_v as Vector2i))
+						braziers.append({"ent": e, "kind": "brazier", "pos": _tile_to_world_3d(ep_v as Vector2i)})
 
 		var lms_v: Variant = _m.get("scenic_landmarks")
 		if lms_v is Array:
@@ -1407,43 +1556,121 @@ func _init_critters() -> void:
 						var lp := lp_v as Vector2i
 						var ldir_v: Variant = lm.get("dir", Vector2i(0, 1))
 						var ldir: Vector2i = ldir_v as Vector2i if ldir_v is Vector2i else Vector2i(0, 1)
-						moth_anchors.append(_tile_to_world_3d(lp + ldir))
+						furnaces.append({"ent": {}, "kind": "furnace", "pos": _tile_to_world_3d(lp + ldir)})
 
-		if moth_anchors.size() < 3:
+		if braziers.is_empty() and furnaces.is_empty():
 			var sc_v: Variant = _m.get("wall_sconces")
 			if sc_v is Array:
 				for raw_s in sc_v as Array:
 					if raw_s is Dictionary:
 						var sp_v: Variant = (raw_s as Dictionary).get("pos", Vector2i(-1, -1))
 						if sp_v is Vector2i and (sp_v as Vector2i).x >= 0:
-							moth_anchors.append(_tile_to_world_3d((sp_v as Vector2i) + Vector2i(0, 1)))
-							if moth_anchors.size() >= 6:
+							sconces.append({"ent": {}, "kind": "sconce", "pos": _tile_to_world_3d((sp_v as Vector2i) + Vector2i(0, 1))})
+							if sconces.size() >= 6:
 								break
+	return {"braziers": braziers, "furnaces": furnaces, "sconces": sconces}
 
-	for tk in _decor_kind_by_tile.keys():
-		if not (tk is Vector2i):
-			continue
-		var dk: String = str(_decor_kind_by_tile[tk])
-		if dk == "CRATE_STACK":
-			rat_anchors.append(_tile_to_world_3d(tk as Vector2i))
+
+func _find_nearest_lit_moth_anchor(from_pos: Vector3, dead_ent: Dictionary) -> Dictionary:
+	var pool_d: Dictionary = _collect_moth_anchor_dicts(dead_ent)
+	var braziers: Array = pool_d["braziers"] as Array
+	var furnaces: Array = pool_d["furnaces"] as Array
+	var sconces: Array = pool_d["sconces"] as Array
+	var candidates: Array = braziers if not braziers.is_empty() else (furnaces if not furnaces.is_empty() else sconces)
+	if candidates.is_empty():
+		return {}
+	var best: Dictionary = {}
+	var best_d2: float = 1e12
+	for raw_a in candidates:
+		var ad := raw_a as Dictionary
+		var ap: Vector3 = ad["pos"] as Vector3
+		var d2: float = Vector2(ap.x - from_pos.x, ap.z - from_pos.z).length_squared()
+		if d2 < best_d2:
+			best_d2 = d2
+			best = ad
+	return best
+
+
+func _relocate_moth_from_dead_light(c: Dictionary) -> void:
+	var dead_ent: Dictionary = c.get("anchor_ent", {}) as Dictionary
+	var cp: Vector3 = c["pos"] as Vector3
+	var next_a: Dictionary = _find_nearest_lit_moth_anchor(cp, dead_ent)
+	var hover_y: float = float(c.get("hover_y", 1.45))
+	if not next_a.is_empty():
+		var np: Vector3 = next_a["pos"] as Vector3
+		c["anchor_ent"] = next_a["ent"]
+		c["anchor_kind"] = str(next_a["kind"])
+		c["home"] = Vector3(np.x, np.y + hover_y, np.z)
+	else:
+		c["anchor_ent"] = {}
+		c["anchor_kind"] = "fallback"
+	if int(c["state"]) == CRITTER_IDLE:
+		var ang: float = _rng.randf_range(0.0, TAU)
+		c["state"] = CRITTER_SCATTER
+		c["state_t"] = 0.0
+		c["target"] = cp + Vector3(cos(ang) * _rng.randf_range(1.4, 2.6), _rng.randf_range(1.8, 3.2), sin(ang) * _rng.randf_range(1.4, 2.6))
+
+
+func _is_player_swinging_or_slamming() -> bool:
+	if not is_instance_valid(_m):
+		return false
+	var sh_v: Variant = _m.get("shake_strength")
+	if (sh_v is float or sh_v is int) and float(sh_v) >= 0.25:
+		return true
+	var pe_v: Variant = _m.get("player_ent")
+	if pe_v is Dictionary:
+		var pe := pe_v as Dictionary
+		if bool(pe.get("attacking", false)):
+			return true
+		for tk in ["attack_timer", "swing_timer", "slam_timer", "dash_timer", "action_timer"]:
+			var tv: Variant = pe.get(tk, 0.0)
+			if (tv is float or tv is int) and float(tv) > 0.01:
+				return true
+	return false
+
+
+func _init_critters() -> void:
+	_critters.clear()
+	var pool_d: Dictionary = _collect_moth_anchor_dicts()
+	var b_anchors: Array = pool_d["braziers"] as Array
+	var f_anchors: Array = pool_d["furnaces"] as Array
+	var s_anchors: Array = pool_d["sconces"] as Array
+	var moth_anchors: Array = b_anchors if not b_anchors.is_empty() else (f_anchors if not f_anchors.is_empty() else s_anchors)
+	var rat_anchors: Array = []
+
+	# Prefer floor_grate_tiles as soot-rat homes so disturbed rats bolt straight into grate slots
+	if is_instance_valid(_m):
+		var grates_v: Variant = _m.get("floor_grate_tiles")
+		if grates_v is Dictionary:
+			for gk in (grates_v as Dictionary).keys():
+				if gk is Vector2i:
+					rat_anchors.append({"pos": _tile_to_world_3d(gk as Vector2i), "is_grate": true})
+
+	if rat_anchors.size() < 6:
+		for tk in _decor_kind_by_tile.keys():
+			if not (tk is Vector2i):
+				continue
+			if str(_decor_kind_by_tile[tk]) == "CRATE_STACK":
+				rat_anchors.append({"pos": _tile_to_world_3d(tk as Vector2i), "is_grate": false})
 	if rat_anchors.size() < 6:
 		for tk2 in _decor_kind_by_tile.keys():
 			if not (tk2 is Vector2i):
 				continue
 			if str(_decor_kind_by_tile[tk2]) == "SUPPLY_BARRELS":
-				rat_anchors.append(_tile_to_world_3d(tk2 as Vector2i))
+				rat_anchors.append({"pos": _tile_to_world_3d(tk2 as Vector2i), "is_grate": false})
 				if rat_anchors.size() >= 8:
 					break
 
 	if moth_anchors.is_empty():
-		moth_anchors.append(Vector3(14.0, 1.15, 10.0))
+		moth_anchors.append({"ent": {}, "kind": "fallback", "pos": Vector3(14.0, 1.15, 10.0)})
 	if rat_anchors.is_empty():
-		rat_anchors.append(Vector3(10.0, 1.15, 12.0))
+		rat_anchors.append({"pos": Vector3(10.0, 1.15, 12.0), "is_grate": false})
 
-	# Spawn 6 cinder-moths
+	# Spawn 6 light-reactive cinder-moths
 	for mi in range(MOTH_COUNT):
-		var a_idx: int = (mi * maxi(1, moth_anchors.size() / MOTH_COUNT)) % moth_anchors.size()
-		var base_p: Vector3 = moth_anchors[a_idx] as Vector3
+		var a_idx: int = mi % moth_anchors.size()
+		var ad := moth_anchors[a_idx] as Dictionary
+		var base_p: Vector3 = ad["pos"] as Vector3
 		var hover_y: float = _rng.randf_range(1.10, 1.95)
 		var home := Vector3(base_p.x, base_p.y + hover_y, base_p.z)
 		var orbit_r: float = _rng.randf_range(0.55, 1.18)
@@ -1456,6 +1683,9 @@ func _init_critters() -> void:
 		)
 		_critters.append({
 			"is_moth": true,
+			"anchor_ent": ad["ent"],
+			"anchor_kind": str(ad["kind"]),
+			"hover_y": hover_y,
 			"home": home,
 			"pos": home + Vector3(cos(ph) * orbit_r, 0.0, sin(ph) * orbit_r),
 			"target": home,
@@ -1472,16 +1702,20 @@ func _init_critters() -> void:
 			"col": col,
 		})
 
-	# Spawn 6 soot-rats
+	# Spawn 6 grate-darting soot-rats
 	for ri in range(MAX_CRITTERS - MOTH_COUNT):
-		var r_idx: int = (ri * maxi(1, rat_anchors.size() / 6)) % rat_anchors.size()
-		var r_base: Vector3 = rat_anchors[r_idx] as Vector3
+		var r_idx: int = ri % rat_anchors.size()
+		var rd := rat_anchors[r_idx] as Dictionary
+		var r_base: Vector3 = rd["pos"] as Vector3
+		var is_grate: bool = bool(rd["is_grate"])
 		var r_home := Vector3(r_base.x, r_base.y + 0.05, r_base.z)
 		var r_ph: float = float(ri) * 1.63 + _rng.randf_range(0.0, TAU)
 		var r_off := Vector3(cos(r_ph) * 0.55, 0.0, sin(r_ph) * 0.55)
 		var shade: float = _rng.randf_range(0.08, 0.13)
 		_critters.append({
 			"is_moth": false,
+			"is_grate": is_grate,
+			"grate_pos": r_base,
 			"home": r_home,
 			"pos": r_home + r_off,
 			"target": r_home + r_off,
@@ -1502,11 +1736,15 @@ func _init_critters() -> void:
 func _trigger_critter_scatter(c: Dictionary, threat_pos: Vector3) -> void:
 	var is_moth: bool = bool(c["is_moth"])
 	var cp: Vector3 = c["pos"] as Vector3
-	var escape: Vector3 = _find_nearest_wall_escape(cp, threat_pos)
-	if is_moth:
-		escape.y = cp.y + _rng.randf_range(1.6, 2.8)
+	var escape: Vector3
+	if not is_moth and bool(c.get("is_grate", false)):
+		escape = (c.get("grate_pos", c["home"]) as Vector3) + Vector3(0.0, -0.08, 0.0)
 	else:
-		escape.y = cp.y
+		escape = _find_nearest_wall_escape(cp, threat_pos)
+		if is_moth:
+			escape.y = cp.y + _rng.randf_range(1.6, 2.8)
+		else:
+			escape.y = cp.y
 	c["state"] = CRITTER_SCATTER
 	c["state_t"] = 0.0
 	c["target"] = escape
@@ -1550,10 +1788,15 @@ func _find_nearest_wall_escape(from_pos: Vector3, threat_pos: Vector3) -> Vector
 func _step_critters(dt: float, player_pos: Vector3, player_fast: bool) -> void:
 	var scatter_r_sq: float = 49.0 # 7.0 m (3.5 t)
 	var safe_r_sq: float = 56.25 # 7.5 m before emerging timer counts
+	var startled: bool = player_fast or _is_player_swinging_or_slamming()
 	for raw_c in _critters:
 		var c := raw_c as Dictionary
 		var st: int = int(c["state"])
 		var is_moth: bool = bool(c["is_moth"])
+		if is_moth and str(c.get("anchor_kind", "")) == "brazier":
+			if not _is_brazier_dict_lit(c.get("anchor_ent", {}) as Dictionary):
+				_relocate_moth_from_dead_light(c)
+				st = int(c["state"])
 		var home: Vector3 = c["home"] as Vector3
 		var pos: Vector3 = c["pos"] as Vector3
 		var ph: float = float(c["phase"])
@@ -1573,7 +1816,7 @@ func _step_critters(dt: float, player_pos: Vector3, player_fast: bool) -> void:
 					c["pause_t"] = _rng.randf_range(0.4, 1.4)
 			continue
 
-		if player_fast and st == CRITTER_IDLE:
+		if startled and st == CRITTER_IDLE:
 			var pdx: float = pos.x - player_pos.x
 			var pdz: float = pos.z - player_pos.z
 			if (pdx * pdx + pdz * pdz) <= scatter_r_sq:
@@ -1652,7 +1895,10 @@ func _sync_critters_mm() -> void:
 		var yaw: float = float(c["yaw"])
 		var sc: float = float(c["scale"]) * float(c["emerge_t"])
 		if st == CRITTER_SCATTER:
-			sc *= clampf(1.0 - float(c["state_t"]) * 1.1, 0.15, 1.0)
+			if not is_moth and bool(c.get("is_grate", false)):
+				sc *= clampf(1.0 - float(c["state_t"]) * 2.2, 0.0, 1.0)
+			else:
+				sc *= clampf(1.0 - float(c["state_t"]) * 1.1, 0.15, 1.0)
 		var b_sc: Vector3 = Vector3(sc * 1.05, sc * 0.85, sc * 0.92) if is_moth else Vector3(sc * 0.92, sc * 0.88, sc * 1.38)
 		var pitch: float = (sin(_time * 8.0 + float(c["phase"])) * 0.14) if is_moth else 0.0
 		var b := (Basis(Vector3.UP, yaw) * Basis(Vector3.RIGHT, pitch)).scaled_local(b_sc)
@@ -2338,8 +2584,276 @@ func _sync_ambient_ash(focus_pos: Vector3) -> void:
 	if _ambient_ash_mat != null:
 		if focus_pos.is_finite():
 			_ambient_ash_mat.set_shader_parameter("focus_world_pos", focus_pos)
+			if _last_shaft_focus.distance_squared_to(focus_pos) > 36.0:
+				_update_shaft_zone_uniforms(focus_pos)
+		var bp: float = 0.0
+		if is_instance_valid(_renderer):
+			var bp_v: Variant = _renderer.get("_bellows_pulse")
+			if bp_v is float or bp_v is int:
+				bp = clampf(float(bp_v), 0.0, 1.0)
+		_ambient_ash_mat.set_shader_parameter("bellows_phase", bp)
 		_ambient_ash_mat.set_shader_parameter("ash_boost", 1.0 if _act2_ash_boost else 0.0)
 		_ambient_ash_mat.set_shader_parameter("ash_time", _ash_sim_time)
+
+
+func _collect_shaft_positions() -> void:
+	_shaft_positions_all.clear()
+	_last_shaft_focus = Vector3(1e9, 1e9, 1e9)
+	if not is_instance_valid(_m):
+		return
+	var cl_v: Variant = _m.get("clerestory_nodes")
+	if cl_v is Array:
+		for item in cl_v as Array:
+			if item is Dictionary:
+				var p_v: Variant = (item as Dictionary).get("pos", Vector2i(-1, -1))
+				if p_v is Vector2i and (p_v as Vector2i).x >= 0:
+					_shaft_positions_all.append(_tile_to_world_3d(p_v as Vector2i))
+
+
+func _update_shaft_zone_uniforms(focus_pos: Vector3) -> void:
+	_last_shaft_focus = focus_pos
+	if _ambient_ash_mat == null:
+		return
+	var best_p: Array[Vector3] = []
+	var best_d2: Array[float] = []
+	for sp in _shaft_positions_all:
+		var d2: float = Vector2(sp.x - focus_pos.x, sp.z - focus_pos.z).length_squared()
+		if d2 > 900.0:
+			continue
+		var inserted: bool = false
+		for bi in range(best_d2.size()):
+			if d2 < best_d2[bi]:
+				best_d2.insert(bi, d2)
+				best_p.insert(bi, sp)
+				inserted = true
+				break
+		if not inserted and best_d2.size() < 4:
+			best_d2.append(d2)
+			best_p.append(sp)
+		if best_d2.size() > 4:
+			best_d2.resize(4)
+			best_p.resize(4)
+	for szi in range(4):
+		if szi < best_p.size():
+			var p: Vector3 = best_p[szi]
+			_ambient_ash_mat.set_shader_parameter("shaft_zone_%d" % szi, Vector4(p.x, p.y, p.z, 3.8))
+		else:
+			_ambient_ash_mat.set_shader_parameter("shaft_zone_%d" % szi, Vector4.ZERO)
+
+
+# ==============================================================================
+# Campaign 4: Overhead Pipe Micro-Drips, Chasm Bats & Structural Shudder
+# ==============================================================================
+
+func _init_micro_drips() -> void:
+	_micro_drip_anchors.clear()
+	_drips.clear()
+	_active_drip_count = 0
+	_micro_drip_cursor = 0
+	_micro_drip_emit_accum = 0.0
+	_hide_mmi(_micro_drips_mmi)
+	if not is_instance_valid(_m):
+		return
+	var wh_v: Variant = _m.get("wall_hazards")
+	if wh_v is Dictionary:
+		for wk in (wh_v as Dictionary).keys():
+			var wh_raw: Variant = (wh_v as Dictionary)[wk]
+			if not (wh_raw is Dictionary):
+				continue
+			var wh := wh_raw as Dictionary
+			if str(wh.get("kind", "")).to_upper() == "WATER_GRATE":
+				var wp: Vector2i = wk as Vector2i if wk is Vector2i else Vector2i(-1, -1)
+				if wp.x < 0:
+					continue
+				var fd_v: Variant = wh.get("flow_dir", Vector2i(0, 1))
+				var fd: Vector2i = fd_v as Vector2i if fd_v is Vector2i else Vector2i(0, 1)
+				var dst: Vector2i = wp + fd
+				var p3: Vector3 = _tile_to_world_3d(dst)
+				_micro_drip_anchors.append({"pos": p3, "is_hot": false})
+	var gr_v: Variant = _m.get("floor_grate_tiles")
+	if gr_v is Dictionary:
+		for gk in (gr_v as Dictionary).keys():
+			if gk is Vector2i:
+				_micro_drip_anchors.append({"pos": _tile_to_world_3d(gk as Vector2i), "is_hot": true})
+				if _micro_drip_anchors.size() >= 18:
+					break
+	if _micro_drip_anchors.size() < 2:
+		var ch_v: Variant = _m.get("chasms")
+		var w_v: Variant = _m.get("walls")
+		if ch_v is Dictionary and w_v is Dictionary:
+			var ch_d := ch_v as Dictionary
+			var w_d := w_v as Dictionary
+			for cp in ch_d.keys():
+				if not (cp is Vector2i):
+					continue
+				for off in [Vector2i(1, 0), Vector2i(-1, 0), Vector2i(0, 1), Vector2i(0, -1)]:
+					var np: Vector2i = (cp as Vector2i) + off
+					if not ch_d.has(np) and not w_d.has(np):
+						_micro_drip_anchors.append({"pos": _tile_to_world_3d(np), "is_hot": true})
+						break
+				if _micro_drip_anchors.size() >= 6:
+					break
+
+
+func _step_micro_drips(dt: float, player_pos: Vector3) -> void:
+	if not is_instance_valid(_micro_drips_mmi) or _micro_drips_mmi.multimesh == null:
+		return
+	if _micro_drip_sfx_cd > 0.0:
+		_micro_drip_sfx_cd = maxf(0.0, _micro_drip_sfx_cd - dt)
+	if not _micro_drip_anchors.is_empty():
+		_micro_drip_emit_accum += dt
+		var spawn_interval: float = 0.85
+		if _micro_drip_emit_accum >= spawn_interval:
+			_micro_drip_emit_accum -= spawn_interval
+			var n_anc: int = _micro_drip_anchors.size()
+			for _chk in range(n_anc):
+				var anc: Dictionary = _micro_drip_anchors[_micro_drip_cursor]
+				_micro_drip_cursor = (_micro_drip_cursor + 1) % n_anc
+				var ap: Vector3 = anc["pos"] as Vector3
+				var dx: float = ap.x - player_pos.x
+				var dz: float = ap.z - player_pos.z
+				if (dx * dx + dz * dz) <= 900.0:
+					_spawn_micro_drip(ap, bool(anc["is_hot"]))
+					break
+
+	if _drips.is_empty():
+		_active_drip_count = 0
+		_hide_mmi(_micro_drips_mmi)
+		return
+
+	var mm: MultiMesh = _micro_drips_mmi.multimesh
+	var vis_n: int = 0
+	for raw_d in _drips:
+		var d := raw_d as Dictionary
+		if not bool(d["active"]):
+			continue
+		var pos: Vector3 = d["pos"] as Vector3
+		var vy: float = float(d["vel_y"]) - 12.8 * dt
+		pos.y += vy * dt
+		d["vel_y"] = vy
+		d["pos"] = pos
+		var tgt_y: float = float(d["target_y"])
+		if pos.y <= tgt_y:
+			d["active"] = false
+			var hit_p := Vector3(pos.x, tgt_y + 0.04, pos.z)
+			if _active_puff_count < MAX_PUFFS - 8:
+				var is_hot: bool = bool(d["is_hot"])
+				_spawn_puff(
+					hit_p,
+					Vector3(_rng.randf_range(-0.18, 0.18), _rng.randf_range(0.65, 1.15), _rng.randf_range(-0.18, 0.18)),
+					-0.25, _rng.randf_range(0.45, 0.72), 0.16, 0.48 if is_hot else 0.34,
+					Color(0.72, 0.80, 0.88, 0.28 if is_hot else 0.20), Color(0.54, 0.64, 0.74, 0.0),
+					PUFF_SOFT, 0.12
+				)
+			if bool(d["is_hot"]) and _micro_drip_sfx_cd <= 0.0:
+				var pdx: float = hit_p.x - player_pos.x
+				var pdz: float = hit_p.z - player_pos.z
+				if (pdx * pdx + pdz * pdz) <= 324.0:
+					_play_drip_hiss_at(hit_p)
+			continue
+		var stretch: float = clampf(0.24 + absf(vy) * 0.032, 0.24, 0.56)
+		var b := Basis.from_scale(Vector3(0.065, stretch, 0.065))
+		mm.set_instance_transform(vis_n, Transform3D(b, pos))
+		mm.set_instance_color(vis_n, Color(0.56, 0.76, 0.86, 0.68))
+		mm.set_instance_custom_data(vis_n, Color(float(d["seed"]), 0.0, 0.0, 0.0))
+		vis_n += 1
+		if vis_n >= MAX_MICRO_DRIPS:
+			break
+	mm.visible_instance_count = vis_n
+	_active_drip_count = vis_n
+	_micro_drips_mmi.visible = (vis_n > 0)
+
+
+func _spawn_micro_drip(ground_pos: Vector3, is_hot: bool) -> void:
+	var jitter := Vector3(_rng.randf_range(-0.32, 0.32), 0.0, _rng.randf_range(-0.32, 0.32))
+	var entry := {
+		"active": true,
+		"pos": ground_pos + jitter + Vector3(0.0, _rng.randf_range(4.2, 5.1), 0.0),
+		"vel_y": -0.6,
+		"target_y": ground_pos.y + 0.04,
+		"is_hot": is_hot,
+		"seed": _rng.randf_range(0.0, 10.0),
+	}
+	for i in range(_drips.size()):
+		if not bool((_drips[i] as Dictionary)["active"]):
+			_drips[i] = entry
+			return
+	if _drips.size() < MAX_MICRO_DRIPS:
+		_drips.append(entry)
+
+
+func _play_drip_hiss_at(world_pos_3d: Vector3) -> void:
+	if not is_instance_valid(_m):
+		return
+	var sfx_v: Variant = _m.get("sfx")
+	if is_instance_valid(sfx_v) and sfx_v is Node and (sfx_v as Node).has_method("play_machinery_at"):
+		var w2 := Vector2(world_pos_3d.x / SCALE_2D_TO_3D, world_pos_3d.z / SCALE_2D_TO_3D)
+		if bool((sfx_v as Node).call("play_machinery_at", "amb_detail_steam_far", w2, -24.0, _rng.randf_range(0.96, 1.18), false)):
+			_micro_drip_sfx_cd = 3.2
+
+
+func _pick_default_chasm_origin() -> Vector3:
+	if is_instance_valid(_m):
+		var ch_v: Variant = _m.get("chasms")
+		if ch_v is Dictionary and not (ch_v as Dictionary).is_empty():
+			var first_k: Variant = (ch_v as Dictionary).keys()[0]
+			if first_k is Vector2i:
+				var cp: Vector2i = first_k as Vector2i
+				return Vector3((float(cp.x) + 0.5) * TILE_3D, _abyss_y + 4.5, (float(cp.y) + 0.5) * TILE_3D)
+	var ctr: Vector3 = _map_aabb.get_center()
+	return Vector3(ctr.x, _abyss_y + 4.5, ctr.z)
+
+
+func _step_chasm_bats(dt: float) -> void:
+	if not is_instance_valid(_chasm_bats_mmi) or _chasm_bats_mmi.multimesh == null:
+		return
+	var mm: MultiMesh = _chasm_bats_mmi.multimesh
+	var vis_n: int = 0
+	for raw_b in _bats:
+		var bt := raw_b as Dictionary
+		if not bool(bt["active"]):
+			continue
+		var t: float = float(bt["t"]) + dt
+		var dur: float = float(bt["dur"])
+		if t >= dur:
+			bt["active"] = false
+			continue
+		bt["t"] = t
+		var ph: float = float(bt["phase"])
+		var sw: float = float(bt["swirl"])
+		var vel: Vector3 = bt["vel"] as Vector3
+		var pos: Vector3 = bt["pos"] as Vector3
+		var swirl_v := Vector3(cos(t * sw + ph) * 2.4, 0.0, sin(t * sw + ph) * 2.4)
+		pos += (vel + swirl_v) * dt
+		bt["pos"] = pos
+		var travel := Vector2(vel.x + swirl_v.x, vel.z + swirl_v.z)
+		var yaw: float = atan2(travel.x, travel.y) if travel.length_squared() > 0.01 else float(bt["yaw"])
+		bt["yaw"] = yaw
+		var u: float = clampf(t / dur, 0.0, 1.0)
+		var fade_sc: float = smoothstep(0.0, 0.14, u) * (1.0 - smoothstep(0.68, 1.0, u))
+		var sc: float = float(bt["scale"]) * fade_sc
+		var b := (Basis(Vector3.UP, yaw) * Basis(Vector3.RIGHT, -0.22)).scaled_local(Vector3(sc * 1.45, sc * 0.72, sc * 0.92))
+		mm.set_instance_transform(vis_n, Transform3D(b, pos))
+		mm.set_instance_color(vis_n, Color(0.055, 0.048, 0.062, 1.0))
+		mm.set_instance_custom_data(vis_n, Color(ph, u, 0.0, 0.0))
+		vis_n += 1
+		if vis_n >= MAX_CHASM_BATS:
+			break
+	mm.visible_instance_count = vis_n
+	_active_bat_count = vis_n
+	_chasm_bats_mmi.visible = (vis_n > 0)
+
+
+func _step_structural_shudder(dt: float) -> void:
+	_shudder_t += dt
+	_shudder_phase += dt * 34.0
+	if _shudder_t >= _shudder_dur:
+		_shudder_strength = 0.0
+		_shudder_offset = 0.0
+		return
+	var u: float = clampf(_shudder_t / maxf(0.01, _shudder_dur), 0.0, 1.0)
+	var env: float = (1.0 - u) * (1.0 - u)
+	_shudder_offset = sin(_shudder_phase) * env * _shudder_strength * 0.16
 
 
 func _step_smokestacks(dt: float, player_pos: Vector3) -> void:
@@ -3528,6 +4042,11 @@ render_mode blend_mix, depth_draw_never, cull_disabled, unshaded, fog_disabled;
 uniform vec3 focus_world_pos = vec3(16.0, 2.0, 12.0);
 uniform float ash_boost : hint_range(0.0, 1.0) = 0.0;
 uniform float ash_time = 0.0;
+uniform float bellows_phase : hint_range(0.0, 1.0) = 0.0;
+uniform vec4 shaft_zone_0 = vec4(0.0);
+uniform vec4 shaft_zone_1 = vec4(0.0);
+uniform vec4 shaft_zone_2 = vec4(0.0);
+uniform vec4 shaft_zone_3 = vec4(0.0);
 
 varying vec4 v_ash_data; // x=life_u, y=seed, z=ash_only, w=edge_fade
 
@@ -3556,6 +4075,26 @@ void vertex() {
 
 	float rel_y = mix(-1.2, 7.6, life_u) + sin(t_ash * 1.35 + seed * 2.3) * 0.25;
 	vec3 wp = vec3(focus_world_pos.x + rel_xz.x, focus_world_pos.y + rel_y, focus_world_pos.z + rel_xz.y);
+	// Clerestory Shaft Air-Draft Swirl: helical updraft when motes cross overhead light shafts
+	vec4 szones[4];
+	szones[0] = shaft_zone_0;
+	szones[1] = shaft_zone_1;
+	szones[2] = shaft_zone_2;
+	szones[3] = shaft_zone_3;
+	for (int si = 0; si < 4; si++) {
+		float sr = szones[si].w;
+		if (sr > 0.1) {
+			vec2 dv = wp.xz - szones[si].xz;
+			float dl = length(dv);
+			if (dl < sr) {
+				float wf = 1.0 - dl / sr;
+				wf *= wf;
+				vec2 tang = (dl > 0.01) ? vec2(-dv.y, dv.x) / dl : vec2(1.0, 0.0);
+				wp.xz += tang * (wf * sin(t_ash * 2.2 + seed) * 0.55);
+				wp.y += wf * (0.45 + 0.35 * sin(t_ash * 1.8 + seed * 1.3));
+			}
+		}
+	}
 	edge_fade *= smoothstep(2.8, 6.5, distance(wp, CAMERA_POSITION_WORLD));
 	float eff_sz = sz * step(0.005, edge_fade);
 
@@ -3595,7 +4134,9 @@ void fragment() {
 	float s_wink = abs(sin(TIME * (5.4 + fract(seed * 0.53) * 6.4) + seed * 23.0));
 	float wink = 0.46 + 0.54 * (s_wink * sqrt(max(s_wink, 0.0)));
 	float temp_base = clamp((1.0 - life_u) * (0.72 + 0.40 * wink) * (1.0 - ash_only), 0.0, 1.0);
+	float bellows_breathe = 0.88 + 0.24 * clamp(bellows_phase, 0.0, 1.0);
 	float temp = mix(temp_base, clamp(temp_base * 1.18 + 0.06 * (1.0 - ash_only), 0.0, 0.94), ash_boost);
+	temp = clamp(temp * bellows_breathe, 0.0, 0.98);
 
 	vec3 c_soot = mix(vec3(0.028, 0.025, 0.030), vec3(0.055, 0.029, 0.018), ash_boost);
 	vec3 c_cherry = mix(vec3(0.95, 0.085, 0.008), vec3(1.16, 0.14, 0.010), ash_boost);
@@ -3618,6 +4159,71 @@ void fragment() {
 }
 """
 	_shared_ambient_ash_shader = sh
+	return sh
+
+
+static func _get_drip_shader() -> Shader:
+	if _shared_drip_shader != null:
+		return _shared_drip_shader
+	var sh := Shader.new()
+	sh.code = """shader_type spatial;
+render_mode blend_mix, depth_draw_never, cull_disabled, unshaded, fog_disabled;
+
+varying vec4 v_col;
+
+void vertex() {
+	v_col = COLOR;
+	float sx = length(MODEL_MATRIX[0].xyz);
+	float sy = length(MODEL_MATRIX[1].xyz);
+	MODELVIEW_MATRIX = VIEW_MATRIX * mat4(
+		vec4(INV_VIEW_MATRIX[0].xyz * sx, 0.0),
+		vec4(vec3(0.0, sy, 0.0), 0.0),
+		vec4(INV_VIEW_MATRIX[2].xyz * sx, 0.0),
+		MODEL_MATRIX[3]
+	);
+}
+
+void fragment() {
+	vec2 p = (UV - 0.5) * 2.0;
+	float pinch = mix(0.62, 1.85, clamp((0.5 - p.y * 0.5), 0.0, 1.0));
+	float r = length(vec2(p.x * pinch, p.y));
+	float mask = 1.0 - smoothstep(0.18, 0.96, r);
+	float glint = (1.0 - smoothstep(0.0, 0.46, length(vec2(p.x + 0.16, p.y + 0.25)))) * 0.28;
+	ALBEDO = min(v_col.rgb + vec3(glint * 0.65, glint * 0.85, glint), vec3(0.90, 0.94, 0.96));
+	ALPHA = clamp(mask * v_col.a, 0.0, 0.72);
+}
+"""
+	_shared_drip_shader = sh
+	return sh
+
+
+static func _get_bat_shader() -> Shader:
+	if _shared_bat_shader != null:
+		return _shared_bat_shader
+	var sh := Shader.new()
+	sh.code = """shader_type spatial;
+render_mode blend_mix, depth_draw_opaque, cull_disabled, unshaded, fog_disabled;
+
+varying vec4 v_col;
+varying float v_wing;
+
+void vertex() {
+	v_col = COLOR;
+	float ph = INSTANCE_CUSTOM.x;
+	vec3 p = VERTEX;
+	float wing = max(0.0, abs(p.x) - 0.042);
+	p.y += wing * sin(TIME * 22.0 + ph * 4.0) * 1.65;
+	v_wing = clamp(wing * 4.0, 0.0, 1.0);
+	VERTEX = p;
+}
+
+void fragment() {
+	vec3 under_rim = vec3(0.32, 0.11, 0.03) * (0.35 + 0.65 * v_wing);
+	ALBEDO = min(v_col.rgb + under_rim, vec3(0.42, 0.20, 0.12));
+	ALPHA = 1.0;
+}
+"""
+	_shared_bat_shader = sh
 	return sh
 
 

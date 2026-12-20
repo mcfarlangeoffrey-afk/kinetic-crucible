@@ -42,6 +42,19 @@ const BALANCE: Dictionary = {
 		"cinder_pact": { "forward_max": 1.10, "strafe": 0.91, "backpedal": 0.78 },
 	},
 	"default_hero_speed": { "forward_max": 1.10, "strafe": 0.91, "backpedal": 0.78 },
+	# Universal Physical Inertia Burst Engine (mass-scaled, zero passive jogging charge)
+	"inertia_runup_delay_sec": 0.35,
+	"inertia_runup_rate": 68.0,
+	"inertia_carry_grace_sec": 0.55,
+	"inertia_decay_rate": 95.0,
+	"inertia_min_discharge": 30.0,
+	"inertia_supercharge_thresh": 65.0,
+	"inertia_jump_gain": 22.0,
+	"inertia_drop_gain": 45.0,
+	"inertia_ice_slide_rate": 85.0,
+	"inertia_downhill_rate": 48.0,
+	"inertia_parry_gain": 55.0,
+	"inertia_slam_gain": 30.0,
 	# Universal Physical Momentum Jump (Spacebar — zero i-frames, zero speed boost, anti-bunnyhop)
 	"jump_base_speed": 200.0,
 	"jump_gravity": 29.0,
@@ -140,6 +153,12 @@ var _move_cancel_t: float = 0.0
 var _parry_chain: int = 0
 var _parry_chain_t: float = 0.0
 
+var _inertia_cap: float = 100.0
+var _inertia_mass_mult: float = 1.0
+var _physical_inertia: float = 0.0
+var _inertia_carry_t: float = 0.0
+var _inertia_runup_t: float = 0.0
+
 
 func _init() -> void:
 	reset_floor_state()
@@ -169,6 +188,11 @@ func reset_floor_state() -> void:
 
 	_parry_chain = 0
 	_parry_chain_t = 0.0
+
+	# Preserve hero-configured _inertia_cap and _inertia_mass_mult across floor resets
+	_physical_inertia = 0.0
+	_inertia_carry_t = 0.0
+	_inertia_runup_t = 0.0
 
 
 func step_timers(real_dt: float, player_dt: float) -> void:
@@ -342,6 +366,142 @@ func compute_directional_speed_mult(
 
 
 # ------------------------------------------------------------------------------
+# 1b. Universal Physical Inertia Burst Engine
+# ------------------------------------------------------------------------------
+
+func configure_hero_inertia(cap: float, mass_mult: float) -> void:
+	var safe_cap: float = 100.0 if (is_nan(cap) or is_inf(cap)) else cap
+	var safe_mass: float = 1.0 if (is_nan(mass_mult) or is_inf(mass_mult)) else mass_mult
+	_inertia_cap = maxf(1.0, safe_cap)
+	_inertia_mass_mult = clampf(safe_mass, 0.5, 2.0)
+	_physical_inertia = clampf(_physical_inertia, 0.0, _inertia_cap)
+
+
+func get_physical_inertia() -> float:
+	return _physical_inertia
+
+
+func get_inertia_frac() -> float:
+	return clampf(_physical_inertia / maxf(1.0, _inertia_cap), 0.0, 1.0)
+
+
+func add_inertia_burst(amount: float, carry_sec: float = 0.65) -> float:
+	if is_nan(amount) or is_inf(amount):
+		return _physical_inertia
+	if amount > 0.0:
+		var mass_scale: float = clampf(0.85 + 0.15 * _inertia_mass_mult, 0.80, 1.35)
+		_physical_inertia = clampf(_physical_inertia + amount * mass_scale, 0.0, _inertia_cap)
+		if not is_nan(carry_sec) and not is_inf(carry_sec):
+			_inertia_carry_t = maxf(_inertia_carry_t, maxf(0.0, carry_sec))
+	else:
+		_physical_inertia = clampf(_physical_inertia + amount, 0.0, _inertia_cap)
+	_momentum_stride = clampf(get_inertia_frac(), 0.0, 1.0)
+	return _physical_inertia
+
+
+func step_physical_inertia(
+	move_dir: Vector2,
+	aim_dir: Vector2,
+	vel_len: float,
+	base_spd: float,
+	player_dt: float,
+	is_airborne: bool,
+	is_guarding: bool,
+	on_ice: bool,
+	is_downhill: bool
+) -> float:
+	var pdt: float = maxf(0.0, player_dt)
+	var spd_ratio: float = (vel_len / base_spd) if base_spd > 0.01 else 0.0
+	var m_len_sq: float = move_dir.length_squared()
+	var has_move: bool = (m_len_sq >= 0.0001)
+	var dot: float = 0.0
+	if has_move:
+		var m_norm: Vector2 = move_dir / sqrt(m_len_sq)
+		var a_len_sq: float = aim_dir.length_squared()
+		if a_len_sq >= 0.0001:
+			dot = clampf(m_norm.dot(aim_dir / sqrt(a_len_sq)), -1.0, 1.0)
+		else:
+			dot = 1.0
+
+	var unobs_min: float = float(BALANCE["momentum_unobstructed_speed_ratio"])
+	var back_min: float = float(BALANCE["strafe_dot_min"])
+	var fwd_min: float = float(BALANCE["forward_dot_min"])
+	var runup_delay: float = float(BALANCE["inertia_runup_delay_sec"])
+	var carry_grace: float = float(BALANCE["inertia_carry_grace_sec"])
+	var decay_rate: float = float(BALANCE["inertia_decay_rate"])
+
+	# Strictly ZERO gain while guarding, idle, wall-grinding, or backpedaling
+	var can_gain: bool = (
+		(not is_guarding)
+		and has_move
+		and (spd_ratio >= unobs_min)
+		and (dot >= back_min)
+	)
+
+	var gained: bool = false
+	if can_gain and not is_airborne:
+		if dot >= fwd_min:
+			_inertia_runup_t += pdt
+		else:
+			_inertia_runup_t = maxf(0.0, _inertia_runup_t - pdt * 2.5)
+
+		if on_ice and spd_ratio >= 0.55:
+			_physical_inertia = minf(_inertia_cap, _physical_inertia + float(BALANCE["inertia_ice_slide_rate"]) * pdt)
+			_inertia_carry_t = maxf(_inertia_carry_t, carry_grace)
+			gained = true
+		elif is_downhill and spd_ratio >= unobs_min:
+			_physical_inertia = minf(_inertia_cap, _physical_inertia + float(BALANCE["inertia_downhill_rate"]) * pdt)
+			_inertia_carry_t = maxf(_inertia_carry_t, carry_grace)
+			gained = true
+		elif dot >= fwd_min and _inertia_runup_t >= runup_delay:
+			_physical_inertia = minf(_inertia_cap, _physical_inertia + float(BALANCE["inertia_runup_rate"]) * pdt)
+			_inertia_carry_t = maxf(_inertia_carry_t, 0.35)
+			gained = true
+	else:
+		_inertia_runup_t = maxf(0.0, _inertia_runup_t - pdt * 2.5)
+
+	if not gained:
+		_inertia_carry_t = maxf(0.0, _inertia_carry_t - pdt)
+		if _inertia_carry_t <= 0.0:
+			var guard_mult: float = 1.5 if is_guarding else 1.0
+			_physical_inertia = maxf(0.0, _physical_inertia - decay_rate * guard_mult * pdt)
+
+	_momentum_stride = clampf(get_inertia_frac(), 0.0, 1.0)
+	return _physical_inertia
+
+
+func consume_physical_inertia(min_thresh: float = 30.0) -> Dictionary:
+	if _physical_inertia < min_thresh:
+		return {
+			"triggered": false,
+			"frac": get_inertia_frac(),
+			"raw_inertia": _physical_inertia,
+			"dmg_bonus": 0,
+			"kb_mult": 1.0,
+			"poise_mult": 1.0,
+			"force_bonus": 0,
+			"supercharged": false,
+		}
+	var raw: float = _physical_inertia
+	var frac: float = get_inertia_frac()
+	var supercharged: bool = (raw >= float(BALANCE["inertia_supercharge_thresh"]))
+	_physical_inertia = 0.0
+	_inertia_carry_t = 0.0
+	_inertia_runup_t = 0.0
+	_momentum_stride = 0.0
+	return {
+		"triggered": true,
+		"frac": frac,
+		"raw_inertia": raw,
+		"dmg_bonus": maxi(1, int(round(frac * 4.0 * _inertia_mass_mult))),
+		"kb_mult": lerpf(1.18, 1.48, frac) * lerpf(0.95, 1.12, clampf(_inertia_mass_mult - 0.85, 0.0, 0.5)),
+		"poise_mult": lerpf(1.25, 1.85, frac),
+		"force_bonus": (2 if supercharged else 1),
+		"supercharged": supercharged,
+	}
+
+
+# ------------------------------------------------------------------------------
 # 2. Cut-Plant Pivot & Momentum Transfer
 # ------------------------------------------------------------------------------
 
@@ -386,6 +546,9 @@ func consume_momentum_transfer(base_impulse: float) -> Dictionary:
 		var force_b: int = int(BALANCE["momentum_transfer_force_bonus"])
 		_cut_plant_window_t = 0.0
 		_momentum_stride = 0.0
+		_physical_inertia = 0.0
+		_inertia_carry_t = 0.0
+		_inertia_runup_t = 0.0
 		_momentum_transfer_cd = cd_sec
 
 		return {
@@ -796,4 +959,10 @@ func get_debug_state() -> Dictionary:
 		"parry_chain": _parry_chain,
 		"parry_chain_t": _parry_chain_t,
 		"next_parry_window": get_current_parry_window(),
+		"physical_inertia": _physical_inertia,
+		"inertia_cap": _inertia_cap,
+		"inertia_mass_mult": _inertia_mass_mult,
+		"inertia_frac": get_inertia_frac(),
+		"inertia_carry_t": _inertia_carry_t,
+		"inertia_runup_t": _inertia_runup_t,
 	}

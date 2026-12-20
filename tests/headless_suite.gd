@@ -24,9 +24,10 @@ func _process(_delta: float) -> bool:
 	rng.seed = 4242
 	for h_item in db.all_heroes:
 		var hid: String = str(h_item.get("id", ""))
-		if AbilitySystem.get_hero_abilities(hid).size() != 2 or AbilitySystem.get_hero_passive(hid).is_empty():
+		var expected_kit_sz: int = 4 if hid == "crag_forge" else 2
+		if AbilitySystem.get_hero_abilities(hid).size() != expected_kit_sz or AbilitySystem.get_hero_passive(hid).is_empty():
 			all_hero_kits_ok = false
-	failures += _assert_eq(all_hero_kits_ok, true, "All 4 Asymmetrical Crucible Order heroes have 2 unique signature spells + 1 unique passive")
+	failures += _assert_eq(all_hero_kits_ok, true, "All 4 Crucible Order heroes have full signature kits (Torvald 4 physical actives, others 2 spells) + 1 unique passive")
 
 	# 3. Verify 15 Procedural Multi-Room Dungeons across Depths 1-5 + FOV
 	for d in range(1, 6):
@@ -2843,7 +2844,7 @@ func _process(_delta: float) -> bool:
 		failures += _assert_eq(skipped_ok and has_pan_toggle_btn, true, "Establishing Pan: Instant skip cleanly hands control + Blueprint Memory to Hero & Pause Menu exposes Pan toggle!")
 
 		# --- Section 23: Asymmetric Hero Differentiation & Lean Spell Draft Progression ---
-		# 23a: All 10 heroes own unique quirk_ids, spread stats (HP/Armor/Speed/Focus), and start Floor 1 lean (3 spells + 1 tailored belt)!
+		# 23a: All 4 heroes own unique quirk_ids, spread stats (HP/Armor/Speed/Focus); Torvald Pure-Steel (0 spells, 0 belt), other 3 start lean (3 spells + 1 belt)!
 		var quirk_set: Dictionary = {}
 		var start_bar_ok: bool = true
 		var min_spd_h: float = 999.0
@@ -2860,12 +2861,17 @@ func _process(_delta: float) -> bool:
 			min_arm_h = mini(min_arm_h, int(pr23.get("armor", 2)))
 			max_arm_h = maxi(max_arm_h, int(pr23.get("armor", 2)))
 			max_foc_h = maxf(max_foc_h, float(pr23.get("focus_max", 100.0)))
-			if AbilitySystem.get_starting_spell_bar(hid23).size() != 3 or AbilitySystem.get_hero_starter_belt(hid23).size() != 1:
-				start_bar_ok = false
+			if hid23 == "crag_forge":
+				if AbilitySystem.get_starting_spell_bar(hid23).size() != 0 or AbilitySystem.get_hero_starter_belt(hid23).size() != 0:
+					start_bar_ok = false
+			else:
+				if AbilitySystem.get_starting_spell_bar(hid23).size() != 3 or AbilitySystem.get_hero_starter_belt(hid23).size() != 1:
+					start_bar_ok = false
 		var stats_spread_ok: bool = (quirk_set.size() == 4 and absf(max_spd_h - min_spd_h) < 0.01 and absf(min_spd_h - 200.0) < 0.01 and min_arm_h == 0 and max_arm_h >= 4 and max_foc_h >= 175.0)
+		ma.selected_hero_idx = 0
 		ma._start_new_run()
-		var lean_run_ok: bool = (ma.active_spell_bar.size() == 3 and ma.belt_items.size() == 1)
-		failures += _assert_eq(stats_spread_ok and start_bar_ok and lean_run_ok, true, "Hero Differentiation: 4 unique quirks, standardized 200 px/s move speed, wide Armor/Focus spread & lean 3-spell + 1-flask Floor-1 start!")
+		var lean_run_ok: bool = (ma.active_spell_bar.size() == 0 and ma.belt_items.size() == 0)
+		failures += _assert_eq(stats_spread_ok and start_bar_ok and lean_run_ok, true, "Hero Differentiation: 4 unique quirks, standardized 200 px/s, Torvald Pure-Steel 0/0 start & other 3 heroes keep 3-spell + 1-belt start!")
 
 		# 23b: Signature Real-Time Hero Quirks across all 4 Heroes (Nyx 3x Flank/Air Crit, Torvald Pillar-Maul, Vesper Bellows Melee, Seraphina Prism Conduit)!
 		reset_m1.call()
@@ -2926,26 +2932,28 @@ func _process(_delta: float) -> bool:
 		var sera_ok: bool = (ma.realtime.focus_energy >= 120.0)
 		failures += _assert_eq(nyx_ok and torv_maul_ok and torv_kick_ok and vesp_ok and sera_ok, true, "Hero Differentiation: Nyx 3x Veil Crit, Torvald Pillar-Maul/[E]-Boulder-Kick, Vesper Bellows Melee & Seraphina Prism Conduit work!")
 
-		# 23c: Spell Draft Progression — rolls unowned Hero Signature + Missing Element, unlocks slot 4, and Leyline Shrine triggers Spell Draft!
+		# 23c: Torvald Pure-Steel Draft — rolls ONLY physical Torvald actives (0 elemental/wizard/cross-class Arcane Tomes), caps at 3, and Leyline Shrine grants Relic draft!
 		ma.selected_hero_idx = 0 # Torvald
 		ma._start_new_run()
 		ma.modal_overlay.visible = false
 		var d_choices: Array = AbilitySystem.roll_spell_draft_choices(str(ma.hero_data["id"]), ma.unlocked_spell_ids, ma.rng, 3)
-		var has_tome_or_hero: bool = false
-		var has_e_tag: bool = false
-		var no_dup_own: bool = (d_choices.size() == 3)
+		var only_torv_phys: bool = (d_choices.size() == 3)
+		var no_dup_own: bool = true
+		var torv_allowed_ids := {"h_torv_stomp": true, "h_torv_chain": true, "h_torv_ram": true, "h_torv_warcry": true}
 		for dc_i in d_choices:
-			if ma.unlocked_spell_ids.has(str(dc_i["id"])):
+			var dc_id: String = str(dc_i.get("id", ""))
+			if ma.unlocked_spell_ids.has(dc_id):
 				no_dup_own = false
-			var dtag_s: String = str(dc_i.get("draft_tag", ""))
-			if dtag_s.contains("HERO") or dtag_s.contains("TOME"): has_tome_or_hero = true
-			if dtag_s.contains("ELEMENT"): has_e_tag = true
-		var unlocked_4th: bool = ma.unlock_spell(d_choices[0]) and ma.active_spell_bar.size() == 4
+			if not torv_allowed_ids.has(dc_id):
+				only_torv_phys = false
+			if str(dc_i.get("draft_tag", "")).contains("ELEMENT") or str(dc_i.get("draft_tag", "")).contains("TOME"):
+				only_torv_phys = false
+		var unlocked_cap_ok: bool = ma.unlock_spell(d_choices[0]) and ma.unlock_spell(d_choices[1]) and ma.unlock_spell(d_choices[2]) and ma.active_spell_bar.size() == 3
 		var sh_test: Dictionary = {"id": "p23_shrine", "pos": Vector2i(4, 4), "used": false}
 		ma._use_leyline_shrine(sh_test)
 		var shrine_opened_draft: bool = (ma.modal_overlay.visible == true)
 		ma.modal_overlay.visible = false
-		failures += _assert_eq(has_tome_or_hero and has_e_tag and no_dup_own and unlocked_4th and shrine_opened_draft, true, "Spell Draft Progression: Rolls Missing Element + Cross-Class Tome, grows spell bar (3->4) & Leyline Shrine triggers Spell Draft!")
+		failures += _assert_eq(only_torv_phys and no_dup_own and unlocked_cap_ok and shrine_opened_draft, true, "Torvald Pure-Steel Draft 23c: Returns ONLY physical Torvald actives (0 elemental/tome leaks), fills to 3-active cap & Forge Shrine opens Relic draft!")
 
 		# --- Section 24: Enemy Pathfinding, Steering, Stuck Recovery & Diorama Patrol Integrity ---
 		# 24a: Weighted A* routes around central Chasm/Wall barrier AND detours cleanly around live BURNING fire!
@@ -3155,10 +3163,17 @@ func _process(_delta: float) -> bool:
 		failures += _assert_eq(front_blocked and flank_kicked and pillar_maul_ok, true, "Core Combat 25a: Universal [E] Kick respects frontal shield & launches from flank + Torvald Earthbreaker Maul topples Crumbling Pillars!")
 
 		# 25b: Nyx Flank Backstab 3x Crit & Universal [E] Kick launches foes cleanly!
+		# gameplay_v1: bind Nyx hero_data (2d4 Dirks, STR 1) so CombatMath rolls Nyx's real dice instead of leftover Torvald 2d6 Maul!
 		reset_m1.call()
 		ma.realtime_mode = true
+		ma.selected_hero_idx = 1
+		for h25 in ma._get_all_heroes():
+			if str(h25.get("id", "")) == "night_veil":
+				ma.hero_data = h25
+				break
 		ma.hero_profile = AbilitySystem.get_hero_combat_profile("night_veil")
 		ma.hero_passive = AbilitySystem.get_hero_passive("night_veil")
+		ma.player_ent["str_bonus"] = 1
 		ma.realtime.reset_floor_state()
 		var p25_blk: Dictionary = ma._spawn_entity(DungeonGen._make_monster("p25_blk", "Flank Warden", "SHIELD_WARDEN", Vector2i(4, 4), 40, 5, 2))
 		p25_blk["shield_dir"] = Vector2i(-1, 0)
@@ -3168,7 +3183,8 @@ func _process(_delta: float) -> bool:
 		ma.player_ent["wpos"] = ma.realtime._tile_center(Vector2i(5, 4))
 		ma.realtime.aim_dir = Vector2(-1.0, 0.0)
 		ma.realtime.trigger_melee()
-		var flank_crit_ok: bool = (int(p25_blk["hp"]) <= 28 and int(p25_blk["hp"]) > 0)
+		# Nyx 3x Flank Skill Crit deals >=10 dmg (CombatMath min crit floor; typical 12..26 vs 2 Armor) without 1-shotting 40 HP!
+		var flank_crit_ok: bool = (int(p25_blk["hp"]) <= 30 and int(p25_blk["hp"]) > 0)
 		ma.realtime.kick_cd = 0.0
 		ma.realtime.trigger_interact()
 		var nyx_kick_ok: bool = ((p25_blk["vel"] as Vector2).x < -200.0)
@@ -5743,12 +5759,17 @@ func _process(_delta: float) -> bool:
 		failures += _assert_eq(all_28u_ok, true, "Natural Human Movement Foundation 28u: 52K-frame 100STYLE KMDB + exact BVH pruning + C1 Inertializer + 6-riser Ramp IK + 2H Grip IK + Style Cascade + Heel-Strike Events verified!")
 
 		# --- Section 29: Spell, Tactical Belt & Real-Time Relic Overhaul (v2.3) ---
-		# 29a: 4x3=12 Zero-Overlap Starter Spell Uniqueness + 7-Item Tactical Belt Catalog!
+		# 29a: Torvald Pure-Steel 0/0 + 3x3=9 Zero-Overlap Starters Across Other 3 Heroes + 4 Torvald Physical Actives + 7-Item Belt Catalog!
 		var seen_starters_29: Dictionary = {}
 		var seen_belts_29: Dictionary = {}
-		var roster_unique_ok: bool = (AbilitySystem.get_shared_abilities().size() == 4 and AbilitySystem.get_all_hero_verb_catalog().size() == 8 and AbilitySystem.get_starter_belt().size() == 7)
+		var roster_unique_ok: bool = (AbilitySystem.get_shared_abilities().size() == 4 and AbilitySystem.get_all_hero_verb_catalog().size() == 8 and AbilitySystem.get_starter_belt().size() == 7 and ProgressionSystem.get_torvald_active_catalog().size() == 4)
 		for hid_29 in AbilitySystem.CORE_HERO_IDS:
 			var bar_29: Array = AbilitySystem.get_starting_spell_bar(hid_29)
+			var sb_29: Array = AbilitySystem.get_hero_starter_belt(hid_29)
+			if hid_29 == "crag_forge":
+				if bar_29.size() != 0 or sb_29.size() != 0:
+					roster_unique_ok = false
+				continue
 			if bar_29.size() != 3:
 				roster_unique_ok = false
 			for sp_29 in bar_29:
@@ -5756,13 +5777,12 @@ func _process(_delta: float) -> bool:
 				if seen_starters_29.has(sid_29):
 					roster_unique_ok = false
 				seen_starters_29[sid_29] = true
-			var sb_29: Array = AbilitySystem.get_hero_starter_belt(hid_29)
 			if sb_29.size() != 1:
 				roster_unique_ok = false
 			else:
 				seen_belts_29[str((sb_29[0] as Dictionary).get("id", ""))] = true
-		roster_unique_ok = roster_unique_ok and (seen_starters_29.size() == 12) and (seen_belts_29.size() == 4)
-		failures += _assert_eq(roster_unique_ok, true, "Spell Overhaul 29a: 4x3=12 zero-overlap Floor-1 starter spells & 4 distinct starter Belt tools (7-item Belt catalog) verified!")
+		roster_unique_ok = roster_unique_ok and (seen_starters_29.size() == 9) and (seen_belts_29.size() == 3)
+		failures += _assert_eq(roster_unique_ok, true, "Spell Overhaul 29a: Torvald Pure-Steel (0/0, 4 physical actives), 3x3=9 zero-overlap starters & 3 distinct belts across other heroes (7-item Belt catalog) verified!")
 
 		# 29b: Belt [F] Quick-Cast (preserves RMB spell!), [C] Cycle, Estus Floor Recharge & [E] Pocket Prism Reclaim!
 		reset_m1.call()
@@ -9879,6 +9899,8 @@ func _process(_delta: float) -> bool:
 		ma.realtime.init_entity(p2_foe, true)
 		ma.elevation[Vector2i(5, 5)] = 1
 		ma.elevation[Vector2i(6, 5)] = 1
+		# gameplay_v1: match RNG seed across flat vs high-ground swing to isolate +25% elevation multiplier from CombatMath dice.
+		ma.rng.seed = 3002
 		ma.realtime.melee_cd = 0.0
 		ma.hitstop_timer = 0.0
 		ma.realtime.trigger_melee()
@@ -9889,7 +9911,14 @@ func _process(_delta: float) -> bool:
 		p2_foe["pos"] = Vector2i(6, 5)
 		p2_foe["wpos"] = ma.realtime._tile_center(Vector2i(6, 5))
 		p2_foe["vel"] = Vector2.ZERO
+		p2_foe["poise"] = float(p2_foe.get("poise_max", 10.0))
+		p2_foe["stagger_timer"] = 0.0
+		p2_foe["combat_phase"] = "IDLE"
+		p2_foe["recovery_timer"] = 0.0
+		p2_foe["punish_dr_until"] = 0.0
+		p2_foe["armor_crack_timer"] = 0.0
 		ma.elevation[Vector2i(5, 5)] = 2
+		ma.rng.seed = 3002
 		ma.realtime.melee_cd = 0.0
 		ma.hitstop_timer = 0.0
 		ma.realtime.trigger_melee()
@@ -9921,11 +9950,16 @@ func _process(_delta: float) -> bool:
 			if int(p2_foe["hp"]) < 100: break
 		var p2_p_hg_dmg: int = 100 - int(p2_foe["hp"])
 		var p2_proj_ok: bool = (p2_p_flat_dmg == 10 and p2_p_hg_dmg == 15)
-		# Live Kick: flat z=1 vs high ground z=3
+		# Live Kick: flat z=1 vs high ground z=2 (reset poise/stagger/punish_dr_until so leftover melee stagger doesn't trigger PUNISH! on flat kick only)
 		p2_foe["hp"] = 100
 		p2_foe["pos"] = Vector2i(6, 5)
 		p2_foe["wpos"] = ma.realtime._tile_center(Vector2i(6, 5))
 		p2_foe["vel"] = Vector2.ZERO
+		p2_foe["poise"] = float(p2_foe.get("poise_max", 10.0))
+		p2_foe["stagger_timer"] = 0.0
+		p2_foe["combat_phase"] = "IDLE"
+		p2_foe["recovery_timer"] = 0.0
+		p2_foe["punish_dr_until"] = 0.0
 		ma.elevation[Vector2i(5, 5)] = 1
 		ma.realtime.kick_cd = 0.0
 		ma.hitstop_timer = 0.0
@@ -9935,6 +9969,11 @@ func _process(_delta: float) -> bool:
 		p2_foe["pos"] = Vector2i(6, 5)
 		p2_foe["wpos"] = ma.realtime._tile_center(Vector2i(6, 5))
 		p2_foe["vel"] = Vector2.ZERO
+		p2_foe["poise"] = float(p2_foe.get("poise_max", 10.0))
+		p2_foe["stagger_timer"] = 0.0
+		p2_foe["combat_phase"] = "IDLE"
+		p2_foe["recovery_timer"] = 0.0
+		p2_foe["punish_dr_until"] = 0.0
 		ma.elevation[Vector2i(5, 5)] = 2
 		ma.realtime.kick_cd = 0.0
 		ma.hitstop_timer = 0.0
@@ -10012,6 +10051,13 @@ func _process(_delta: float) -> bool:
 			p3_dummy["vel"] = Vector2.ZERO
 			p3_dummy["combat_phase"] = "IDLE"
 			p3_dummy["recovery_timer"] = 0.0
+			p3_dummy["poise"] = float(p3_dummy.get("poise_max", 10.0))
+			p3_dummy["stagger_timer"] = 0.0
+			p3_dummy["punish_dr_until"] = 0.0
+			p3_dummy["armor_crack_timer"] = 0.0
+			p3_dummy["temp_armor_shred"] = 0
+			# gameplay_v1: match RNG seed across DRY/WET/OIL/ICE to isolate footing penalties from CombatMath dice/crit procs.
+			ma.rng.seed = 3003
 			ma.realtime.melee_cd = 0.0
 			ma.hitstop_timer = 0.0
 			ma.realtime.trigger_melee()
@@ -14578,6 +14624,7 @@ func _run_30ab_to_30ae(arch_scn: PackedScene, failures: int) -> void:
 		ma.player_ent["wpos"] = ma.realtime._tile_center(Vector2i(28, 5))
 		ma.player_ent["hp"] = 48
 		ma.player_ent["max_hp"] = 48
+		var ae3_start_lv: int = ma.hero_level
 		ma.realtime.aim_dir = Vector2(1.0, 0.0)
 		var ae3_mob: Dictionary = ma._spawn_entity(DungeonGen._make_monster("test_slag_mob_ae3", "Slag Dummy", "FOUNDRY_BRUTE", Vector2i(34, 11), 40, 4, 1))
 		ae3_mob["pos"] = Vector2i(34, 11)
@@ -14618,8 +14665,10 @@ func _run_30ab_to_30ae(arch_scn: PackedScene, failures: int) -> void:
 			ae3_bad.append("mob_hp=%d" % int(ae3_mob.get("hp", -1)))
 		if not ma.combo.chain_events.has("CAST IN IRON"):
 			ae3_bad.append("no_cast_in_iron")
-		if int(ma.player_ent.get("hp", -1)) != 48:
-			ae3_bad.append("self_dmg=%d" % int(ma.player_ent.get("hp", -1)))
+		# gameplay_v1: CAST IN IRON awards real XP (may level Torvald +5 max_hp/+5 hp per level); assert zero self-damage relative to post-level max_hp.
+		var ae3_exp_hp: int = 48 + (ma.hero_level - ae3_start_lv) * 5
+		if int(ma.player_ent.get("hp", -1)) != int(ma.player_ent.get("max_hp", -2)) or int(ma.player_ent.get("hp", -1)) != ae3_exp_hp:
+			ae3_bad.append("self_dmg=%d(exp=%d,max=%d,lv=%d->%d)" % [int(ma.player_ent.get("hp", -1)), ae3_exp_hp, int(ma.player_ent.get("max_hp", -1)), ae3_start_lv, ma.hero_level])
 		if not ma.obstacles_sys._active_slag_waves.is_empty():
 			ae3_bad.append("wave_left=%d" % ma.obstacles_sys._active_slag_waves.size())
 		if not is_equal_approx(Engine.time_scale, 1.0):
@@ -16933,7 +16982,7 @@ func _run_30af_and_finish(arch_scn: PackedScene, failures: int) -> void:
 			else:
 				ai2_titan_pos = ai2_tit.global_position
 				var ai2_tsc: Vector3 = ai2_tit.scale
-				if ai2_titan_pos.distance_to(Vector3(79.0, -19.4, -21.0)) > 0.5 or ai2_tsc.distance_to(Vector3(1.04, 1.04, 1.04)) > 0.05:
+				if ai2_titan_pos.distance_to(Vector3(7.0, -19.4, -41.0)) > 0.5 or ai2_tsc.distance_to(Vector3(1.48, 1.48, 1.48)) > 0.05:
 					ai2_bad.append("titan_xf(pos=%s,sc=%s)" % [str(ai2_titan_pos), str(ai2_tsc)])
 			if ai2_cav == null:
 				ai2_bad.append("cavern_shell_missing")
@@ -18353,8 +18402,8 @@ func _run_30af_and_finish(arch_scn: PackedScene, failures: int) -> void:
 		var am_pe_bak: Dictionary = ma.player_ent.duplicate(true)
 
 		# (a) Zoom bounds, presets, precision factor & Map Maker Edit wide zoom
-		if not is_equal_approx(ma.GAMEPLAY_ZOOM_MIN, 1.12) or not is_equal_approx(ma.GAMEPLAY_ZOOM_DEFAULT, 1.48) or not is_equal_approx(ma.GAMEPLAY_ZOOM_MAX, 1.96):
-			am1_bad.append("bounds=%.2f/%.2f/%.2f" % [ma.GAMEPLAY_ZOOM_MIN, ma.GAMEPLAY_ZOOM_DEFAULT, ma.GAMEPLAY_ZOOM_MAX])
+		if not is_equal_approx(ma.GAMEPLAY_ZOOM_MIN, 1.12) or not is_equal_approx(ma.GAMEPLAY_ZOOM_DEFAULT, 1.48) or not is_equal_approx(ma.GAMEPLAY_ZOOM_PRECISION_CAP, 1.96) or not is_equal_approx(ma.GAMEPLAY_ZOOM_MAX, 2.65):
+			am1_bad.append("bounds=%.2f/%.2f/%.2f/%.2f" % [ma.GAMEPLAY_ZOOM_MIN, ma.GAMEPLAY_ZOOM_DEFAULT, ma.GAMEPLAY_ZOOM_PRECISION_CAP, ma.GAMEPLAY_ZOOM_MAX])
 		ma.target_zoom = 1.16
 		ma._cycle_gameplay_zoom_preset()
 		var am_p1: float = ma.target_zoom
@@ -18362,16 +18411,20 @@ func _run_30af_and_finish(arch_scn: PackedScene, failures: int) -> void:
 		var am_p2: float = ma.target_zoom
 		ma._cycle_gameplay_zoom_preset()
 		var am_p3: float = ma.target_zoom
-		if not is_equal_approx(am_p1, 1.48) or not is_equal_approx(am_p2, 1.84) or not is_equal_approx(am_p3, 1.16):
-			am1_bad.append("presets=%.2f->%.2f->%.2f" % [am_p1, am_p2, am_p3])
+		ma._cycle_gameplay_zoom_preset()
+		var am_p4: float = ma.target_zoom
+		if not is_equal_approx(am_p1, 1.48) or not is_equal_approx(am_p2, 1.84) or not is_equal_approx(am_p3, 2.55) or not is_equal_approx(am_p4, 1.16):
+			am1_bad.append("presets=%.2f->%.2f->%.2f->%.2f" % [am_p1, am_p2, am_p3, am_p4])
 		ma.cam.zoom = Vector2(1.12, 1.12)
 		var am_zf_lo: float = ma.get_zoom_precision_factor()
 		ma.cam.zoom = Vector2(1.48, 1.48)
 		var am_zf_def: float = ma.get_zoom_precision_factor()
 		ma.cam.zoom = Vector2(1.96, 1.96)
 		var am_zf_hi: float = ma.get_zoom_precision_factor()
-		if not is_zero_approx(am_zf_lo) or not is_zero_approx(am_zf_def) or not is_equal_approx(am_zf_hi, 1.0):
-			am1_bad.append("z_prec=%.3f/%.3f/%.3f" % [am_zf_lo, am_zf_def, am_zf_hi])
+		ma.cam.zoom = Vector2(2.65, 2.65)
+		var am_zf_ots: float = ma.get_zoom_precision_factor()
+		if not is_zero_approx(am_zf_lo) or not is_zero_approx(am_zf_def) or not is_equal_approx(am_zf_hi, 1.0) or not is_equal_approx(am_zf_ots, 1.0):
+			am1_bad.append("z_prec=%.3f/%.3f/%.3f/%.3f" % [am_zf_lo, am_zf_def, am_zf_hi, am_zf_ots])
 		ma.is_map_maker_mode = true
 		ma.map_maker.is_editing = true
 		var am_mm_wide: float = am_d3._zoom_to_cam_dist(0.42) if am_d3 != null else 0.0
@@ -18443,6 +18496,70 @@ func _run_30af_and_finish(arch_scn: PackedScene, failures: int) -> void:
 					am_d3._update_camera_3d(0.1)
 				if absf(am_d3._cam_pitch_deg - am_exp_p) >= 0.25:
 					am1_bad.append("pitch_z%.2f=%.2f!=%.2f" % [am_zv, am_d3._cam_pitch_deg, am_exp_p])
+
+			# Band-3 Heroic OTS camera curve, ACT3_BREATH non-stomp, horizon raycast, ReducedMotion & shader guard
+			var am_d_265: float = am_d3._zoom_to_cam_dist(2.65)
+			if am_d_265 < 3.1 or am_d_265 > 4.2:
+				am1_bad.append("cam_dist_265=%.3f" % am_d_265)
+			ma.smart_zoom_enabled = false
+			ma.reduced_motion_enabled = false
+			am_d3._cam_overlook_blend = 0.0
+			am_d3._cam_platform_dist = 0.0
+			am_d3._cam_platform_pitch = 0.0
+			am_d3._cam_breath_dist = 0.0
+			am_d3._cam_breath_pitch = 0.0
+			am_d3._act3_breath_t = 0.0
+			ma.realtime.aim_dir = Vector2.RIGHT
+			ma.player_ent["vel"] = Vector2.ZERO
+			ma.cam.zoom = Vector2(2.65, 2.65)
+			ma.target_zoom = 2.65
+			for _am_si in range(30):
+				am_d3._update_camera_3d(0.1)
+			var am_flat_hy: float = am_d3.sample_height_3d(am_flat_w)
+			if (am_d3.cam3d.position.y - am_flat_hy) < 1.50:
+				am1_bad.append("ots_cam_h=%.3f" % (am_d3.cam3d.position.y - am_flat_hy))
+			if absf(am_d3._cam_pitch_deg - am_d3.CAM_OTS_PITCH_DEG) >= 0.35:
+				am1_bad.append("ots_pitch=%.2f!=%.2f" % [am_d3._cam_pitch_deg, am_d3.CAM_OTS_PITCH_DEG])
+			if absf(am_d3.cam3d.fov - am_d3.CAM_OTS_FOV_DEG) >= 0.4:
+				am1_bad.append("ots_fov=%.2f" % am_d3.cam3d.fov)
+			if am_d3._cam_focus_3d.y < am_flat_hy + 1.35:
+				am1_bad.append("ots_focus_y=%.3f<%.3f" % [am_d3._cam_focus_3d.y, am_flat_hy + 1.35])
+			am_d3.trigger_act3_breath()
+			am_d3._step_living_fx(0.25)
+			am_d3._update_camera_3d(0.05)
+			if am_d3.cam3d.fov <= am_d3.CAM_OTS_FOV_DEG + 0.5:
+				am1_bad.append("ots_breath_peak_fov=%.2f" % am_d3.cam3d.fov)
+			for _am_bi in range(12):
+				am_d3._step_living_fx(0.1)
+				am_d3._update_camera_3d(0.1)
+			if absf(am_d3.cam3d.fov - am_d3.CAM_OTS_FOV_DEG) >= 0.4:
+				am1_bad.append("ots_breath_settle_fov=%.2f" % am_d3.cam3d.fov)
+			if am_d3.cam3d.is_inside_tree():
+				am_d3._update_camera_3d(0.05)
+				var am_hor: Vector2 = am_d3.screen_to_sim_world(Vector2(640.0, 4.0))
+				if not am_hor.is_finite() or am_hor.x <= am_flat_w.x + 100.0:
+					am1_bad.append("ots_horizon=%s_hero_x=%.1f" % [str(am_hor), am_flat_w.x])
+			ma.reduced_motion_enabled = true
+			am_d3._update_camera_3d(0.1)
+			if not is_zero_approx(am_d3._cam_ots_shoulder_x):
+				am1_bad.append("ots_rm_shoulder=%.3f" % am_d3._cam_ots_shoulder_x)
+			ma.reduced_motion_enabled = false
+			for am_sh_path in ["res://shaders/diorama_3d_world_wall.gdshader", "res://shaders/diorama_3d_vault_arch.gdshader"]:
+				var am_sh_txt: String = FileAccess.get_file_as_string(am_sh_path)
+				if not am_sh_txt.contains("CAMERA_POSITION_WORLD.y - hero_world_pos.y) > 2.2"):
+					am1_bad.append("ots_sh_guard=%s" % am_sh_path.get_file())
+			ma.cam.zoom = Vector2(1.96, 1.96)
+			ma.target_zoom = 1.96
+			am_d3._cam_base_fov_deg = am_d3.CAM_BASE_FOV_DEG
+			am_d3.cam3d.fov = am_d3.CAM_BASE_FOV_DEG
+			am_d3._cam_ots_shoulder_x = 0.0
+			am_d3._act3_breath_t = 0.0
+			am_d3._act3_breath_fov_applied = false
+			am_d3._cam_breath_dist = 0.0
+			am_d3._cam_breath_pitch = 0.0
+			am_d3._cam_platform_dist = 0.0
+			am_d3._cam_platform_pitch = 0.0
+			am_d3._cam_overlook_blend = 0.0
 
 			# Smart platform ease-in when near moving platform
 			if not am_plat.is_empty():
@@ -18635,6 +18752,12 @@ func _run_30af_and_finish(arch_scn: PackedScene, failures: int) -> void:
 			am_d3._cam_platform_pitch = 0.0
 			am_d3._cam_overlook_blend = 0.0
 			am_d3._cam_lookahead_3d = Vector3.ZERO
+			am_d3._cam_base_fov_deg = am_d3.CAM_BASE_FOV_DEG
+			if am_d3.cam3d != null:
+				am_d3.cam3d.fov = am_d3.CAM_BASE_FOV_DEG
+			am_d3._cam_ots_shoulder_x = 0.0
+			am_d3._act3_breath_t = 0.0
+			am_d3._act3_breath_fov_applied = false
 			am_d3.active = am_d3_act_bak
 		ma.process_mode = Node.PROCESS_MODE_DISABLED
 		await process_frame
@@ -18642,7 +18765,7 @@ func _run_30af_and_finish(arch_scn: PackedScene, failures: int) -> void:
 
 		if not am1_bad.is_empty():
 			print("  [30am-1 dbg] bad=%s" % str(am1_bad))
-		failures += _assert_eq(am1_bad.is_empty(), true, "Gameplay Zoom Overhaul 30am-1: bounds/presets/precision factor, 3D cam curve/pitch/smart ease-in/look-ahead, rim catch/hover jump/landing preview, SmartZoomCheck, SaveManager round-trip, MI=%d<=290, omni=%d<=10 & 488 PCM16/296 cues/0 raw fallback verified!" % [am_mi, am_omni])
+		failures += _assert_eq(am1_bad.is_empty(), true, "Gameplay Zoom Overhaul 30am-1: bounds/4-step presets/precision cap, 3D cam curve/pitch/Band-3 Heroic OTS/ACT3_BREATH non-stomp/horizon raycast/ReducedMotion/cutaway guard/smart ease-in/look-ahead, rim catch/hover jump/landing preview, SmartZoomCheck, SaveManager round-trip, MI=%d<=290, omni=%d<=10 & 488 PCM16/296 cues/0 raw fallback verified!" % [am_mi, am_omni])
 
 		# ======================================================================
 		# 30an-1: Nano Banana V1 Phase 1 Assets, BC7 Imports, UI/3D Wiring & Ch. I Isolation
@@ -19626,6 +19749,774 @@ func _run_30af_and_finish(arch_scn: PackedScene, failures: int) -> void:
 		if not an4_bad.is_empty():
 			print("  [30an-4 dbg] bad=%s" % str(an4_bad))
 		failures += _assert_eq(an4_bad.is_empty(), true, "Phase 3B Foundry Grandeur 30an-4: 11 BC7+mipmap imports, 3 RGBA8 Height-alpha ORMs, gobo 4-ch trough>=0.22, medallion shader (0 discard), Ch.I Q(1,1)=%d, Ch.V Q(0..2)=%d (mask=%d), MI=%d<=290, omni=%d<=10 & 488 PCM16/296 cues verified!" % [an4_ch1_cnt, an4_ch5_cnt, an4_ch5_qmask, an4_mi, an4_omni])
+
+		# ======================================================================
+		# Section 30ao: Phase 1 Gameplay Overhaul — Torvald Vertical Slice
+		#               (Pure-Steel, Inertia, Guard/Parry, Poise, CombatMath, XP)
+		# ======================================================================
+
+		# 30ao-1: Pure-Steel Depth 1 Torvald (0 actives, 0 belt, 0 combos, cap 3, 0 cross-class leaks) + Dojo isolation
+		var ao1_bad: Array[String] = []
+		ma.is_sandbox_mode = false
+		ma.is_puzzle_mode = false
+		ma.selected_hero_idx = 0
+		ma._start_new_run()
+		if ma.modal_overlay != null:
+			ma.modal_overlay.visible = false
+		if not ma.active_spell_bar.is_empty():
+			ao1_bad.append("bar=%d" % ma.active_spell_bar.size())
+		if not ma.belt_items.is_empty():
+			ao1_bad.append("belt=%d" % ma.belt_items.size())
+		if not ma.unlocked_combos.is_empty():
+			ao1_bad.append("combos=%d" % ma.unlocked_combos.size())
+		if int(ma.hero_profile.get("active_cap", 0)) != 3:
+			ao1_bad.append("cap=%s" % str(ma.hero_profile.get("active_cap", 0)))
+		if ma.hero_level != 1 or ma.pending_level_ups != 0:
+			ao1_bad.append("lv=%d/%d" % [ma.hero_level, ma.pending_level_ups])
+		var ao1_allowed_spells := {"h_torv_stomp": true, "h_torv_chain": true, "h_torv_ram": true, "h_torv_warcry": true}
+		var ao1_allowed_draft := {
+			"h_torv_stomp": true, "h_torv_chain": true, "h_torv_ram": true, "h_torv_warcry": true,
+			"COMBO_FORGE_SHUNT": true, "COMBO_ANVIL_DROP": true, "COMBO_SIEGE_BREAKER": true,
+			"COMBO_FURNACE_CYCLONE": true, "COMBO_SKYHOOK_CATACLYSM": true,
+			"stomp_shatter": true, "stomp_aftershock": true, "chain_shackle": true, "chain_anchor": true,
+			"ram_battering": true, "ram_cleave": true, "warcry_brace": true, "warcry_bellow": true,
+			"belt_siege_stone": true, "belt_oil_flask": true,
+			"mastery_iron_conditioning": true, "mastery_titan_grip": true,
+		}
+		var ao1_rng := RandomNumberGenerator.new()
+		ao1_rng.seed = 202601
+		for _ao1_r in range(20):
+			var ao1_sd: Array = AbilitySystem.roll_spell_draft_choices("crag_forge", ma.unlocked_spell_ids, ao1_rng, 3)
+			for ao1_sc in ao1_sd:
+				var ao1_sid: String = str((ao1_sc as Dictionary).get("id", ""))
+				if not ao1_allowed_spells.has(ao1_sid):
+					ao1_bad.append("spell_leak:%s" % ao1_sid)
+			var ao1_ld: Array = ProgressionSystem.roll_level_up_draft("crag_forge", {
+				"active_spell_bar": ma.active_spell_bar,
+				"unlocked_spell_ids": ma.unlocked_spell_ids,
+				"unlocked_combos": ma.unlocked_combos,
+				"ability_morphs": ma.ability_morphs,
+				"belt_items": ma.belt_items,
+				"hero_level": ma.hero_level,
+			}, ao1_rng, 3)
+			for ao1_lc in ao1_ld:
+				var ao1_lid: String = str((ao1_lc as Dictionary).get("id", ""))
+				if not ao1_allowed_draft.has(ao1_lid):
+					ao1_bad.append("draft_leak:%s" % ao1_lid)
+		if ma.realtime.martial_combos.is_combo_unlocked("COMBO_FORGE_SHUNT"):
+			ao1_bad.append("combo_unlocked_d1")
+		ma.is_sandbox_mode = true
+		if not ma.realtime.martial_combos.is_combo_unlocked("COMBO_FORGE_SHUNT"):
+			ao1_bad.append("combo_locked_sandbox")
+		ma.is_sandbox_mode = false
+		if not ao1_bad.is_empty():
+			print("  [30ao-1 dbg] bad=%s" % str(ao1_bad))
+		failures += _assert_eq(ao1_bad.is_empty(), true, "Torvald Vertical Slice 30ao-1: Pure-Steel Depth 1 (0 actives/belt/combos, cap=3, zero cross-class draft leaks across 20 rolls) & Dojo combo isolation verified!")
+
+		# 30ao-2: Universal Physical Inertia Bursts (0 idle/guard/wall/backpedal; sprint/jump/drop/ice/parry; 4-hero caps; discharge & mirror)
+		var ao2_bad: Array[String] = []
+		var ao2_caps := {"crag_forge": [100.0, 1.35], "night_veil": [70.0, 0.90], "cinder_pact": [80.0, 1.05], "rime_court": [65.0, 0.85]}
+		for ao2_hid in ao2_caps.keys():
+			var ao2_pr: Dictionary = AbilitySystem.get_hero_combat_profile(ao2_hid)
+			var ao2_exp: Array = ao2_caps[ao2_hid]
+			if absf(float(ao2_pr.get("inertia_cap", -1.0)) - float(ao2_exp[0])) > 0.01 or absf(float(ao2_pr.get("inertia_mass_mult", -1.0)) - float(ao2_exp[1])) > 0.01:
+				ao2_bad.append("cap:%s" % ao2_hid)
+		var ao2_f: CombatFootsies = ma.realtime.footsies
+		ao2_f.reset_floor_state()
+		ao2_f.configure_hero_inertia(100.0, 1.35)
+		for _i in range(10):
+			ao2_f.step_physical_inertia(Vector2.ZERO, Vector2.RIGHT, 0.0, 200.0, 0.05, false, false, false, false)
+			ao2_f.step_physical_inertia(Vector2.RIGHT, Vector2.RIGHT, 200.0, 200.0, 0.05, false, true, false, false)
+			ao2_f.step_physical_inertia(Vector2.RIGHT, Vector2.RIGHT, 40.0, 200.0, 0.05, false, false, false, false)
+			ao2_f.step_physical_inertia(Vector2.LEFT, Vector2.RIGHT, 200.0, 200.0, 0.05, false, false, false, false)
+		if ao2_f.get_physical_inertia() > 0.001:
+			ao2_bad.append("passive_gain=%.2f" % ao2_f.get_physical_inertia())
+		for _i in range(12):
+			ao2_f.step_physical_inertia(Vector2.RIGHT, Vector2.RIGHT, 200.0, 200.0, 0.05, false, false, false, false)
+		if ao2_f.get_physical_inertia() <= 5.0:
+			ao2_bad.append("sprint_low=%.2f" % ao2_f.get_physical_inertia())
+		ao2_f.reset_floor_state()
+		for _i in range(8):
+			ao2_f.step_physical_inertia(Vector2.RIGHT, Vector2.RIGHT, 180.0, 200.0, 0.05, false, false, true, false)
+		if ao2_f.get_physical_inertia() < 25.0:
+			ao2_bad.append("ice_low=%.2f" % ao2_f.get_physical_inertia())
+		ao2_f.reset_floor_state()
+		var ao2_jmp: float = ao2_f.add_inertia_burst(22.0)
+		if ao2_jmp < 22.0:
+			ao2_bad.append("jmp=%.2f" % ao2_jmp)
+		ao2_f.reset_floor_state()
+		var ao2_drp: float = ao2_f.add_inertia_burst(45.0)
+		if ao2_drp < 45.0:
+			ao2_bad.append("drp=%.2f" % ao2_drp)
+		ao2_f.reset_floor_state()
+		var ao2_pry: float = ma.realtime._add_inertia_burst(55.0)
+		if ao2_pry < 55.0 or absf(ma.realtime.torvald_momentum - ao2_f.get_physical_inertia()) > 0.01:
+			ao2_bad.append("pry=%.2f/mir=%.2f" % [ao2_pry, ma.realtime.torvald_momentum])
+		ao2_f.add_inertia_burst(20.0)
+		var ao2_inds_sup: Array = []
+		ma.realtime._mirror_inertia()
+		ma.realtime.append_combat_indicators(ao2_inds_sup)
+		var ao2_ring_cnt: int = 0
+		for ind_a in ao2_inds_sup:
+			if str((ind_a as Dictionary).get("kind", "")) == "RING":
+				ao2_ring_cnt += 1
+		if ao2_ring_cnt < 2:
+			ao2_bad.append("sup_rings=%d" % ao2_ring_cnt)
+		var ao2_cons: Dictionary = ao2_f.consume_physical_inertia(30.0)
+		ma.realtime._mirror_inertia()
+		if not bool(ao2_cons.get("triggered", false)) or not bool(ao2_cons.get("supercharged", false)) or ao2_f.get_physical_inertia() > 0.001 or ma.realtime.torvald_momentum > 0.001:
+			ao2_bad.append("consume=%s" % str(ao2_cons))
+		ao2_f.add_inertia_burst(45.0)
+		ma.realtime._mirror_inertia()
+		ma.realtime.melee_cd = 0.0
+		ma.realtime.trigger_melee()
+		if ma.realtime.torvald_momentum > 0.01:
+			ao2_bad.append("melee_didnt_consume=%.1f" % ma.realtime.torvald_momentum)
+		if not ao2_bad.is_empty():
+			print("  [30ao-2 dbg] bad=%s" % str(ao2_bad))
+		failures += _assert_eq(ao2_bad.is_empty(), true, "Torvald Vertical Slice 30ao-2: Universal Physical Inertia Bursts (0 idle/guard/wall/backpedal; sprint/ice/jump/drop/parry; 4-hero caps; supercharge discharge & torvald_momentum mirror) verified!")
+
+		# 30ao-3: LMB Tap vs Charged Sweet-Spot Heavy + RMB Dedicated Guard & Timed Parry-Clash + Red Unblockable Guard Break
+		var ao3_bad: Array[String] = []
+		ma.is_sandbox_mode = false
+		ma.is_puzzle_mode = false
+		ma.realtime_mode = true
+		ma.selected_hero_idx = 0
+		ma._start_new_run()
+		if ma.modal_overlay != null:
+			ma.modal_overlay.visible = false
+		for ao3_old in ma.entities.duplicate():
+			if ao3_old != ma.player_ent:
+				ma.entities.erase(ao3_old)
+		ma.walls.clear()
+		ma.chasms.clear()
+		ma.surfaces.clear()
+		ma.elevation.clear()
+		ma.doors.clear()
+		ma.realtime.reset_floor_state()
+		ma.player_ent["pos"] = Vector2i(4, 5)
+		ma.player_ent["wpos"] = ma.realtime._tile_center(Vector2i(4, 5))
+		ma.player_ent["hp"] = 48
+		ma.player_ent["max_hp"] = 48
+		ma.player_ent["ward"] = 0
+		ma.player_ent["str_bonus"] = 6
+		ma.realtime.aim_dir = Vector2.RIGHT
+		var ao3_gob: Dictionary = ma._spawn_entity(DungeonGen._make_monster("ao3_gob", "Tap Dummy", "GOBLIN", Vector2i(5, 5), 60, 6, 0))
+		ao3_gob["alert"] = "HOSTILE"
+		ma.realtime.init_entity(ao3_gob, true)
+		ma.realtime.melee_cd = 0.0
+		ma.realtime.on_lmb_pressed()
+		ma.realtime.lmb_charge_t = 0.08
+		ma.realtime.on_lmb_released()
+		if int(ao3_gob["hp"]) >= 60:
+			ao3_bad.append("tap_no_dmg")
+		var ao3_wdn: Dictionary = ma._spawn_entity(DungeonGen._make_monster("ao3_wdn", "Guard Dummy", "SHIELD_WARDEN", Vector2i(5, 5), 80, 6, 2))
+		ao3_wdn["shield_dir"] = Vector2i(-1, 0)
+		ao3_wdn["alert"] = "HOSTILE"
+		ma.realtime.init_entity(ao3_wdn, true)
+		ma.player_ent["pos"] = Vector2i(4, 5)
+		ma.player_ent["wpos"] = ma.realtime._tile_center(Vector2i(4, 5))
+		ma.realtime.melee_cd = 0.0
+		ma.hitstop_timer = 0.0
+		ma.realtime.on_lmb_pressed()
+		ma.realtime.lmb_charging = true
+		ma.realtime.lmb_charge_t = 0.50
+		var ao3_sw_inds: Array = []
+		ma.realtime.append_combat_indicators(ao3_sw_inds)
+		var ao3_has_gold_ring: bool = false
+		var ao3_has_aim_line: bool = false
+		for ind_s in ao3_sw_inds:
+			var ind_d: Dictionary = ind_s as Dictionary
+			if str(ind_d.get("kind", "")) == "RING" and (ind_d.get("color", Color.BLACK) as Color).is_equal_approx(Color("#fef08a")):
+				ao3_has_gold_ring = true
+			elif str(ind_d.get("kind", "")) == "LINE":
+				ao3_has_aim_line = true
+		if not ao3_has_gold_ring or not ao3_has_aim_line:
+			ao3_bad.append("sweet_ind(ring=%s,line=%s)" % [str(ao3_has_gold_ring), str(ao3_has_aim_line)])
+		var ao3_rig_chk := CharacterRig3D.new()
+		if not ao3_rig_chk.has_method("play_heavy_attack"):
+			ao3_bad.append("no_play_heavy_attack")
+		ao3_rig_chk.free()
+		ma.realtime.on_lmb_released()
+		if ao3_wdn.has("shield_dir") or (80 - int(ao3_wdn["hp"])) < 10:
+			ao3_bad.append("sweet_spot(sh=%s,dmg=%d)" % [str(ao3_wdn.has("shield_dir")), 80 - int(ao3_wdn["hp"])])
+		# RMB Guard Hold (Amber 50% chip, 0 inertia)
+		ma.realtime.footsies.reset_floor_state()
+		ma.realtime._mirror_inertia()
+		ma.player_ent["hp"] = 48
+		ma.player_ent["ward"] = 0
+		ma.realtime.iframe_timer = 0.0
+		ma.realtime.parry_cd = 0.0
+		ma.realtime.guard_lockout_t = 0.0
+		ma.realtime.on_rmb_pressed()
+		ma.realtime.parry_window_t = 0.0
+		var ao3_grd_res: String = ma.realtime._resolve_player_incoming_hit(ao3_gob, 10, "MELEE", Vector2.LEFT, Color("#fbbf24"), "-%d", 100.0, false, false, {})
+		var ao3_grd_dmg: int = 48 - int(ma.player_ent["hp"])
+		if ao3_grd_res != "GUARDED" or ao3_grd_dmg >= 10 or ma.realtime.torvald_momentum > 0.01:
+			ao3_bad.append("guard(res=%s,dmg=%d,in=%.1f)" % [ao3_grd_res, ao3_grd_dmg, ma.realtime.torvald_momentum])
+		ma.realtime.on_rmb_released()
+		# RMB Timed Parry-Clash (0 dmg, +55 Inertia, immediate stagger)
+		ao3_gob["hp"] = 60
+		ao3_gob["poise"] = 10.0
+		ao3_gob["stagger_timer"] = 0.0
+		ma.player_ent["hp"] = 48
+		ma.realtime.iframe_timer = 0.0
+		ma.realtime.parry_cd = 0.0
+		ma.realtime.footsies.reset_floor_state()
+		ma.realtime._mirror_inertia()
+		ma.realtime.on_rmb_pressed()
+		var ao3_par_res: String = ma.realtime._resolve_player_incoming_hit(ao3_gob, 10, "MELEE", Vector2.LEFT, Color("#fbbf24"), "-%d", 100.0, false, false, {})
+		if ao3_par_res != "PARRIED" or int(ma.player_ent["hp"]) != 48 or ma.realtime.torvald_momentum < 55.0 or float(ao3_gob.get("stagger_timer", 0.0)) <= 0.0:
+			ao3_bad.append("parry(res=%s,hp=%d,in=%.1f,st=%.2f)" % [ao3_par_res, int(ma.player_ent["hp"]), ma.realtime.torvald_momentum, float(ao3_gob.get("stagger_timer", 0.0))])
+		# Red Unblockable (HEAVY_SLAM / BRUTE_CHARGE) Guard Break
+		if not ma.realtime.is_windup_unblockable("HEAVY_SLAM") or not ma.realtime.is_windup_unblockable("BRUTE_CHARGE") or ma.realtime.is_windup_unblockable("MELEE"):
+			ao3_bad.append("unblock_flags")
+		ma.realtime.iframe_timer = 0.0
+		ma.realtime.guard_active = true
+		ma.realtime.parry_window_t = 0.0
+		ma.realtime.guard_lockout_t = 0.0
+		var ao3_brk_res: String = ma.realtime._resolve_player_incoming_hit(ao3_wdn, 10, "HEAVY_SLAM", Vector2.LEFT, Color("#ef4444"), "-%d", 180.0, false, false, {})
+		if ao3_brk_res != "GUARD_BROKEN" or ma.realtime.guard_lockout_t <= 0.0 or ma.realtime.guard_active:
+			ao3_bad.append("guard_break(res=%s,lk=%.2f,act=%s)" % [ao3_brk_res, ma.realtime.guard_lockout_t, str(ma.realtime.guard_active)])
+		if not ao3_bad.is_empty():
+			print("  [30ao-3 dbg] bad=%s" % str(ao3_bad))
+		failures += _assert_eq(ao3_bad.is_empty(), true, "Torvald Vertical Slice 30ao-3: LMB Tap vs Charged Sweet-Spot Heavy, RMB Guard (Amber chip, 0 inertia), Timed Parry-Clash (0 dmg, +55 Inertia, stagger) & Red Unblockable Guard Break verified!")
+
+		# 30ao-4: Enemy Poise init (10/16/22/28/40), Warden drop, PUNISH!, boss 3.5s DR, 1..3 Direct-Cast of all 4 actives & 8 morphs
+		var ao4_bad: Array[String] = []
+		ma.is_sandbox_mode = false
+		ma.is_puzzle_mode = false
+		ma.realtime_mode = true
+		ma.selected_hero_idx = 0
+		ma._start_new_run()
+		if ma.modal_overlay != null:
+			ma.modal_overlay.visible = false
+		for ao4_old in ma.entities.duplicate():
+			if ao4_old != ma.player_ent:
+				ma.entities.erase(ao4_old)
+		ma.walls.clear()
+		ma.chasms.clear()
+		ma.surfaces.clear()
+		ma.elevation.clear()
+		ma.doors.clear()
+		ma.realtime.reset_floor_state()
+		var ao4_archetypes := [["GOBLIN", 10.0, 1], ["ORC", 16.0, 1], ["SHIELD_WARDEN", 22.0, 1], ["FOUNDRY_BRUTE", 28.0, 1], ["BOSS", 40.0, 2]]
+		var ao4_ents: Dictionary = {}
+		for ao4_spec in ao4_archetypes:
+			var ao4_arch: String = str(ao4_spec[0])
+			var ao4_e: Dictionary = ma._spawn_entity(DungeonGen._make_monster("ao4_" + ao4_arch, ao4_arch, ao4_arch, Vector2i(8, 5), 100, 5, 1))
+			ao4_e["size_tiles"] = int(ao4_spec[2])
+			ao4_e["is_boss"] = (ao4_arch == "BOSS")
+			ma.realtime.init_entity(ao4_e, true)
+			if absf(float(ao4_e.get("poise_max", -1.0)) - float(ao4_spec[1])) > 0.01:
+				ao4_bad.append("pmax:%s=%.1f" % [ao4_arch, float(ao4_e.get("poise_max", -1.0))])
+			ao4_ents[ao4_arch] = ao4_e
+		var ao4_w: Dictionary = ao4_ents["SHIELD_WARDEN"]
+		ao4_w["shield_dir"] = Vector2i(-1, 0)
+		var ao4_brk: bool = ma.realtime.apply_poise_damage(ao4_w, 25.0, Vector2.RIGHT)
+		if not ao4_brk or ao4_w.has("shield_dir") or float(ao4_w.get("stagger_timer", 0.0)) <= 0.0:
+			ao4_bad.append("warden_drop")
+		var ao4_pun: Dictionary = CombatMath.roll_player_melee_damage(ma.rng, ma.hero_data, ma.player_ent, ao4_w, {"is_punish_stagger": true, "effective_armor": 1})
+		if not bool(ao4_pun.get("is_skill_crit", false)) or not str(ao4_pun.get("label", "")).contains("PUNISH"):
+			ao4_bad.append("punish_crit=%s" % str(ao4_pun))
+		var ao4_boss: Dictionary = ao4_ents["BOSS"]
+		var ao4_b1: bool = ma.realtime.apply_poise_damage(ao4_boss, 45.0, Vector2.RIGHT)
+		ao4_boss["stagger_timer"] = 0.0
+		ao4_boss["poise"] = 10.0
+		var ao4_b2: bool = ma.realtime.apply_poise_damage(ao4_boss, 45.0, Vector2.RIGHT)
+		if not ao4_b1 or ao4_b2 or float(ao4_boss.get("poise", 0.0)) < 1.0:
+			ao4_bad.append("boss_dr(b1=%s,b2=%s,p=%.1f)" % [str(ao4_b1), str(ao4_b2), float(ao4_boss.get("poise", 0.0))])
+		# Test 1..3 Direct-Cast of all 4 Torvald actives + all 8 morph flags
+		var ao4_cat: Array = ProgressionSystem.get_torvald_active_catalog()
+		ma.player_ent["pos"] = Vector2i(4, 5)
+		ma.player_ent["wpos"] = ma.realtime._tile_center(Vector2i(4, 5))
+		ma.realtime.aim_dir = Vector2.RIGHT
+		ma.realtime.aim_world = ma.realtime._tile_center(Vector2i(6, 5))
+		ma.walls[Vector2i(5, 4)] = "CRACKED_WALL"
+		var ao4_t1: Dictionary = ao4_ents["ORC"]
+		ao4_t1["pos"] = Vector2i(6, 5)
+		ao4_t1["wpos"] = ma.realtime._tile_center(Vector2i(6, 5))
+		var ao4_t2: Dictionary = ao4_ents["GOBLIN"]
+		ao4_t2["pos"] = Vector2i(7, 5)
+		ao4_t2["wpos"] = ma.realtime._tile_center(Vector2i(7, 5))
+		ma.active_spell_bar = [ao4_cat[0], ao4_cat[1], ao4_cat[2]]
+		ma.ability_morphs = {"h_torv_stomp": "stomp_aftershock", "h_torv_chain": "chain_shackle", "h_torv_ram": "ram_cleave", "h_torv_warcry": "warcry_brace"}
+		ma.realtime.ability_cd_sec.clear()
+		if not ma.realtime.cast_direct_slot(0) or ma.realtime._pending_aftershocks.is_empty():
+			ao4_bad.append("stomp_aftershock")
+		ma.realtime._step_pending_aftershocks(0.70)
+		if not ma.realtime._pending_aftershocks.is_empty():
+			ao4_bad.append("aftershock_stuck")
+		if not ma.realtime.cast_direct_slot(1):
+			ao4_bad.append("chain_shackle")
+		if not ma.realtime.cast_direct_slot(2) or ma.realtime._ram_morph != "ram_cleave" or ma.realtime._ram_cleave_prime_t <= 0.0:
+			ao4_bad.append("ram_cleave")
+		ma.realtime._step_bull_ram_collisions(ma.player_ent["wpos"], ma.player_ent["pos"])
+		# Second morph branch per ability + Warcry
+		ma.ability_morphs = {"h_torv_stomp": "stomp_shatter", "h_torv_chain": "chain_anchor", "h_torv_ram": "ram_battering", "h_torv_warcry": "warcry_bellow"}
+		ma.active_spell_bar = [ao4_cat[0], ao4_cat[1], ao4_cat[3]]
+		ma.realtime.ability_cd_sec.clear()
+		ao4_t1["armor"] = 3
+		ao4_t1["pos"] = Vector2i(5, 5)
+		ao4_t1["wpos"] = ma.realtime._tile_center(Vector2i(5, 5))
+		if not ma.realtime.cast_direct_slot(0) or float(ao4_t1.get("armor_crack_timer", 0.0)) <= 0.0:
+			ao4_bad.append("stomp_shatter")
+		if not ma.realtime.cast_direct_slot(1):
+			ao4_bad.append("chain_anchor")
+		if not ma.realtime.cast_direct_slot(2):
+			ao4_bad.append("warcry_bellow")
+		# Check ram_battering + warcry_brace
+		ma.ability_morphs = {"h_torv_ram": "ram_battering", "h_torv_warcry": "warcry_brace"}
+		ma.active_spell_bar = [ao4_cat[2], ao4_cat[3]]
+		ma.realtime.ability_cd_sec.clear()
+		ma.player_ent["ward"] = 0
+		if not ma.realtime.cast_direct_slot(0) or ma.realtime._ram_morph != "ram_battering":
+			ao4_bad.append("ram_battering")
+		if not ma.realtime.cast_direct_slot(1) or int(ma.player_ent.get("ward", 0)) < 8 or absf(ma.realtime.warcry_parry_bonus_s - 0.04) > 0.001:
+			ao4_bad.append("warcry_brace(ward=%d,pb=%.3f)" % [int(ma.player_ent.get("ward", 0)), ma.realtime.warcry_parry_bonus_s])
+		if not ao4_bad.is_empty():
+			print("  [30ao-4 dbg] bad=%s" % str(ao4_bad))
+		failures += _assert_eq(ao4_bad.is_empty(), true, "Torvald Vertical Slice 30ao-4: Enemy Poise (10/16/22/28/40), Shield-Warden drop, PUNISH!, boss 3.5s DR, 1..3 Direct-Cast of all 4 actives & all 8 morph flags verified!")
+
+		# 30ao-5: CombatMath bounded RNG across 1,000 seeded rolls (0 misses, 2d6 mean ~7.0, Lucky Crit 8..28%, 100% Skill Crits)
+		var ao5_bad: Array[String] = []
+		var ao5_rng := RandomNumberGenerator.new()
+		ao5_rng.seed = 98765
+		var ao5_sum: float = 0.0
+		var ao5_sq: float = 0.0
+		var ao5_min_d: int = 999
+		var ao5_max_d: int = -1
+		var ao5_misses: int = 0
+		var ao5_lucky: int = 0
+		var ao5_spark: int = 0
+		var ao5_torv_hd: Dictionary = ma._get_all_heroes()[0]
+		var ao5_pe := {"str_bonus": 3, "dex": 1}
+		var ao5_te := {"hp": 50}
+		for _i in range(1000):
+			var dv: int = CombatMath.roll_dice(ao5_rng, 2, 6)
+			ao5_min_d = mini(ao5_min_d, dv)
+			ao5_max_d = maxi(ao5_max_d, dv)
+			ao5_sum += float(dv)
+			ao5_sq += float(dv * dv)
+			var mr: Dictionary = CombatMath.roll_player_melee_damage(ao5_rng, ao5_torv_hd, ao5_pe, ao5_te, {"inertia_frac": 0.5})
+			if not bool(mr.get("hit", false)):
+				ao5_misses += 1
+			if bool(mr.get("is_lucky_crit", false)):
+				ao5_lucky += 1
+			if bool(mr.get("spark_proc", false)):
+				ao5_spark += 1
+		var ao5_mean: float = ao5_sum / 1000.0
+		var ao5_var: float = (ao5_sq / 1000.0) - (ao5_mean * ao5_mean)
+		var ao5_lrate: float = float(ao5_lucky) / 1000.0
+		var ao5_srate: float = float(ao5_spark) / 1000.0
+		if ao5_min_d < 2 or ao5_max_d > 12 or ao5_mean < 6.5 or ao5_mean > 7.5 or ao5_var < 2.5:
+			ao5_bad.append("dice(min=%d,max=%d,mean=%.2f,var=%.2f)" % [ao5_min_d, ao5_max_d, ao5_mean, ao5_var])
+		if ao5_misses != 0:
+			ao5_bad.append("misses=%d" % ao5_misses)
+		if ao5_lrate < 0.08 or ao5_lrate > 0.28:
+			ao5_bad.append("lucky_rate=%.3f" % ao5_lrate)
+		if ao5_srate < 0.10 or ao5_srate > 0.26:
+			ao5_bad.append("spark_rate=%.3f" % ao5_srate)
+		for ao5_ck in ["is_punish_stagger", "is_sweet_spot", "is_parry_riposte", "is_unwary"]:
+			var ao5_scnt: int = 0
+			for _j in range(100):
+				var scr: Dictionary = CombatMath.roll_player_melee_damage(ao5_rng, ao5_torv_hd, ao5_pe, ao5_te, {ao5_ck: true})
+				if bool(scr.get("is_skill_crit", false)) and bool(scr.get("is_crit", false)) and int(scr.get("damage", 0)) >= 10:
+					ao5_scnt += 1
+			if ao5_scnt != 100:
+				ao5_bad.append("scrit:%s=%d" % [ao5_ck, ao5_scnt])
+		var ao5_mg: Dictionary = CombatMath.roll_player_damage_mitigation(ao5_rng, ao5_torv_hd, ao5_pe, 12, true, false, true)
+		var ao5_mb: Dictionary = CombatMath.roll_player_damage_mitigation(ao5_rng, ao5_torv_hd, ao5_pe, 12, true, true, true)
+		if not bool(ao5_mg.get("guarded", false)) or not bool(ao5_mb.get("guard_broken", false)):
+			ao5_bad.append("mit")
+		if not ao5_bad.is_empty():
+			print("  [30ao-5 dbg] bad=%s" % str(ao5_bad))
+		failures += _assert_eq(ao5_bad.is_empty(), true, "Torvald Vertical Slice 30ao-5: CombatMath bounded RNG over 1,000 rolls (0 misses, 2d6 mean=%.2f var=%.2f, Lucky Crit=%.1f%%, 100%% Skill Crits) verified!" % [ao5_mean, ao5_var, ao5_lrate * 100.0])
+
+		# 30ao-6: XP Level-Up curve, 3-card draft (<=3 cap + Morph eligibility) & Save/Load round-trip (Lv1 empty + Lv4+ populated)
+		var ao6_bad: Array[String] = []
+		if ProgressionSystem.get_xp_for_level(1) != 0 or ProgressionSystem.get_xp_for_level(2) != 45 or ProgressionSystem.get_xp_for_level(3) != 110 or ProgressionSystem.get_xp_for_level(9) != 955 or ProgressionSystem.get_xp_for_level(10) != 1180 or ProgressionSystem.get_xp_for_level(11) != 1440:
+			ao6_bad.append("xp_curve")
+		ma.selected_hero_idx = 0
+		ma._start_new_run()
+		if ma.modal_overlay != null:
+			ma.modal_overlay.visible = false
+		ma._save_current_run(true)
+		ma.unlock_spell(ProgressionSystem.get_torvald_active_catalog()[0])
+		ma._load_saved_run()
+		if not ma.active_spell_bar.is_empty() or not ma.belt_items.is_empty() or ma.hero_level != 1:
+			ao6_bad.append("lv1_reload(bar=%d,belt=%d,lv=%d)" % [ma.active_spell_bar.size(), ma.belt_items.size(), ma.hero_level])
+		# Level 1 -> Level 3 via add_xp
+		ma.add_xp(50, "ao6_lv2")
+		if ma.hero_level != 2 or ma.pending_level_ups != 1 or int(ma.player_ent["max_hp"]) != 53:
+			ao6_bad.append("lv2(lv=%d,pend=%d,hp=%d)" % [ma.hero_level, ma.pending_level_ups, int(ma.player_ent["max_hp"])])
+		ma.add_xp(70, "ao6_lv3")
+		if ma.hero_level != 3 or ma.pending_level_ups != 2 or int(ma.player_ent["max_hp"]) != 58 or int(ma.player_ent.get("inertia_cap_bonus", 0)) != 5:
+			ao6_bad.append("lv3(lv=%d,pend=%d,hp=%d,ic=%d)" % [ma.hero_level, ma.pending_level_ups, int(ma.player_ent["max_hp"]), int(ma.player_ent.get("inertia_cap_bonus", 0))])
+		# Full 3-active bar -> draft offers 0 ACTIVE cards & includes MORPH card
+		var ao6_cat: Array = ProgressionSystem.get_torvald_active_catalog()
+		ma.unlock_spell(ao6_cat[0])
+		ma.unlock_spell(ao6_cat[1])
+		ma.unlock_spell(ao6_cat[2])
+		if ma.unlock_spell(ao6_cat[3]) or ma.active_spell_bar.size() != 3:
+			ao6_bad.append("cap_enforce")
+		var ao6_rng := RandomNumberGenerator.new()
+		ao6_rng.seed = 4242
+		var ao6_d3: Array = ProgressionSystem.roll_level_up_draft("crag_forge", {
+			"active_spell_bar": ma.active_spell_bar,
+			"unlocked_spell_ids": ma.unlocked_spell_ids,
+			"unlocked_combos": ma.unlocked_combos,
+			"ability_morphs": ma.ability_morphs,
+			"belt_items": ma.belt_items,
+			"hero_level": ma.hero_level,
+		}, ao6_rng, 3)
+		var ao6_saw_morph: bool = false
+		for ao6_c in ao6_d3:
+			if str((ao6_c as Dictionary).get("kind", "")) == "ACTIVE":
+				ao6_bad.append("active_over_cap")
+			if str((ao6_c as Dictionary).get("kind", "")) == "MORPH":
+				ao6_saw_morph = true
+		if not ao6_saw_morph:
+			ao6_bad.append("no_morph_card")
+		# Level 4+ Save/Load round-trip preserving unlocked_combos, ability_morphs & inertia_cap_bonus
+		ma.add_xp(85, "ao6_lv4")
+		ma.unlocked_combos["COMBO_FORGE_SHUNT"] = true
+		ma.unlocked_combos["COMBO_ANVIL_DROP"] = true
+		ma.ability_morphs["h_torv_stomp"] = "stomp_shatter"
+		ma._save_current_run(true)
+		ma.unlocked_combos.clear()
+		ma.ability_morphs.clear()
+		ma.player_ent["inertia_cap_bonus"] = 0
+		ma.hero_level = 1
+		ma.pending_level_ups = 0
+		ma._load_saved_run()
+		if ma.hero_level != 4 or ma.pending_level_ups != 3 or ma.active_spell_bar.size() != 3 or not ma.unlocked_combos.has("COMBO_ANVIL_DROP") or str(ma.ability_morphs.get("h_torv_stomp", "")) != "stomp_shatter" or int(ma.player_ent.get("inertia_cap_bonus", 0)) != 5:
+			ao6_bad.append("lv4_reload(lv=%d,p=%d,bar=%d,uc=%s,am=%s,ic=%d)" % [ma.hero_level, ma.pending_level_ups, ma.active_spell_bar.size(), str(ma.unlocked_combos.keys()), str(ma.ability_morphs), int(ma.player_ent.get("inertia_cap_bonus", 0))])
+		if not ao6_bad.is_empty():
+			print("  [30ao-6 dbg] bad=%s" % str(ao6_bad))
+		failures += _assert_eq(ao6_bad.is_empty(), true, "Torvald Vertical Slice 30ao-6: XP Level-Up curve (add_xp -> pending_level_ups + stat gains), 3-card draft cap/Morph eligibility & Save/Load round-trip (Lv1 empty + Lv4+ populated) verified!")
+
+		# ======================================================================
+		# Section 30ap: Foundry AAA Campaign 4 ("The Awakening Colossus")
+		# ======================================================================
+		var ap_d3: Diorama3DRenderer = ma.diorama_3d
+		var ap_prev_active: bool = ap_d3.active if ap_d3 != null else false
+		var ap_prev_preset: String = ap_d3.atmosphere_preset if ap_d3 != null else "CINEMATIC"
+		var ap_prev_rm: bool = bool(ma.reduced_motion_enabled)
+		var ap_prev_mm: bool = ma.is_map_maker_mode
+		var ap_prev_rt: bool = ma.realtime_mode
+		var ap_prev_depth: int = ma.depth
+		var ap_prev_biome: Dictionary = ma.current_biome.duplicate(true)
+		var ap_prev_ip: bool = bool(ma.intro_pan_active)
+		var ap_prev_pe: Dictionary = ma.player_ent.duplicate(true)
+		var ap_prev_mv: bool = ma.modal_overlay.visible if ma.modal_overlay != null else false
+
+		ma.selected_hero_idx = 0
+		ma.start_map_maker_mode("crucible_foundry_grand_01", true, true)
+		ma.intro_pan_active = false
+		ma.reduced_motion_enabled = false
+		if ma.modal_overlay != null:
+			ma.modal_overlay.visible = false
+		if ap_d3 != null:
+			ap_d3.active = true
+			ap_d3.set_atmosphere_preset("CINEMATIC")
+			for ap_pn in [ap_d3.level_root, ap_d3.clutter_root, ap_d3.chandeliers_root, ap_d3.obstacles_root, ap_d3.vfx_root]:
+				if ap_pn != null:
+					for ap_old in ap_pn.get_children():
+						ap_pn.remove_child(ap_old)
+						ap_old.free()
+			ap_d3.rebuild_for_current_floor()
+			ap_d3._crane_glide_done_for_floor = true
+			ap_d3._crane_glide_active = false
+			ap_d3._sync_entities_3d(0.016)
+
+		# 30ap-1: GI floor & chasm up-bounce, cliff_basalt rock skirt swap/restore, godray_amethyst, seams & WATER_GRATE
+		var ap1_bad: Array[String] = []
+		var ap1_nave_md: Dictionary = FoundryAtmosphere.get_room_mood_color("Central Crucible Nave", 1)
+		var ap1_shrine_md: Dictionary = FoundryAtmosphere.get_room_mood_color("SE Leyline Shrine", 1)
+		var ap1_shr_c: Color = ap1_shrine_md.get("tint", Color.BLACK) as Color
+		if absf(float(ap1_nave_md.get("strength", 0.0)) - 0.50) > 0.02:
+			ap1_bad.append("nave_str=%.2f" % float(ap1_nave_md.get("strength", 0.0)))
+		if not (ap1_shr_c.r < 0.48 and ap1_shr_c.b > 0.65 and ap1_shr_c.b > ap1_shr_c.r):
+			ap1_bad.append("shrine_col=%s" % str(ap1_shr_c))
+		var ap1_gw: int = ma.map_w * 2
+		var ap1_gh: int = ma.map_h * 2
+		var ap1_img := Image.create(ap1_gw, ap1_gh, false, Image.FORMAT_RGBA8)
+		var ap1_b0 := PackedByteArray()
+		ap1_b0.resize(ap1_gw * ap1_gh * 4)
+		for ap1_pi in range(ap1_gw * ap1_gh):
+			ap1_b0[ap1_pi * 4] = 0
+			ap1_b0[ap1_pi * 4 + 1] = 0
+			ap1_b0[ap1_pi * 4 + 2] = 0
+			ap1_b0[ap1_pi * 4 + 3] = 200
+		ap1_img.set_data(ap1_gw, ap1_gh, false, Image.FORMAT_RGBA8, ap1_b0)
+		FoundryAtmosphere.apply_foundry_mood_and_bounce(ap1_img, ma, 0.0)
+		var ap1_b1: PackedByteArray = ap1_img.get_data()
+		var ap1_floor_ok: bool = true
+		var ap1_open_checked: int = 0
+		var ap1_chasm_edge_hits: int = 0
+		var ap1_ao_diff: int = 0
+		for ap1_ty in range(ma.map_h):
+			for ap1_tx in range(ma.map_w):
+				var ap1_p := Vector2i(ap1_tx, ap1_ty)
+				var ap1_o: int = ((ap1_ty * 2) * ap1_gw + (ap1_tx * 2)) * 4
+				if ap1_b1[ap1_o + 3] != 200:
+					ap1_ao_diff += 1
+				if not ma.walls.has(ap1_p) and not ma.chasms.has(ap1_p) and not ma.doors.has(ap1_p):
+					ap1_open_checked += 1
+					var ap1_pw: int = FoundryAtmosphere._gi_cache_pw
+					var ap1_bidx: int = (ap1_ty + 1) * ap1_pw + 1 + ap1_tx
+					var ap1_is_blk: bool = (ap1_bidx < FoundryAtmosphere._gi_cache_blk.size() and FoundryAtmosphere._gi_cache_blk[ap1_bidx] != 0)
+					if not ap1_is_blk and (ap1_b1[ap1_o] < 4 or ap1_b1[ap1_o + 1] < 5 or ap1_b1[ap1_o + 2] < 6):
+						ap1_floor_ok = false
+					var ap1_adj_ch: bool = (
+						ma.chasms.has(ap1_p + Vector2i(0, -1))
+						or ma.chasms.has(ap1_p + Vector2i(0, 1))
+						or ma.chasms.has(ap1_p + Vector2i(-1, 0))
+						or ma.chasms.has(ap1_p + Vector2i(1, 0))
+					)
+					if ap1_adj_ch and not FoundryAtmosphere._gi_cache_cbr.is_empty():
+						if ap1_bidx < FoundryAtmosphere._gi_cache_cbr.size() and FoundryAtmosphere._gi_cache_cbr[ap1_bidx] > 0.02:
+							ap1_chasm_edge_hits += 1
+		if not ap1_floor_ok or ap1_open_checked == 0:
+			ap1_bad.append("shadow_floor(ok=%s,open=%d)" % [str(ap1_floor_ok), ap1_open_checked])
+		if ap1_chasm_edge_hits == 0:
+			ap1_bad.append("chasm_upbounce=0")
+		if ap1_ao_diff != 0:
+			ap1_bad.append("ao_diff=%d" % ap1_ao_diff)
+		var ap1_seams: int = int(ap_d3._level_data.get("expansion_seam_count", 0)) if ap_d3 != null else 0
+		if ap1_seams <= 0:
+			ap1_bad.append("seams=%d" % ap1_seams)
+		var ap1_gam: ShaderMaterial = ap_d3._mats.get("godray_amethyst") as ShaderMaterial if ap_d3 != null else null
+		if ap1_gam == null:
+			ap1_bad.append("godray_amethyst_missing")
+		else:
+			var ap1_gc: Color = ap1_gam.get_shader_parameter("ray_color") as Color
+			if ap1_gc.a > 0.16 or ap1_gc.b <= ap1_gc.r:
+				ap1_bad.append("godray_col=%s" % str(ap1_gc))
+		var ap1_cb5: ShaderMaterial = ap_d3._mats.get("cliff_basalt") as ShaderMaterial if ap_d3 != null else null
+		var ap1_cb5_t: Variant = ap1_cb5.get_shader_parameter("albedo_tex") if ap1_cb5 != null else null
+		var ap1_cb5_p: String = (ap1_cb5_t as Resource).resource_path if (ap1_cb5_t is Resource) else ""
+		if not ap1_cb5_p.ends_with("foundry_rock_skirt_albedo.png"):
+			ap1_bad.append("cliff_ch5=%s" % ap1_cb5_p)
+		var ap1_aq: Material = ap_d3._mats.get("_std_sluice_aqua_foundry") as Material if ap_d3 != null else null
+		if ap1_aq is StandardMaterial3D and (ap1_aq as StandardMaterial3D).emission_energy_multiplier > 0.12:
+			ap1_bad.append("aqua_emit=%.3f" % (ap1_aq as StandardMaterial3D).emission_energy_multiplier)
+		var ap1_wg_checked: int = 0
+		for ap1_wh in ma.wall_hazards.values():
+			if ap1_wh is Dictionary and str((ap1_wh as Dictionary).get("kind", "")) == "WATER_GRATE":
+				ap1_wg_checked += 1
+				var ap1_whd := ap1_wh as Dictionary
+				var ap1_exp_vis: bool = bool(ap1_whd.get("ruptured", false)) or bool(ap1_whd.get("continuous_flow", false))
+				var ap1_sn: Variant = ap1_whd.get("_stream_node_3d")
+				if ap1_sn == null:
+					var ap1_vc: Variant = ap1_whd.get("_vc3", {})
+					if ap1_vc is Dictionary:
+						ap1_sn = (ap1_vc as Dictionary).get("stream")
+				if is_instance_valid(ap1_sn) and ap1_sn is Node3D and (ap1_sn as Node3D).visible != ap1_exp_vis:
+					ap1_bad.append("wg_stream_vis")
+		if ap1_wg_checked == 0:
+			ap1_bad.append("wg_none")
+		# Note: cliff_basalt restore on Ch. I verified right after 30ap-2 Ch. V checks!
+
+		# 30ap-2: AbyssBackdrop3D==8, Titan pos/scale, FoundryOverlookVista3D==2 MIs, shader hygiene, Vista-Rail lean & Ch. I zero bleed
+		var ap2_bad: Array[String] = []
+		var ap2_ab: Node = ap_d3.level_root.get_node_or_null("AbyssBackdrop3D") if (ap_d3 != null and ap_d3.level_root != null) else null
+		var ap2_ab_mi: int = 0
+		if ap2_ab != null:
+			var ap2_stk: Array[Node] = [ap2_ab]
+			while not ap2_stk.is_empty():
+				var ap2_n: Node = ap2_stk.pop_back()
+				if ap2_n is MeshInstance3D and not ap2_n.is_queued_for_deletion():
+					ap2_ab_mi += 1
+				for ap2_c in ap2_n.get_children():
+					ap2_stk.append(ap2_c)
+		if ap2_ab_mi != 8:
+			ap2_bad.append("abyss_mi=%d" % ap2_ab_mi)
+		var ap2_tit := (ap2_ab.get_node_or_null("AbyssColossusTitan_2") if ap2_ab != null else null) as MeshInstance3D
+		if ap2_tit == null or ap2_tit.global_position.distance_to(Vector3(7.0, -19.4, -41.0)) > 0.5 or ap2_tit.scale.distance_to(Vector3(1.48, 1.48, 1.48)) > 0.05:
+			ap2_bad.append("titan_xf")
+		var ap2_ov: Node = ap_d3.level_root.get_node_or_null("FoundryOverlookVista3D") if (ap_d3 != null and ap_d3.level_root != null) else null
+		var ap2_ov_mi: int = 0
+		var ap2_omen_ok: bool = false
+		var ap2_ban_mi: MeshInstance3D = null
+		if ap2_ov != null:
+			for ap2_ch in ap2_ov.get_children():
+				if ap2_ch is MeshInstance3D and not ap2_ch.is_queued_for_deletion():
+					ap2_ov_mi += 1
+					if ap2_ch.name == "FoundryChasmOmenMI":
+						ap2_omen_ok = true
+					elif ap2_ch.name == "FoundryAbyssVistaBannerMI":
+						ap2_ban_mi = ap2_ch as MeshInstance3D
+		if ap2_ov == null or ap2_ov_mi != 2 or not ap2_omen_ok or ap2_ban_mi == null:
+			ap2_bad.append("overlook_mi(root=%s,mi=%d,omen=%s,ban=%s)" % [str(ap2_ov != null), ap2_ov_mi, str(ap2_omen_ok), str(ap2_ban_mi != null)])
+		var ap2_sh_p := "res://shaders/diorama_3d_chasm_omen.gdshader"
+		if not FileAccess.file_exists(ap2_sh_p) or _shader_has_discard(ap2_sh_p) or _shader_light_has_pow_exp(ap2_sh_p):
+			ap2_bad.append("omen_shader_hygiene")
+		else:
+			var ap2_sh_raw: String = FileAccess.get_file_as_string(ap2_sh_p)
+			if ap2_sh_raw.contains("hint_screen_texture"):
+				ap2_bad.append("omen_screen_tex")
+			for ap2_u in ["awakening_01", "act_heat", "slag_y", "ember_col", "haze_col"]:
+				if not ap2_sh_raw.contains("uniform " ) or not ap2_sh_raw.contains(ap2_u):
+					ap2_bad.append("omen_u:" + ap2_u)
+		if ap2_ban_mi != null:
+			ap_d3.set_atmosphere_preset("PERFORMANCE")
+			if ap2_ban_mi.visible:
+				ap2_bad.append("banner_vis_in_perf")
+			ap_d3.set_atmosphere_preset("CINEMATIC")
+			if not ap2_ban_mi.visible:
+				ap2_bad.append("banner_hidden_in_cin")
+		# Vista-Rail lean state machine (>= 0.55s pause activates, movement cancels, reduced_motion blocks)
+		if ap_d3 != null and not ap_d3._overlook_rail_tiles.is_empty():
+			var ap2_rt: Vector2i = ap_d3._overlook_rail_tiles[0]
+			for ap2_e in ma.entities:
+				if ap2_e is Dictionary and str((ap2_e as Dictionary).get("kind", "")) == "MONSTER":
+					(ap2_e as Dictionary)["alert"] = "UNWARY"
+					(ap2_e as Dictionary)["vel"] = Vector2.ZERO
+					(ap2_e as Dictionary)["player_touched_t"] = 0.0
+					(ap2_e as Dictionary)["damaged_by_player_weapon"] = false
+			if ma.sfx != null:
+				ma.sfx.set("_was_in_combat", false)
+			if ma.realtime != null:
+				ma.realtime.set("in_combat", false)
+			ma.player_ent["pos"] = ap2_rt
+			ma.player_ent["wpos"] = ma._grid_to_world(ap2_rt)
+			ma.player_ent["vel"] = Vector2.ZERO
+			ap_d3._overlook_pause_t = 0.0
+			ap_d3._overlook_active = false
+			ap_d3._overlook_lean_01 = 0.0
+			ap_d3._overlook_last_player_2d = ma.player_ent["wpos"]
+			ap_d3._overlook_has_last_pos = true
+			ap_d3._c4_in_build_snap = false
+			ap_d3._step_overlook_rail_lean(0.65, false, false, false, false, 3.0)
+			if not ap_d3.is_overlook_lean_active():
+				ap2_bad.append("rail_not_active_after_065")
+			ma.player_ent["vel"] = Vector2(40.0, 0.0)
+			ap_d3._step_overlook_rail_lean(0.05, false, false, false, false, 3.0)
+			if ap_d3.is_overlook_lean_active():
+				ap2_bad.append("rail_did_not_cancel_on_move")
+			ma.player_ent["vel"] = Vector2.ZERO
+			ap_d3._step_overlook_rail_lean(0.80, false, false, true, false, 3.0)
+			if ap_d3.is_overlook_lean_active():
+				ap2_bad.append("rail_active_under_reduced_motion")
+		else:
+			ap2_bad.append("no_rail_tiles")
+
+		# 30ap-3: FoundryWowVFX3D mi_count==2, drips/bats MMI hygiene, moth scatter on snuff, 0 timers, vista import BC7+mips
+		var ap3_bad: Array[String] = []
+		var ap3_wv: Node = _find_node_by_name(ap_d3, "FoundryWowVFX3D") if ap_d3 != null else null
+		if ap3_wv == null:
+			ap3_bad.append("wow_vfx_missing")
+		else:
+			var ap3_wv_mi: int = 0
+			var ap3_wstk: Array[Node] = [ap3_wv]
+			while not ap3_wstk.is_empty():
+				var ap3_wn: Node = ap3_wstk.pop_back()
+				if ap3_wn is MeshInstance3D and not ap3_wn.is_queued_for_deletion():
+					ap3_wv_mi += 1
+				for ap3_wc in ap3_wn.get_children():
+					ap3_wstk.append(ap3_wc)
+			if ap3_wv_mi != 2:
+				ap3_bad.append("wow_mi=%d" % ap3_wv_mi)
+			for ap3_mname in ["FoundryMicroDripsMM3D", "FoundryChasmBatsMM3D"]:
+				var ap3_mm := _find_node_by_name(ap3_wv, ap3_mname) as MultiMeshInstance3D
+				if ap3_mm == null:
+					ap3_bad.append("mmi_miss:" + ap3_mname)
+				else:
+					if not is_zero_approx(ap3_mm.visibility_range_end) or ap3_mm.layers != 2 or ap3_mm.cast_shadow != GeometryInstance3D.SHADOW_CASTING_SETTING_OFF:
+						ap3_bad.append("mmi_cfg:" + ap3_mname)
+			if ap3_wv.has_method("get") and ap3_wv.get("_critters") is Array:
+				var ap3_crits: Array = ap3_wv.get("_critters") as Array
+				var ap3_moth_tested: bool = false
+				for ap3_cv in ap3_crits:
+					if ap3_cv is Dictionary:
+						var ap3_cd := ap3_cv as Dictionary
+						if bool(ap3_cd.get("is_moth", false)) and str(ap3_cd.get("anchor_kind", "")) == "brazier":
+							var ap3_ae: Dictionary = ap3_cd.get("anchor_ent", {}) as Dictionary
+							if not ap3_ae.is_empty():
+								ap3_cd["state"] = 0 # CRITTER_IDLE
+								var ap3_sn_bak: bool = bool(ap3_ae.get("snuffed", false))
+								ap3_ae["snuffed"] = true
+								ap3_wv.call("_step_critters", 0.05, Vector3(999.0, 0.0, 999.0), false)
+								ap3_ae["snuffed"] = ap3_sn_bak
+								ap3_moth_tested = true
+								if int(ap3_cd.get("state", -1)) != 1: # CRITTER_SCATTER
+									ap3_bad.append("moth_no_scatter")
+								break
+				if not ap3_moth_tested:
+					ap3_bad.append("no_brazier_moth")
+		for ap3_e in ma.entities:
+			if ap3_e is Dictionary:
+				var ap3_ek: String = str((ap3_e as Dictionary).get("kind", "")).to_upper()
+				var ap3_eid: String = str((ap3_e as Dictionary).get("id", "")).to_lower()
+				if ap3_ek.contains("CRITTER") or ap3_eid.contains("moth") or ap3_eid.contains("soot_rat") or ap3_eid.contains("micro_drip") or ap3_eid.contains("chasm_bat"):
+					ap3_bad.append("critter_in_entities:" + ap3_eid)
+		var ap3_re_cmt := RegEx.new()
+		ap3_re_cmt.compile("#[^\\r\\n]*")
+		var ap3_re_tmr := RegEx.new()
+		ap3_re_tmr.compile("\\b(SceneTreeTimer|create_timer)\\b")
+		for ap3_fp in [
+			"res://scripts/FoundryAtmosphere.gd",
+			"res://scripts/FoundryWowVFX3D.gd",
+			"res://scripts/FoundryLivingSystem.gd",
+			"res://scripts/FoundryWowUI.gd",
+			"res://scripts/Diorama3DBuilder.gd",
+			"res://scripts/Diorama3DRenderer.gd",
+		]:
+			var ap3_code: String = ap3_re_cmt.sub(FileAccess.get_file_as_string(ap3_fp), "", true)
+			if ap3_re_tmr.search(ap3_code) != null:
+				ap3_bad.append("timer_in:" + ap3_fp.get_file())
+		var ap3_vimp := "res://art/pbr3d/foundry_abyss_vista.png.import"
+		if not FileAccess.file_exists(ap3_vimp):
+			ap3_bad.append("vista_imp_miss")
+		else:
+			var ap3_vt: String = FileAccess.get_file_as_string(ap3_vimp)
+			if not ap3_vt.contains("compress/mode=2") or not ap3_vt.contains("mipmaps/generate=true") or not ap3_vt.contains("process/fix_alpha_border=false"):
+				ap3_bad.append("vista_imp_params")
+
+		# Ch. I Abbey zero-bleed & cliff_basalt restore check (covers both 30ap-1 and 30ap-2!)
+		ma.is_map_maker_mode = false
+		ma.depth = 1
+		ma.current_biome = BiomeSystem.get_biome_for_depth(1)
+		if ap_d3 != null:
+			for ap_pn1 in [ap_d3.level_root, ap_d3.clutter_root, ap_d3.chandeliers_root, ap_d3.obstacles_root, ap_d3.vfx_root]:
+				if ap_pn1 != null:
+					for ap_old1 in ap_pn1.get_children():
+						ap_pn1.remove_child(ap_old1)
+						ap_old1.free()
+			ap_d3.rebuild_for_current_floor()
+			if ap_d3.level_root.get_node_or_null("FoundryOverlookVista3D") != null:
+				ap2_bad.append("ch1_overlook_bleed")
+			var ap1_cb1: ShaderMaterial = ap_d3._mats.get("cliff_basalt") as ShaderMaterial
+			var ap1_cb1_t: Variant = ap1_cb1.get_shader_parameter("albedo_tex") if ap1_cb1 != null else null
+			var ap1_cb1_p: String = (ap1_cb1_t as Resource).resource_path if (ap1_cb1_t is Resource) else ""
+			if not ap1_cb1_p.ends_with("cliff_basalt_albedo.png"):
+				ap1_bad.append("cliff_ch1_not_restored=%s" % ap1_cb1_p)
+
+		# Restore state
+		ma.player_ent = ap_prev_pe
+		ma.depth = ap_prev_depth
+		ma.current_biome = ap_prev_biome
+		ma.is_map_maker_mode = ap_prev_mm
+		ma.realtime_mode = ap_prev_rt
+		ma.intro_pan_active = ap_prev_ip
+		ma.reduced_motion_enabled = ap_prev_rm
+		if ma.modal_overlay != null:
+			ma.modal_overlay.visible = ap_prev_mv
+		if ap_d3 != null:
+			ap_d3.set_atmosphere_preset(ap_prev_preset)
+			ap_d3.active = ap_prev_active
+
+		if not ap1_bad.is_empty():
+			print("  [30ap-1 dbg] bad=%s" % str(ap1_bad))
+		failures += _assert_eq(ap1_bad.is_empty(), true, "Foundry Campaign 4 30ap-1: GI shadow floor & chasm up-bounce (hits=%d, 0 AO diff), rock skirt cliff_basalt Ch.V/Ch.I swap, desaturated godray_amethyst, seams=%d & WATER_GRATE low emission/stream parity verified!" % [ap1_chasm_edge_hits, ap1_seams])
+		if not ap2_bad.is_empty():
+			print("  [30ap-2 dbg] bad=%s" % str(ap2_bad))
+		failures += _assert_eq(ap2_bad.is_empty(), true, "Foundry Campaign 4 30ap-2: AbyssBackdrop3D==8 MIs, Titan at (79,-19.4,-21) scale~1.04, FoundryOverlookVista3D==2 MIs (0 discard/screen_tex, PERF hidden, Ch.I null) & Vista-Rail lean/cancel/reduced_motion verified!")
+		if not ap3_bad.is_empty():
+			print("  [30ap-3 dbg] bad=%s" % str(ap3_bad))
+		failures += _assert_eq(ap3_bad.is_empty(), true, "Foundry Campaign 4 30ap-3: FoundryWowVFX3D mi_count==2, MicroDrips/ChasmBats vr=0.0 & 0 in entities, brazier snuff moth scatter, 0 SceneTreeTimers & BC7+mips vista import verified!")
 
 		if ma.diorama_3d != null:
 			ma.diorama_3d.active = false

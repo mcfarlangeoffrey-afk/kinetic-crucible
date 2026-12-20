@@ -7,6 +7,8 @@ class_name AbilitySystem
 ## - 4 × 3 = 12 Zero-Overlap Pure Force Active Spells (4 Shared Elements + 8 Hero Signatures)
 ## - 7 First-Class Tactical Belt Tools ([F] Quick-Cast, [C] Cycle, Floor Recharge, [E] Prism Reclaim)
 
+const ProgressionSys = preload("res://scripts/ProgressionSystem.gd")
+
 const CORE_HERO_IDS: Array[String] = ["crag_forge", "night_veil", "cinder_pact", "rime_court"]
 
 static func get_shared_abilities() -> Array:
@@ -72,11 +74,8 @@ static func get_all_hero_verb_catalog() -> Array:
 
 static func get_hero_abilities(hero_id: String) -> Array:
 	match hero_id:
-		"crag_forge": # Torvald — The Siege Juggernaut (Mass, Billiards & Destruction)
-			return [
-				_ab("h_torv_2", "Seismic Stomp", "💥", Color("#4ade80"), 2, 1, "RADIAL_PUSH", "360° Shockwave — pops foes/boulders airborne, breaches Cracked Walls, shatters Pillars into live Boulders, cracks Brittle Ice & staggers Wardens!"),
-				_ab("h_torv_3", "Lodestone Surge", "🧲", Color("#60a5fa"), 2, 1, "MAGNET_PULSE", "Magnetic vortex yanking armored foes, iron Casks & Bolts into Maul batting range — also discharges Forge Anvils & Arc Pylons!"),
-			]
+		"crag_forge": # Torvald — The Siege Juggernaut (Pure Steel Physical Actives)
+			return ProgressionSys.get_torvald_active_catalog()
 		"night_veil": # Nyx — The Veil-Wraith (Stealth, Verticality & Momentum Theft)
 			return [
 				_ab("h_nyx_2", "Phase Swap", "⇄", Color("#e879f9"), 2, 1, "PHASE_SWAP", "Shadow-swap positions & momentum with any visible Foe, Burning Cask, or Prop — drop foes under falling Chandeliers!"),
@@ -101,8 +100,8 @@ static func get_hero_passive(hero_id: String) -> Dictionary:
 			return {
 				"id": "TECTONIC_BILLIARDS",
 				"icon": "🪨",
-				"name": "Momentum Juggernaut",
-				"desc": "Builds Momentum (0-100%) via movement & Martial Combos: Earthbreaker Maul topples Crumbling Pillars, +3 Slam DMG, Ice-proof footing, and 5 timed Pause/Apex Martial Combos!",
+				"name": "Physical Inertia Juggernaut",
+				"desc": "Pure Steel Juggernaut (0-100 Inertia · 1.35× Mass): Sprint run-ups, jump drops, ice slides & Timed Parries spike Inertia Bursts that supercharge Charged Heavy, Titan Kick & up to 3 physical actives!",
 			}
 		"night_veil":
 			return {
@@ -140,16 +139,17 @@ static func get_hero_combat_profile(hero_id: String) -> Dictionary:
 				"kick_cd": 0.38, "kick_force_mult": 1.24, "kick_power_tier": "TITAN",
 				"jump_cd": 0.35,
 				"focus_max": 85.0, "focus_drain_rate": 30.0, "focus_time_scale": 0.38, "spell_cd_mult": 1.05,
+				"inertia_cap": 100.0, "inertia_mass_mult": 1.35, "active_cap": 3,
 				"cleave_color": Color("#fb923c"), "dash_color": Color("#f59e0b"),
-				"quirk_id": "EARTHBREAKER", "quirk_name": "Earthbreaker Maul & Martial Combos",
-				"quirk_desc": "LMB Earthbreaker Maul cleaves & chains 5 Martial Combos (Pause/Apex Portrait Glint!) · [E] Titan Kick (STR 6 — hardest boot, scales hugely with running speed!) · Space Momentum Jump!",
-				"resource_name": "MOMENTUM", "resource_color": Color("#f59e0b"),
-				"lmb_label": "Earthbreaker", "rmb_label": "Titan Kick", "space_label": "Jump", "q_label": "Lure",
-				"lmb_desc": "Heavy Maul cleave topples Crumbling Pillars, ruptures Oil Casks & initiates Torvald's 5 Martial Combos",
-				"rmb_desc": "Smart Interact & Titan Kick (STR 6 · 1.24×) — sprint into Boulders, Barrels, Braziers & foes for massive run-up force, or interact with Doors/Shrines/Valves",
+				"quirk_id": "EARTHBREAKER", "quirk_name": "Earthbreaker Maul & Pure Steel",
+				"quirk_desc": "Pure Steel start: LMB Cleave / Hold Sweet-Spot Heavy · RMB Guard / Timed Parry-Clash · E Titan Kick (STR 6) · Space Jump · 1-3 Direct-Cast physical actives unlocked via Level-Up [U]!",
+				"resource_name": "INERTIA", "resource_color": Color("#f59e0b"),
+				"lmb_label": "Earthbreaker", "rmb_label": "Guard / Parry", "space_label": "Jump", "q_label": "Lure",
+				"lmb_desc": "Tap Earthbreaker Maul for swift cleave, or hold & release (0.42-0.62s sweet-spot glint) for a lunge-step Charged Heavy Poise break",
+				"rmb_desc": "Hold RMB to Guard & Brace (50% frontal Amber chip, blocks Inertia gain) or tap for Timed Parry-Clash (0 dmg, +55 Inertia, staggers melee)",
 				"space_desc": "Jump straight up (standing) or leap with momentum (moving); clears floor hazards & 1-tile gaps",
 				"shift_desc": "Tactical Focus (0.38× time) — narrow window, built for raw inertia",
-				"starter_elem_id": "elem_air", "starter_belt_id": "belt_siege_stone",
+				"starter_elem_id": "", "starter_belt_id": "",
 			}
 		"night_veil": # Nyx — The Veil-Wraith
 			return {
@@ -160,6 +160,7 @@ static func get_hero_combat_profile(hero_id: String) -> Dictionary:
 				"kick_cd": 0.38, "kick_force_mult": 0.90, "kick_power_tier": "AGILE",
 				"jump_cd": 0.35,
 				"focus_max": 120.0, "focus_drain_rate": 22.0, "focus_time_scale": 0.32, "spell_cd_mult": 0.92,
+				"inertia_cap": 70.0, "inertia_mass_mult": 0.90, "active_cap": 8,
 				"cleave_color": Color("#c084fc"), "dash_color": Color("#a855f7"),
 				"quirk_id": "VEIL_STEP", "quirk_name": "Twin Dirks & Veil Ambush",
 				"quirk_desc": "LMB 3× crits on Unwary/Smoke/Flanked/Airborne · [E] Agile Kick (STR 1 — run up at max speed to launch Boulders/Barrels harder!) · Space Momentum Jump!",
@@ -180,6 +181,7 @@ static func get_hero_combat_profile(hero_id: String) -> Dictionary:
 				"kick_cd": 0.38, "kick_force_mult": 1.00, "kick_power_tier": "STURDY",
 				"jump_cd": 0.35,
 				"focus_max": 115.0, "focus_drain_rate": 24.0, "focus_time_scale": 0.35, "spell_cd_mult": 0.86,
+				"inertia_cap": 80.0, "inertia_mass_mult": 1.05, "active_cap": 8,
 				"cleave_color": Color("#f97316"), "dash_color": Color("#fb923c"),
 				"quirk_id": "ALCHEMIST_SAPPER", "quirk_name": "Brass Bellows & Pyrotechnics",
 				"quirk_desc": "LMB swings heavy Brass Bellows & parries bolts · [E] Sturdy Kick (STR 2 — run up at max speed to punt Boulders/Barrels/Braziers further!) · Space Momentum Jump!",
@@ -200,6 +202,7 @@ static func get_hero_combat_profile(hero_id: String) -> Dictionary:
 				"kick_cd": 0.38, "kick_force_mult": 0.82, "kick_power_tier": "ARCANE",
 				"jump_cd": 0.35,
 				"focus_max": 180.0, "focus_drain_rate": 14.0, "focus_time_scale": 0.24, "spell_cd_mult": 0.78,
+				"inertia_cap": 65.0, "inertia_mass_mult": 0.85, "active_cap": 8,
 				"cleave_color": Color("#7dd3fc"), "dash_color": Color("#38bdf8"),
 				"quirk_id": "CHRONOS_ARCHITECT", "quirk_name": "Spire Staff & Deep Chronos",
 				"quirk_desc": "LMB strikes & parries with Spire Staff · [E] Kick (STR 1 — run up at max speed or charge Chronos Stasis for heavy launches!) · Space Momentum Jump!",
@@ -215,6 +218,8 @@ static func get_hero_combat_profile(hero_id: String) -> Dictionary:
 			return get_hero_combat_profile("crag_forge")
 
 static func get_starting_spell_bar(hero_id: String) -> Array:
+	if hero_id == "crag_forge":
+		return []
 	# Floor-1 Lean Identity Loadout: 1 Primary Signature Element + 2 Trademark Hero Verbs (3 spells total!)
 	var prof: Dictionary = get_hero_combat_profile(hero_id)
 	var elem_id: String = str(prof.get("starter_elem_id", "elem_air"))
@@ -229,6 +234,8 @@ static func get_starting_spell_bar(hero_id: String) -> Array:
 	return out
 
 static func get_hero_starter_belt(hero_id: String) -> Array:
+	if hero_id == "crag_forge":
+		return []
 	var prof: Dictionary = get_hero_combat_profile(hero_id)
 	var bid: String = str(prof.get("starter_belt_id", "belt_oil_flask"))
 	for bi in get_starter_belt():
@@ -243,22 +250,24 @@ static func find_spell_by_id(spell_id: String, hero_id: String) -> Dictionary:
 	for ha in get_hero_abilities(hero_id):
 		if str(ha.get("id", "")) == spell_id:
 			return (ha as Dictionary).duplicate(true)
-	for vc in get_all_hero_verb_catalog():
-		if str(vc.get("id", "")) == spell_id:
-			return (vc as Dictionary).duplicate(true)
-	# Legacy & retired spell-ID aliases so old saves/presets/drills always resolve cleanly!
+	for ta in ProgressionSys.get_torvald_active_catalog():
+		if str((ta as Dictionary).get("id", "")) == spell_id:
+			return (ta as Dictionary).duplicate(true)
+	# Legacy & retired spell-ID aliases checked before old catalog so Torvald IDs resolve cleanly!
 	var legacy_map := {
 		"h_kael_1": "h_sera_ward",
 		"h_kael_2": "h_nyx_tether",
 		"h_kael_3": "h_vesp_boil",
 		"h_kael_4": "h_nyx_2",
 		"h_casp_1": "h_sera_3",
-		"h_lyra_2": "h_torv_3",
+		"h_lyra_2": "h_torv_chain",
 		"h_orri_1": "h_vesp_boil",
-		"h_bram_1": "h_torv_3",
+		"h_bram_1": "h_torv_chain",
 		"h_mire_1": "h_nyx_tether",
-		"h_torv_1": "h_torv_2",
-		"h_torv_4": "h_nyx_tether",
+		"h_torv_1": "h_torv_stomp",
+		"h_torv_2": "h_torv_stomp",
+		"h_torv_3": "h_torv_chain",
+		"h_torv_4": "h_torv_chain",
 		"h_nyx_1": "h_nyx_tether",
 		"h_nyx_3": "h_sera_3",
 		"h_nyx_4": "h_nyx_2",
@@ -268,10 +277,13 @@ static func find_spell_by_id(spell_id: String, hero_id: String) -> Dictionary:
 		"h_vesp_4": "h_nyx_2",
 		"h_sera_1": "h_sera_ward",
 		"h_sera_2": "h_sera_ward",
-		"h_sera_4": "h_torv_3",
+		"h_sera_4": "h_torv_chain",
 	}
 	if legacy_map.has(spell_id):
 		return find_spell_by_id(str(legacy_map[spell_id]), hero_id)
+	for vc in get_all_hero_verb_catalog():
+		if str(vc.get("id", "")) == spell_id:
+			return (vc as Dictionary).duplicate(true)
 	for hid_all in CORE_HERO_IDS:
 		for ha2 in get_hero_abilities(hid_all):
 			if str(ha2.get("id", "")) == spell_id:
@@ -279,6 +291,40 @@ static func find_spell_by_id(spell_id: String, hero_id: String) -> Dictionary:
 	return {}
 
 static func roll_spell_draft_choices(hero_id: String, unlocked_ids: Dictionary, rng: RandomNumberGenerator, count: int = 3) -> Array:
+	if hero_id == "crag_forge":
+		var torv_cat: Array = ProgressionSys.get_torvald_active_catalog()
+		var torv_ids: Dictionary = {}
+		for ta in torv_cat:
+			torv_ids[str((ta as Dictionary).get("id", ""))] = true
+		var owned_torv: Dictionary = {}
+		for uid_v in unlocked_ids.keys():
+			var uid: String = str(uid_v)
+			if torv_ids.has(uid):
+				owned_torv[uid] = true
+			else:
+				var resolved: Dictionary = find_spell_by_id(uid, "crag_forge")
+				var rid: String = str(resolved.get("id", ""))
+				if torv_ids.has(rid):
+					owned_torv[rid] = true
+		if owned_torv.size() >= ProgressionSys.TORVALD_ACTIVE_CAP:
+			return []
+		var phys_pool: Array = []
+		for ta2 in torv_cat:
+			var tdict: Dictionary = ta2 as Dictionary
+			var tid: String = str(tdict.get("id", ""))
+			if not owned_torv.has(tid):
+				var c_t: Dictionary = tdict.duplicate(true)
+				c_t["draft_tag"] = "★ PHYSICAL ACTIVE"
+				phys_pool.append(c_t)
+		if phys_pool.is_empty():
+			return []
+		_shuffle_arr(phys_pool, rng)
+		var take: int = mini(maxi(0, count), phys_pool.size())
+		var tout: Array = []
+		for ti in range(take):
+			tout.append(phys_pool[ti])
+		return tout
+
 	# Guarantees Hero Signature unlocks + missing Elemental Fundamentals first, then cross-class 13-verb tomes!
 	var owned_kinds: Dictionary = {}
 	for uid_v in unlocked_ids.keys():
@@ -339,6 +385,8 @@ static func roll_spell_draft_choices(hero_id: String, unlocked_ids: Dictionary, 
 	return out
 
 static func _shuffle_arr(arr: Array, rng: RandomNumberGenerator) -> void:
+	if rng == null:
+		return
 	for i in range(arr.size() - 1, 0, -1):
 		var j: int = rng.randi_range(0, i)
 		var tmp: Variant = arr[i]

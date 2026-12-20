@@ -58,9 +58,9 @@ void vertex() {
 void fragment() {
 	// 1. Smart Foreground Wall Cutaway: when Hero steps behind a tall southern wall, smoothly peel the upper wall
 	//    away with crisp interleaved gradient noise so Hero & enemies are NEVER obscured in the overhead diorama camera!
-	//    v10 Camera-Height Guard: strictly active only for elevated overhead cameras (> 4.5m above hero), so the
-	//    eye-level 360-degree reverse portrait backdrop camera sees 100% solid Gothic South walls when facing North!
-	if (cutaway_enabled > 0.5 && (CAMERA_POSITION_WORLD.y - hero_world_pos.y) > 4.5) {
+	//    v10 Camera-Height Guard: strictly active only for cameras > 2.2m above hero (Heroic OTS sits >= 2.55m
+	//    above hero), while _portrait_bg_cam remains fixed at 1.56m (solid walls preserved when facing North)!
+	if (cutaway_enabled > 0.5 && (CAMERA_POSITION_WORLD.y - hero_world_pos.y) > 2.2) {
 		float dz = v_world_pos.z - hero_world_pos.z;
 		float dx = abs(v_world_pos.x - hero_world_pos.x);
 		float dy = v_world_pos.y - hero_world_pos.y;
