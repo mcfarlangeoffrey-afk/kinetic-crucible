@@ -4,8 +4,14 @@ class_name TitleScreenUI
 ## AAA Steam Key-Art & Live 3D Hero Showcase Title Screen for Kinetic Crucible (Godot 4.7)
 
 const TITLE_BACKDROP_PATH: String = "res://art/ui/title_foundry_backdrop.png"
+const TITLE_VIDEO_PATH: String = "res://art/ui/title_foundry_loop.ogv"
+const TITLE_PLAQUE_PATH: String = "res://art/ui/title_banner_plaque.png"
 static var _title_backdrop_tex: Texture2D = null
 static var _title_backdrop_checked: bool = false
+static var _title_plaque_tex: Texture2D = null
+static var _title_plaque_checked: bool = false
+static var _title_video_stream: VideoStream = null
+static var _title_video_checked: bool = false
 
 static func _get_title_backdrop_tex() -> Texture2D:
 	if not _title_backdrop_checked:
@@ -15,6 +21,33 @@ static func _get_title_backdrop_tex() -> Texture2D:
 			if loaded is Texture2D:
 				_title_backdrop_tex = loaded as Texture2D
 	return _title_backdrop_tex
+
+static func _get_title_plaque_tex() -> Texture2D:
+	if not _title_plaque_checked:
+		_title_plaque_checked = true
+		if ResourceLoader.exists(TITLE_PLAQUE_PATH):
+			var loaded: Resource = ResourceLoader.load(TITLE_PLAQUE_PATH)
+			if loaded is Texture2D:
+				_title_plaque_tex = loaded as Texture2D
+	return _title_plaque_tex
+
+static func _get_title_video_stream() -> VideoStream:
+	if not _title_video_checked:
+		_title_video_checked = true
+		if ResourceLoader.exists(TITLE_VIDEO_PATH):
+			var loaded: Resource = ResourceLoader.load(TITLE_VIDEO_PATH)
+			if loaded is VideoStream:
+				_title_video_stream = loaded as VideoStream
+	return _title_video_stream
+
+static func _strip_ui_emoji(s: String) -> String:
+	var out: String = ""
+	for i in range(s.length()):
+		var cp: int = s.unicode_at(i)
+		if cp >= 0x2600 and not (cp in [0x2726, 0x25C7, 0x25C6, 0x00B7, 0x2014, 0x2039, 0x203A]):
+			continue
+		out += s[i]
+	return out.strip_edges()
 
 static func _make_btn_style(border: Color, bg: Color, border_w: int = 2) -> StyleBoxFlat:
 	var sb := StyleBoxFlat.new()
@@ -49,6 +82,13 @@ static func _style_title_btn(btn: Button, border: Color, bg: Color, text_col: Co
 static func _disable_subviewports_recursive(node: Node) -> void:
 	if node == null or not is_instance_valid(node):
 		return
+	if node is VideoStreamPlayer:
+		var vsp := node as VideoStreamPlayer
+		vsp.stop()
+		vsp.stream = null
+		vsp.process_mode = Node.PROCESS_MODE_DISABLED
+		vsp.set_process(false)
+		vsp.set_physics_process(false)
 	if node is SubViewportContainer:
 		(node as SubViewportContainer).stretch = false
 	if node is SubViewport:
@@ -102,7 +142,9 @@ static func build_title_overlay(
 	on_sandbox: Callable = Callable(),
 	on_map_maker: Callable = Callable(),
 	sfx_ref: AudioFX = null,
-	on_custom_maps: Callable = Callable()
+	on_custom_maps: Callable = Callable(),
+	reduced_motion: bool = false,
+	display_font: Font = null
 ) -> void:
 	cleanup(container)
 	if sfx_ref != null and is_instance_valid(sfx_ref):
@@ -113,7 +155,7 @@ static func build_title_overlay(
 	root.clip_contents = true
 	container.add_child(root)
 
-	# Atmospheric painted Foundry backdrop behind embers & key-art crest (graceful fallback if absent).
+	# Atmospheric painted Foundry backdrop behind living video loop, embers & crest (graceful fallback if absent).
 	var backdrop_tex: Texture2D = _get_title_backdrop_tex()
 	if backdrop_tex != null:
 		var bg_rect := TextureRect.new()
@@ -125,10 +167,28 @@ static func build_title_overlay(
 		bg_rect.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_COVERED
 		bg_rect.mouse_filter = Control.MOUSE_FILTER_IGNORE
 		root.add_child(bg_rect)
+	var vsp := VideoStreamPlayer.new()
+	vsp.name = "TitleFoundryVideoBackdrop"
+	vsp.set_anchors_preset(Control.PRESET_FULL_RECT)
+	vsp.expand = true
+	vsp.loop = true
+	vsp.volume_db = -80.0
+	vsp.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	if not reduced_motion and DisplayServer.get_name() != "headless":
+		var vid_stream: VideoStream = _get_title_video_stream()
+		if vid_stream != null:
+			vsp.stream = vid_stream
+			vsp.autoplay = true
+	else:
+		vsp.visible = false
+	root.add_child(vsp)
+	if vsp.stream != null and vsp.is_inside_tree():
+		vsp.play()
+	if backdrop_tex != null or vsp.stream != null:
 		var bg_scrim := ColorRect.new()
 		bg_scrim.name = "TitleFoundryScrim"
 		bg_scrim.set_anchors_preset(Control.PRESET_FULL_RECT)
-		bg_scrim.color = Color(0.02, 0.02, 0.04, 0.16)
+		bg_scrim.color = Color(0.02, 0.02, 0.04, 0.14)
 		bg_scrim.mouse_filter = Control.MOUSE_FILTER_IGNORE
 		root.add_child(bg_scrim)
 
@@ -150,6 +210,8 @@ static func build_title_overlay(
 	embers.scale_amount_min = 0.22
 	embers.scale_amount_max = 0.52
 	embers.color = Color(1.0, 0.74, 0.26, 0.58)
+	embers.visible = not reduced_motion
+	embers.emitting = not reduced_motion
 	root.add_child(embers)
 
 	var vbox := VBoxContainer.new()
@@ -161,12 +223,17 @@ static func build_title_overlay(
 	vbox.add_theme_constant_override("separation", 7)
 	root.add_child(vbox)
 
-	# 1) Dramatic Gilded Crucible Key-Art Crest Banner
+	# 1) Dramatic Gilded Crucible Key-Art Crest Banner + Sculpted Forged-Iron Plaque
 	var banner_panel := PanelContainer.new()
-	banner_panel.custom_minimum_size = Vector2(0, 120)
-	banner_panel.add_theme_stylebox_override("panel", _make_btn_style(Color("#d97706"), Color(0.03, 0.04, 0.07, 0.56), 2))
+	banner_panel.custom_minimum_size = Vector2(0, 124)
+	var ban_sb := _make_btn_style(Color(0.62, 0.46, 0.22, 0.48), Color(0.02, 0.02, 0.035, 0.42), 1)
+	ban_sb.content_margin_left = 4
+	ban_sb.content_margin_right = 4
+	ban_sb.content_margin_top = 4
+	ban_sb.content_margin_bottom = 4
+	banner_panel.add_theme_stylebox_override("panel", ban_sb)
 	var banner_clip := Control.new()
-	banner_clip.custom_minimum_size = Vector2(0, 104)
+	banner_clip.custom_minimum_size = Vector2(0, 114)
 	banner_clip.clip_contents = true
 	banner_panel.add_child(banner_clip)
 
@@ -174,30 +241,55 @@ static func build_title_overlay(
 		var crest_rect := TextureRect.new()
 		crest_rect.texture = crest_tex
 		crest_rect.set_anchors_preset(Control.PRESET_FULL_RECT)
+		crest_rect.offset_top = -14
+		crest_rect.offset_bottom = 14
 		crest_rect.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
 		crest_rect.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
-		crest_rect.modulate = Color(1.0, 0.96, 0.90, 0.92)
+		crest_rect.modulate = Color(1.0, 0.94, 0.84, 0.76)
+		var add_mat := CanvasItemMaterial.new()
+		add_mat.blend_mode = CanvasItemMaterial.BLEND_MODE_ADD
+		crest_rect.material = add_mat
+		crest_rect.mouse_filter = Control.MOUSE_FILTER_IGNORE
 		banner_clip.add_child(crest_rect)
-		# Darkened bottom scrim so sculpted gold title typography pops crisply over the crest
+		# Soft central dark vignette behind lettering so gold typography stays effortlessly legible over the glowing crest
 		var scrim := ColorRect.new()
 		scrim.set_anchors_preset(Control.PRESET_FULL_RECT)
-		scrim.color = Color(0.02, 0.02, 0.05, 0.36)
+		scrim.color = Color(0.02, 0.02, 0.04, 0.22)
+		scrim.mouse_filter = Control.MOUSE_FILTER_IGNORE
 		banner_clip.add_child(scrim)
+
+	var plaque_tex: Texture2D = _get_title_plaque_tex()
+	if plaque_tex != null:
+		var plaque_rect := TextureRect.new()
+		plaque_rect.name = "TitleBannerPlaque"
+		plaque_rect.texture = plaque_tex
+		plaque_rect.texture_filter = CanvasItem.TEXTURE_FILTER_LINEAR
+		plaque_rect.set_anchors_preset(Control.PRESET_FULL_RECT)
+		plaque_rect.offset_left = -28
+		plaque_rect.offset_right = 28
+		plaque_rect.offset_top = -10
+		plaque_rect.offset_bottom = 10
+		plaque_rect.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+		plaque_rect.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+		plaque_rect.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		banner_clip.add_child(plaque_rect)
 
 	var title_box := VBoxContainer.new()
 	title_box.set_anchors_preset(Control.PRESET_FULL_RECT)
 	title_box.alignment = BoxContainer.ALIGNMENT_CENTER
-	title_box.add_theme_constant_override("separation", 4)
+	title_box.add_theme_constant_override("separation", 3)
 	banner_clip.add_child(title_box)
 
 	var title := Label.new()
-	title.text = "⚔  KINETIC CRUCIBLE  ⚔"
+	title.text = "KINETIC CRUCIBLE"
 	title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	title.add_theme_font_size_override("font_size", 36)
-	title.add_theme_color_override("font_color", Color("#fef08a"))
-	title.add_theme_color_override("font_outline_color", Color("#090d16"))
+	title.add_theme_font_size_override("font_size", 35)
+	if display_font != null:
+		title.add_theme_font_override("font", display_font)
+	title.add_theme_color_override("font_color", Color("#fef0c7"))
+	title.add_theme_color_override("font_outline_color", Color("#090b10"))
 	title.add_theme_constant_override("outline_size", 7)
-	title.add_theme_color_override("font_shadow_color", Color(0.0, 0.0, 0.0, 0.85))
+	title.add_theme_color_override("font_shadow_color", Color(0.0, 0.0, 0.0, 0.90))
 	title.add_theme_constant_override("shadow_offset_x", 0)
 	title.add_theme_constant_override("shadow_offset_y", 3)
 	title_box.add_child(title)
@@ -205,9 +297,9 @@ static func build_title_overlay(
 	var sub := Label.new()
 	sub.text = "REAL-TIME 60 FPS ACTION-PHYSICS  ·  CRUCIBLE SANDBOX ROGUELIKE  ·  HD-2D"
 	sub.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	sub.add_theme_font_size_override("font_size", 12)
-	sub.add_theme_color_override("font_color", Color("#fcd34d"))
-	sub.add_theme_color_override("font_outline_color", Color("#090d16"))
+	sub.add_theme_font_size_override("font_size", 11)
+	sub.add_theme_color_override("font_color", Color("#e6be6c"))
+	sub.add_theme_color_override("font_outline_color", Color("#090b10"))
 	sub.add_theme_constant_override("outline_size", 4)
 	title_box.add_child(sub)
 	vbox.add_child(banner_panel)
@@ -244,50 +336,40 @@ static func build_title_overlay(
 	hc_vb.add_child(sv_wrap)
 
 	var gender_s: String = str(hero_data.get("gender", "MALE")).to_upper()
-	var g_icon: String = "♀" if gender_s == "FEMALE" else "♂"
-	var g_col: Color = Color("#f472b6") if gender_s == "FEMALE" else Color("#60a5fa")
+	var g_col: Color = Color("#e8b4d0") if gender_s == "FEMALE" else Color("#93c5fd")
 	var name_row := HBoxContainer.new()
 	name_row.alignment = BoxContainer.ALIGNMENT_CENTER
 	name_row.add_theme_constant_override("separation", 8)
-	var arrow_sb := _make_btn_style(Color("#92400e"), Color(0.10, 0.08, 0.14, 0.95), 1)
-	arrow_sb.content_margin_left = 6
-	arrow_sb.content_margin_right = 6
-	arrow_sb.content_margin_top = 2
-	arrow_sb.content_margin_bottom = 2
 	if on_cycle_hero.is_valid():
 		var b_prev := Button.new()
-		b_prev.text = "◀"
-		b_prev.focus_mode = Control.FOCUS_NONE
-		b_prev.add_theme_font_size_override("font_size", 11)
-		b_prev.add_theme_color_override("font_color", Color("#fde68a"))
-		b_prev.add_theme_stylebox_override("normal", arrow_sb)
-		b_prev.add_theme_stylebox_override("hover", arrow_sb)
+		b_prev.text = "‹"
+		b_prev.add_theme_font_size_override("font_size", 14)
+		GothicFrameOverlay.style_forged_button(b_prev, "iron", Color(1.0, 0.94, 0.82), Color("#fde68a"), Color("#fef9c3"), 8, 2)
 		b_prev.pressed.connect(func(): on_cycle_hero.call(-1))
 		_wire_title_btn_audio(b_prev, sfx_ref, "ui_tab", -8.0)
 		name_row.add_child(b_prev)
 	var h_name := Label.new()
-	h_name.text = "%s %s" % [g_icon, str(hero_data.get("heroName", "Kaelen"))]
+	h_name.text = "◆  %s  ◆" % str(hero_data.get("heroName", "Kaelen"))
 	h_name.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	h_name.add_theme_font_size_override("font_size", 14)
-	h_name.add_theme_color_override("font_color", Color("#fde047"))
+	if display_font != null:
+		h_name.add_theme_font_override("font", display_font)
+	h_name.add_theme_color_override("font_color", Color("#f7df9e"))
 	h_name.add_theme_color_override("font_outline_color", Color("#090d16"))
 	h_name.add_theme_constant_override("outline_size", 3)
 	name_row.add_child(h_name)
 	if on_cycle_hero.is_valid():
 		var b_next := Button.new()
-		b_next.text = "▶"
-		b_next.focus_mode = Control.FOCUS_NONE
-		b_next.add_theme_font_size_override("font_size", 11)
-		b_next.add_theme_color_override("font_color", Color("#fde68a"))
-		b_next.add_theme_stylebox_override("normal", arrow_sb)
-		b_next.add_theme_stylebox_override("hover", arrow_sb)
+		b_next.text = "›"
+		b_next.add_theme_font_size_override("font_size", 14)
+		GothicFrameOverlay.style_forged_button(b_next, "iron", Color(1.0, 0.94, 0.82), Color("#fde68a"), Color("#fef9c3"), 8, 2)
 		b_next.pressed.connect(func(): on_cycle_hero.call(1))
 		_wire_title_btn_audio(b_next, sfx_ref, "ui_tab", -8.0)
 		name_row.add_child(b_next)
 	hc_vb.add_child(name_row)
 
 	var arch_lbl := Label.new()
-	arch_lbl.text = "%s %s  ·  %s" % [g_icon, "Female" if gender_s == "FEMALE" else "Male", str(hero_data.get("title", "Sun-Sworn Duelist"))]
+	arch_lbl.text = "%s  ·  %s" % ["Female" if gender_s == "FEMALE" else "Male", str(hero_data.get("title", "Sun-Sworn Duelist"))]
 	arch_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	arch_lbl.add_theme_font_size_override("font_size", 11)
 	arch_lbl.add_theme_color_override("font_color", g_col)
@@ -351,8 +433,11 @@ static func build_title_overlay(
 
 	var lore_lbl := Label.new()
 	lore_lbl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	var passive_icon_s: String = _strip_ui_emoji(str(passive.get("icon", "✦")))
+	if passive_icon_s == "":
+		passive_icon_s = "✦"
 	lore_lbl.text = "%s %s: %s" % [
-		str(passive.get("icon", "✦")),
+		passive_icon_s,
 		str(prof_t.get("quirk_name", passive.get("name", "Crucible Discipline"))),
 		str(prof_t.get("quirk_desc", passive.get("desc", "Master momentum, elevation, and elemental chain reactions."))),
 	]
@@ -366,18 +451,20 @@ static func build_title_overlay(
 	if has_save:
 		var b_cont := Button.new()
 		b_cont.custom_minimum_size = Vector2(0, 38)
-		b_cont.text = "▶   Continue Saved Crucible Run"
-		b_cont.add_theme_font_size_override("font_size", 15)
-		_style_title_btn(b_cont, Color("#22c55e"), Color(0.05, 0.16, 0.10, 0.88), Color("#86efac"))
+		b_cont.text = "◆   Continue Saved Crucible Run"
+		b_cont.add_theme_font_size_override("font_size", 14)
+		GothicFrameOverlay.style_forged_button(b_cont, "iron", Color(0.82, 1.0, 0.88), Color("#bbf7d0"), Color("#ecfdf5"), 14, 7)
 		b_cont.pressed.connect(on_continue)
 		_wire_title_btn_audio(b_cont, sfx_ref, "ui_confirm", -6.5)
 		right_vb.add_child(b_cont)
 
 	var b_new := Button.new()
-	b_new.custom_minimum_size = Vector2(0, 44)
-	b_new.text = "⚔   Descend into the Crucible"
+	b_new.custom_minimum_size = Vector2(0, 48)
+	b_new.text = "Descend into the Crucible"
 	b_new.add_theme_font_size_override("font_size", 17)
-	_style_title_btn(b_new, Color("#f59e0b"), Color(0.22, 0.10, 0.03, 0.88), Color("#fef08a"))
+	if display_font != null:
+		b_new.add_theme_font_override("font", display_font)
+	GothicFrameOverlay.style_forged_button(b_new, "ember", Color.WHITE, Color("#fef0c7"), Color("#ffffff"), 24, 9)
 	b_new.pressed.connect(on_new_run)
 	_wire_title_btn_audio(b_new, sfx_ref, "ui_confirm", -6.0)
 	right_vb.add_child(b_new)
@@ -386,6 +473,7 @@ static func build_title_overlay(
 		var lab_count: int = (1 if on_sandbox.is_valid() else 0) + (1 if on_map_maker.is_valid() else 0) + (1 if on_custom_maps.is_valid() else 0)
 		var is_three_lab: bool = lab_count >= 3
 		var lab_font_sz: int = 12 if is_three_lab else 13
+		var lab_mh: int = 8 if is_three_lab else 14
 		var lab_row := HBoxContainer.new()
 		lab_row.add_theme_constant_override("separation", 6 if is_three_lab else 10)
 		if on_sandbox.is_valid():
@@ -395,13 +483,7 @@ static func build_title_overlay(
 			b_sb.text = "Proving Grounds" if is_three_lab else "Proving Grounds · Sandbox"
 			b_sb.tooltip_text = "Proving Grounds · Sandbox"
 			b_sb.add_theme_font_size_override("font_size", lab_font_sz)
-			_style_title_btn(b_sb, Color("#38bdf8"), Color(0.04, 0.12, 0.20, 0.96), Color("#bae6fd"))
-			if is_three_lab:
-				for st_k in ["normal", "hover", "pressed"]:
-					var sb_st: StyleBoxFlat = b_sb.get_theme_stylebox(st_k) as StyleBoxFlat
-					if sb_st != null:
-						sb_st.content_margin_left = 6
-						sb_st.content_margin_right = 6
+			GothicFrameOverlay.style_forged_button(b_sb, "iron", Color(0.84, 0.94, 1.0), Color("#dbeafe"), Color("#fef0c7"), lab_mh, 6)
 			b_sb.pressed.connect(on_sandbox)
 			_wire_title_btn_audio(b_sb, sfx_ref, "ui_click", -8.0)
 			lab_row.add_child(b_sb)
@@ -412,13 +494,7 @@ static func build_title_overlay(
 			b_mm.text = "Map Studio" if is_three_lab else "Map Studio · Curated Maker"
 			b_mm.tooltip_text = "Map Studio · Curated Maker"
 			b_mm.add_theme_font_size_override("font_size", lab_font_sz)
-			_style_title_btn(b_mm, Color("#c89b44"), Color(0.18, 0.11, 0.04, 0.96), Color("#fef08a"))
-			if is_three_lab:
-				for st_k in ["normal", "hover", "pressed"]:
-					var mm_st: StyleBoxFlat = b_mm.get_theme_stylebox(st_k) as StyleBoxFlat
-					if mm_st != null:
-						mm_st.content_margin_left = 6
-						mm_st.content_margin_right = 6
+			GothicFrameOverlay.style_forged_button(b_mm, "iron", Color(1.0, 0.92, 0.80), Color("#f7df9e"), Color("#fef9c3"), lab_mh, 6)
 			b_mm.pressed.connect(on_map_maker)
 			_wire_title_btn_audio(b_mm, sfx_ref, "ui_click", -8.0)
 			lab_row.add_child(b_mm)
@@ -429,13 +505,7 @@ static func build_title_overlay(
 			b_cm.text = "Custom Maps"
 			b_cm.tooltip_text = "Browse, Play & Import Custom / Curated Maps"
 			b_cm.add_theme_font_size_override("font_size", lab_font_sz)
-			_style_title_btn(b_cm, Color("#2dd4bf"), Color(0.04, 0.15, 0.14, 0.96), Color("#99f6e4"))
-			if is_three_lab:
-				for st_k in ["normal", "hover", "pressed"]:
-					var cm_st: StyleBoxFlat = b_cm.get_theme_stylebox(st_k) as StyleBoxFlat
-					if cm_st != null:
-						cm_st.content_margin_left = 6
-						cm_st.content_margin_right = 6
+			GothicFrameOverlay.style_forged_button(b_cm, "iron", Color(0.80, 0.98, 0.94), Color("#ccfbf1"), Color("#fef9c3"), lab_mh, 6)
 			b_cm.pressed.connect(on_custom_maps)
 			_wire_title_btn_audio(b_cm, sfx_ref, "ui_click", -8.0)
 			lab_row.add_child(b_cm)
@@ -450,7 +520,7 @@ static func build_title_overlay(
 	b_hero.custom_minimum_size = Vector2(0, 38)
 	b_hero.text = "Choose Hero (4)"
 	b_hero.add_theme_font_size_override("font_size", 13)
-	_style_title_btn(b_hero, Color("#64748b"), Color(0.08, 0.11, 0.18, 0.95), Color("#e2e8f0"))
+	GothicFrameOverlay.style_forged_button(b_hero, "iron", Color(0.94, 0.95, 0.98), Color("#e2e8f0"), Color("#fef0c7"), 12, 6)
 	b_hero.pressed.connect(on_pick_hero)
 	_wire_title_btn_audio(b_hero, sfx_ref, "ui_tab", -8.0)
 	sub_row.add_child(b_hero)
@@ -459,9 +529,9 @@ static func build_title_overlay(
 		var b_puz := Button.new()
 		b_puz.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		b_puz.custom_minimum_size = Vector2(0, 38)
-		b_puz.text = "🧩  Physics Puzzle Trials"
+		b_puz.text = "Physics Puzzle Trials"
 		b_puz.add_theme_font_size_override("font_size", 13)
-		_style_title_btn(b_puz, Color("#0ea5e9"), Color(0.05, 0.13, 0.22, 0.95), Color("#bae6fd"))
+		GothicFrameOverlay.style_forged_button(b_puz, "iron", Color(0.84, 0.93, 1.0), Color("#dbeafe"), Color("#fef0c7"), 12, 6)
 		b_puz.pressed.connect(on_puzzle_trial)
 		_wire_title_btn_audio(b_puz, sfx_ref, "ui_click", -8.0)
 		sub_row.add_child(b_puz)

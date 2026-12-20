@@ -19145,6 +19145,196 @@ func _run_30af_and_finish(arch_scn: PackedScene, failures: int) -> void:
 			print("  [30an-2 dbg] bad=%s" % str(an2_bad))
 		failures += _assert_eq(an2_bad.is_empty(), true, "Nano Banana 3 Phase 2 30an-2: 9 world PBR PNGs (1024x1024), 3 RGBA8 Height-alpha ORMs, 9 BC7+mipmap imports, Ch.I Abbey isolation, Ch.V Foundry PBR/banner ee=%.2f, MI=%d<=290, omni=%d<=10 & 488 PCM16/296 cues/0 raw fallback verified!" % [an2_ban_ee, an2_mi, an2_omni])
 
+		# ======================================================================
+		# 30an-3: Phase 3A "The Living Forge" — UI Chrome, .ogv Loop, Gauge Bezels, Emoji-Free & Zero Leaked Decoders
+		# ======================================================================
+		var an3_bad: Array[String] = []
+		var an3_rm_bak: bool = bool(ma.reduced_motion_enabled)
+		var an3_mv_bak: bool = ma.modal_overlay.visible if ma.modal_overlay != null else false
+
+		# (a) All 6 new art/ui/*.png load cleanly as RGBA8 transparent cutouts with lossless imports (compress/mode=0, mipmaps/generate=false)
+		var an3_ui_files: Array[String] = [
+			"res://art/ui/title_banner_plaque.png",
+			"res://art/ui/btn_forged_normal.png",
+			"res://art/ui/btn_forged_hover.png",
+			"res://art/ui/btn_forged_pressed.png",
+			"res://art/ui/btn_cta_ember.png",
+			"res://art/ui/hud_gauge_frame_9slice.png",
+		]
+		for an3_p in an3_ui_files:
+			var an3_res: Resource = ResourceLoader.load(an3_p)
+			if not (an3_res is Texture2D):
+				an3_bad.append("load=%s" % an3_p.get_file())
+				continue
+			var an3_img: Image = (an3_res as Texture2D).get_image()
+			if an3_img == null:
+				an3_img = Image.load_from_file(ProjectSettings.globalize_path(an3_p))
+			if an3_img == null:
+				an3_bad.append("img=%s" % an3_p.get_file())
+				continue
+			if an3_img.is_compressed():
+				an3_img.decompress()
+			var an3_has_t: bool = false
+			var an3_has_o: bool = false
+			var an3_sx: int = maxi(1, an3_img.get_width() / 64)
+			var an3_sy: int = maxi(1, an3_img.get_height() / 32)
+			for an3_py in range(0, an3_img.get_height(), an3_sy):
+				for an3_px in range(0, an3_img.get_width(), an3_sx):
+					var an3_a: float = an3_img.get_pixel(an3_px, an3_py).a
+					if an3_a < 0.1:
+						an3_has_t = true
+					elif an3_a > 0.9:
+						an3_has_o = true
+					if an3_has_t and an3_has_o:
+						break
+				if an3_has_t and an3_has_o:
+					break
+			if not (an3_img.get_format() == Image.FORMAT_RGBA8 and an3_has_t and an3_has_o):
+				an3_bad.append("alpha=%s(fmt=%d,t=%s,o=%s)" % [an3_p.get_file(), int(an3_img.get_format()), str(an3_has_t), str(an3_has_o)])
+			var an3_imp: String = an3_p + ".import"
+			if not FileAccess.file_exists(an3_imp):
+				an3_bad.append("imp_miss=%s" % an3_p.get_file())
+			else:
+				var an3_itxt: String = FileAccess.get_file_as_string(an3_imp).replace("\r\n", "\n")
+				var an3_kv: Dictionary = {}
+				for an3_ln in an3_itxt.split("\n"):
+					var an3_eq: int = an3_ln.find("=")
+					if an3_eq > 0:
+						an3_kv[an3_ln.substr(0, an3_eq).strip_edges()] = an3_ln.substr(an3_eq + 1).strip_edges()
+				if str(an3_kv.get("compress/mode", "")) != "0":
+					an3_bad.append("imp_mode=%s(%s)" % [an3_p.get_file(), str(an3_kv.get("compress/mode", ""))])
+				if str(an3_kv.get("mipmaps/generate", "")) != "false":
+					an3_bad.append("imp_mip=%s(%s)" % [an3_p.get_file(), str(an3_kv.get("mipmaps/generate", ""))])
+
+		# (b) Local Blender 5.3 silent Ogg Theora loop loads cleanly
+		var an3_ogv_path: String = "res://art/ui/title_foundry_loop.ogv"
+		if not FileAccess.file_exists(an3_ogv_path):
+			an3_bad.append("ogv_missing")
+		else:
+			var an3_vid: Resource = ResourceLoader.load(an3_ogv_path)
+			if not (an3_vid is VideoStreamTheora):
+				an3_bad.append("ogv_type=%s" % (an3_vid.get_class() if an3_vid != null else "null"))
+
+		# Helper for forbidden Windows emoji check (allows Gothic ✦ ◇ ◆ · — ‹ ›)
+		var an3_has_emoji := func(txt: String) -> bool:
+			for ei in range(txt.length()):
+				var ecp: int = txt.unicode_at(ei)
+				if ecp >= 0x2600 and not (ecp in [0x2726, 0x25C7, 0x25C6, 0x00B7, 0x2014, 0x2039, 0x203A]):
+					return true
+			return false
+
+		# (c) Title Screen mounts VideoStreamPlayer, TitleBannerPlaque, forged StyleBoxTexture buttons, zero emojis & ReducedMotion gate
+		if ma.ui != null and ma.modal_overlay != null:
+			ma.reduced_motion_enabled = false
+			ma._show_title_screen()
+			var an3_tv := _find_node_by_name(ma.modal_overlay, "TitleFoundryVideoBackdrop") as VideoStreamPlayer
+			if an3_tv == null:
+				an3_bad.append("title_video_node_miss")
+			var an3_plq := _find_node_by_name(ma.modal_overlay, "TitleBannerPlaque") as TextureRect
+			if an3_plq == null or an3_plq.texture == null:
+				an3_bad.append("title_plaque_miss")
+			var an3_btn_tex_cnt: int = 0
+			var an3_stk: Array[Node] = [ma.modal_overlay]
+			while not an3_stk.is_empty():
+				var an3_nd: Node = an3_stk.pop_back()
+				if an3_nd is Button:
+					var an3_bt := an3_nd as Button
+					if an3_has_emoji.call(an3_bt.text):
+						an3_bad.append("title_emoji_btn=%s" % an3_bt.text)
+					var an3_sb: StyleBox = an3_bt.get_theme_stylebox("normal")
+					if an3_sb is StyleBoxTexture and (an3_sb as StyleBoxTexture).texture != null:
+						an3_btn_tex_cnt += 1
+				elif an3_nd is Label:
+					var an3_lt: String = (an3_nd as Label).text
+					if an3_has_emoji.call(an3_lt):
+						an3_bad.append("title_emoji_lbl=%s" % an3_lt)
+				for an3_ch in an3_nd.get_children():
+					an3_stk.append(an3_ch)
+			if an3_btn_tex_cnt < 5:
+				an3_bad.append("title_forged_btns=%d" % an3_btn_tex_cnt)
+			# ReducedMotion must leave video stopped & stream null
+			ma.reduced_motion_enabled = true
+			ma._show_title_screen()
+			var an3_tv_rm := _find_node_by_name(ma.modal_overlay, "TitleFoundryVideoBackdrop") as VideoStreamPlayer
+			if an3_tv_rm == null or an3_tv_rm.stream != null or an3_tv_rm.is_playing():
+				an3_bad.append("title_rm_gate_fail")
+			ma.ui.dismiss_title_screen()
+			await process_frame
+			var an3_vsp_after_title: int = 0
+			for an3_rt in [ma.hud, ma.modal_overlay]:
+				if an3_rt == null:
+					continue
+				var an3_vs: Array[Node] = [an3_rt]
+				while not an3_vs.is_empty():
+					var an3_vn: Node = an3_vs.pop_back()
+					if an3_vn is VideoStreamPlayer and not an3_vn.is_queued_for_deletion():
+						an3_vsp_after_title += 1
+					for an3_vc in an3_vn.get_children():
+						an3_vs.append(an3_vc)
+			if an3_vsp_after_title != 0:
+				an3_bad.append("leaked_vsp_title=%d" % an3_vsp_after_title)
+
+			# (d) Victory Chronicle modal zero emojis + ChronicleVideoBackdrop + clean teardown
+			ma.reduced_motion_enabled = false
+			ma.ui.show_chronicle_modal(true)
+			var an3_cv := _find_node_by_name(ma.modal_overlay, "ChronicleVideoBackdrop") as VideoStreamPlayer
+			if an3_cv == null:
+				an3_bad.append("chronicle_video_miss")
+			var an3_cs: Array[Node] = [ma.modal_overlay]
+			while not an3_cs.is_empty():
+				var an3_cnd: Node = an3_cs.pop_back()
+				if an3_cnd is Button and an3_has_emoji.call((an3_cnd as Button).text):
+					an3_bad.append("chron_emoji_btn=%s" % (an3_cnd as Button).text)
+				elif an3_cnd is Label and an3_has_emoji.call((an3_cnd as Label).text):
+					an3_bad.append("chron_emoji_lbl=%s" % (an3_cnd as Label).text)
+				for an3_cch in an3_cnd.get_children():
+					an3_cs.append(an3_cch)
+			ma.ui.dismiss_modal_overlay()
+			await process_frame
+			var an3_vsp_after_chron: int = 0
+			var an3_cvs: Array[Node] = [ma.modal_overlay]
+			while not an3_cvs.is_empty():
+				var an3_cvn: Node = an3_cvs.pop_back()
+				if an3_cvn is VideoStreamPlayer and not an3_cvn.is_queued_for_deletion():
+					an3_vsp_after_chron += 1
+				for an3_cvc in an3_cvn.get_children():
+					an3_cvs.append(an3_cvc)
+			if an3_vsp_after_chron != 0:
+				an3_bad.append("leaked_vsp_chron=%d" % an3_vsp_after_chron)
+
+			# (e) HUD GaugeBezel9Slice (>= 4: HP, Focus, Jump, Boss) + tr_panel height >= 52 & active ForgedFrame9Slice
+			var an3_bz_cnt: int = 0
+			var an3_hs: Array[Node] = [ma.hud]
+			while not an3_hs.is_empty():
+				var an3_hnd: Node = an3_hs.pop_back()
+				if an3_hnd.name == "GaugeBezel9Slice" and an3_hnd is NinePatchRect and (an3_hnd as NinePatchRect).texture != null and not (an3_hnd as NinePatchRect).draw_center:
+					an3_bz_cnt += 1
+				for an3_hch in an3_hnd.get_children():
+					an3_hs.append(an3_hch)
+			if an3_bz_cnt < 4:
+				an3_bad.append("gauge_bezels=%d" % an3_bz_cnt)
+			var an3_tr := (ma.btn_lantern.get_parent().get_parent() as Control) if (ma.btn_lantern != null and ma.btn_lantern.get_parent() != null) else null
+			if an3_tr == null or (an3_tr.offset_bottom - an3_tr.offset_top) < 52.0:
+				an3_bad.append("tr_panel_h")
+			else:
+				var an3_tr_f9 := _find_node_by_name(an3_tr, "ForgedFrame9Slice") as NinePatchRect
+				if an3_tr_f9 == null or not an3_tr_f9.visible:
+					an3_bad.append("tr_panel_9slice_hidden")
+
+		# (f) Audio invariants (488/488 PCM16 WAVs, 296 cues, 0 raw fallbacks)
+		var an3_wav_cnt: Vector2i = _count_pcm16_wav_imports("res://audio/sfx")
+		if an3_wav_cnt != Vector2i(488, 488):
+			an3_bad.append("wav=%s" % str(an3_wav_cnt))
+		if ma.sfx == null or ma.sfx.get_all_cue_ids().size() != 296 or ma.sfx.used_raw_file_fallback_count != 0:
+			an3_bad.append("sfx_invariant")
+
+		ma.reduced_motion_enabled = an3_rm_bak
+		if ma.modal_overlay != null:
+			ma.modal_overlay.visible = an3_mv_bak
+		if not an3_bad.is_empty():
+			print("  [30an-3 dbg] bad=%s" % str(an3_bad))
+		failures += _assert_eq(an3_bad.is_empty(), true, "Phase 3A Living Forge 30an-3: 6 lossless RGBA8 UI plates, VideoStreamTheora loop, Title video+plaque+forged btns+emoji-free+ReducedMotion gate, 0 leaked VideoStreamPlayers, Chronicle backdrop, 4 GaugeBezel9Slice bars, 52px forged tr_panel & 488 PCM16/296 cues verified!")
+
 		if ma.diorama_3d != null:
 			ma.diorama_3d.active = false
 		Engine.time_scale = 1.0

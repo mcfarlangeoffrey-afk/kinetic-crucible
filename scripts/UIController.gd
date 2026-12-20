@@ -216,14 +216,38 @@ func make_aaa_theme() -> Theme:
 	th.set_font_size("font_size", "TooltipLabel", 12)
 	th.set_color("font_color", "TooltipLabel", Color("#f1f5f9"))
 
-	var btn_n := make_card_style(Color("#334155"), Color(0.08, 0.11, 0.18, 0.95), 1)
-	var btn_h := make_card_style(Color("#fbbf24"), Color(0.14, 0.19, 0.29, 0.98), 2)
-	var btn_p := make_card_style(Color("#fef08a"), Color(0.05, 0.08, 0.14, 1.0), 2)
+	var btn_n: StyleBox = GothicFrame.make_forged_button_style("normal", Color.WHITE, 12, 5)
+	var btn_h: StyleBox = GothicFrame.make_forged_button_style("hover", Color.WHITE, 12, 5)
+	var btn_p: StyleBox = GothicFrame.make_forged_button_style("pressed", Color.WHITE, 12, 5)
 	th.set_stylebox("normal", "Button", btn_n)
 	th.set_stylebox("hover", "Button", btn_h)
 	th.set_stylebox("pressed", "Button", btn_p)
 	th.set_color("font_color", "Button", Color("#e2e8f0"))
 	th.set_color("font_hover_color", "Button", Color("#fef08a"))
+	th.set_color("font_pressed_color", "Button", Color("#fef9c3"))
+	th.set_color("font_outline_color", "Button", Color("#090b10"))
+	th.set_constant("outline_size", "Button", 2)
+	# Keep compact CheckButton toggles & OptionButton dropdowns crisp without oversized 9-slice button rails.
+	var ctl_n := make_card_style(Color("#5a4a30"), Color(0.075, 0.082, 0.115, 0.92), 1)
+	ctl_n.content_margin_left = 8
+	ctl_n.content_margin_right = 8
+	ctl_n.content_margin_top = 4
+	ctl_n.content_margin_bottom = 4
+	var ctl_h := make_card_style(Color("#c89b44"), Color(0.125, 0.122, 0.145, 0.96), 1)
+	ctl_h.content_margin_left = 8
+	ctl_h.content_margin_right = 8
+	ctl_h.content_margin_top = 4
+	ctl_h.content_margin_bottom = 4
+	var ctl_p := make_card_style(Color("#f0c96c"), Color(0.055, 0.062, 0.090, 0.98), 1)
+	ctl_p.content_margin_left = 8
+	ctl_p.content_margin_right = 8
+	ctl_p.content_margin_top = 4
+	ctl_p.content_margin_bottom = 4
+	for cls_nm in ["CheckButton", "OptionButton"]:
+		th.set_stylebox("normal", cls_nm, ctl_n)
+		th.set_stylebox("hover", cls_nm, ctl_h)
+		th.set_stylebox("pressed", cls_nm, ctl_p)
+		th.set_stylebox("hover_pressed", cls_nm, ctl_h)
 	return th
 
 func toggle_clip_mode() -> void:
@@ -478,6 +502,7 @@ func build_hud() -> void:
 	m._style_outlined_label(m.hp_bar_lbl, 3)
 	m.hp_bar_lbl.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	hp_wrap.add_child(m.hp_bar_lbl)
+	GothicFrame.attach_gauge_bezel(hp_wrap, Color(1.0, 0.92, 0.80), 3.0)
 	vit_vb.add_child(hp_wrap)
 
 	# Row 3: Crucible Focus [Shift] (Animated Flowing Sapphire) + Dash [Space]
@@ -519,6 +544,7 @@ func build_hud() -> void:
 	m.focus_bar_lbl.text = "FOCUS [Shift]"
 	m.focus_bar_lbl.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	foc_wrap.add_child(m.focus_bar_lbl)
+	GothicFrame.attach_gauge_bezel(foc_wrap, Color(0.84, 0.93, 1.0), 2.5)
 	res_row.add_child(foc_wrap)
 
 	var dash_wrap := Control.new()
@@ -556,6 +582,7 @@ func build_hud() -> void:
 	m.dash_pip_lbl.text = "JUMP [Spc]"
 	m.dash_pip_lbl.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	dash_wrap.add_child(m.dash_pip_lbl)
+	GothicFrame.attach_gauge_bezel(dash_wrap, Color(0.84, 0.95, 0.96), 2.5)
 	res_row.add_child(dash_wrap)
 	vit_vb.add_child(res_row)
 
@@ -728,26 +755,53 @@ func build_hud() -> void:
 	tr_panel.offset_left = -268
 	tr_panel.offset_right = -14
 	tr_panel.offset_top = 12
-	tr_panel.offset_bottom = 50
-	tr_panel.add_theme_stylebox_override("panel", make_card_style(Color("#7a623a"), Color(0.055, 0.048, 0.058, 0.91), 2))
-	_attach_filigree(tr_panel, Color("#b68d46"), false, 8.0)
+	tr_panel.offset_bottom = 64
+	var tr_sb := make_card_style(Color("#8c6d3c"), Color(0.055, 0.048, 0.058, 0.91), 2)
+	tr_sb.content_margin_left = 12
+	tr_sb.content_margin_right = 12
+	tr_sb.content_margin_top = 10
+	tr_sb.content_margin_bottom = 10
+	tr_panel.add_theme_stylebox_override("panel", tr_sb)
+	_attach_filigree(tr_panel, Color("#c89b44"), false, 8.0)
 	var tr_hb := HBoxContainer.new()
 	tr_hb.alignment = BoxContainer.ALIGNMENT_END
 	tr_hb.add_theme_constant_override("separation", 5)
 
+	# Compact hammered-bronze square bezel for 36x30 icon buttons (zero compressed side-rails over icons!).
+	var ico_n := make_card_style(Color("#705730"), Color(0.09, 0.082, 0.088, 0.94), 1)
+	ico_n.content_margin_left = 3
+	ico_n.content_margin_right = 3
+	ico_n.content_margin_top = 3
+	ico_n.content_margin_bottom = 3
+	var ico_h := make_card_style(Color("#d4a44a"), Color(0.16, 0.135, 0.11, 0.98), 1)
+	ico_h.content_margin_left = 3
+	ico_h.content_margin_right = 3
+	ico_h.content_margin_top = 3
+	ico_h.content_margin_bottom = 3
+	var ico_p := make_card_style(Color("#fef08a"), Color(0.06, 0.055, 0.06, 1.0), 1)
+	ico_p.content_margin_left = 3
+	ico_p.content_margin_right = 3
+	ico_p.content_margin_top = 3
+	ico_p.content_margin_bottom = 3
+	var style_util_ico := func(b: Button) -> void:
+		b.focus_mode = Control.FOCUS_NONE
+		b.add_theme_stylebox_override("normal", ico_n)
+		b.add_theme_stylebox_override("hover", ico_h)
+		b.add_theme_stylebox_override("pressed", ico_p)
+
 	m.btn_lantern = Button.new()
-	m.btn_lantern.custom_minimum_size = Vector2(36, 28)
+	m.btn_lantern.custom_minimum_size = Vector2(36, 30)
 	_set_util_btn_icon(m.btn_lantern, "ui_lantern")
-	m.btn_lantern.focus_mode = Control.FOCUS_NONE
+	style_util_ico.call(m.btn_lantern)
 	m.btn_lantern.tooltip_text = "Toggle Lantern Stealth (L) — Dim lantern cuts enemy sight range in half!"
 	m.btn_lantern.pressed.connect(func(): m._toggle_lantern())
 	_wire_btn_audio(m.btn_lantern, false, false, false)
 	tr_hb.add_child(m.btn_lantern)
 
 	var btn_sfx := Button.new()
-	btn_sfx.custom_minimum_size = Vector2(36, 28)
+	btn_sfx.custom_minimum_size = Vector2(36, 30)
 	_set_util_btn_icon(btn_sfx, "ui_sound")
-	btn_sfx.focus_mode = Control.FOCUS_NONE
+	style_util_ico.call(btn_sfx)
 	btn_sfx.tooltip_text = "Toggle Sound Effects"
 	btn_sfx.pressed.connect(func():
 		m.sfx.set_enabled(not m.sfx.enabled)
@@ -761,9 +815,9 @@ func build_hud() -> void:
 	tr_hb.add_child(btn_sfx)
 
 	var btn_music := Button.new()
-	btn_music.custom_minimum_size = Vector2(36, 28)
+	btn_music.custom_minimum_size = Vector2(36, 30)
 	_set_util_btn_icon(btn_music, "ui_music")
-	btn_music.focus_mode = Control.FOCUS_NONE
+	style_util_ico.call(btn_music)
 	btn_music.tooltip_text = "Toggle Music Score"
 	btn_music.pressed.connect(func():
 		var on: bool = m.sfx.toggle_music()
@@ -775,9 +829,9 @@ func build_hud() -> void:
 	tr_hb.add_child(btn_music)
 
 	var btn_help := Button.new()
-	btn_help.custom_minimum_size = Vector2(36, 28)
+	btn_help.custom_minimum_size = Vector2(36, 30)
 	_set_util_btn_icon(btn_help, "ui_help")
-	btn_help.focus_mode = Control.FOCUS_NONE
+	style_util_ico.call(btn_help)
 	btn_help.tooltip_text = "Controls & Physics Guide (H)"
 	btn_help.pressed.connect(func():
 		m.sfx.play("ui_modal_open", -8.0)
@@ -787,12 +841,11 @@ func build_hud() -> void:
 	tr_hb.add_child(btn_help)
 
 	var btn_menu := Button.new()
-	btn_menu.custom_minimum_size = Vector2(72, 28)
+	btn_menu.custom_minimum_size = Vector2(72, 30)
 	btn_menu.text = "MENU"
 	btn_menu.add_theme_font_size_override("font_size", 11)
-	btn_menu.add_theme_color_override("font_color", Color("#ebd29d"))
 	_apply_display_font(btn_menu)
-	btn_menu.focus_mode = Control.FOCUS_NONE
+	GothicFrame.style_forged_button(btn_menu, "iron", Color(1.0, 0.94, 0.84), Color("#ebd29d"), Color("#fef0c7"), 10, 4)
 	btn_menu.tooltip_text = "Game Menu (Esc): Heroes, Audio Mixer, Save/Load, New Run, Puzzles, DoF & Clip Mode"
 	btn_menu.pressed.connect(func():
 		show_pause_menu_modal()
@@ -812,8 +865,8 @@ func build_hud() -> void:
 	m.obj_panel.custom_minimum_size = Vector2(236, 0)
 	m.obj_panel.offset_left = -256
 	m.obj_panel.offset_right = -14
-	m.obj_panel.offset_top = 70
-	m.obj_panel.offset_bottom = 112
+	m.obj_panel.offset_top = 74
+	m.obj_panel.offset_bottom = 116
 	m.obj_panel.add_theme_stylebox_override("panel", make_accent_card_style(Color("#c89336"), Color(0.055, 0.048, 0.058, 0.91)))
 	_attach_filigree(m.obj_panel, Color("#c89336"), false, 9.0)
 	m.obj_panel.visible = false
@@ -890,6 +943,7 @@ func build_hud() -> void:
 	else:
 		m.boss_bar_fill.color = Color("#ea580c")
 	_boss_rim.add_child(m.boss_bar_fill)
+	GothicFrame.attach_gauge_bezel(_boss_rim, Color(1.0, 0.86, 0.68), 3.0)
 	b_box.add_child(_boss_rim)
 	m.boss_bar_panel.add_child(b_box)
 	m.hud.add_child(m.boss_bar_panel)
@@ -2619,7 +2673,9 @@ func show_title_screen() -> void:
 		m.sfx,
 		func():
 			dismiss_title_screen()
-			show_custom_maps_modal()
+			show_custom_maps_modal(),
+		bool(m.reduced_motion_enabled),
+		m.fantasy_display_font
 	)
 	m.modal_overlay.visible = true
 	if not was_title and m.sfx != null and bool(m.get("_boot_init_done")):
@@ -2917,17 +2973,69 @@ func show_custom_maps_modal() -> void:
 func show_chronicle_modal(victory: bool) -> void:
 	_title_open = false
 	TitleScreenUI.cleanup(m.modal_overlay)
+	var wrap := Control.new()
+	wrap.custom_minimum_size = Vector2(760, 360)
+	wrap.clip_contents = true
+	var bg_tint: Color = Color(1.0, 0.86, 0.58, 0.52) if victory else Color(0.95, 0.36, 0.36, 0.48)
+	var bg_tex: Texture2D = TitleScreenUI._get_title_backdrop_tex()
+	if bg_tex != null:
+		var bg_rect := TextureRect.new()
+		bg_rect.name = "ChronicleBackdrop"
+		bg_rect.texture = bg_tex
+		bg_rect.set_anchors_preset(Control.PRESET_FULL_RECT)
+		bg_rect.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+		bg_rect.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_COVERED
+		bg_rect.modulate = bg_tint
+		bg_rect.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		wrap.add_child(bg_rect)
+	var cvsp := VideoStreamPlayer.new()
+	cvsp.name = "ChronicleVideoBackdrop"
+	cvsp.set_anchors_preset(Control.PRESET_FULL_RECT)
+	cvsp.expand = true
+	cvsp.loop = true
+	cvsp.volume_db = -80.0
+	cvsp.modulate = bg_tint
+	cvsp.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	if not bool(m.reduced_motion_enabled) and DisplayServer.get_name() != "headless":
+		var vid_s: VideoStream = TitleScreenUI._get_title_video_stream()
+		if vid_s != null:
+			cvsp.stream = vid_s
+			cvsp.autoplay = true
+	else:
+		cvsp.visible = false
+	wrap.add_child(cvsp)
+	if cvsp.stream != null and cvsp.is_inside_tree():
+		cvsp.play()
+	var scrim := ColorRect.new()
+	scrim.set_anchors_preset(Control.PRESET_FULL_RECT)
+	scrim.color = Color(0.02, 0.02, 0.04, 0.46)
+	scrim.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	wrap.add_child(scrim)
+
 	var vbox := VBoxContainer.new()
-	vbox.add_theme_constant_override("separation", 12)
+	vbox.set_anchors_preset(Control.PRESET_FULL_RECT)
+	vbox.offset_left = 28
+	vbox.offset_right = -28
+	vbox.offset_top = 24
+	vbox.offset_bottom = -24
+	vbox.alignment = BoxContainer.ALIGNMENT_CENTER
+	vbox.add_theme_constant_override("separation", 14)
 	var head := Label.new()
-	head.text = "🏆 CRUCIBLE VICTORY!" if victory else "☠ FALLEN IN THE CRUCIBLE"
+	head.text = "CRUCIBLE VICTORY" if victory else "FALLEN IN THE CRUCIBLE"
 	head.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	head.add_theme_color_override("font_color", Color("#fbbf24") if victory else Color("#f43f5e"))
-	head.add_theme_font_size_override("font_size", 22)
+	head.add_theme_color_override("font_color", Color("#fef0c7") if victory else Color("#fda4af"))
+	head.add_theme_font_size_override("font_size", 28)
+	_apply_display_font(head)
+	head.add_theme_color_override("font_outline_color", Color("#090b10"))
+	head.add_theme_constant_override("outline_size", 6)
 	vbox.add_child(head)
 
 	var body := Label.new()
 	body.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	body.add_theme_font_size_override("font_size", 14)
+	body.add_theme_color_override("font_color", Color("#f1f5f9"))
+	body.add_theme_color_override("font_outline_color", Color("#090b10"))
+	body.add_theme_constant_override("outline_size", 4)
 	body.text = "Hero: %s\nDepth Reached: %d\nTurns Survived: %d\nMonsters Slain: %d\nAbilities Cast: %d\nTotal XP: %d\nRelics Collected: %d" % [
 		m.player_ent.get("name", "Hero"), m.depth, m.turn_num, m.monsters_slain, m.spells_cast, m.xp_total, m.active_relics.size()
 	]
@@ -2935,17 +3043,20 @@ func show_chronicle_modal(victory: bool) -> void:
 
 	var btn_row := HBoxContainer.new()
 	btn_row.alignment = BoxContainer.ALIGNMENT_CENTER
-	btn_row.add_theme_constant_override("separation", 12)
+	btn_row.add_theme_constant_override("separation", 14)
 	if victory:
 		var cont := Button.new()
-		cont.text = "⬇ Keep Descending (Endless)"
-		cont.focus_mode = Control.FOCUS_NONE
+		cont.text = "Keep Descending (Endless)"
+		cont.custom_minimum_size = Vector2(268, 42)
+		GothicFrame.style_forged_button(cont, "iron", Color(1.0, 0.94, 0.80), Color("#f7df9e"), Color("#fef9c3"), 22, 7)
 		cont.pressed.connect(func(): dismiss_modal_overlay())
 		_wire_btn_audio(cont, false, false)
 		btn_row.add_child(cont)
 	var new_btn := Button.new()
-	new_btn.text = "🎲 Start New Run"
-	new_btn.focus_mode = Control.FOCUS_NONE
+	new_btn.text = "Start New Run"
+	new_btn.custom_minimum_size = Vector2(220, 44)
+	_apply_display_font(new_btn)
+	GothicFrame.style_forged_button(new_btn, "ember", Color.WHITE, Color("#fef0c7"), Color("#ffffff"), 22, 8)
 	new_btn.pressed.connect(func():
 		dismiss_modal_overlay()
 		m._start_new_run()
@@ -2953,7 +3064,8 @@ func show_chronicle_modal(victory: bool) -> void:
 	_wire_btn_audio(new_btn, true, false)
 	btn_row.add_child(new_btn)
 	vbox.add_child(btn_row)
-	m.modal_overlay.add_child(vbox)
+	wrap.add_child(vbox)
+	m.modal_overlay.add_child(wrap)
 	m.modal_overlay.move_to_front()
 	m.modal_overlay.visible = true
 
@@ -3348,10 +3460,11 @@ func show_pause_menu_modal() -> void:
 	var vbox := VBoxContainer.new()
 	vbox.add_theme_constant_override("separation", 8)
 	var head := Label.new()
-	head.text = "☰ KINETIC CRUCIBLE — GAME MENU"
+	head.text = "KINETIC CRUCIBLE — GAME MENU"
 	head.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	head.add_theme_font_size_override("font_size", 17)
-	head.add_theme_color_override("font_color", Color("#fbbf24"))
+	head.add_theme_color_override("font_color", Color("#f7df9e"))
+	_apply_display_font(head)
 	vbox.add_child(head)
 
 	# Expanded 5-Slider Forged-Iron Live Audio Mixer (Master/SFX/Music/Ambience/Voice + DR + Accessibility + Device + Audition Bench)
@@ -3688,35 +3801,38 @@ func show_pause_menu_modal() -> void:
 			m.start_map_maker_mode()
 	var atmo_lbl: String = str(m.diorama_3d.atmosphere_preset) if (m.diorama_3d != null and "atmosphere_preset" in m.diorama_3d) else "CINEMATIC"
 	var menu_items: Array = [
-		{"lbl": "▶ Resume Game (Esc)", "fn": func(): dismiss_modal_overlay()},
-		{"lbl": "🧙 Switch Hero", "fn": show_hero_picker},
-		{"lbl": "🎲 Start New Run", "fn": func(): dismiss_modal_overlay(); m._start_new_run()},
+		{"lbl": "Resume Game (Esc)", "fn": func(): dismiss_modal_overlay()},
+		{"lbl": "Switch Hero", "fn": show_hero_picker},
+		{"lbl": "Start New Run", "fn": func(): dismiss_modal_overlay(); m._start_new_run()},
 		{"lbl": "Proving Grounds (Sandbox)" if not m.is_sandbox_mode else "Reset Sandbox Arena", "fn": fn_sandbox},
 		{"lbl": "Map Studio (Curated Map Maker)" if not m.is_map_maker_mode else "Return to Map Editor", "fn": fn_map_maker},
-		{"lbl": "🧩 Physics Puzzle Trials", "fn": func(): dismiss_modal_overlay(); m._start_puzzle_trial(1)},
-		{"lbl": "💾 Save Run", "fn": func(): m._save_current_run(false); dismiss_modal_overlay()},
-		{"lbl": "📂 Load Saved Run", "fn": func(): dismiss_modal_overlay(); m._load_saved_run()},
-		{"lbl": "🏰 3D Diorama Mode (F8): %s" % ("ON" if m.diorama_3d_enabled else "OFF"), "fn": fn_3d},
-		{"lbl": "✨ Atmosphere: %s" % atmo_lbl, "fn": fn_atmo},
-		{"lbl": "🎞 Tilt-Shift DoF: %s" % ("ON" if m.dof_enabled else "OFF"), "fn": fn_dof},
-		{"lbl": "📷 Clip Mode (F10): %s" % ("ON" if m.clip_mode else "OFF"), "fn": fn_clip},
-		{"lbl": "🎬 Floor Intro Pan: %s" % ("ON" if m.intro_pan_enabled else "OFF"), "fn": fn_pan_toggle},
-		{"lbl": "🎥 Survey Room (Floor Pan)", "fn": fn_pan_replay},
-		{"lbl": "📜 Combat Chronicle (T)", "fn": show_combat_log_modal},
-		{"lbl": "❓ Controls & Guide (H)", "fn": show_help_modal},
+		{"lbl": "Physics Puzzle Trials", "fn": func(): dismiss_modal_overlay(); m._start_puzzle_trial(1)},
+		{"lbl": "Save Run", "fn": func(): m._save_current_run(false); dismiss_modal_overlay()},
+		{"lbl": "Load Saved Run", "fn": func(): dismiss_modal_overlay(); m._load_saved_run()},
+		{"lbl": "3D Diorama Mode (F8): %s" % ("ON" if m.diorama_3d_enabled else "OFF"), "fn": fn_3d},
+		{"lbl": "Atmosphere: %s" % atmo_lbl, "fn": fn_atmo},
+		{"lbl": "Tilt-Shift DoF: %s" % ("ON" if m.dof_enabled else "OFF"), "fn": fn_dof},
+		{"lbl": "Clip Mode (F10): %s" % ("ON" if m.clip_mode else "OFF"), "fn": fn_clip},
+		{"lbl": "Floor Intro Pan: %s" % ("ON" if m.intro_pan_enabled else "OFF"), "fn": fn_pan_toggle},
+		{"lbl": "Survey Room (Floor Pan)", "fn": fn_pan_replay},
+		{"lbl": "Combat Chronicle (T)", "fn": show_combat_log_modal},
+		{"lbl": "Controls & Guide (H)", "fn": show_help_modal},
 	]
 	for item in menu_items:
 		var b := Button.new()
-		b.custom_minimum_size = Vector2(360, 31)
+		b.custom_minimum_size = Vector2(360, 32)
 		b.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		b.focus_mode = Control.FOCUS_NONE
 		var lbl_s: String = str(item["lbl"])
 		b.text = lbl_s
+		var is_resume: bool = lbl_s.begins_with("Resume")
+		if is_resume:
+			GothicFrame.style_forged_button(b, "ember", Color.WHITE, Color("#fef0c7"), Color("#ffffff"), 16, 5)
 		var fn_ref: Callable = item["fn"]
 		b.pressed.connect(func():
 			fn_ref.call()
 		)
-		_wire_btn_audio(b, lbl_s.begins_with("▶"), false)
+		_wire_btn_audio(b, is_resume, false)
 		grid.add_child(b)
 	vbox.add_child(grid)
 	m.modal_overlay.add_child(vbox)

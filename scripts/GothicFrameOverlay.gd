@@ -10,8 +10,16 @@ const FRAME_9SLICE_PATCH: int = 28
 const FRAME_9SLICE_MIN_W: float = 64.0
 const FRAME_9SLICE_MIN_H: float = 52.0
 
+const BTN_NORMAL_PATH: String = "res://art/ui/btn_forged_normal.png"
+const BTN_HOVER_PATH: String = "res://art/ui/btn_forged_hover.png"
+const BTN_PRESSED_PATH: String = "res://art/ui/btn_forged_pressed.png"
+const BTN_CTA_EMBER_PATH: String = "res://art/ui/btn_cta_ember.png"
+const GAUGE_FRAME_PATH: String = "res://art/ui/hud_gauge_frame_9slice.png"
+
 static var _frame_9slice_tex: Texture2D = null
 static var _frame_9slice_checked: bool = false
+static var _ui_tex_cache: Dictionary = {}
+static var _ui_tex_checked: Dictionary = {}
 
 var frame_gold: Color = Color("#c89b44")
 var frame_dark: Color = Color("#4d381c")
@@ -28,6 +36,162 @@ static func _get_frame_9slice_tex() -> Texture2D:
 			if loaded is Texture2D:
 				_frame_9slice_tex = loaded as Texture2D
 	return _frame_9slice_tex
+
+static func _get_ui_tex(path: String) -> Texture2D:
+	if not _ui_tex_checked.has(path):
+		_ui_tex_checked[path] = true
+		if ResourceLoader.exists(path):
+			var loaded: Resource = ResourceLoader.load(path)
+			if loaded is Texture2D:
+				_ui_tex_cache[path] = loaded as Texture2D
+	return _ui_tex_cache.get(path, null) as Texture2D
+
+static func make_forged_button_style(
+	state: String = "normal",
+	tint: Color = Color.WHITE,
+	margin_h: int = 16,
+	margin_v: int = 8
+) -> StyleBox:
+	var path: String = BTN_NORMAL_PATH
+	var mod_col: Color = tint
+	var is_ember: bool = state.begins_with("ember")
+	var pad_l: float = 19.0
+	var pad_r: float = 19.0
+	var pad_t: float = 9.0
+	var pad_b: float = 9.0
+	match state:
+		"hover":
+			path = BTN_HOVER_PATH
+		"pressed":
+			path = BTN_PRESSED_PATH
+		"ember", "ember_normal":
+			path = BTN_CTA_EMBER_PATH
+			pad_l = 32.0
+			pad_r = 32.0
+			pad_t = 10.0
+			pad_b = 10.0
+		"ember_hover":
+			path = BTN_CTA_EMBER_PATH
+			pad_l = 32.0
+			pad_r = 32.0
+			pad_t = 10.0
+			pad_b = 10.0
+			mod_col = Color(minf(tint.r * 1.18, 1.32), minf(tint.g * 1.15, 1.28), minf(tint.b * 1.06, 1.18), tint.a)
+		"ember_pressed":
+			path = BTN_CTA_EMBER_PATH
+			pad_l = 32.0
+			pad_r = 32.0
+			pad_t = 10.0
+			pad_b = 10.0
+			mod_col = Color(tint.r * 0.78, tint.g * 0.74, tint.b * 0.70, tint.a)
+		_:
+			path = BTN_NORMAL_PATH
+	var tex: Texture2D = _get_ui_tex(path)
+	if tex != null:
+		var sbt := StyleBoxTexture.new()
+		sbt.texture = tex
+		sbt.modulate_color = mod_col
+		sbt.texture_margin_left = pad_l
+		sbt.texture_margin_right = pad_r
+		sbt.texture_margin_top = pad_t
+		sbt.texture_margin_bottom = pad_b
+		sbt.content_margin_left = float(margin_h)
+		sbt.content_margin_right = float(margin_h)
+		sbt.content_margin_top = float(margin_v)
+		sbt.content_margin_bottom = float(margin_v)
+		sbt.axis_stretch_horizontal = StyleBoxTexture.AXIS_STRETCH_MODE_STRETCH
+		sbt.axis_stretch_vertical = StyleBoxTexture.AXIS_STRETCH_MODE_STRETCH
+		return sbt
+	# Graceful StyleBoxFlat fallback when textures are absent.
+	var fb := StyleBoxFlat.new()
+	fb.bg_color = Color(0.18, 0.10, 0.04, 0.92) if is_ember else Color(0.08, 0.09, 0.13, 0.94)
+	fb.border_color = Color("#d99b3d") if is_ember else Color("#705c38")
+	fb.set_border_width_all(2 if state == "hover" or is_ember else 1)
+	fb.set_corner_radius_all(5)
+	fb.content_margin_left = float(margin_h)
+	fb.content_margin_right = float(margin_h)
+	fb.content_margin_top = float(margin_v)
+	fb.content_margin_bottom = float(margin_v)
+	return fb
+
+static func style_forged_button(
+	btn: Button,
+	variant: String = "iron",
+	tint: Color = Color.WHITE,
+	text_col: Color = Color("#e2e8f0"),
+	hover_col: Color = Color("#fef08a"),
+	margin_h: int = 16,
+	margin_v: int = 8
+) -> void:
+	if btn == null:
+		return
+	btn.focus_mode = Control.FOCUS_NONE
+	btn.add_theme_color_override("font_color", text_col)
+	btn.add_theme_color_override("font_hover_color", hover_col)
+	btn.add_theme_color_override("font_pressed_color", Color("#fef9c3"))
+	btn.add_theme_color_override("font_outline_color", Color("#090b10"))
+	btn.add_theme_constant_override("outline_size", 3)
+	if variant == "ember":
+		btn.add_theme_stylebox_override("normal", make_forged_button_style("ember_normal", tint, margin_h, margin_v))
+		btn.add_theme_stylebox_override("hover", make_forged_button_style("ember_hover", tint, margin_h, margin_v))
+		btn.add_theme_stylebox_override("pressed", make_forged_button_style("ember_pressed", tint, margin_h, margin_v))
+	else:
+		btn.add_theme_stylebox_override("normal", make_forged_button_style("normal", tint, margin_h, margin_v))
+		btn.add_theme_stylebox_override("hover", make_forged_button_style("hover", tint, margin_h, margin_v))
+		btn.add_theme_stylebox_override("pressed", make_forged_button_style("pressed", tint, margin_h, margin_v))
+
+static func attach_gauge_bezel(
+	bar_wrap: Control,
+	tint: Color = Color.WHITE,
+	outset_px: float = 3.0
+) -> NinePatchRect:
+	if bar_wrap == null:
+		return null
+	var tex: Texture2D = _get_ui_tex(GAUGE_FRAME_PATH)
+	if tex == null:
+		return null
+	var old_bz := bar_wrap.get_node_or_null("GaugeBezel9Slice") as NinePatchRect
+	if old_bz != null and is_instance_valid(old_bz):
+		return old_bz
+	var np := NinePatchRect.new()
+	np.name = "GaugeBezel9Slice"
+	np.texture = tex
+	np.texture_filter = CanvasItem.TEXTURE_FILTER_LINEAR
+	np.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	np.draw_center = false
+	np.modulate = tint
+	np.patch_margin_left = 36
+	np.patch_margin_right = 36
+	np.patch_margin_top = 15
+	np.patch_margin_bottom = 15
+	np.axis_stretch_horizontal = NinePatchRect.AXIS_STRETCH_MODE_STRETCH
+	np.axis_stretch_vertical = NinePatchRect.AXIS_STRETCH_MODE_STRETCH
+	# Render 512x64 frame at 0.28x scale (~3.6x supersampled crisp 4.2px rails, zero vertical/horizontal overlap!)
+	const BZ_SCALE: float = 0.28
+	var ox: float = 3.0 if outset_px <= 2.5 else maxf(outset_px * 2.5, 7.5)
+	var oy: float = 2.8
+	np.scale = Vector2(BZ_SCALE, BZ_SCALE)
+	var bw_ref: WeakRef = weakref(bar_wrap)
+	var np_ref: WeakRef = weakref(np)
+	var sync_fn := func() -> void:
+		var bw_obj: Variant = bw_ref.get_ref()
+		var np_obj: Variant = np_ref.get_ref()
+		if bw_obj == null or np_obj == null or not is_instance_valid(bw_obj) or not is_instance_valid(np_obj):
+			return
+		var bwc := bw_obj as Control
+		var npc := np_obj as NinePatchRect
+		var bw: float = bwc.size.x
+		var bh: float = bwc.size.y
+		if bw <= 1.0:
+			bw = bwc.custom_minimum_size.x
+		if bh <= 1.0:
+			bh = bwc.custom_minimum_size.y
+		npc.position = Vector2(-ox, -oy)
+		npc.size = Vector2((bw + ox * 2.0) / BZ_SCALE, (bh + oy * 2.0) / BZ_SCALE)
+	bar_wrap.add_child(np)
+	sync_fn.call()
+	bar_wrap.resized.connect(sync_fn)
+	return np
 
 func _ready() -> void:
 	mouse_filter = Control.MOUSE_FILTER_IGNORE

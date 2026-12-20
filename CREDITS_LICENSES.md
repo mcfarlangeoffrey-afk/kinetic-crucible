@@ -119,6 +119,18 @@ Kinetic Crucible ships primarily with commercially cleared, **100% non-AI-asset*
   8. `art/pbr3d/foundry_iron_normal.png` (`RGB8`, OpenGL NormalGL)
   9. `art/pbr3d/foundry_iron_orm.png` (`RGBA8` packed AO/Roughness/Metallic/Height)
 
+### Nano Banana 3 Visual Upgrade — Phase 3A ("The Living Forge": UI Chrome & Local Blender Cinema Loop)
+- **Provenance & Opt-In:** Strictly **\$0** local pipeline combining **Google Nano Banana 3** (6 forged-iron/bronze UI plates explicitly opted in by the project owner) with **Blender 5.3 EEVEE** local 3D cinema rendering (`art/ui/title_foundry_loop.ogv`). Zero paid cloud video APIs (zero Kling AI credits, zero Gemini API billing).
+- **Off-Repo Archival:** All 6 raw AI chroma-key generations (`scratch/nano_banana_v3/raw/`), deterministic chroma-key/margin diagnostic sheets (`scratch/nano_banana_v3/processed/`), Blender `.blend` scene, molten mask, preview PNGs, and Python builder scripts (`scratch/nano_banana_v3/cinema/`) are archived strictly outside Git.
+- **Phase 3A Outputs (7 total):**
+  1. `art/ui/title_banner_plaque.png` (`1024×256` RGBA8, lossless forged-iron & tarnished-brass title plaque with hollow center)
+  2. `art/ui/btn_forged_normal.png` (`256×44` RGBA8, lossless hammered cast-iron idle button plate; `512×128` master archived off-repo)
+  3. `art/ui/btn_forged_hover.png` (`256×44` RGBA8, lossless burnished-gold hovered button plate; `512×128` master archived off-repo)
+  4. `art/ui/btn_forged_pressed.png` (`256×44` RGBA8, lossless recessed obsidian-iron pressed button plate; `512×128` master archived off-repo)
+  5. `art/ui/btn_cta_ember.png` (`256×48` RGBA8, lossless ornate obsidian-bronze & brass primary CTA plate; `512×128` master archived off-repo)
+  6. `art/ui/hud_gauge_frame_9slice.png` (`512×64` RGBA8, lossless slim forged-iron gauge bezel with hollow slot)
+  7. `art/ui/title_foundry_loop.ogv` (`1024×576`, `24 FPS`, `144` frames = `6.00 s` exact periodic silent Ogg Theora loop rendered locally in Blender 5.3 EEVEE from `title_foundry_backdrop.png`, `models/foundry/foundry_crane_hook.glb`, and Phase 2 `foundry_iron` PBR)
+
 ## Audio (Foley, Ambience, World Loops, Efforts & Barks)
 
 All runtime Foley, ambience beds (`audio/ambience/*.ogg`), continuous world loops (`audio/loops/*.ogg`), pre-convolved stereo wet reverb tails (`audio/tails/*.ogg`), and one-shot SFX (`audio/sfx/*.wav`) are layered, EQ-shaped, loudness-normalized (ITU-R BS.1770-4 K-weighted), and mastered by `tools/master_audio_aaa.py` (Blender 5.3 / Audaspace / NumPy) from **364+ studio source recordings across 129 packs** (394 curated catalog entries in `SOURCES`: 132 Kenney CC0 across 4 packs + 262 Sonniss GDC across 126 packs, including 74 recordings added in the A9 *Crucible Acoustics* pass across 45 newly added Sonniss packs plus 7 existing packs) plus **6 real-world OpenAIR stereo impulse responses**, cached strictly **outside** this repository (`<scratch>/cc0_audio_raw/` and `<scratch>/ir_raw/`). Zero AI TTS, AI music, or AI SFX models are used.
