@@ -72,4 +72,6 @@ static func load_visual_settings() -> Dictionary:
 	var out: Dictionary = {}
 	for k in cfg.get_section_keys("visual"):
 		out[str(k)] = cfg.get_value("visual", k)
+	if not out.has("smart_zoom_enabled"):
+		out["smart_zoom_enabled"] = true
 	return out

@@ -18308,6 +18308,342 @@ func _run_30af_and_finish(arch_scn: PackedScene, failures: int) -> void:
 			print("  [30al-1 dbg] bad=%s" % str(al1_bad))
 		failures += _assert_eq(al1_bad.is_empty(), true, "Visual Neuroscience V1+V2 30al-1: shader sync & Early-Z guard, VOR-safe directional camera spring, rolling visual fatigue guard, chronostasis pre-impact dip, pause toggles & SaveManager round-trip, and LivePortrait3D/488 PCM16/296 cues/0 raw fallback intact!")
 
+		# ======================================================================
+		# 30am-1: Gameplay Zoom Overhaul & Close-Zoom Platforming Precision
+		# ======================================================================
+		var am1_bad: Array[String] = []
+		var am_rt_bak: bool = ma.realtime_mode
+		var am_mm_bak: bool = ma.is_map_maker_mode
+		var am_tz_bak: float = ma.target_zoom
+		var am_cz_bak: Vector2 = ma.cam.zoom if ma.cam != null else Vector2(1.48, 1.48)
+		var am_sz_bak: bool = bool(ma.smart_zoom_enabled)
+		var am_rm_bak: bool = bool(ma.reduced_motion_enabled)
+		var am_ip_bak: bool = bool(ma.intro_pan_active)
+		var am_mv_bak: bool = ma.modal_overlay.visible if ma.modal_overlay != null else false
+		var am_d3: Diorama3DRenderer = ma.diorama_3d
+		var am_d3_act_bak: bool = am_d3.active if am_d3 != null else false
+		var am_mm_ed_bak: bool = ma.map_maker.is_editing if ma.map_maker != null else false
+		var am_foc_bak: bool = ma.realtime.focus_active if ma.realtime != null else false
+		var am_ad_bak: Vector2 = ma.realtime.aim_dir if ma.realtime != null else Vector2.RIGHT
+		var am_aw_bak: Vector2 = ma.realtime.aim_world if ma.realtime != null else Vector2.ZERO
+		var am_hz_bak: float = ma.realtime.player_arc_height_z if ma.realtime != null else 0.0
+		var am_vz_bak: float = ma.realtime.player_arc_vel_z if ma.realtime != null else 0.0
+
+		# Load flagship Foundry in playtest mode without touching data/maps/*.json
+		ma.start_map_maker_mode("crucible_foundry_grand_01", true)
+		ma.map_maker.set_difficulty(1)
+		ma.map_maker.god_mode = false
+		if ma.map_maker.is_editing:
+			ma.map_maker.toggle_playtest()
+		ma.realtime_mode = true
+		ma.intro_pan_active = false
+		if ma.modal_overlay != null:
+			ma.modal_overlay.visible = false
+		if am_d3 != null:
+			am_d3.active = true
+			am_d3.rebuild_for_current_floor()
+			am_d3._sync_entities_3d(0.016)
+			am_d3._crane_glide_done_for_floor = true
+			am_d3._crane_glide_active = false
+			am_d3._cam_peek_active = false
+			am_d3.step(0.016)
+		if ma.obstacles_sys != null:
+			ma.obstacles_sys.step(0.016, 0.016)
+
+		var am_pe_bak: Dictionary = ma.player_ent.duplicate(true)
+
+		# (a) Zoom bounds, presets, precision factor & Map Maker Edit wide zoom
+		if not is_equal_approx(ma.GAMEPLAY_ZOOM_MIN, 1.12) or not is_equal_approx(ma.GAMEPLAY_ZOOM_DEFAULT, 1.48) or not is_equal_approx(ma.GAMEPLAY_ZOOM_MAX, 1.96):
+			am1_bad.append("bounds=%.2f/%.2f/%.2f" % [ma.GAMEPLAY_ZOOM_MIN, ma.GAMEPLAY_ZOOM_DEFAULT, ma.GAMEPLAY_ZOOM_MAX])
+		ma.target_zoom = 1.16
+		ma._cycle_gameplay_zoom_preset()
+		var am_p1: float = ma.target_zoom
+		ma._cycle_gameplay_zoom_preset()
+		var am_p2: float = ma.target_zoom
+		ma._cycle_gameplay_zoom_preset()
+		var am_p3: float = ma.target_zoom
+		if not is_equal_approx(am_p1, 1.48) or not is_equal_approx(am_p2, 1.84) or not is_equal_approx(am_p3, 1.16):
+			am1_bad.append("presets=%.2f->%.2f->%.2f" % [am_p1, am_p2, am_p3])
+		ma.cam.zoom = Vector2(1.12, 1.12)
+		var am_zf_lo: float = ma.get_zoom_precision_factor()
+		ma.cam.zoom = Vector2(1.48, 1.48)
+		var am_zf_def: float = ma.get_zoom_precision_factor()
+		ma.cam.zoom = Vector2(1.96, 1.96)
+		var am_zf_hi: float = ma.get_zoom_precision_factor()
+		if not is_zero_approx(am_zf_lo) or not is_zero_approx(am_zf_def) or not is_equal_approx(am_zf_hi, 1.0):
+			am1_bad.append("z_prec=%.3f/%.3f/%.3f" % [am_zf_lo, am_zf_def, am_zf_hi])
+		ma.is_map_maker_mode = true
+		ma.map_maker.is_editing = true
+		var am_mm_wide: float = am_d3._zoom_to_cam_dist(0.42) if am_d3 != null else 0.0
+		if am_mm_wide <= 65.0:
+			am1_bad.append("mm_wide=%.2f" % am_mm_wide)
+
+		# Locate moving platform (prefer saw_chasm_ride, fallback shuttle_chasm)
+		var am_plat: Dictionary = {}
+		for am_ob_v in ma.obstacles:
+			if am_ob_v is Dictionary:
+				var am_oid: String = str((am_ob_v as Dictionary).get("id", ""))
+				if am_oid == "saw_chasm_ride":
+					am_plat = am_ob_v as Dictionary
+					break
+				if am_oid == "shuttle_chasm" and am_plat.is_empty():
+					am_plat = am_ob_v as Dictionary
+		if am_plat.is_empty():
+			am1_bad.append("plat_missing")
+
+		# (b) 3D camera curve, zoom-coupled pitch, smart platform ease-in & scaled look-ahead
+		ma.map_maker.is_editing = false
+		ma.is_map_maker_mode = false
+		ma.realtime.focus_active = false
+		ma.realtime.player_arc_height_z = 0.0
+		ma.realtime.player_arc_vel_z = 0.0
+		ma.player_ent["platform_id"] = ""
+		ma.player_ent["platform_jump_active"] = false
+		ma.player_ent["vel"] = Vector2.ZERO
+		if am_d3 == null or am_d3.cam3d == null:
+			am1_bad.append("d3_null")
+		else:
+			var am_d_148: float = am_d3._zoom_to_cam_dist(1.48)
+			var am_d_196: float = am_d3._zoom_to_cam_dist(1.96)
+			if am_d_196 < 13.8 or am_d_196 > 16.0 or am_d_196 >= am_d_148 - 4.5 or (am_d_196 - 1.8) >= 15.5:
+				am1_bad.append("cam_dist_196=%.3f_148=%.3f" % [am_d_196, am_d_148])
+
+			# Pick a flat interior tile without south drop/chasm overlook for clean pitch curve sampling
+			var am_flat_tp := Vector2i(13, 25)
+			for am_fy in range(2, ma.map_h - 5):
+				var am_found_flat: bool = false
+				for am_fx in range(2, ma.map_w - 2):
+					var am_ft := Vector2i(am_fx, am_fy)
+					if ma.walls.has(am_ft) or ma.chasms.has(am_ft):
+						continue
+					if int(ma.elevation.get(am_ft, 1)) >= 2:
+						continue
+					am_flat_tp = am_ft
+					am_found_flat = true
+					break
+				if am_found_flat:
+					break
+			var am_flat_w: Vector2 = ma._grid_to_world(am_flat_tp)
+			ma.player_ent["pos"] = am_flat_tp
+			ma.player_ent["wpos"] = am_flat_w
+			ma.cam.position = am_flat_w
+			ma.smart_zoom_enabled = false
+			ma.reduced_motion_enabled = false
+			am_d3._cam_overlook_blend = 0.0
+			am_d3._cam_platform_dist = 0.0
+			am_d3._cam_platform_pitch = 0.0
+			am_d3._cam_breath_dist = 0.0
+			am_d3._cam_breath_pitch = 0.0
+			for am_pair in [[1.12, 42.5], [1.48, 39.5], [1.96, 35.5]]:
+				var am_zv: float = float(am_pair[0])
+				var am_exp_p: float = float(am_pair[1])
+				ma.cam.zoom = Vector2(am_zv, am_zv)
+				ma.target_zoom = am_zv
+				for _am_si in range(25):
+					am_d3._update_camera_3d(0.1)
+				if absf(am_d3._cam_pitch_deg - am_exp_p) >= 0.25:
+					am1_bad.append("pitch_z%.2f=%.2f!=%.2f" % [am_zv, am_d3._cam_pitch_deg, am_exp_p])
+
+			# Smart platform ease-in when near moving platform
+			if not am_plat.is_empty():
+				var am_plat_w0: Vector2 = am_plat.get("plat_wpos", ma._grid_to_world(am_plat.get("pos", Vector2i.ZERO))) as Vector2
+				var am_near_w: Vector2 = am_plat_w0 - Vector2(48.0, 0.0)
+				ma.player_ent["wpos"] = am_near_w
+				ma.player_ent["pos"] = ma.realtime._world_to_tile(am_near_w)
+				ma.cam.position = am_near_w
+				ma.cam.zoom = Vector2(1.96, 1.96)
+				ma.target_zoom = 1.96
+				ma.realtime._update_precision_jump_preview(0.05)
+
+				am_d3._cam_platform_dist = 0.0
+				am_d3._cam_platform_pitch = 0.0
+				ma.smart_zoom_enabled = true
+				ma.reduced_motion_enabled = false
+				for _am_si in range(20):
+					am_d3._update_camera_3d(0.08)
+				var am_pd_on: float = am_d3._cam_platform_dist
+				if am_pd_on >= -1.0 or (am_d_196 + am_pd_on) >= 15.5:
+					am1_bad.append("smart_on=%.3f_eff=%.3f" % [am_pd_on, am_d_196 + am_pd_on])
+
+				am_d3._cam_platform_dist = 0.0
+				am_d3._cam_platform_pitch = 0.0
+				ma.smart_zoom_enabled = false
+				ma.reduced_motion_enabled = false
+				for _am_si in range(20):
+					am_d3._update_camera_3d(0.08)
+				var am_pd_off: float = am_d3._cam_platform_dist
+				if not is_zero_approx(am_pd_off):
+					am1_bad.append("smart_off=%.3f" % am_pd_off)
+
+				am_d3._cam_platform_dist = 0.0
+				am_d3._cam_platform_pitch = 0.0
+				ma.smart_zoom_enabled = true
+				ma.reduced_motion_enabled = true
+				for _am_si in range(20):
+					am_d3._update_camera_3d(0.08)
+				var am_pd_rm: float = am_d3._cam_platform_dist
+				if not is_zero_approx(am_pd_rm):
+					am1_bad.append("smart_rm=%.3f" % am_pd_rm)
+
+			# Scaled look-ahead increases with close zoom
+			ma.smart_zoom_enabled = false
+			ma.reduced_motion_enabled = false
+			ma.realtime.aim_dir = Vector2.RIGHT
+			ma.player_ent["vel"] = Vector2.ZERO
+			ma.cam.zoom = Vector2(1.16, 1.16)
+			am_d3._cam_lookahead_3d = Vector3.ZERO
+			for _am_si in range(20):
+				am_d3._update_camera_3d(0.1)
+			var am_la_wide: float = am_d3._cam_lookahead_3d.x
+			ma.cam.zoom = Vector2(1.96, 1.96)
+			am_d3._cam_lookahead_3d = Vector3.ZERO
+			for _am_si in range(20):
+				am_d3._update_camera_3d(0.1)
+			var am_la_close: float = am_d3._cam_lookahead_3d.x
+			if am_la_wide <= 0.4 or am_la_close <= am_la_wide + 0.5:
+				am1_bad.append("lookahead=%.3f->%.3f" % [am_la_wide, am_la_close])
+
+		# (c) Close-zoom moving-platform precision
+		if not am_plat.is_empty():
+			var am_plat_id: String = str(am_plat.get("id", ""))
+			var am_plat_w: Vector2 = am_plat.get("plat_wpos", ma._grid_to_world(am_plat.get("pos", Vector2i.ZERO))) as Vector2
+			var am_plat_y3: float = float(am_plat.get("plat_base_y3", 0.0))
+			var am_plat_r: float = float(am_plat.get("plat_radius", 24.0))
+			var am_edge_pt: Vector2 = am_plat_w + Vector2(am_plat_r + 5.0, 0.0)
+			var am_hit_wide: Dictionary = ma.obstacles_sys.get_rideable_platform_under(am_edge_pt, am_plat_y3, 0.5, -1.0, "", true, 0.0)
+			var am_hit_close: Dictionary = ma.obstacles_sys.get_rideable_platform_under(am_edge_pt, am_plat_y3, 0.5, -1.0, "", true, 7.5)
+			if not am_hit_wide.is_empty() or str(am_hit_close.get("id", "")) != am_plat_id:
+				am1_bad.append("rim_catch(wide=%s,close=%s,want=%s)" % [str(am_hit_wide.get("id", "")), str(am_hit_close.get("id", "")), am_plat_id])
+
+			# _get_hovered_platform_jump_dir: wider cone & hover offset at zoom 1.96 vs 1.16
+			var am_base_r: float = maxf(am_plat_r, 22.0)
+			var am_dy: float = am_base_r + 10.0
+			var am_dx: float = am_dy * 0.55
+			var am_test_pw: Vector2 = am_plat_w - Vector2(am_dx, 0.0)
+			ma.realtime.aim_world = am_plat_w + Vector2(0.0, am_dy)
+			ma.cam.zoom = Vector2(1.16, 1.16)
+			var am_hd_wide: Vector2 = ma.realtime._get_hovered_platform_jump_dir(am_test_pw, Vector2.RIGHT)
+			ma.cam.zoom = Vector2(1.96, 1.96)
+			var am_hd_close: Vector2 = ma.realtime._get_hovered_platform_jump_dir(am_test_pw, Vector2.RIGHT)
+			if am_hd_wide != Vector2.ZERO or am_hd_close.length_squared() <= 0.5:
+				am1_bad.append("hover_dir(wide=%s,close=%s)" % [str(am_hd_wide), str(am_hd_close)])
+
+			# _update_precision_jump_preview active at 1.88 near chasm/platform, inactive at 1.16 grounded
+			var am_pv_pw: Vector2 = am_plat_w - Vector2(64.0, 0.0)
+			ma.player_ent["wpos"] = am_pv_pw
+			ma.player_ent["pos"] = ma.realtime._world_to_tile(am_pv_pw)
+			ma.player_ent["platform_id"] = ""
+			ma.player_ent["platform_jump_active"] = false
+			ma.player_ent["vel"] = Vector2.ZERO
+			ma.realtime.player_arc_height_z = 0.0
+			ma.realtime.player_arc_vel_z = 0.0
+			ma.realtime.aim_dir = Vector2.RIGHT
+			ma.realtime.aim_world = am_plat_w
+			ma.cam.zoom = Vector2(1.88, 1.88)
+			ma.realtime._update_precision_jump_preview(0.05)
+			var am_pv_on: Dictionary = ma.realtime.get_precision_jump_preview()
+			var am_pv_st: String = str(am_pv_on.get("status", ""))
+			if not bool(am_pv_on.get("active", false)) or not (am_pv_st in ["PLATFORM_LOCK", "CHASM_WARN", "SAFE_LEAP"]):
+				am1_bad.append("pv_on=%s" % str(am_pv_on))
+			ma.cam.zoom = Vector2(1.16, 1.16)
+			ma.realtime._update_precision_jump_preview(0.05)
+			var am_pv_off: Dictionary = ma.realtime.get_precision_jump_preview()
+			if bool(am_pv_off.get("active", false)):
+				am1_bad.append("pv_off=%s" % str(am_pv_off))
+
+		# (d) Pause menu SmartZoomCheck, SaveManager round-trip & audio/3D budgets
+		var am_mi: int = 0
+		var am_omni: int = 0
+		if am_d3 != null:
+			var am_stk: Array[Node] = [am_d3]
+			while not am_stk.is_empty():
+				var am_nd: Node = am_stk.pop_back()
+				if am_nd.is_queued_for_deletion():
+					continue
+				if am_nd is MeshInstance3D:
+					am_mi += 1
+				elif am_nd is OmniLight3D:
+					if am_d3.actors_root == null or not am_d3.actors_root.is_ancestor_of(am_nd):
+						am_omni += 1
+				for am_ch in am_nd.get_children():
+					am_stk.append(am_ch)
+		if am_mi <= 0 or am_mi > 290:
+			am1_bad.append("mi=%d" % am_mi)
+		if am_omni > 10:
+			am1_bad.append("omni=%d" % am_omni)
+
+		ma.ui.show_pause_menu_modal()
+		if not (_find_node_by_name(ma.modal_overlay, "SmartZoomCheck") is CheckButton):
+			am1_bad.append("ui_miss_SmartZoomCheck")
+		ma.ui.clear_pause_muffle()
+		ma.modal_overlay.visible = false
+
+		var am_cfg_p: String = SaveManager.VISUAL_SETTINGS_PATH
+		var am_had_cfg: bool = FileAccess.file_exists(am_cfg_p)
+		var am_cfg_bak: PackedByteArray = FileAccess.get_file_as_bytes(am_cfg_p) if am_had_cfg else PackedByteArray()
+		var am_sv1: bool = SaveManager.save_visual_settings({"reduced_motion_enabled": false, "high_vis_telegraphs_enabled": false, "smart_zoom_enabled": false})
+		var am_ld1: Dictionary = SaveManager.load_visual_settings()
+		if not (am_sv1 and am_ld1.has("smart_zoom_enabled") and bool(am_ld1["smart_zoom_enabled"]) == false):
+			am1_bad.append("cfg_false=%s/%s" % [str(am_sv1), str(am_ld1)])
+		var am_sv2: bool = SaveManager.save_visual_settings({"reduced_motion_enabled": false, "high_vis_telegraphs_enabled": false})
+		var am_ld2: Dictionary = SaveManager.load_visual_settings()
+		if not (am_sv2 and bool(am_ld2.get("smart_zoom_enabled", false)) == true):
+			am1_bad.append("cfg_default=%s/%s" % [str(am_sv2), str(am_ld2)])
+		if am_had_cfg:
+			var am_fw: FileAccess = FileAccess.open(am_cfg_p, FileAccess.WRITE)
+			if am_fw != null:
+				am_fw.store_buffer(am_cfg_bak)
+				am_fw.close()
+		elif FileAccess.file_exists(am_cfg_p):
+			DirAccess.remove_absolute(ProjectSettings.globalize_path(am_cfg_p))
+
+		var am_wav_cnt: Vector2i = _count_pcm16_wav_imports("res://audio/sfx")
+		if am_wav_cnt != Vector2i(488, 488):
+			am1_bad.append("wav=%s" % str(am_wav_cnt))
+		if ma.sfx == null:
+			am1_bad.append("sfx_null")
+		else:
+			if ma.sfx.get_all_cue_ids().size() != 296:
+				am1_bad.append("cues=%d" % ma.sfx.get_all_cue_ids().size())
+			if ma.sfx.used_raw_file_fallback_count != 0:
+				am1_bad.append("raw_fb=%d" % ma.sfx.used_raw_file_fallback_count)
+
+		# Restore all mutated state cleanly
+		ma.player_ent = am_pe_bak
+		ma.realtime_mode = am_rt_bak
+		ma.is_map_maker_mode = am_mm_bak
+		if ma.map_maker != null:
+			ma.map_maker.is_editing = am_mm_ed_bak
+		ma.target_zoom = am_tz_bak
+		if ma.cam != null:
+			ma.cam.zoom = am_cz_bak
+		ma.smart_zoom_enabled = am_sz_bak
+		ma.reduced_motion_enabled = am_rm_bak
+		ma.intro_pan_active = am_ip_bak
+		if ma.modal_overlay != null:
+			ma.modal_overlay.visible = am_mv_bak
+		if ma.realtime != null:
+			ma.realtime.focus_active = am_foc_bak
+			ma.realtime.aim_dir = am_ad_bak
+			ma.realtime.aim_world = am_aw_bak
+			ma.realtime.player_arc_height_z = am_hz_bak
+			ma.realtime.player_arc_vel_z = am_vz_bak
+			ma.realtime._precision_jump_preview = {"active": false}
+			ma.realtime._near_platform_or_chasm = false
+		if am_d3 != null:
+			am_d3._cam_platform_dist = 0.0
+			am_d3._cam_platform_pitch = 0.0
+			am_d3._cam_overlook_blend = 0.0
+			am_d3._cam_lookahead_3d = Vector3.ZERO
+			am_d3.active = am_d3_act_bak
+		ma.process_mode = Node.PROCESS_MODE_DISABLED
+		await process_frame
+		ma.process_mode = Node.PROCESS_MODE_INHERIT
+
+		if not am1_bad.is_empty():
+			print("  [30am-1 dbg] bad=%s" % str(am1_bad))
+		failures += _assert_eq(am1_bad.is_empty(), true, "Gameplay Zoom Overhaul 30am-1: bounds/presets/precision factor, 3D cam curve/pitch/smart ease-in/look-ahead, rim catch/hover jump/landing preview, SmartZoomCheck, SaveManager round-trip, MI=%d<=290, omni=%d<=10 & 488 PCM16/296 cues/0 raw fallback verified!" % [am_mi, am_omni])
+
 		if ma.diorama_3d != null:
 			ma.diorama_3d.active = false
 		Engine.time_scale = 1.0

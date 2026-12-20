@@ -13,6 +13,10 @@ extends Node2D
 ##   1-8 / Click   : Instant Cursor-Cast Elemental & Hero Abilities
 
 const TILE_SIZE := 48
+const GAMEPLAY_ZOOM_MIN: float = 1.12
+const GAMEPLAY_ZOOM_DEFAULT: float = 1.48
+const GAMEPLAY_ZOOM_MAX: float = 1.96
+const GAMEPLAY_ZOOM_PRESETS := [1.16, 1.48, 1.84]
 const RelicSys = preload("res://scripts/RelicSystem.gd")
 const PropRig3DScript = preload("res://scripts/PropRig3D.gd")
 const FluidPhys = preload("res://scripts/FluidPhysics.gd")
@@ -293,12 +297,13 @@ var braced: bool = false
 var shake_strength: float = 0.0
 var reduced_motion_enabled: bool = false
 var high_vis_telegraphs_enabled: bool = false
+var smart_zoom_enabled: bool = true
 var _cam_spring_pos: Vector2 = Vector2.ZERO
 var _cam_spring_vel: Vector2 = Vector2.ZERO
 var hitstop_timer: float = 0.0
 var cam_look_offset: Vector2 = Vector2.ZERO
 var flicker_time: float = 0.0
-var target_zoom: float = 1.45
+var target_zoom: float = GAMEPLAY_ZOOM_DEFAULT
 var hover_tile: Vector2i = Vector2i(-1, -1)
 var last_mouse_vp: Vector2 = Vector2(-1.0, -1.0)
 var _last_hover_preview_key: String = ""
@@ -804,13 +809,7 @@ func _input(event: InputEvent) -> void:
 			KEY_SLASH, KEY_H:
 				_show_help_modal()
 			KEY_Z:
-				if target_zoom < 1.1:
-					target_zoom = 1.22
-				elif target_zoom < 1.45:
-					target_zoom = 1.55
-				else:
-					target_zoom = 0.90
-				_apply_camera_zoom()
+				_cycle_gameplay_zoom_preset()
 			KEY_F8:
 				toggle_diorama_3d()
 			KEY_F10:
@@ -885,14 +884,7 @@ func _input(event: InputEvent) -> void:
 			_show_help_modal()
 			return
 		KEY_Z:
-			if target_zoom < 1.1:
-				target_zoom = 1.22
-			elif target_zoom < 1.45:
-				target_zoom = 1.55
-			else:
-				target_zoom = 0.90
-			_apply_camera_zoom()
-			_log("🔍 Camera Zoom: %d%% (Mouse Wheel or Z)" % int(round(target_zoom * 100.0)))
+			_cycle_gameplay_zoom_preset()
 			return
 		KEY_C:
 			cam.position = _grid_to_world(player_ent["pos"])
@@ -953,13 +945,13 @@ func _unhandled_input(event: InputEvent) -> void:
 			skip_floor_intro_pan()
 			get_viewport().set_input_as_handled()
 		return
-	# Mouse Wheel Smooth Camera Zoom (0.75x Tactical Overview -> 1.85x HD-2D Close-Up!)
+	# Mouse Wheel Smooth Camera Zoom (1.12x Tactical -> 1.48x Balanced -> 1.96x Precision Platforming)
 	if mb.button_index == MOUSE_BUTTON_WHEEL_UP:
-		target_zoom = clampf(target_zoom + 0.12, 0.75, 1.85)
+		target_zoom = clampf(target_zoom + 0.10, GAMEPLAY_ZOOM_MIN, GAMEPLAY_ZOOM_MAX)
 		_apply_camera_zoom()
 		return
 	elif mb.button_index == MOUSE_BUTTON_WHEEL_DOWN:
-		target_zoom = clampf(target_zoom - 0.12, 0.75, 1.85)
+		target_zoom = clampf(target_zoom - 0.10, GAMEPLAY_ZOOM_MIN, GAMEPLAY_ZOOM_MAX)
 		_apply_camera_zoom()
 		return
 
@@ -2424,6 +2416,26 @@ func set_high_vis_telegraphs(on: bool) -> void:
 	if vig_mat != null:
 		vig_mat.set_shader_parameter("high_vis_ui", 1.0 if on else 0.0)
 
+func get_zoom_precision_factor() -> float:
+	return clampf(((cam.zoom.x if cam != null else target_zoom) - GAMEPLAY_ZOOM_DEFAULT) / (GAMEPLAY_ZOOM_MAX - GAMEPLAY_ZOOM_DEFAULT), 0.0, 1.0)
+
+func set_smart_zoom(on: bool) -> void:
+	smart_zoom_enabled = on
+
+func _cycle_gameplay_zoom_preset() -> void:
+	var mode_tag: String = ""
+	if target_zoom < 1.32:
+		target_zoom = float(GAMEPLAY_ZOOM_PRESETS[1])
+		mode_tag = "BALANCED"
+	elif target_zoom < 1.66:
+		target_zoom = float(GAMEPLAY_ZOOM_PRESETS[2])
+		mode_tag = "PRECISION"
+	else:
+		target_zoom = float(GAMEPLAY_ZOOM_PRESETS[0])
+		mode_tag = "TACTICAL"
+	_apply_camera_zoom()
+	_log("🔍 Camera Zoom: %s %d%% (Mouse Wheel or Z)" % [mode_tag, int(round(target_zoom * 100.0))])
+
 func _should_auto_load_visual_settings() -> bool:
 	if DisplayServer.get_name() == "headless":
 		return false
@@ -2435,6 +2447,7 @@ func save_visual_settings() -> bool:
 	return SaveManager.save_visual_settings({
 		"reduced_motion_enabled": reduced_motion_enabled,
 		"high_vis_telegraphs_enabled": high_vis_telegraphs_enabled,
+		"smart_zoom_enabled": smart_zoom_enabled,
 	})
 
 func load_visual_settings() -> bool:
@@ -2445,6 +2458,7 @@ func load_visual_settings() -> bool:
 		set_reduced_motion(bool(data["reduced_motion_enabled"]))
 	if data.has("high_vis_telegraphs_enabled"):
 		set_high_vis_telegraphs(bool(data["high_vis_telegraphs_enabled"]))
+	set_smart_zoom(bool(data.get("smart_zoom_enabled", true)))
 	return true
 
 func trigger_visual_warp(duration: float = 0.55) -> void:

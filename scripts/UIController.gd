@@ -3517,12 +3517,13 @@ func show_pause_menu_modal() -> void:
 	vis_bar.add_child(cb_fframe)
 	vbox.add_child(vis_bar)
 
-	# Accessibility / Visual Neuroscience Toggle Bar (Reduced Motion & High-Vis Telegraphs)
+	# Accessibility / Visual Neuroscience Toggle Bar (Reduced Motion, High-Vis Telegraphs & Smart Platform Zoom)
 	var vis_bar2 := HBoxContainer.new()
 	vis_bar2.alignment = BoxContainer.ALIGNMENT_CENTER
 	vis_bar2.add_theme_constant_override("separation", 18)
 	var init_rm: bool = bool(m.reduced_motion_enabled)
 	var init_hv: bool = bool(m.high_vis_telegraphs_enabled)
+	var init_sz: bool = bool(m.smart_zoom_enabled)
 	var cb_rm := CheckButton.new()
 	cb_rm.name = "ReducedMotionCheck"
 	cb_rm.text = "Reduced Motion"
@@ -3553,6 +3554,21 @@ func show_pause_menu_modal() -> void:
 	)
 	_wire_btn_audio(cb_hv, false, false, false)
 	vis_bar2.add_child(cb_hv)
+	var cb_sz := CheckButton.new()
+	cb_sz.name = "SmartZoomCheck"
+	cb_sz.text = "Smart Platform Zoom"
+	cb_sz.button_pressed = init_sz
+	cb_sz.focus_mode = Control.FOCUS_NONE
+	cb_sz.add_theme_font_size_override("font_size", 11)
+	cb_sz.add_theme_color_override("font_color", Color("#e2e8f0"))
+	cb_sz.toggled.connect(func(on: bool):
+		m.set_smart_zoom(on)
+		m.save_visual_settings()
+		if m.sfx != null:
+			m.sfx.play("ui_click", -9.0)
+	)
+	_wire_btn_audio(cb_sz, false, false, false)
+	vis_bar2.add_child(cb_sz)
 	vbox.add_child(vis_bar2)
 
 	var grid := GridContainer.new()

@@ -120,6 +120,9 @@ var instinct_nodes: Array[Node] = []
 var pair_hit_cd: Dictionary = {} # "idA|idB" -> float seconds remaining
 var nav_version: int = 1
 var last_kick_preview: Dictionary = {}
+var _precision_jump_preview: Dictionary = {"active": false}
+var _near_platform_or_chasm: bool = false
+var _prec_preview_accum: float = 0.0
 var active_flood_currents: Array[Dictionary] = []
 
 # Deliberate Strategic Action Channeling (Seal Lock Valve 1.25s & Descent Hatch Unlatch 1.45s)
@@ -214,6 +217,17 @@ func is_player_airborne() -> bool:
 	if m != null and m.living != null and not m.player_ent.is_empty() and m.living.is_crane_swing_active(m.player_ent):
 		return true
 	return jump_active or player_arc_height_z > 0.0001 or player_arc_vel_z > 0.0
+
+func get_precision_jump_preview() -> Dictionary:
+	return _precision_jump_preview
+
+func is_near_moving_platform_or_chasm() -> bool:
+	return _near_platform_or_chasm
+
+func _get_zoom_precision_factor() -> float:
+	if m != null and m.has_method("get_zoom_precision_factor"):
+		return clampf(float(m.call("get_zoom_precision_factor")), 0.0, 1.0)
+	return 0.0
 
 static func _elev_to_y3(elev: int) -> float:
 	if elev <= 0:
@@ -552,6 +566,9 @@ func reset_floor_state() -> void:
 	fov_last_tile = Vector2i(-999, -999)
 	pair_hit_cd.clear()
 	last_kick_preview = {}
+	_precision_jump_preview = {"active": false}
+	_near_platform_or_chasm = false
+	_prec_preview_accum = 0.033
 	active_flood_currents.clear()
 	active_channel_kind = ""
 	active_channel_t = 0.0
@@ -1989,6 +2006,8 @@ func _step_player_movement(player_dt: float, real_dt: float, sim_dt_in: float = 
 	if was_airborne:
 		var landed_on_plat: Dictionary = {}
 		if player_arc_vel_z <= 0.65 and m.obstacles_sys != null and m.obstacles_sys.has_method("get_rideable_platform_under"):
+			var z_prec_lp: float = _get_zoom_precision_factor()
+			var extra_rim_lp: float = z_prec_lp * 7.5
 			var ref_base_y3: float
 			if bool(p.get("platform_jump_active", false)):
 				ref_base_y3 = float(p.get("platform_jump_y3", _elev_to_y3(m._get_elev(jump_last_safe_tile))))
@@ -1997,12 +2016,12 @@ func _step_player_movement(player_dt: float, real_dt: float, sim_dt_in: float = 
 			else:
 				ref_base_y3 = _elev_to_y3(next_elev)
 			var sweep_z: float = maxf(player_arc_height_z, prev_arc_z) if player_arc_vel_z <= 0.0 else player_arc_height_z
-			var cand_lp: Dictionary = m.obstacles_sys.get_rideable_platform_under(new_wpos, ref_base_y3, sweep_z, player_arc_vel_z, "", false)
+			var cand_lp: Dictionary = m.obstacles_sys.get_rideable_platform_under(new_wpos, ref_base_y3, sweep_z, player_arc_vel_z, "", false, extra_rim_lp)
 			if cand_lp.is_empty() and not bool(p.get("platform_jump_active", false)) and not tile_is_chasm_air and jump_last_safe_tile != new_tile:
 				var safe_y3_lp: float = _elev_to_y3(m._get_elev(jump_last_safe_tile))
 				if absf(safe_y3_lp - ref_base_y3) > 0.1:
-					cand_lp = m.obstacles_sys.get_rideable_platform_under(new_wpos, safe_y3_lp, sweep_z, player_arc_vel_z, "", false)
-			if not cand_lp.is_empty() and player_arc_height_z <= float(cand_lp.get("plat_deck_z", 0.0)) + 0.05:
+					cand_lp = m.obstacles_sys.get_rideable_platform_under(new_wpos, safe_y3_lp, sweep_z, player_arc_vel_z, "", false, extra_rim_lp)
+			if not cand_lp.is_empty() and player_arc_height_z <= float(cand_lp.get("plat_deck_z", 0.0)) + (0.05 + z_prec_lp * 0.04):
 				landed_on_plat = cand_lp
 		if not landed_on_plat.is_empty():
 			landed_this_frame = true
@@ -2133,9 +2152,10 @@ func _step_player_movement(player_dt: float, real_dt: float, sim_dt_in: float = 
 		var cur_base_y3_g: float = float(p.get("platform_base_y3", _elev_to_y3(prev_elev))) if active_plat_id != "" else _elev_to_y3(prev_elev)
 		var cand_plat: Dictionary = {}
 		if m.obstacles_sys != null and m.obstacles_sys.has_method("get_rideable_platform_under"):
-			cand_plat = m.obstacles_sys.get_rideable_platform_under(new_wpos, cur_base_y3_g, 0.0, 0.0, active_plat_id, true)
+			var extra_rim_g: float = _get_zoom_precision_factor() * 7.5
+			cand_plat = m.obstacles_sys.get_rideable_platform_under(new_wpos, cur_base_y3_g, 0.0, 0.0, active_plat_id, true, extra_rim_g)
 			if cand_plat.is_empty() and active_plat_id == "" and next_elev != prev_elev and not tile_is_chasm_air:
-				cand_plat = m.obstacles_sys.get_rideable_platform_under(new_wpos, _elev_to_y3(next_elev), 0.0, 0.0, "", true)
+				cand_plat = m.obstacles_sys.get_rideable_platform_under(new_wpos, _elev_to_y3(next_elev), 0.0, 0.0, "", true, extra_rim_g)
 		if not cand_plat.is_empty():
 			var newly_boarded: bool = (active_plat_id == "")
 			p["platform_id"] = str(cand_plat["id"])
@@ -4678,8 +4698,9 @@ func _get_hovered_platform_jump_dir(pw: Vector2, move_in: Vector2) -> Vector2:
 	var aim_d2: float = to_aim.length_squared()
 	if aim_d2 < 24.0 * 24.0 or aim_d2 > 260.0 * 260.0:
 		return Vector2.ZERO
+	var z_prec: float = _get_zoom_precision_factor()
 	var to_aim_n: Vector2 = to_aim / sqrt(aim_d2)
-	if to_aim_n.dot(move_in) < 0.55:
+	if to_aim_n.dot(move_in) < lerpf(0.55, 0.38, z_prec):
 		return Vector2.ZERO
 	var cur_pid: String = str(m.player_ent.get("platform_id", ""))
 	for ob_v in m.obstacles:
@@ -4694,7 +4715,7 @@ func _get_hovered_platform_jump_dir(pw: Vector2, move_in: Vector2) -> Vector2:
 		if cur_pid != "" and str(ob.get("id", "")) == cur_pid:
 			continue
 		var plat_w: Vector2 = ob.get("plat_wpos", ob.get("saw_wpos", _tile_center(ob.get("pos", Vector2i.ZERO)))) as Vector2
-		var half_px: float = maxf(float(ob.get("plat_radius", 24.0)), 22.0) + 5.0
+		var half_px: float = maxf(float(ob.get("plat_radius", 24.0)), 22.0) + 5.0 + z_prec * 12.0
 		if absf(aim_world.x - plat_w.x) <= half_px and absf(aim_world.y - plat_w.y) <= half_px:
 			return to_aim_n
 	return Vector2.ZERO
@@ -8761,6 +8782,297 @@ func _rebuild_rt_telegraphs() -> void:
 			m.surface_layer.add_child(ring)
 			telegraph_nodes.append(ring)
 
+func _eval_shuttle_cycle_t(clk: float, period: float, dwell: float) -> float:
+	var p_eff: float = maxf(0.75, period)
+	var d_eff: float = clampf(dwell, 0.15, p_eff * 0.42)
+	var travel: float = maxf(0.16, (p_eff - 2.0 * d_eff) * 0.5)
+	var c: float = fposmod(clk, p_eff)
+	if c < d_eff:
+		return 0.0
+	if c < d_eff + travel:
+		var u1: float = clampf((c - d_eff) / travel, 0.0, 1.0)
+		return 0.5 - 0.5 * cos(u1 * PI)
+	if c < 2.0 * d_eff + travel:
+		return 1.0
+	var u2: float = clampf((c - (2.0 * d_eff + travel)) / travel, 0.0, 1.0)
+	return 0.5 + 0.5 * cos(u2 * PI)
+
+func _predict_platform_at(ob: Dictionary, t_dt: float) -> Dictionary:
+	var ok: String = str(ob.get("kind", ""))
+	var cur_pw: Vector2 = ob.get("plat_wpos", ob.get("saw_wpos", _tile_center(ob.get("pos", Vector2i.ZERO)))) as Vector2
+	var cur_y3: float = float(ob.get("plat_base_y3", 0.0))
+	if str(ob.get("state", "ACTIVE")) == "JAMMED":
+		return {"wpos": cur_pw, "y3": cur_y3, "vel": Vector2.ZERO}
+	var pv_var: Variant = ob.get("plat_vel", null)
+	if pv_var is Vector2:
+		var pv: Vector2 = pv_var as Vector2
+		return {"wpos": cur_pw + pv * t_dt, "y3": cur_y3, "vel": pv}
+	var swp_v: Variant = ob.get("linked_switch_pos", Vector2i(-1, -1))
+	var swp: Vector2i = (swp_v as Vector2i) if (swp_v is Vector2i) else Vector2i(-1, -1)
+	var sw_now: bool = (swp != Vector2i(-1, -1)) and bool(ob.get("switch_pressed", false))
+	if ok == "FORGE_HOIST":
+		var lo_y: float = _elev_to_y3(int(ob.get("elev_lo", 0)))
+		var hi_y: float = _elev_to_y3(int(ob.get("elev_hi", 2)))
+		var period_h: float = maxf(1.0, float(ob.get("period", 4.0)))
+		var act_d_h: float = float(ob.get("active_dur", 1.0))
+		var d_eff_h: float = clampf(act_d_h, 0.15, period_h * 0.42)
+		var travel_h: float = maxf(0.16, (period_h - 2.0 * d_eff_h) * 0.5)
+		var ht_fut: float = float(ob.get("hoist_t", 0.0))
+		if float(ob.get("hoist_snap_t", 0.0)) > 0.0:
+			var rem_s: float = maxf(0.0, float(ob["hoist_snap_t"]) - t_dt)
+			var dur_s: float = maxf(0.05, float(ob.get("hoist_snap_dur", 0.45)))
+			var u_s: float = clampf(1.0 - rem_s / dur_s, 0.0, 1.0)
+			ht_fut = lerpf(float(ob.get("hoist_snap_from", ht_fut)), float(ob.get("hoist_snap_to", ht_fut)), 0.5 - 0.5 * cos(u_s * PI))
+		elif sw_now:
+			var sw_y3: float = _elev_to_y3(m._get_elev(swp)) if m != null else lo_y
+			var tgt_t: float = 1.0 if absf(sw_y3 - hi_y) < absf(sw_y3 - lo_y) else 0.0
+			ht_fut = move_toward(ht_fut, tgt_t, t_dt / travel_h)
+		else:
+			ht_fut = _eval_shuttle_cycle_t(float(ob.get("clock", 0.0)) + t_dt, period_h, act_d_h)
+		return {"wpos": cur_pw, "y3": lerpf(lo_y, hi_y, ht_fut), "vel": Vector2.ZERO}
+	var lane: Array[Vector2i] = []
+	if m != null and m.obstacles_sys != null and m.obstacles_sys.has_method("get_obstacle_lane_tiles"):
+		lane = m.obstacles_sys.get_obstacle_lane_tiles(ob)
+	if lane.size() < 2:
+		return {"wpos": cur_pw, "y3": cur_y3, "vel": Vector2.ZERO}
+	var start_w: Vector2 = ob.get("_lane_start_w", _tile_center(lane[0])) as Vector2
+	var end_w: Vector2 = ob.get("_lane_end_w", _tile_center(lane[lane.size() - 1])) as Vector2
+	if ok == "SAW_TRACK":
+		var period_s: float = maxf(1.0, float(ob.get("period", 4.0)))
+		var speed_t: float = 2.0 / period_s
+		var sgn: float = float(ob.get("saw_dir_sign", 1.0))
+		var st_now: float = float(ob.get("saw_t", 0.0))
+		var raw_t: float = fposmod(st_now + sgn * speed_t * t_dt, 2.0)
+		var st_fut: float = (2.0 - raw_t) if raw_t > 1.0 else raw_t
+		return {"wpos": start_w.lerp(end_w, st_fut), "y3": cur_y3, "vel": (end_w - start_w) * (sgn * speed_t)}
+	if ok == "RAIL_SHUTTLE":
+		if sw_now:
+			return {"wpos": cur_pw, "y3": cur_y3, "vel": Vector2.ZERO}
+		var period_r: float = maxf(1.0, float(ob.get("period", 4.0)))
+		var act_d_r: float = float(ob.get("active_dur", 1.0))
+		var clk_now: float = float(ob.get("clock", 0.0))
+		var t0: float = _eval_shuttle_cycle_t(clk_now, period_r, act_d_r)
+		var t1: float = _eval_shuttle_cycle_t(clk_now + 0.05, period_r, act_d_r)
+		var t_fut: float = _eval_shuttle_cycle_t(clk_now + t_dt, period_r, act_d_r)
+		return {"wpos": start_w.lerp(end_w, t_fut), "y3": cur_y3, "vel": (end_w - start_w) * ((t1 - t0) / 0.05)}
+	return {"wpos": cur_pw, "y3": cur_y3, "vel": Vector2.ZERO}
+
+func _update_precision_jump_preview(real_dt: float) -> void:
+	_prec_preview_accum += real_dt
+	if _prec_preview_accum < 0.033:
+		return
+	_prec_preview_accum = 0.0
+	if m == null or m.player_ent.is_empty() or int(m.player_ent.get("hp", 0)) <= 0:
+		_near_platform_or_chasm = false
+		if bool(_precision_jump_preview.get("active", false)):
+			_precision_jump_preview = {"active": false}
+		return
+	var p: Dictionary = m.player_ent
+	var pw: Vector2 = p.get("wpos", _tile_center(p["pos"]))
+	var origin_tile: Vector2i = p["pos"]
+	var active_pid: String = str(p.get("platform_id", ""))
+	var z_prec: float = _get_zoom_precision_factor()
+	var airborne: bool = is_player_airborne()
+	var want_preview: bool = (z_prec >= 0.12 or airborne)
+	var near_rad: float = 5.5 * TILE_SIZE
+	var near_rad_sq: float = near_rad * near_rad
+	var has_near_plat: bool = false
+	var near_any: bool = (active_pid != "")
+	if not m.obstacles.is_empty():
+		for ob_v in m.obstacles:
+			if not (ob_v is Dictionary):
+				continue
+			var ob: Dictionary = ob_v as Dictionary
+			var ok: String = str(ob.get("kind", ""))
+			if ok == "SAW_TRACK" or ok == "RAIL_SHUTTLE" or ok == "FORGE_HOIST":
+				if bool(ob.get("destroyed", false)):
+					continue
+				var pw_o: Vector2 = ob.get("plat_wpos", ob.get("saw_wpos", _tile_center(ob.get("pos", Vector2i.ZERO)))) as Vector2
+				if pw.distance_squared_to(pw_o) <= near_rad_sq:
+					has_near_plat = true
+					near_any = true
+					if not want_preview:
+						break
+			elif not near_any and ((ok == "CRUMBLING_SLAB" and str(ob.get("state", "INTACT")) == "COLLAPSED") or (ok == "DRAWBRIDGE" and not bool(ob.get("is_open", false)))):
+				var dw_o: Vector2 = _tile_center(ob.get("pos", Vector2i.ZERO))
+				if pw.distance_squared_to(dw_o) <= near_rad_sq:
+					near_any = true
+					if not want_preview:
+						break
+	if not near_any and not m.chasms.is_empty():
+		for dy_c in range(-6, 7):
+			var cy_c: int = origin_tile.y + dy_c
+			if cy_c < 0 or cy_c >= m.map_h:
+				continue
+			for dx_c in range(-6, 7):
+				var cx_c: int = origin_tile.x + dx_c
+				if cx_c < 0 or cx_c >= m.map_w:
+					continue
+				var ctp := Vector2i(cx_c, cy_c)
+				if m.chasms.has(ctp) and pw.distance_squared_to(_tile_center(ctp)) <= near_rad_sq:
+					near_any = true
+					break
+			if near_any:
+				break
+	_near_platform_or_chasm = near_any
+	if not near_any or not want_preview:
+		if bool(_precision_jump_preview.get("active", false)):
+			_precision_jump_preview = {"active": false}
+		return
+
+	var grav: float = float(CombatFootsiesScript.BALANCE["jump_gravity"])
+	var vel_now: Vector2 = p.get("vel", Vector2.ZERO)
+	var h0: float = 0.0
+	var vz0: float = 0.0
+	var launch_v: Vector2 = Vector2.ZERO
+	var ref_y3: float = _elev_to_y3(m._get_elev(origin_tile))
+	if airborne:
+		h0 = maxf(0.0, player_arc_height_z)
+		vz0 = player_arc_vel_z
+		launch_v = vel_now
+		if bool(p.get("platform_jump_active", false)):
+			ref_y3 = float(p.get("platform_jump_y3", _elev_to_y3(m._get_elev(jump_last_safe_tile))))
+		else:
+			ref_y3 = _elev_to_y3(m._get_elev(jump_last_safe_tile))
+	else:
+		var move_in := Vector2.ZERO
+		if m.is_sandbox_mode and m.sandbox != null and m.sandbox.is_demo_active():
+			move_in = m.sandbox.get_demo_move_input()
+		else:
+			if Input.is_key_pressed(KEY_W) or Input.is_key_pressed(KEY_UP): move_in.y -= 1.0
+			if Input.is_key_pressed(KEY_S) or Input.is_key_pressed(KEY_DOWN): move_in.y += 1.0
+			if Input.is_key_pressed(KEY_A) or Input.is_key_pressed(KEY_LEFT): move_in.x -= 1.0
+			if Input.is_key_pressed(KEY_D) or Input.is_key_pressed(KEY_RIGHT): move_in.x += 1.0
+		if move_in.length_squared() > 0.001:
+			move_in = move_in.normalized()
+		var cur_spd: float = vel_now.length()
+		var base_spd: float = float(_pstat("move_speed", PLAYER_SPEED))
+		var stand_vz: float = float(CombatFootsiesScript.BALANCE["jump_vel_z_stand"])
+		var run_vz: float = float(CombatFootsiesScript.BALANCE["jump_vel_z_run"])
+		var max_stride_spd: float = base_spd * float(CombatFootsiesScript.BALANCE["momentum_stride_cap"])
+		var tap_min_spd: float = base_spd * float(CombatFootsiesScript.BALANCE["jump_stand_tap_speed_ratio"])
+		if move_in.length_squared() > 0.01:
+			var launch_dir: Vector2 = move_in
+			var aim_is_live: bool = (not _mouse_aim_locked_until_move) or (aim_world.distance_squared_to(_spawn_default_aim_world) >= 1.0)
+			var to_aim: Vector2 = aim_world - pw
+			var aim_d2: float = to_aim.length_squared()
+			if aim_is_live and aim_d2 >= 24.0 * 24.0:
+				var to_aim_n: Vector2 = to_aim / sqrt(aim_d2)
+				var plat_aim_dir: Vector2 = _get_hovered_platform_jump_dir(pw, move_in)
+				var aim_tp: Vector2i = _world_to_tile(aim_world)
+				var aim_in_bounds: bool = (aim_tp.x >= 0 and aim_tp.y >= 0 and aim_tp.x < m.map_w and aim_tp.y < m.map_h)
+				var aim_over_chasm: bool = aim_in_bounds and _is_tile_chasm_or_dyn(aim_tp) and to_aim_n.dot(move_in) >= 0.55
+				if plat_aim_dir.length_squared() > 0.01 or aim_over_chasm:
+					launch_dir = to_aim_n
+			launch_v = launch_dir * maxf(cur_spd, tap_min_spd)
+		elif cur_spd >= 20.0:
+			launch_v = vel_now
+		else:
+			var tap_dir: Vector2 = aim_dir.normalized() if aim_dir.length_squared() > 0.0001 else Vector2.RIGHT
+			launch_v = tap_dir * tap_min_spd
+		var l_spd: float = launch_v.length()
+		if l_spd > max_stride_spd:
+			launch_v = launch_v.normalized() * max_stride_spd
+			l_spd = max_stride_spd
+		var spd_frac: float = clampf(l_spd / maxf(base_spd * 1.10, 1.0), 0.0, 1.0)
+		vz0 = lerpf(stand_vz, run_vz, spd_frac)
+		var takeoff_deck_z: float = float(p.get("platform_deck_z", 0.0)) if active_pid != "" else 0.0
+		h0 = takeoff_deck_z + 0.02
+		ref_y3 = float(p.get("platform_base_y3", _elev_to_y3(m._get_elev(origin_tile)))) if active_pid != "" else _elev_to_y3(m._get_elev(origin_tile))
+
+	var t_floor: float = maxf(0.0, (vz0 + sqrt(maxf(0.0, vz0 * vz0 + 2.0 * grav * h0))) / grav)
+	var max_wx: float = maxf(4.0, float(m.map_w) * TILE_SIZE - 4.0)
+	var max_wy: float = maxf(4.0, float(m.map_h) * TILE_SIZE - 4.0)
+	var floor_land_w: Vector2 = pw + launch_v * t_floor
+	floor_land_w = Vector2(clampf(floor_land_w.x, 4.0, max_wx), clampf(floor_land_w.y, 4.0, max_wy))
+	var floor_land_tp: Vector2i = _world_to_tile(floor_land_w)
+	var floor_is_chasm: bool = _is_tile_chasm_or_dyn(floor_land_tp)
+	var land_ref_y3: float = _elev_to_y3(m._get_elev(floor_land_tp)) if (airborne and not bool(p.get("platform_jump_active", false)) and not floor_is_chasm) else ref_y3
+
+	var best_d2: float = 1e12
+	var best_hit: bool = false
+	var best_land_w: Vector2 = floor_land_w
+	var best_plat_w: Vector2 = Vector2.ZERO
+	var best_plat_y3: float = 0.0
+	var best_plat_vel: Vector2 = Vector2.ZERO
+	var best_plat_kind: String = ""
+	if has_near_plat:
+		var rim_pad: float = clampf(z_prec * 7.5, 0.0, 10.0)
+		var deck_grace: float = 0.05 + z_prec * 0.04
+		var use_fallback_y3: bool = (airborne and not bool(p.get("platform_jump_active", false)) and not floor_is_chasm and absf(ref_y3 - land_ref_y3) > 0.1)
+		for ob_v in m.obstacles:
+			if not (ob_v is Dictionary):
+				continue
+			var ob: Dictionary = ob_v as Dictionary
+			if bool(ob.get("destroyed", false)):
+				continue
+			var ok: String = str(ob.get("kind", ""))
+			if ok != "SAW_TRACK" and ok != "RAIL_SHUTTLE" and ok != "FORGE_HOIST":
+				continue
+			var cur_pw: Vector2 = ob.get("plat_wpos", ob.get("saw_wpos", _tile_center(ob.get("pos", Vector2i.ZERO)))) as Vector2
+			if pw.distance_squared_to(cur_pw) > near_rad_sq:
+				continue
+			var deck_z: float = float(ob.get("plat_deck_z", 0.0))
+			if airborne and vz0 <= 0.0 and h0 < deck_z - deck_grace:
+				continue
+			var disc_p: float = vz0 * vz0 + 2.0 * grav * (h0 - deck_z)
+			var t_plat: float = 0.0
+			if disc_p >= 0.0:
+				var raw_tp: float = (vz0 + sqrt(disc_p)) / grav
+				if raw_tp < 0.0:
+					if h0 < deck_z - deck_grace:
+						continue
+					t_plat = 0.0
+				else:
+					t_plat = raw_tp
+			elif airborne and vz0 <= 0.65 and h0 >= deck_z - deck_grace:
+				t_plat = 0.0
+			else:
+				continue
+			var cand_w: Vector2 = pw + launch_v * t_plat
+			cand_w = Vector2(clampf(cand_w.x, 4.0, max_wx), clampf(cand_w.y, 4.0, max_wy))
+			var pred: Dictionary = _predict_platform_at(ob, t_plat)
+			var pred_pw: Vector2 = pred["wpos"] as Vector2
+			var pred_y3: float = float(pred["y3"])
+			var catch_r: float = float(ob.get("plat_radius", 24.0)) + rim_pad
+			var d2_p: float = cand_w.distance_squared_to(pred_pw)
+			if d2_p > catch_r * catch_r:
+				continue
+			var y_ok: bool = (land_ref_y3 >= pred_y3 - 0.55) if ok == "FORGE_HOIST" else (absf(land_ref_y3 - pred_y3) <= 1.35)
+			if not y_ok and use_fallback_y3:
+				y_ok = (ref_y3 >= pred_y3 - 0.55) if ok == "FORGE_HOIST" else (absf(ref_y3 - pred_y3) <= 1.35)
+			if y_ok and d2_p < best_d2:
+				best_d2 = d2_p
+				best_hit = true
+				best_land_w = cand_w
+				best_plat_w = pred_pw
+				best_plat_y3 = pred_y3 + deck_z
+				best_plat_vel = pred["vel"] as Vector2
+				best_plat_kind = ok
+
+	var status: String = "SAFE_LEAP"
+	var final_land_w: Vector2 = floor_land_w
+	var final_land_y3: float = _elev_to_y3(m._get_elev(floor_land_tp))
+	if best_hit:
+		status = "PLATFORM_LOCK"
+		final_land_w = best_land_w
+		final_land_y3 = best_plat_y3
+	elif floor_is_chasm:
+		status = "CHASM_WARN"
+		final_land_y3 = ref_y3
+
+	_precision_jump_preview = {
+		"active": true,
+		"land_wpos": final_land_w,
+		"land_y3": final_land_y3,
+		"status": status,
+		"plat_wpos": best_plat_w if best_hit else Vector2.ZERO,
+		"plat_y3": best_plat_y3 if best_hit else 0.0,
+		"plat_vel": best_plat_vel if best_hit else Vector2.ZERO,
+		"plat_kind": best_plat_kind if best_hit else "",
+		"zoom_prec": z_prec,
+	}
+
 func _update_rt_previews(real_dt: float) -> void:
 	if m.wow_ui != null and is_instance_valid(m.wow_ui) and m.wow_ui is Node and bool(m.wow_ui.is_blueprint_open()):
 		if is_instance_valid(m.inspect_panel):
@@ -8776,7 +9088,10 @@ func _update_rt_previews(real_dt: float) -> void:
 		if is_instance_valid(spell_preview_lbl):
 			spell_preview_lbl.visible = false
 		last_kick_preview = {}
+		_precision_jump_preview = {"active": false}
+		_near_platform_or_chasm = false
 		_preview_refresh_accum = 1.0
+		_prec_preview_accum = 1.0
 		_hover_refresh_accum = 1.0
 		return
 	var pw: Vector2 = m.player_ent.get("wpos", _tile_center(m.player_ent["pos"]))
@@ -8921,6 +9236,7 @@ func _update_rt_previews(real_dt: float) -> void:
 			spell_preview_lbl.visible = false
 
 	# 1) Kick Trajectory Preview & 2) Context [E] Prompt (smooth 30 Hz cadence saves ~1ms/frame CPU in combat!)
+	_update_precision_jump_preview(real_dt)
 	_preview_refresh_accum += real_dt
 	var do_preview_scan: bool = (_preview_refresh_accum >= 0.033) or not armed_ability.is_empty()
 	if do_preview_scan:

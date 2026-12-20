@@ -364,6 +364,9 @@ var _cam_overlook_blend: float = 0.0
 var _cam_overlook_dist: float = 0.0
 var _cam_overlook_pitch: float = 0.0
 var _cam_overlook_look_z: float = 0.0
+var _cam_platform_dist: float = 0.0
+var _cam_platform_pitch: float = 0.0
+var _prec_ring_pts: PackedVector2Array = PackedVector2Array()
 var _intro_focus_y: float = 1.25
 var _intro_focus_y_init: bool = false
 var _overstoke_fx_timer: float = 0.0
@@ -2986,6 +2989,8 @@ func rebuild_for_current_floor() -> void:
 	_cam_overlook_dist = 0.0
 	_cam_overlook_pitch = 0.0
 	_cam_overlook_look_z = 0.0
+	_cam_platform_dist = 0.0
+	_cam_platform_pitch = 0.0
 	_intro_focus_y_init = false
 	_overstoke_fx_timer = 0.0
 	_foundry_emergency_surge = false
@@ -3100,7 +3105,7 @@ func rebuild_for_current_floor() -> void:
 	var hz: float = home_2d.y * SCALE_2D_TO_3D
 	var hy: float = sample_height_3d(m.player_ent.get("wpos", home_2d))
 	_cam_focus_3d = Vector3(hx, hy, hz)
-	_cam_dist = _zoom_to_cam_dist(m.cam.zoom.x if m.cam != null else 1.45)
+	_cam_dist = _zoom_to_cam_dist(m.cam.zoom.x if m.cam != null else 1.48)
 
 	if active:
 		_configure_world_environment(true)
@@ -3533,6 +3538,8 @@ func _clear_level_nodes() -> void:
 	_surf_hash_liquid_tex = -1
 	_surf_hash_extra_tex = -1
 	_cam_punch_3d = Vector3.ZERO
+	_cam_platform_dist = 0.0
+	_cam_platform_pitch = 0.0
 	reset_visual_neuro_state()
 	_enemy_hp_trails.clear()
 	_foundry_furnace_positions.clear()
@@ -5394,10 +5401,10 @@ func _tint_prop_3d_materials(node: Node, tint: Color) -> void:
 		_tint_prop_3d_materials(ch, tint)
 
 func _zoom_to_cam_dist(zoom_val: float) -> float:
-	# Maps Main's 2D zoom (0.42 editor overview .. 0.84 wide pan .. 1.45 gameplay .. 1.65 boss close-up) to 3D dolly distance!
+	# Maps Main's 2D zoom (0.42 editor overview .. 0.84 wide pan .. 1.48 gameplay .. 1.96 precision) to 3D dolly distance!
 	var is_mm_ed: bool = (m != null and m.is_map_maker_mode and m.map_maker != null and m.map_maker.is_editing)
 	var z: float = clampf(zoom_val, 0.34 if is_mm_ed else 0.55, 2.2)
-	return clampf(30.8 / z, 15.5, 96.0 if is_mm_ed else 48.0)
+	return clampf(30.8 / z, 15.5 if is_mm_ed else 13.8, 96.0 if is_mm_ed else 48.0)
 
 func add_camera_punch_3d(dir_2d: Vector2, strength: float = 0.30) -> void:
 	if not active:
@@ -5534,12 +5541,51 @@ func _update_camera_3d(delta: float) -> void:
 	_cam_overlook_pitch = -_cam_overlook_blend * 2.8
 	_cam_overlook_look_z = _cam_overlook_blend * 0.8
 
+	var z_prec: float = clampf(float(m.call("get_zoom_precision_factor")), 0.0, 1.0) if m.has_method("get_zoom_precision_factor") else 0.0
+	var rm_on: bool = bool(m.get("reduced_motion_enabled"))
+	var goal_plat_dist: float = 0.0
+	var goal_plat_pitch: float = 0.0
+	var smart_zoom_v: Variant = m.get("smart_zoom_enabled")
+	var smart_zoom_on: bool = (smart_zoom_v != null and bool(smart_zoom_v))
+	if smart_zoom_on and not rm_on and not is_mm_edit and not m.intro_pan_active and not modal_up and not m.player_ent.is_empty():
+		var near_plat_or_chasm: bool = (str(m.player_ent.get("platform_id", "")) != "")
+		if not near_plat_or_chasm and m.realtime != null and m.realtime.has_method("is_near_moving_platform_or_chasm"):
+			near_plat_or_chasm = bool(m.realtime.call("is_near_moving_platform_or_chasm"))
+		if near_plat_or_chasm:
+			goal_plat_dist = -1.8
+			goal_plat_pitch = -1.5
+		elif goal_overlook <= 0.1:
+			var pw_sz: Vector2 = m.player_ent.get("wpos", target_2d)
+			const ENGAGE_R2: float = (4.5 * TILE_SIZE) * (4.5 * TILE_SIZE) # 216 px
+			var has_eng_fn: bool = m.has_method("is_monster_player_engaged")
+			for e_sz in m.entities:
+				if str(e_sz.get("kind", "")) != "MONSTER" or int(e_sz.get("hp", 0)) <= 0:
+					continue
+				var is_vip_sz: bool = (str(e_sz.get("archetype", "")) == "BOSS" or bool(e_sz.get("is_boss", false)) or bool(e_sz.get("is_overseer", false)))
+				if not is_vip_sz:
+					continue
+				var is_eng_sz: bool = (str(e_sz.get("alert", "")) == "HOSTILE")
+				if not is_eng_sz and has_eng_fn:
+					is_eng_sz = bool(m.call("is_monster_player_engaged", e_sz))
+				if not is_eng_sz:
+					continue
+				var ew_sz: Vector2 = e_sz["wpos"] if e_sz.has("wpos") else m._grid_to_world(e_sz.get("pos", Vector2i.ZERO))
+				if ew_sz.distance_squared_to(pw_sz) <= ENGAGE_R2:
+					goal_plat_dist = -0.8
+					goal_plat_pitch = -0.8
+					break
+	_cam_platform_dist = lerpf(_cam_platform_dist, goal_plat_dist, minf(1.0, delta * 2.8))
+	_cam_platform_pitch = lerpf(_cam_platform_pitch, goal_plat_pitch, minf(1.0, delta * 2.8))
+
 	if not is_mm_edit and not m.intro_pan_active and not modal_up and not m.player_ent.is_empty() and m.realtime != null:
 		var rt_c = m.realtime
 		var ad_c: Vector2 = rt_c.aim_dir
 		var pv_c: Vector2 = m.player_ent.get("vel", Vector2.ZERO)
-		var lead_2d: Vector2 = ad_c * 0.65 + (pv_c * 0.0024).limit_length(0.55)
-		lead_2d = lead_2d.limit_length(1.10)
+		var rm_la: float = 0.55 if rm_on else 1.0
+		var aim_reach: float = lerpf(0.65, 1.45, z_prec) * rm_la
+		var lead_cap: float = lerpf(1.10, 1.95, z_prec) * rm_la
+		var lead_2d: Vector2 = ad_c * aim_reach + (pv_c * 0.0024).limit_length(0.55)
+		lead_2d = lead_2d.limit_length(lead_cap)
 		goal_lookahead = Vector3(lead_2d.x, 0.0, lead_2d.y + _cam_overlook_look_z)
 		if rt_c.focus_active:
 			goal_breath_dist = -1.45
@@ -5635,13 +5681,15 @@ func _update_camera_3d(delta: float) -> void:
 	if _zoom_punch_t > 0.0 and _zoom_punch_dur > 0.001:
 		var zpu: float = clampf(_zoom_punch_t / _zoom_punch_dur, 0.0, 1.0)
 		zoom_punch_off = _zoom_punch_amt * sin(zpu * PI)
-	var goal_dist: float = _zoom_to_cam_dist(m.cam.zoom.x + zoom_punch_off) + _cam_breath_dist + _cam_overlook_dist
+	var goal_dist: float = _zoom_to_cam_dist(m.cam.zoom.x + zoom_punch_off) + _cam_breath_dist + _cam_overlook_dist + (_cam_platform_dist if not is_mm_edit else 0.0)
 	if crane_override:
-		goal_dist = lerpf(28.5, _zoom_to_cam_dist(1.45), crane_eu)
+		goal_dist = lerpf(28.5, _zoom_to_cam_dist(1.48), crane_eu)
 	_cam_dist = lerpf(_cam_dist, goal_dist, minf(1.0, delta * (18.0 if zoom_punch_off > 0.001 else (12.0 if crane_override else 8.5))))
 
-	# Heroic angled 3D diorama camera pitch (39.5° gameplay + subtle Overlook Vista tilt & Chronos Focus breath!)
-	var goal_pitch: float = (39.5 + _cam_breath_pitch + _cam_overlook_pitch) if not m.intro_pan_active else lerpf(45.5, 34.0, clampf((m.cam.zoom.x - 0.85) / 0.75, 0.0, 1.0))
+	# Heroic angled 3D diorama camera pitch (zoom-coupled 42.5°..35.5°, 39.5° at default 1.48 + Overlook / Focus / Smart Context!)
+	var z_norm_p: float = clampf((m.cam.zoom.x - 1.12) / (1.96 - 1.12), 0.0, 1.0)
+	var base_pitch_z: float = lerpf(42.5, 35.5, z_norm_p) # equals 39.5 deg at default 1.48!
+	var goal_pitch: float = (base_pitch_z + _cam_breath_pitch + _cam_overlook_pitch + _cam_platform_pitch) if not m.intro_pan_active else lerpf(45.5, 34.0, clampf((m.cam.zoom.x - 0.85) / 0.75, 0.0, 1.0))
 	if crane_override:
 		goal_pitch = lerpf(44.0, 39.5, crane_eu)
 	if is_mm_edit:
@@ -9433,6 +9481,96 @@ func _draw_micro_hud() -> void:
 	var disp_font: Font = m.fantasy_display_font if ("fantasy_display_font" in m and m.fantasy_display_font != null) else font
 	if font == null:
 		return
+
+	# 0. Diegetic Precision-Zoom Jump Touchdown Ring (0 new MeshInstance3D / OmniLight3D nodes!)
+	var is_mm_edit_hud: bool = (m.is_map_maker_mode and m.map_maker != null and m.map_maker.is_editing)
+	var modal_up_hud: bool = (m.modal_overlay != null and m.modal_overlay.visible)
+	if not modal_up_hud and not is_mm_edit_hud and not m.intro_pan_active and m.realtime != null and m.realtime.has_method("get_precision_jump_preview"):
+		var pv_v: Variant = m.realtime.call("get_precision_jump_preview")
+		if pv_v is Dictionary:
+			var pv: Dictionary = pv_v as Dictionary
+			var pv_zp: float = float(pv.get("zoom_prec", 0.0))
+			if bool(pv.get("active", false)) and pv_zp >= 0.12:
+				var land_wpos_v: Variant = pv.get("land_wpos")
+				if land_wpos_v is Vector2 and (land_wpos_v as Vector2).is_finite():
+					var land_wpos: Vector2 = land_wpos_v as Vector2
+					var land_y3: float = float(pv.get("land_y3", sample_height_3d(land_wpos)))
+					var land_pos3 := Vector3(land_wpos.x * SCALE_2D_TO_3D, land_y3 + 0.08, land_wpos.y * SCALE_2D_TO_3D)
+					if not cam3d.is_position_behind(land_pos3):
+						var pv_status: String = str(pv.get("status", ""))
+						if pv_status == "PLATFORM_LOCK" or pv_status == "SAFE_LEAP" or pv_status == "CHASM_WARN":
+							var pv_alpha: float = smoothstep(0.10, 0.45, pv_zp)
+							var sp_l: Vector2 = cam3d.unproject_position(land_pos3)
+							var ring_sc: float = clampf(19.0 / maxf(11.0, _cam_dist), 0.78, 1.30)
+							var rx: float = 22.0 * ring_sc
+							var ry: float = 13.0 * ring_sc
+							const SEG_CNT := 24
+							if _prec_ring_pts.size() != SEG_CNT + 1:
+								_prec_ring_pts.resize(SEG_CNT + 1)
+							for ri in range(SEG_CNT + 1):
+								var ang: float = TAU * float(ri) / float(SEG_CNT)
+								_prec_ring_pts[ri] = Vector2(sp_l.x + cos(ang) * rx, sp_l.y + sin(ang) * ry)
+							var sh_ring_c := Color(0.03, 0.025, 0.035, pv_alpha * 0.68)
+							if pv_status == "PLATFORM_LOCK":
+								var lock_c := Color(0.992, 0.878, 0.278, pv_alpha * 0.90) # #fde047 restrained solar-gold
+								_overlay_ctrl.draw_polyline(_prec_ring_pts, sh_ring_c, 3.8, true)
+								_overlay_ctrl.draw_polyline(_prec_ring_pts, lock_c, 2.0, true)
+								for ti in range(4):
+									var tang: float = PI * 0.25 + PI * 0.5 * float(ti)
+									var tc := cos(tang)
+									var ts := sin(tang)
+									var p_in := Vector2(sp_l.x + tc * (rx - 4.2 * ring_sc), sp_l.y + ts * (ry - 2.6 * ring_sc))
+									var p_out := Vector2(sp_l.x + tc * (rx + 5.2 * ring_sc), sp_l.y + ts * (ry + 3.2 * ring_sc))
+									_overlay_ctrl.draw_line(p_in, p_out, sh_ring_c, 3.6, true)
+									_overlay_ctrl.draw_line(p_in, p_out, lock_c, 1.9, true)
+								var lock_lbl := "LOCK"
+								var lock_w: float = disp_font.get_string_size(lock_lbl, HORIZONTAL_ALIGNMENT_LEFT, -1, 10).x
+								var lock_p := Vector2(sp_l.x - lock_w * 0.5, sp_l.y - ry - 6.0)
+								_overlay_ctrl.draw_string(disp_font, lock_p + Vector2(1.0, 1.0), lock_lbl, HORIZONTAL_ALIGNMENT_LEFT, -1, 10, Color(0.0, 0.0, 0.0, pv_alpha * 0.90))
+								_overlay_ctrl.draw_string(disp_font, lock_p, lock_lbl, HORIZONTAL_ALIGNMENT_LEFT, -1, 10, lock_c)
+								var pwp_v: Variant = pv.get("plat_wpos")
+								var pvl_v: Variant = pv.get("plat_vel")
+								if pwp_v is Vector2 and pvl_v is Vector2 and (pvl_v as Vector2).length_squared() > 4.0:
+									var pwp: Vector2 = pwp_v as Vector2
+									var pdir2: Vector2 = (pvl_v as Vector2).normalized()
+									var plat_y3: float = float(pv.get("plat_y3", land_y3))
+									var p3_cur := Vector3(pwp.x * SCALE_2D_TO_3D, plat_y3 + 0.10, pwp.y * SCALE_2D_TO_3D)
+									var p3_fwd := Vector3((pwp.x + pdir2.x * 26.0) * SCALE_2D_TO_3D, plat_y3 + 0.10, (pwp.y + pdir2.y * 26.0) * SCALE_2D_TO_3D)
+									if not cam3d.is_position_behind(p3_cur) and not cam3d.is_position_behind(p3_fwd):
+										var sp_pc: Vector2 = cam3d.unproject_position(p3_cur)
+										var sdir: Vector2 = cam3d.unproject_position(p3_fwd) - sp_pc
+										if sdir.length_squared() > 1.0:
+											sdir = sdir.normalized()
+											var sperp := Vector2(-sdir.y, sdir.x)
+											var c_tip: Vector2 = sp_pc + sdir * (18.0 * ring_sc)
+											var c_w1: Vector2 = c_tip - sdir * (7.2 * ring_sc) + sperp * (5.2 * ring_sc)
+											var c_w2: Vector2 = c_tip - sdir * (7.2 * ring_sc) - sperp * (5.2 * ring_sc)
+											_overlay_ctrl.draw_line(c_w1, c_tip, sh_ring_c, 3.6, true)
+											_overlay_ctrl.draw_line(c_w2, c_tip, sh_ring_c, 3.6, true)
+											_overlay_ctrl.draw_line(c_w1, c_tip, lock_c, 2.0, true)
+											_overlay_ctrl.draw_line(c_w2, c_tip, lock_c, 2.0, true)
+							elif pv_status == "SAFE_LEAP":
+								var safe_c := Color(0.490, 0.827, 0.988, pv_alpha * 0.84) # #7dd3fc sky-cyan
+								_overlay_ctrl.draw_polyline(_prec_ring_pts, sh_ring_c, 3.6, true)
+								_overlay_ctrl.draw_polyline(_prec_ring_pts, safe_c, 1.9, true)
+								_overlay_ctrl.draw_circle(sp_l, 2.6 * ring_sc, sh_ring_c)
+								_overlay_ctrl.draw_circle(sp_l, 1.8 * ring_sc, safe_c)
+							else:
+								var warn_c := Color(0.984, 0.573, 0.235, pv_alpha * 0.88) # #fb923c muted amber-crimson
+								for si in range(0, SEG_CNT, 3):
+									var p0: Vector2 = _prec_ring_pts[si]
+									var p1: Vector2 = _prec_ring_pts[si + 1]
+									var p2: Vector2 = _prec_ring_pts[si + 2]
+									_overlay_ctrl.draw_line(p0, p1, sh_ring_c, 3.8, true)
+									_overlay_ctrl.draw_line(p1, p2, sh_ring_c, 3.8, true)
+									_overlay_ctrl.draw_line(p0, p1, warn_c, 2.1, true)
+									_overlay_ctrl.draw_line(p1, p2, warn_c, 2.1, true)
+								var xr: float = 4.2 * ring_sc
+								var yr: float = 2.6 * ring_sc
+								_overlay_ctrl.draw_line(sp_l + Vector2(-xr, -yr), sp_l + Vector2(xr, yr), sh_ring_c, 3.2, true)
+								_overlay_ctrl.draw_line(sp_l + Vector2(xr, -yr), sp_l + Vector2(-xr, yr), sh_ring_c, 3.2, true)
+								_overlay_ctrl.draw_line(sp_l + Vector2(-xr, -yr), sp_l + Vector2(xr, yr), warn_c, 1.7, true)
+								_overlay_ctrl.draw_line(sp_l + Vector2(xr, -yr), sp_l + Vector2(-xr, yr), warn_c, 1.7, true)
 
 	# 1. AAA Forged Dark-Bronze Enemy HP Bars, Delayed Damage-Drain Trails, Vector Shield Crests & Overseer Plates!
 	var crown_tex: Texture2D = IconBank.get_icon("ui_crown")
@@ -14026,6 +14164,8 @@ func get_visual_fatigue_level() -> float:
 func reset_visual_neuro_state() -> void:
 	_cam_spring_pos_3d = Vector3.ZERO
 	_cam_spring_vel_3d = Vector3.ZERO
+	_cam_platform_dist = 0.0
+	_cam_platform_pitch = 0.0
 	_pre_impact_dip_t = 0.0
 	_visual_fatigue = 0.0
 	_last_flash_ms = -1

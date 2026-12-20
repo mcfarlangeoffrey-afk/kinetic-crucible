@@ -356,12 +356,14 @@ func get_rideable_platform_under(
 	height_z: float,
 	vel_z: float,
 	active_plat_id: String = "",
-	allow_step_on: bool = true
+	allow_step_on: bool = true,
+	extra_rim_px: float = 0.0
 ) -> Dictionary:
 	if m == null or m.obstacles.is_empty():
 		return {}
 	var best_ob: Dictionary = {}
 	var best_d2: float = 1e12
+	var rim_pad: float = clampf(extra_rim_px, 0.0, 10.0)
 	for ob in m.obstacles:
 		if bool(ob.get("destroyed", false)):
 			continue
@@ -369,7 +371,7 @@ func get_rideable_platform_under(
 		if not (ok in ["SAW_TRACK", "RAIL_SHUTTLE", "FORGE_HOIST"]):
 			continue
 		var pw: Vector2 = ob.get("plat_wpos", _tile_center(ob["pos"])) as Vector2
-		var prad: float = float(ob.get("plat_radius", 24.0))
+		var prad: float = float(ob.get("plat_radius", 24.0)) + rim_pad
 		var d2: float = wpos.distance_squared_to(pw)
 		if d2 > prad * prad:
 			continue
