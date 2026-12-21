@@ -64,6 +64,7 @@ uniform float emission_pulse_speed : hint_range(0.0, 12.0) = 0.0;
 uniform float emission_pulse_amp : hint_range(0.0, 1.0) = 0.0;
 uniform bool emission_blackbody = false;
 uniform float contact_ao_boost : hint_range(0.0, 1.0) = 0.0;
+uniform float fp_view : hint_range(0.0, 1.0) = 0.0;
 
 varying vec3 v_world_pos;
 varying vec3 v_world_nrm;
@@ -215,6 +216,14 @@ void fragment() {
 	float f3 = f1 * f1 * f1;
 	float up_w = smoothstep(-0.20, 0.70, v_world_nrm.y);
 	float fres = f3 * (0.28 + 0.72 * up_w) * rim_strength * (1.0 - grime_mask * 0.65);
+	if (fp_view > 0.01) {
+		// Calm chalk-white grazing glare on horizontal column collars, plinth ledges & barrel rims in OTS/FP!
+		float graze_g = (1.0 - smoothstep(0.06, 0.48, ndv)) * smoothstep(0.35, 0.85, v_world_nrm.y) * fp_view;
+		rough = clamp(mix(rough, max(rough, 0.82), graze_g * 0.88), 0.08, 0.98);
+		metal *= (1.0 - graze_g * 0.68);
+		spec_val = mix(spec_val, 0.16, graze_g * 0.82);
+		fres *= (1.0 - graze_g * 0.90);
+	}
 
 	float ao_out = clamp((1.0 - grime_mask * 0.58) * baked_ao, 0.22, 1.0);
 

@@ -53,6 +53,7 @@ uniform float lava_caustic_max_y = 2.6;
 uniform vec4 gantry_shadow_0 = vec4(0.0, 0.0, 0.0, 0.0);
 uniform vec4 gantry_shadow_1 = vec4(0.0, 0.0, 0.0, 0.0);
 uniform float gantry_shadow_strength : hint_range(0.0, 0.65) = 0.0;
+uniform float fp_view : hint_range(0.0, 1.0) = 0.0;
 
 varying vec3 v_world_pos;
 varying vec3 v_world_norm;
@@ -96,6 +97,7 @@ void fragment() {
 	//    Foreground south-wall cutaway discard lives exclusively in diorama_3d_world_wall.gdshader.
 	// 2. World-space UV selection (seamless multi-tile projection destroys 1x1 grid repetition!)
 	vec2 sample_uv = UV;
+	float pom_nrm_boost = 1.0;
 	if (!use_mesh_uv) {
 		vec3 an = abs(v_world_norm);
 		if (an.y >= an.x && an.y >= an.z) {
@@ -105,19 +107,54 @@ void fragment() {
 		} else {
 			sample_uv = vec2(v_world_pos.x, -v_world_pos.y) * uv_scale;
 		}
-		// Fast 1-step bump-offset parallax reading packed Poly Haven height from mip-1 orm_tex.a (-1 dependent aniso tap!)
+		// Fast 1-step bump-offset parallax reading packed height from mip-1 orm_tex.a;
+		// upgrades smoothly to 4-step linear Steep Parallax (POM) at close range in FP/OTS (0-cost no-op in Iso!).
 		if (parallax_depth > 0.001) {
-			vec3 vd = normalize(CAMERA_POSITION_WORLD - v_world_pos);
-			vec2 p_dir;
+			vec3 cam_vec = CAMERA_POSITION_WORLD - v_world_pos;
+			float cam_d = length(cam_vec);
+			vec3 vd = cam_vec / max(cam_d, 0.001);
+			vec2 p_dir_1;
+			vec2 p_dir_pom;
 			if (an.y >= an.x && an.y >= an.z) {
-				p_dir = -vd.xz / max(abs(vd.y), 0.42);
+				p_dir_1 = -vd.xz / max(abs(vd.y), 0.42);
+				p_dir_pom = -vd.xz / max(abs(vd.y), 0.48);
 			} else if (an.x >= an.z) {
-				p_dir = vec2(-vd.z, vd.y) / max(abs(vd.x), 0.42);
+				p_dir_1 = vec2(-vd.z, vd.y) / max(abs(vd.x), 0.42);
+				p_dir_pom = vec2(-vd.z, vd.y) / max(abs(vd.x), 0.48);
 			} else {
-				p_dir = vec2(-vd.x, vd.y) / max(abs(vd.z), 0.42);
+				p_dir_1 = vec2(-vd.x, vd.y) / max(abs(vd.z), 0.42);
+				p_dir_pom = vec2(-vd.x, vd.y) / max(abs(vd.z), 0.48);
 			}
+			float pom_w = fp_view * (1.0 - smoothstep(5.5, 12.0, cam_d));
 			float h0 = textureLod(orm_tex, sample_uv, 1.0).a;
-			sample_uv += p_dir * (parallax_depth * uv_scale * (1.0 - h0));
+			vec2 uv_1step = sample_uv + p_dir_1 * (parallax_depth * uv_scale * (1.0 - h0));
+			if (pom_w > 0.01) {
+				vec2 pom_delta = p_dir_pom * (parallax_depth * uv_scale * mix(1.0, 1.35, pom_w));
+				vec2 step_uv = pom_delta * 0.25;
+				float cur_layer = 0.0;
+				float prev_layer = 0.0;
+				vec2 uv_cur = sample_uv;
+				float h_cur = 1.0 - textureLod(orm_tex, uv_cur, 0.0).a;
+				float h_prev = h_cur;
+				for (int pi = 0; pi < 4; pi++) {
+					if (cur_layer < h_cur) {
+						prev_layer = cur_layer;
+						h_prev = h_cur;
+						uv_cur += step_uv;
+						cur_layer += 0.25;
+						h_cur = 1.0 - textureLod(orm_tex, uv_cur, 0.0).a;
+					}
+				}
+				float after_d = h_cur - cur_layer;
+				float before_d = h_prev - prev_layer;
+				float denom_p = after_d - before_d;
+				float w_i = (abs(denom_p) > 0.0001) ? clamp(after_d / denom_p, 0.0, 1.0) : 0.0;
+				vec2 uv_pom = uv_cur - step_uv * w_i;
+				sample_uv = mix(uv_1step, uv_pom, pom_w);
+				pom_nrm_boost = 1.0 + 0.16 * pom_w;
+			} else {
+				sample_uv = uv_1step;
+			}
 		}
 	}
 
@@ -147,8 +184,8 @@ void fragment() {
 		float slab_h = fract((sh_p.x + sh_p.y) * sh_p.x);
 		float slab_h2 = fract(slab_h * 7.13 + sh_p.y);
 		vec3 slab_warm = mix(vec3(0.93, 0.96, 1.05), vec3(1.07, 1.00, 0.93), slab_h2);
-		alb *= mix(0.84, 1.14, slab_h) * slab_warm;
-		slab_rough_off = (slab_h - 0.5) * 0.14;
+		alb *= mix(mix(0.84, 1.14, slab_h), mix(0.93, 1.06, slab_h), fp_view) * slab_warm;
+		slab_rough_off = (slab_h - 0.5) * mix(0.14, 0.06, fp_view);
 		if (foundry_mode > 0.5) {
 			// Deepen resting Ch. V open-floor basalt flagstones into cool dark volcanic soot-slate (Y ~ 0.11-0.15; Ch. I-IV untouched)
 			alb *= mix(1.0, 0.76, fm) * mix(vec3(1.0), vec3(0.92, 0.94, 1.02), fm);
@@ -294,7 +331,7 @@ void fragment() {
 
 		// Layer 2: Sweeping worn boot-traffic & dragged-ingot smooth stone lanes across tiles
 		float worn_lane = smoothstep(0.54, 0.86, 1.0 - m1) * smoothstep(0.25, 0.75, m2);
-		alb *= mix(1.0, 1.12, worn_lane * 0.65);
+		alb *= mix(1.0, mix(1.12, 1.05, fp_view * fm), worn_lane * 0.65);
 		rough = clamp(rough - worn_lane * 0.16, 0.16, 0.96);
 		spec_val = mix(spec_val, 0.68, worn_lane * 0.58);
 
@@ -370,14 +407,33 @@ void fragment() {
 		}
 	}
 
+	// 3c. Close-up eye-level stone/iron micro-grain & grazing specular calm (0 extra textures, 0 cost in Iso!)
+	float cam_d_fp = 0.0;
+	if (fp_view > 0.05) {
+		vec3 cam_vec_fp = CAMERA_POSITION_WORLD - v_world_pos;
+		cam_d_fp = length(cam_vec_fp);
+		float near_w = (1.0 - smoothstep(3.0, 11.5, cam_d_fp)) * fp_view;
+		if (near_w > 0.005) {
+			float micro_n = texture(noise_lut, sample_uv * 4.6).r;
+			alb *= 1.0 + (micro_n - 0.5) * 0.11 * near_w;
+			rough = clamp(rough + (0.5 - micro_n) * 0.10 * near_w, 0.16, 0.98);
+		}
+		if (v_world_norm.y > 0.5 && cam_d_fp > 0.001) {
+			float graze_fp = 1.0 - smoothstep(0.08, 0.40, abs(cam_vec_fp.y / cam_d_fp));
+			rough = max(rough, mix(0.20, 0.52, fp_view * graze_fp));
+			spec_val = mix(spec_val, min(spec_val, 0.28), fp_view * graze_fp * 0.72);
+		}
+	}
+
 	// 5. Real-time Smooth 3D Fog of War + Hitman Blueprint Architectural Memory!
 	vec3 fov = texture(fov_tex, fov_uv).rgb;
 	float vis = max(fov.r, pan_reveal);
 	float expl = max(fov.g, vis);
 	float bp = fov.b;
 
-	// Live FOV = 1.0, Explored out-of-FOV = 0.38 cool readable memory, Blueprint = cobalt draft, Unexplored = 0.04 ink shadow
-	float vis_mult = mix(0.04, mix(0.38, 1.0, smoothstep(0.05, 0.60, vis)), smoothstep(0.02, 0.42, expl));
+	// Live FOV = 1.0, Explored out-of-FOV = 0.38 cool readable memory, Blueprint = cobalt draft, Unexplored = 0.04 ink shadow (0.14 in Foundry FP!)
+	float unexp_floor = (foundry_mode > 0.5) ? mix(0.04, 0.14, fp_view) : 0.04;
+	float vis_mult = mix(unexp_floor, mix(0.38, 1.0, smoothstep(0.05, 0.60, vis)), smoothstep(0.02, 0.42, expl));
 	vec3 final_alb = alb * vis_mult;
 	if (foundry_mode > 0.5) {
 		// Gently trim Ch. V resting floor/wall albedo saturation (~14%) so heroes, runes & VFX pop (Ch. I-IV untouched)
@@ -484,9 +540,9 @@ void fragment() {
 		}
 	}
 
-	// Hitman Blueprint Memory (unexplored but revealed during Establishing Pan): cool architectural drafting rim!
+	// Hitman Blueprint Memory (unexplored but revealed during Establishing Pan): cool architectural drafting rim (faded out in OTS/FP!)
 	if (bp > 0.05 && expl < 0.55 && pan_reveal < 0.5) {
-		float bp_w = bp * (1.0 - smoothstep(0.15, 0.55, expl));
+		float bp_w = bp * (1.0 - smoothstep(0.15, 0.55, expl)) * (1.0 - smoothstep(0.10, 0.65, fp_view));
 		float rim_grid = smoothstep(0.92, 0.98, abs(sin(v_world_pos.x * 1.5708)) * 0.5 + abs(sin(v_world_pos.z * 1.5708)) * 0.5);
 		vec3 bp_col = vec3(0.14, 0.28, 0.48) * (0.45 + 0.55 * luma) + vec3(0.18, 0.48, 0.78) * rim_grid * 0.35;
 		final_alb = mix(final_alb, bp_col, bp_w * 0.72);
@@ -495,9 +551,10 @@ void fragment() {
 
 	// Subtle cool ambient bounce inside unexplored dark margins so silhouettes feel dimensional, never harsh black cutouts
 	float expl_w = smoothstep(0.05, 0.5, expl);
+	float fp_nrm_floor = (foundry_mode > 0.5) ? mix(0.35, 0.78, fp_view) : 0.35;
 	ALBEDO = final_alb;
 	NORMAL_MAP = nrm_map;
-	NORMAL_MAP_DEPTH = normal_depth * (1.0 - seam_bury * 0.92) * mix(0.35, 1.0, expl_w);
+	NORMAL_MAP_DEPTH = normal_depth * pom_nrm_boost * (1.0 - seam_bury * 0.92) * mix(fp_nrm_floor, 1.0, expl_w);
 	AO = ao;
 	AO_LIGHT_AFFECT = 0.84;
 	ROUGHNESS = mix(0.92, rough, expl_w);

@@ -18399,6 +18399,25 @@ func _run_30af_and_finish(arch_scn: PackedScene, failures: int) -> void:
 			am_d3._crane_glide_active = false
 			am_d3._cam_peek_active = false
 			am_d3.step(0.016)
+			if am_d3._fp_ceiling_root != null:
+				am1_bad.append("iso_ceil_not_lazy")
+			var am_wc_iso0 := am_d3._mats.get("wall_cathedral") as ShaderMaterial
+			if am_wc_iso0 != null and float(am_wc_iso0.get_shader_parameter("fp_view")) > 0.001:
+				am1_bad.append("iso_fp_view=%.3f" % float(am_wc_iso0.get_shader_parameter("fp_view")))
+			if am_d3.is_inside_tree() and am_d3.get_viewport() != null and absf(am_d3.get_viewport().mesh_lod_threshold - 3.5) > 0.05:
+				am1_bad.append("iso_lod=%.2f" % am_d3.get_viewport().mesh_lod_threshold)
+			var am_ab_iso: Node = am_d3.level_root.get_node_or_null("AbyssBackdrop3D") if am_d3.level_root != null else null
+			var am_ab_mi: int = 0
+			if am_ab_iso != null:
+				var am_astk: Array[Node] = [am_ab_iso]
+				while not am_astk.is_empty():
+					var am_ac: Node = am_astk.pop_back()
+					if am_ac is MeshInstance3D:
+						am_ab_mi += 1
+					for am_ach in am_ac.get_children():
+						am_astk.append(am_ach)
+			if am_ab_mi != 8:
+				am1_bad.append("iso_abyss_mi=%d!=8" % am_ab_mi)
 		if ma.obstacles_sys != null:
 			ma.obstacles_sys.step(0.016, 0.016)
 
@@ -18580,6 +18599,46 @@ func _run_30af_and_finish(arch_scn: PackedScene, failures: int) -> void:
 			var am_wc_fp := am_d3._mats.get("wall_cathedral") as ShaderMaterial
 			if am_wc_fp == null or not is_zero_approx(float(am_wc_fp.get_shader_parameter("cutaway_enabled"))):
 				am1_bad.append("fp_cutaway=%s" % str(am_wc_fp.get_shader_parameter("cutaway_enabled") if am_wc_fp != null else null))
+			if am_wc_fp == null or float(am_wc_fp.get_shader_parameter("fp_view")) <= 0.9:
+				am1_bad.append("fp_view=%s" % str(am_wc_fp.get_shader_parameter("fp_view") if am_wc_fp != null else null))
+			if am_d3.is_inside_tree() and am_d3.get_viewport() != null and am_d3.get_viewport().mesh_lod_threshold > 1.0:
+				am1_bad.append("fp_lod=%.2f" % am_d3.get_viewport().mesh_lod_threshold)
+			if am_d3._fp_ceiling_root == null or not is_instance_valid(am_d3._fp_ceiling_root) or not am_d3._fp_ceiling_root.visible:
+				am1_bad.append("fp_ceil_missing")
+			else:
+				var am_c_mis: Array[String] = []
+				var am_c_omni: int = 0
+				for am_cc in am_d3._fp_ceiling_root.get_children():
+					if am_cc is MeshInstance3D:
+						var am_cmi := am_cc as MeshInstance3D
+						am_c_mis.append(am_cmi.name)
+						if am_cmi.cast_shadow != GeometryInstance3D.SHADOW_CASTING_SETTING_OFF or am_cmi.layers != 2:
+							am1_bad.append("fp_ceil_flags=%s(sh=%d,lay=%d)" % [am_cmi.name, int(am_cmi.cast_shadow), int(am_cmi.layers)])
+					elif am_cc is OmniLight3D:
+						am_c_omni += 1
+				if am_c_mis.size() != 2 or not am_c_mis.has("FoundryCalderaCeilingDomeMI") or not am_c_mis.has("FoundryOverheadTrussCanopyMI") or am_c_omni != 0:
+					am1_bad.append("fp_ceil_cnt=%s_omni=%d" % [str(am_c_mis), am_c_omni])
+			var am_we_fp := ma.get_node_or_null("WorldEnvironment") as WorldEnvironment
+			if am_d3._fp_env_base_valid and am_we_fp != null and am_we_fp.environment != null:
+				if am_we_fp.environment.fog_height_density >= 0.10 or am_we_fp.environment.volumetric_fog_density >= 0.01:
+					am1_bad.append("fp_fog(fh=%.3f,vf=%.4f)" % [am_we_fp.environment.fog_height_density, am_we_fp.environment.volumetric_fog_density])
+			if am_d3._fp_weapon_root == null or am_d3._fp_weapon_root.find_child("FPGauntletArmMesh", true, false) == null:
+				am1_bad.append("fp_gauntlet_missing")
+			if am_d3._fp_weapon_shader_mat == null:
+				am1_bad.append("fp_wpn_shader_null")
+			var am_id_fp := am_d3._mats.get("iron_deck_plate") as ShaderMaterial
+			if am_id_fp == null or float(am_id_fp.get_shader_parameter("fp_view")) <= 0.9:
+				am1_bad.append("fp_ideck_fpview=%s" % str(am_id_fp.get_shader_parameter("fp_view") if am_id_fp != null else null))
+			var am_ft_fp := am_d3._mats.get("_fmat_foundry_trim_world") as ShaderMaterial
+			if am_ft_fp == null or float(am_ft_fp.get_shader_parameter("fp_view")) <= 0.9:
+				am1_bad.append("fp_ftrim_fpview=%s" % str(am_ft_fp.get_shader_parameter("fp_view") if am_ft_fp != null else null))
+			var am_fp_sh_txt: String = FileAccess.get_file_as_string("res://shaders/diorama_3d_fp_weapon.gdshader")
+			var am_fp_sh_code: String = ""
+			for am_sl in am_fp_sh_txt.split("\n"):
+				var am_cm: int = am_sl.find("//")
+				am_fp_sh_code += (am_sl.substr(0, am_cm) if am_cm >= 0 else am_sl) + "\n"
+			if am_fp_sh_code.strip_edges().is_empty() or am_fp_sh_code.contains("discard") or am_fp_sh_code.contains("exp(") or am_fp_sh_code.contains("pow("):
+				am1_bad.append("fp_wpn_shader_hygiene")
 			am_d3.trigger_act3_breath()
 			am_d3._step_living_fx(0.25)
 			am_d3._update_camera_3d(0.05)
@@ -18619,6 +18678,22 @@ func _run_30af_and_finish(arch_scn: PackedScene, failures: int) -> void:
 			var am_wc_ret := am_d3._mats.get("wall_cathedral") as ShaderMaterial
 			if am_wc_ret == null or not is_equal_approx(float(am_wc_ret.get_shader_parameter("cutaway_enabled")), 1.0):
 				am1_bad.append("ret196_cutaway=%s" % str(am_wc_ret.get_shader_parameter("cutaway_enabled") if am_wc_ret != null else null))
+			if am_wc_ret != null and float(am_wc_ret.get_shader_parameter("fp_view")) > 0.001:
+				am1_bad.append("ret196_fp_view=%.3f" % float(am_wc_ret.get_shader_parameter("fp_view")))
+			var am_id_ret := am_d3._mats.get("iron_deck_plate") as ShaderMaterial
+			if am_id_ret != null and float(am_id_ret.get_shader_parameter("fp_view")) > 0.001:
+				am1_bad.append("ret196_ideck_fpv=%.3f" % float(am_id_ret.get_shader_parameter("fp_view")))
+			var am_ft_ret := am_d3._mats.get("_fmat_foundry_trim_world") as ShaderMaterial
+			if am_ft_ret != null and float(am_ft_ret.get_shader_parameter("fp_view")) > 0.001:
+				am1_bad.append("ret196_ftrim_fpv=%.3f" % float(am_ft_ret.get_shader_parameter("fp_view")))
+			if am_d3._fp_ceiling_root != null and am_d3._fp_ceiling_root.visible:
+				am1_bad.append("ret196_ceil_vis")
+			if am_d3.is_inside_tree() and am_d3.get_viewport() != null and absf(am_d3.get_viewport().mesh_lod_threshold - 3.5) > 0.05:
+				am1_bad.append("ret196_lod=%.2f" % am_d3.get_viewport().mesh_lod_threshold)
+			var am_we_ret := ma.get_node_or_null("WorldEnvironment") as WorldEnvironment
+			if am_d3._fp_env_base_valid and am_we_ret != null and am_we_ret.environment != null:
+				if absf(am_we_ret.environment.fog_height_density - am_d3._fp_env_base_fog_h_density) > 0.01 or absf(am_we_ret.environment.volumetric_fog_density - am_d3._fp_env_base_vfog_density) > 0.001:
+					am1_bad.append("ret196_fog(fh=%.3f,vf=%.4f)" % [am_we_ret.environment.fog_height_density, am_we_ret.environment.volumetric_fog_density])
 
 			am_d3._cam_base_fov_deg = am_d3.CAM_BASE_FOV_DEG
 			am_d3.cam3d.fov = am_d3.CAM_BASE_FOV_DEG
@@ -18842,6 +18917,10 @@ func _run_30af_and_finish(arch_scn: PackedScene, failures: int) -> void:
 			am_d3._last_cutaway_enabled = 1.0
 			if is_instance_valid(am_d3._fp_weapon_root):
 				am_d3._fp_weapon_root.visible = false
+			if is_instance_valid(am_d3._fp_ceiling_root):
+				am_d3._fp_ceiling_root.queue_free()
+			am_d3._fp_ceiling_root = null
+			am_d3._sync_fp_visual_state(0.0, 0.0)
 			am_d3._act3_breath_t = 0.0
 			am_d3._act3_breath_fov_applied = false
 			am_d3.active = am_d3_act_bak
@@ -20714,6 +20793,57 @@ func _run_30af_and_finish(arch_scn: PackedScene, failures: int) -> void:
 			ma.player_ent["platform_id"] = aq_pe_f_pid
 			if not aq_f_pushed:
 				aq1_bad.append("foundry_decor_no_approach")
+
+			# (d2) BLAST_FURNACE (14,3) front collider, cross-elevation decor isolation & remove_solid_decor_at_tile()
+			var aq_bf_found: bool = false
+			var aq_bf_tile := Vector2i(14, 3)
+			var aq_bf_col := {}
+			for aq_dc_bf in aq_f_dc:
+				if aq_dc_bf is Dictionary and (aq_dc_bf as Dictionary).get("tile", Vector2i(-99, -99)) == aq_bf_tile and float((aq_dc_bf as Dictionary).get("radius", 0.0)) >= 14.0:
+					aq_bf_found = true
+					aq_bf_col = aq_dc_bf as Dictionary
+					break
+			if not aq_bf_found:
+				aq1_bad.append("bf_14_3_collider_missing")
+			else:
+				var aq_bf_w: Vector2 = aq_bf_col.get("wpos", Vector2.ZERO) as Vector2
+				var aq_bf_r: float = float(aq_bf_col.get("radius", 17.0))
+				var aq_bf_start: Vector2 = aq_bf_w + Vector2(0.0, aq_bf_r + 18.0)
+				ma.player_ent["pos"] = aq_bf_tile
+				ma.player_ent["wpos"] = aq_bf_start
+				ma.player_ent["vel"] = Vector2.ZERO
+				ma.player_ent["height_z"] = 0.0
+				ma.player_ent["platform_id"] = ""
+				var aq_bf_end: Vector2 = ma.realtime._move_body_with_tile_collision(ma.player_ent, aq_bf_start, Vector2(0.0, -32.0), false)
+				if aq_bf_end.distance_to(aq_bf_w) < aq_bf_r + aq_p_rad_f - 2.0:
+					aq1_bad.append("bf_14_3_clip(d=%.2f<min=%.2f)" % [aq_bf_end.distance_to(aq_bf_w), aq_bf_r + aq_p_rad_f - 2.0])
+				# Cross-elevation isolation: a collider tagged elev=2 must NOT block a player standing at elev=4!
+				var aq_xev_t := Vector2i(13, 5)
+				var aq_xev_w: Vector2 = ma._grid_to_world(aq_xev_t)
+				var aq_xev_ev: int = ma._get_elev(aq_xev_t)
+				var aq_xev_raw: Array = aq_d3._level_data.get("solid_decor_colliders", []) as Array
+				var aq_xev_fake := {"wpos": aq_xev_w + Vector2(12.0, 0.0), "radius": 12.0, "tile": Vector2i(99, 99), "elev": aq_xev_ev - 2}
+				aq_xev_raw.append(aq_xev_fake)
+				aq_d3._solid_decor_dirty = true
+				ma.player_ent["pos"] = aq_xev_t
+				ma.player_ent["wpos"] = aq_xev_w
+				var aq_xev_out: Vector2 = ma.realtime._move_body_with_tile_collision(ma.player_ent, aq_xev_w, Vector2(10.0, 0.0), false)
+				if aq_xev_out.x < aq_xev_w.x + 8.0:
+					aq1_bad.append("xev_ghost_block(dx=%.2f)" % (aq_xev_out.x - aq_xev_w.x))
+				# Verify remove_solid_decor_at_tile() removes the fake collider immediately!
+				aq_d3.remove_solid_decor_at_tile(Vector2i(99, 99))
+				var aq_still_there: bool = false
+				for aq_chk_dc in aq_d3.get_solid_decor_colliders():
+					if aq_chk_dc is Dictionary and (aq_chk_dc as Dictionary).get("tile", Vector2i(-1, -1)) == Vector2i(99, 99):
+						aq_still_there = true
+						break
+				if aq_still_there:
+					aq1_bad.append("remove_solid_decor_failed")
+				ma.player_ent["pos"] = aq_pe_f_pos
+				ma.player_ent["wpos"] = aq_pe_f_wpos
+				ma.player_ent["vel"] = aq_pe_f_vel
+				ma.player_ent["height_z"] = aq_pe_f_hz
+				ma.player_ent["platform_id"] = aq_pe_f_pid
 
 		# Find a clean flat open 3x3 patch (away from entities, decor & player)
 		var aq_open_t := Vector2i(-1, -1)

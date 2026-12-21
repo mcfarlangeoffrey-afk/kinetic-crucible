@@ -36,6 +36,7 @@ uniform float haze_strength : hint_range(0.0, 1.0) = 0.52;
 uniform float roof_fade_start = 18.0;
 uniform float roof_fade_end = 52.0;
 uniform vec3 roof_rock_color : source_color = vec3(0.14, 0.15, 0.19);
+uniform float ceiling_fissure_strength : hint_range(0.0, 2.0) = 0.0;
 
 varying vec3 v_world_pos;
 varying vec3 v_world_nrm;
@@ -166,6 +167,25 @@ void fragment() {
 			vec3 a_col = mix(c_deep, arch_glow_color, smoothstep(0.18, 0.88, arch_mask * (0.55 + 0.45 * bay_heat)));
 			col += a_col * smoothstep(0.015, 0.18, arch_mask) * bay_heat * arch_smoke * arch_h_fade * arch_glow_energy * a_flick;
 		}
+	}
+
+	if (ceiling_fissure_strength > 0.01) {
+		float dome_y_w = smoothstep(74.0, 28.0, v_world_pos.y);
+		vec2 warp_p = v_world_pos.xz * 0.022 + vec2(v_world_pos.y * 0.018, -v_world_pos.y * 0.014);
+		float w1 = vnoise(warp_p);
+		float w2 = vnoise(warp_p * 1.9 + vec2(4.3, -2.7));
+		vec2 q_p = v_world_pos.xz * 0.036 + vec2(w1 * 1.85 - w2 * 0.95, w2 * 1.65 + w1 * 0.85);
+		float f_raw = abs(vnoise(q_p) * 2.0 - 1.0);
+		float vein_a = 1.0 - smoothstep(0.025, 0.145, f_raw);
+		float f_fine = abs(vnoise(q_p * 2.3 + vec2(-3.1, 5.4)) * 2.0 - 1.0);
+		float vein_b = (1.0 - smoothstep(0.02, 0.10, f_fine)) * 0.52;
+		float vein_m = clamp(vein_a + vein_b, 0.0, 1.0);
+		float v_pulse = 0.78 + 0.22 * sin(TIME * 0.85 + w1 * 6.2 + v_world_pos.x * 0.03 - v_world_pos.z * 0.025);
+		vec3 fissure_col = mix(vec3(0.58, 0.09, 0.012), vec3(0.98, 0.34, 0.045), vein_a);
+		col += fissure_col * vein_m * dome_y_w * ceiling_fissure_strength * v_pulse * (0.48 + 0.52 * ao);
+		// Subtle cool slate-mist caldera crown boost above y > 46 m so the vaulted silhouette reads cleanly
+		float crown_t = smoothstep(46.0, 68.0, v_world_pos.y) * (0.55 + 0.45 * macro_n);
+		col += vec3(0.024, 0.032, 0.048) * crown_t * ceiling_fissure_strength;
 	}
 
 	// Fade high upper caldera rock into brooding dark charcoal roof smoke (y = +18..+52 m)

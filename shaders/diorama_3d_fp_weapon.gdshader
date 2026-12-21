@@ -1,0 +1,105 @@
+shader_type spatial;
+render_mode blend_mix, depth_draw_opaque, cull_back, diffuse_burley, specular_schlick_ggx;
+
+// Kinetic Crucible — First-Person Weapon Viewmodel Shader (Early-Z Opaque, 0 discard, 0 light() exp/pow)
+// Preserves full PBR steel/oak texture detail along the shaft & grip while restricting Heavy Charge
+// / Sweet-Spot blackbody ember heating strictly to the forged hammer head (v_local_y >= head_y_min).
+
+uniform sampler2D albedo_tex : source_color, hint_default_white, filter_linear_mipmap_anisotropic, repeat_enable;
+uniform bool has_albedo_tex = false;
+uniform vec4 albedo_color : source_color = vec4(1.0);
+
+uniform sampler2D normal_tex : hint_normal, filter_linear_mipmap_anisotropic, repeat_enable;
+uniform bool has_normal_tex = false;
+uniform float normal_scale : hint_range(0.0, 2.0) = 1.05;
+
+uniform sampler2D rough_tex : hint_default_white, filter_linear_mipmap_anisotropic, repeat_enable;
+uniform bool has_rough_tex = false;
+uniform vec4 rough_channel = vec4(0.0, 1.0, 0.0, 0.0);
+uniform float roughness_val : hint_range(0.0, 1.0) = 0.55;
+
+uniform sampler2D metal_tex : hint_default_white, filter_linear_mipmap_anisotropic, repeat_enable;
+uniform bool has_metal_tex = false;
+uniform vec4 metal_channel = vec4(0.0, 0.0, 1.0, 0.0);
+uniform float metallic_val : hint_range(0.0, 1.0) = 0.65;
+
+uniform float head_y_min = 0.84;
+uniform float head_y_max = 0.96;
+uniform float charge_01 : hint_range(0.0, 1.0) = 0.0;
+uniform float sweet_spot : hint_range(0.0, 1.0) = 0.0;
+uniform float heat_pulse : hint_range(0.0, 1.0) = 0.0;
+uniform float rim_strength : hint_range(0.0, 0.5) = 0.14;
+uniform vec3 env_bounce_col : source_color = vec3(0.24, 0.14, 0.08);
+uniform float bellows_pulse : hint_range(0.0, 1.0) = 0.0;
+
+varying float v_local_y;
+varying vec3 v_local_pos;
+
+vec3 eval_forge_heat(float t) {
+	vec3 c_cherry = vec3(0.45, 0.04, 0.008);
+	vec3 c_ember  = vec3(0.92, 0.24, 0.03);
+	vec3 c_gold   = vec3(1.18, 0.56, 0.10);
+	vec3 col = mix(c_cherry, c_ember, smoothstep(0.05, 0.52, t));
+	return mix(col, c_gold, smoothstep(0.52, 1.0, t));
+}
+
+void vertex() {
+	v_local_y = VERTEX.y;
+	v_local_pos = VERTEX;
+}
+
+void fragment() {
+	vec3 alb = albedo_color.rgb;
+	if (has_albedo_tex) {
+		alb *= texture(albedo_tex, UV).rgb;
+	}
+	float rough = roughness_val;
+	if (has_rough_tex) {
+		rough *= dot(texture(rough_tex, UV), rough_channel);
+	}
+	float metal = metallic_val;
+	if (has_metal_tex) {
+		metal *= dot(texture(metal_tex, UV), metal_channel);
+	}
+	rough = clamp(rough, 0.16, 0.96);
+	metal = clamp(metal, 0.0, 1.0);
+
+	// Head-only thermal mask (crisp oak/steel handle below head_y_min stays completely un-glowing!)
+	float head_mask = smoothstep(head_y_min, max(head_y_max, head_y_min + 0.02), v_local_y);
+	float luma = dot(alb, vec3(0.2126, 0.7152, 0.0722));
+	// Concentrate ember heat onto struck iron bevels & crevices without flattening PBR texture
+	float edge_heat = smoothstep(0.06, 0.42, luma) * 0.55 + 0.45;
+	float charge_amt = clamp(charge_01, 0.0, 1.0);
+	float sweet_amt = clamp(sweet_spot, 0.0, 1.0);
+	float heat_w = head_mask * max(charge_amt * 0.55, sweet_amt);
+
+	// SFU-free cubic Fresnel rim blending live Foundry/water bounce light onto steel bevels
+	float ndv = clamp(dot(normalize(NORMAL), normalize(VIEW)), 0.0, 1.0);
+	float f1 = 1.0 - ndv;
+	float f3 = f1 * f1 * f1;
+	vec3 env_rim = mix(vec3(0.42, 0.48, 0.58), env_bounce_col * 2.15, 0.62) * (0.84 + 0.16 * clamp(bellows_pulse, 0.0, 1.0));
+	vec3 steel_rim = mix(env_rim, vec3(0.95, 0.52, 0.18), heat_w) * alb * f3 * rim_strength * (0.65 + 0.55 * metal);
+
+	vec3 em = vec3(0.0);
+	if (heat_w > 0.005) {
+		float bevel_rim = 0.42 + 0.58 * clamp(f1 * 1.4, 0.0, 1.0);
+		float heat_t = clamp(charge_amt * 0.55 + sweet_amt * (0.35 + 0.10 * heat_pulse), 0.0, 1.0);
+		float v_a = abs(sin(v_local_pos.x * 26.0 + v_local_pos.y * 18.0 + sin(v_local_pos.z * 21.0) * 1.4));
+		float v_b = abs(sin(v_local_pos.z * 31.0 - v_local_pos.y * 14.0 + v_local_pos.x * 9.0));
+		float rune_vein = (1.0 - smoothstep(0.04, 0.18, min(v_a, v_b))) * (0.55 + 0.45 * heat_pulse);
+		float em_cap = mix(0.11, 0.24, sweet_amt) * (0.86 + 0.14 * heat_pulse);
+		alb = mix(alb, alb * vec3(1.12, 0.92, 0.76), heat_w * 0.20);
+		em = eval_forge_heat(heat_t) * head_mask * (edge_heat * bevel_rim + rune_vein * 0.62) * em_cap;
+		em = min(em, vec3(0.36, 0.17, 0.05));
+	}
+
+	ALBEDO = alb;
+	ROUGHNESS = rough;
+	METALLIC = metal;
+	SPECULAR = 0.54;
+	if (has_normal_tex) {
+		NORMAL_MAP = texture(normal_tex, UV).rgb;
+		NORMAL_MAP_DEPTH = normal_scale;
+	}
+	EMISSION = em + steel_rim;
+}

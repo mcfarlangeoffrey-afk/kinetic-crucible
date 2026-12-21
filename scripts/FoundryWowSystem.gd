@@ -330,10 +330,14 @@ func on_diorama_built(wow_data: Dictionary) -> void:
 						vfx_n.call("hide_ore_cart", sk_t, _tile_to_3d(sk_t, 0.2), Vector3.ZERO)
 				elif vfx_n.has_method("hide_decor_tile"):
 					vfx_n.call("hide_decor_tile", sk_t, sk_kind, Vector3.ZERO)
+				if m != null and m.diorama_3d != null and m.diorama_3d.has_method("remove_solid_decor_at_tile"):
+					m.diorama_3d.call("remove_solid_decor_at_tile", sk_t)
 		for wk in _warplates.keys():
 			var wd: Dictionary = _warplates[wk] as Dictionary
 			if bool(wd.get("toppled", false)) and vfx_n.has_method("hide_decor_tile"):
 				vfx_n.call("hide_decor_tile", wd["pos"] as Vector2i, "WARPLATE_STAGING", Vector3.ZERO)
+				if m != null and m.diorama_3d != null and m.diorama_3d.has_method("remove_solid_decor_at_tile"):
+					m.diorama_3d.call("remove_solid_decor_at_tile", wd["pos"] as Vector2i)
 		for bk_v in _quench_buckets:
 			var bk: Dictionary = bk_v as Dictionary
 			if bool(bk.get("tipped", false)) and vfx_n.has_method("tip_quench_bucket"):
@@ -870,6 +874,8 @@ func on_magnet_pulse(origin_tile: Vector2i, radius: int = 6) -> void:
 		if vfx_n != null:
 			if vfx_n.has_method("hide_decor_tile"):
 				vfx_n.call("hide_decor_tile", wt, "WARPLATE_STAGING", Vector3(float(pdir.x), 0.2, float(pdir.y)))
+			if m != null and m.diorama_3d != null and m.diorama_3d.has_method("remove_solid_decor_at_tile"):
+				m.diorama_3d.call("remove_solid_decor_at_tile", wt)
 			if vfx_n.has_method("spawn_bell_ring"):
 				vfx_n.call("spawn_bell_ring", wt3, Color(1.0, 0.85, 0.45, 0.85))
 			if vfx_n.has_method("spawn_spark_burst"):
@@ -1626,7 +1632,8 @@ func _ingest_wow_data(wow_data: Dictionary, preserve_state: bool) -> void:
 		_abyss_y = float(wow_data["abyss_y"])
 
 	var raw_dkt: Variant = wow_data.get("decor_kind_by_tile")
-	if raw_dkt is Dictionary:
+	if raw_dkt is Dictionary and not (raw_dkt as Dictionary).is_empty():
+		_decor_by_tile.clear()
 		for tk_v in (raw_dkt as Dictionary).keys():
 			var tp: Vector2i = _as_vec2i(tk_v)
 			if tp != Vector2i(-1, -1) and not _smashed_decor.has(tp):
@@ -2701,6 +2708,8 @@ func _try_smash_decor_at(tile: Vector2i, impact_dir: Vector3, from_player: bool)
 	var vfx_n: Node3D = _get_wow_vfx()
 	if vfx_n != null and vfx_n.has_method("hide_decor_tile"):
 		vfx_n.call("hide_decor_tile", tile, kind, impact_dir)
+	if m != null and m.diorama_3d != null and m.diorama_3d.has_method("remove_solid_decor_at_tile"):
+		m.diorama_3d.call("remove_solid_decor_at_tile", tile)
 	_hide_2d_decor_sprites(tile, kind)
 
 	var wpos: Vector2 = _grid_to_world(tile)

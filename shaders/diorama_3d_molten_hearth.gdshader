@@ -21,6 +21,7 @@ uniform vec2 slag_wave_dir_xz = vec2(0.0, 0.0);
 uniform sampler2D fov_tex : hint_default_white, filter_linear, repeat_disable;
 uniform vec2 map_size_3d = vec2(88.0, 56.0);
 uniform float pan_reveal : hint_range(0.0, 1.0) = 0.0;
+uniform float fp_view : hint_range(0.0, 1.0) = 0.0;
 
 varying vec3 v_world_pos;
 varying vec3 v_world_norm;
@@ -169,6 +170,7 @@ void fragment() {
 	float rough = 0.50;
 	float metal = 0.0;
 	float ao = 1.0;
+	float spec_out = 0.50;
 
 	if (mode == 0) {
 		// ======================================================================
@@ -215,15 +217,15 @@ void fragment() {
 		vec3 slag_crust = vec3(0.038, 0.020, 0.018) * (0.70 + 0.55 * bubble_boil);
 		vec3 cherry_iron = vec3(0.92, 0.065, 0.005);
 		vec3 molten_orange = vec3(1.95, 0.38, 0.018);
-		vec3 white_gold = vec3(2.72, 1.68, 0.44);
+		vec3 white_gold = vec3(1.90, 0.92, 0.16);
 
 		vec3 hot_col = mix(cherry_iron, molten_orange, smoothstep(0.26, 0.68, heat));
 		hot_col = mix(hot_col, white_gold, smoothstep(0.74, 0.99, heat));
 
 		float hdr_boost = mix(0.85, 1.55, clamp(pulse / 1.35, 0.0, 1.0));
-		alb = mix(slag_crust, vec3(0.28, 0.09, 0.025), molten_mask);
-		// -8% peak trim + soft HDR ceiling keeps firebox grates safely <= 0.02% Rec.709 > 0.98 in close-ups
-		emit = min(hot_col * molten_mask * hdr_boost * 0.92 * (1.0 - cool), vec3(2.42, 1.36, 0.34));
+		alb = mix(slag_crust * 0.65, vec3(0.010, 0.004, 0.002), molten_mask);
+		// Tightened HDR ceiling keeps furnace firebox grates rich gold-orange with <= 0.05% Rec.709 > 0.98 in FP close-ups
+		emit = min(hot_col * molten_mask * hdr_boost * 0.85 * (1.0 - cool), vec3(1.42, 0.58, 0.08));
 		if (slag_wave_active > 0.01 && cool < 0.999) {
 			float sw_r = max(slag_wave_radius, 0.25);
 			vec2 to_frag = wp - slag_wave_head_xz;
@@ -255,9 +257,10 @@ void fragment() {
 				alb = mix(alb, vec3(0.36, 0.09, 0.018), sw_crest * vein_open * slag_wave_active * 0.55 * (1.0 - cool));
 			}
 		}
-		rough = mix(0.75, 0.25, molten_mask);
-		metal = mix(0.14, 0.32, molten_mask);
+		rough = mix(0.92, 0.88, molten_mask);
+		metal = 0.0;
 		ao = mix(0.52, 1.0, molten_mask);
+		spec_out = 0.0;
 
 	} else if (mode == 1) {
 		// ======================================================================
@@ -379,8 +382,8 @@ void fragment() {
 		float d_s = (v_flags.a < 0.5) ? (1.0 - UV.y) : 2.0;
 		float edge_d = min(min(d_w, d_e), min(d_n, d_s));
 
-		// Distance-based anti-aliasing fade for fine diamond tread lugs (zero moire shimmer!)
-		float aa_fade = 1.0 - smoothstep(0.06, 0.20, length(fwidth(wp)));
+		// Distance-based anti-aliasing fade for fine diamond tread lugs (sharper at OTS/FP grazing angles!)
+		float aa_fade = 1.0 - smoothstep(mix(0.06, 0.10, fp_view), mix(0.20, 0.42, fp_view), length(fwidth(wp)));
 
 		// Heightfield + central-difference analytic normal for crisp diamond treads, rivets & beveled seams
 		float h_c = iron_deck_height(wp, seam_d, edge_d, aa_fade);
@@ -445,6 +448,13 @@ void fragment() {
 		float bp_mod = 0.72 + 0.56 * clamp(bellows_pulse, 0.0, 1.5);
 		float ndv = clamp(abs(dot(normalize(NORMAL), normalize(VIEW))), 0.0, 1.0);
 		float fres = pow(1.0 - ndv, 3.6);
+		if (fp_view > 0.01) {
+			// Suppress silver tinfoil grazing Fresnel blowout on bolted cast-iron decks in OTS/FP (0 change in Iso!)
+			float graze_d = (1.0 - smoothstep(0.08, 0.52, ndv)) * fp_view;
+			rough = clamp(mix(rough, max(rough, 0.78), graze_d * 0.88), 0.34, 0.92);
+			metal = mix(metal, metal * 0.34, graze_d * 0.85);
+			spec_out = mix(0.50, 0.18, graze_d * 0.85);
+		}
 		float edge_catch = clamp(seam_bevel * 0.65 + outer_flange * 0.85 + lug_top * 0.35 + rivet_cap * 0.55, 0.0, 1.0);
 		vec3 warm_forge_sheen = vec3(0.30, 0.12, 0.035) * (fres * 0.12 + edge_catch * 0.042) * (1.0 - soot_patch * 0.55) * bp_mod;
 		alb += warm_forge_sheen * 0.38;
@@ -476,6 +486,7 @@ void fragment() {
 	ALBEDO = final_alb;
 	ROUGHNESS = mix(0.92, rough, smoothstep(0.05, 0.5, expl));
 	METALLIC = metal * smoothstep(0.1, 0.6, expl);
+	SPECULAR = spec_out;
 	AO = ao;
 	AO_LIGHT_AFFECT = 0.82;
 	EMISSION = final_emit;

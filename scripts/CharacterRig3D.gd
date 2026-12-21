@@ -711,7 +711,7 @@ func _sanitize_glb_attachments(node: Node, arch: String, profile: Dictionary) ->
 	var nlow: String = node.name.to_lower()
 	if node is Node3D:
 		if arch == "HERO":
-			if nlow in KAYKIT_CLUTTER_NODES or nlow in KAYKIT_CAPE_NODES:
+			if nlow in KAYKIT_CLUTTER_NODES or nlow in KAYKIT_CAPE_NODES or nlow == "icosphere":
 				(node as Node3D).visible = false
 				return
 			# Replace the bearded male Mage_Head on Female Mages with our custom sculpted feminine face & flowing hair!
@@ -1288,9 +1288,9 @@ func _apply_cloak_shader(node: Node, cloak_c: Color, trim_c: Color) -> void:
 					var is_trim: bool = mname.contains("trim") or mname.contains("gold") or si == 1
 					var dup := src.duplicate() as StandardMaterial3D
 					if is_trim:
-						dup.albedo_color = trim_c
-						dup.metallic = 0.86
-						dup.roughness = 0.28
+						dup.albedo_color = trim_c.darkened(0.24)
+						dup.metallic = 0.72
+						dup.roughness = 0.44
 					else:
 						dup.albedo_color = cloak_c.lightened(0.14)
 						dup.roughness = 0.84
@@ -1640,7 +1640,17 @@ func _build_hero_pauldrons_and_cloak(
 
 	# 2) Sculpted Pleated Tattered Gothic War-Cloak OR Bespoke Back Gear (Vespera's Tri-Reagent Pack!)
 	cape_pivot = Node3D.new()
-	cape_pivot.position = Vector3(0.0, 0.14, -0.11) if _has_baked_pbr_rig else Vector3(0.0, 0.20, -0.18)
+	if _has_baked_pbr_rig:
+		if hero_id == "crag_forge":
+			cape_pivot.position = Vector3(0.0, 0.29, -0.165)
+		elif hero_id == "cinder_pact":
+			cape_pivot.position = Vector3(0.0, 0.24, -0.175)
+		elif is_female:
+			cape_pivot.position = Vector3(0.0, 0.23, -0.13)
+		else:
+			cape_pivot.position = Vector3(0.0, 0.27, -0.15)
+	else:
+		cape_pivot.position = Vector3(0.0, 0.20, -0.18)
 	chest_att.add_child(cape_pivot)
 	if str(profile.get("back_gear", "")) == "ALCHEMIST_PACK":
 		var pack_glb: Node3D = _load_gear_glb("alchemist_pack")
@@ -1654,7 +1664,10 @@ func _build_hero_pauldrons_and_cloak(
 		var cloak_c: Color = profile.get("cloak_color", Color("#8b1e22"))
 		var cloak_trim_c: Color = profile.get("cloak_trim", profile.get("trim_color", Color("#c9963a")))
 		_apply_cloak_shader(cloak_glb, cloak_c, cloak_trim_c)
-		cloak_glb.scale = Vector3(0.86, 0.94, 0.92) if is_female else Vector3(1.02, 1.02, 1.00)
+		if hero_id == "crag_forge" and _has_baked_pbr_rig:
+			cloak_glb.scale = Vector3(1.06, 1.00, 1.00)
+		else:
+			cloak_glb.scale = Vector3(0.86, 0.94, 0.92) if is_female else Vector3(1.02, 1.02, 1.00)
 		cape_pivot.add_child(cloak_glb)
 	else:
 		var cape_w: float = (0.38 if is_female else 0.44) if _has_baked_pbr_rig else (0.46 if is_female else 0.56)

@@ -44,6 +44,7 @@ uniform float gobo_scale = 0.065;
 uniform vec2 gobo_scroll = vec2(0.012, 0.007);
 uniform float micro_shadow_strength : hint_range(0.0, 0.85) = 0.0;
 uniform vec3 key_light_dir = vec3(-0.42, 0.78, -0.46);
+uniform float fp_view : hint_range(0.0, 1.0) = 0.0;
 
 varying vec3 v_world_pos;
 varying vec3 v_world_norm;
@@ -79,6 +80,7 @@ void fragment() {
 
 	// 2. World-space UV selection (seamless multi-tile projection destroys 1x1 grid repetition!)
 	vec2 sample_uv = UV;
+	float pom_nrm_boost = 1.0;
 	if (!use_mesh_uv) {
 		vec3 an = abs(v_world_norm);
 		if (an.y >= an.x && an.y >= an.z) {
@@ -89,17 +91,51 @@ void fragment() {
 			sample_uv = vec2(v_world_pos.x, -v_world_pos.y) * uv_scale;
 		}
 		if (parallax_depth > 0.001) {
-			vec3 vd = normalize(CAMERA_POSITION_WORLD - v_world_pos);
-			vec2 p_dir;
+			vec3 cam_vec = CAMERA_POSITION_WORLD - v_world_pos;
+			float cam_d = length(cam_vec);
+			vec3 vd = cam_vec / max(cam_d, 0.001);
+			vec2 p_dir_1;
+			vec2 p_dir_pom;
 			if (an.y >= an.x && an.y >= an.z) {
-				p_dir = -vd.xz / max(abs(vd.y), 0.42);
+				p_dir_1 = -vd.xz / max(abs(vd.y), 0.42);
+				p_dir_pom = -vd.xz / max(abs(vd.y), 0.48);
 			} else if (an.x >= an.z) {
-				p_dir = vec2(-vd.z, vd.y) / max(abs(vd.x), 0.42);
+				p_dir_1 = vec2(-vd.z, vd.y) / max(abs(vd.x), 0.42);
+				p_dir_pom = vec2(-vd.z, vd.y) / max(abs(vd.x), 0.48);
 			} else {
-				p_dir = vec2(-vd.x, vd.y) / max(abs(vd.z), 0.42);
+				p_dir_1 = vec2(-vd.x, vd.y) / max(abs(vd.z), 0.42);
+				p_dir_pom = vec2(-vd.x, vd.y) / max(abs(vd.z), 0.48);
 			}
+			float pom_w = fp_view * (1.0 - smoothstep(5.5, 12.0, cam_d));
 			float h0 = textureLod(orm_tex, sample_uv, 1.0).a;
-			sample_uv += p_dir * (parallax_depth * uv_scale * (1.0 - h0));
+			vec2 uv_1step = sample_uv + p_dir_1 * (parallax_depth * uv_scale * (1.0 - h0));
+			if (pom_w > 0.01) {
+				vec2 pom_delta = p_dir_pom * (parallax_depth * uv_scale * mix(1.0, 1.35, pom_w));
+				vec2 step_uv = pom_delta * 0.25;
+				float cur_layer = 0.0;
+				float prev_layer = 0.0;
+				vec2 uv_cur = sample_uv;
+				float h_cur = 1.0 - textureLod(orm_tex, uv_cur, 0.0).a;
+				float h_prev = h_cur;
+				for (int pi = 0; pi < 4; pi++) {
+					if (cur_layer < h_cur) {
+						prev_layer = cur_layer;
+						h_prev = h_cur;
+						uv_cur += step_uv;
+						cur_layer += 0.25;
+						h_cur = 1.0 - textureLod(orm_tex, uv_cur, 0.0).a;
+					}
+				}
+				float after_d = h_cur - cur_layer;
+				float before_d = h_prev - prev_layer;
+				float denom_p = after_d - before_d;
+				float w_i = (abs(denom_p) > 0.0001) ? clamp(after_d / denom_p, 0.0, 1.0) : 0.0;
+				vec2 uv_pom = uv_cur - step_uv * w_i;
+				sample_uv = mix(uv_1step, uv_pom, pom_w);
+				pom_nrm_boost = 1.0 + 0.16 * pom_w;
+			} else {
+				sample_uv = uv_1step;
+			}
 		}
 	}
 
@@ -250,13 +286,25 @@ void fragment() {
 		}
 	}
 
+	// 4c. Close-up eye-level stone/brick micro-grain (0 extra textures, 0 cost in Iso!)
+	if (fp_view > 0.05) {
+		float cam_d_fp = length(CAMERA_POSITION_WORLD - v_world_pos);
+		float near_w = (1.0 - smoothstep(3.0, 11.5, cam_d_fp)) * fp_view;
+		if (near_w > 0.005) {
+			float micro_n = texture(noise_lut, sample_uv * 4.6).r;
+			alb *= 1.0 + (micro_n - 0.5) * 0.12 * near_w;
+			rough = clamp(rough + (0.5 - micro_n) * 0.10 * near_w, 0.16, 0.98);
+		}
+	}
+
 	// 5. Real-time Smooth 3D Fog of War + Hitman Blueprint Architectural Memory!
 	vec3 fov = texture(fov_tex, fov_uv).rgb;
 	float vis = max(fov.r, pan_reveal);
 	float expl = max(fov.g, vis);
 	float bp = fov.b;
 
-	float vis_mult = mix(0.04, mix(0.38, 1.0, smoothstep(0.05, 0.60, vis)), smoothstep(0.02, 0.42, expl));
+	float unexp_floor = (foundry_mode > 0.5) ? mix(0.04, 0.14, fp_view) : 0.04;
+	float vis_mult = mix(unexp_floor, mix(0.38, 1.0, smoothstep(0.05, 0.60, vis)), smoothstep(0.02, 0.42, expl));
 	vec3 final_alb = alb * vis_mult;
 	if (expl > 0.05 && vis < 0.85) {
 		float mem_w = smoothstep(0.05, 0.45, expl) * (1.0 - smoothstep(0.15, 0.80, vis));
@@ -350,7 +398,7 @@ void fragment() {
 	}
 
 	if (bp > 0.05 && expl < 0.55 && pan_reveal < 0.5) {
-		float bp_w = bp * (1.0 - smoothstep(0.15, 0.55, expl));
+		float bp_w = bp * (1.0 - smoothstep(0.15, 0.55, expl)) * (1.0 - smoothstep(0.10, 0.65, fp_view));
 		float rim_grid = smoothstep(0.92, 0.98, abs(sin(v_world_pos.x * 1.5708)) * 0.5 + abs(sin(v_world_pos.z * 1.5708)) * 0.5);
 		vec3 bp_col = vec3(0.14, 0.28, 0.48) * (0.45 + 0.55 * luma) + vec3(0.18, 0.48, 0.78) * rim_grid * 0.35;
 		final_alb = mix(final_alb, bp_col, bp_w * 0.72);
@@ -358,9 +406,10 @@ void fragment() {
 	}
 
 	float expl_w = smoothstep(0.05, 0.5, expl);
+	float fp_nrm_floor = (foundry_mode > 0.5) ? mix(0.35, 0.80, fp_view) : 0.35;
 	ALBEDO = final_alb;
 	NORMAL_MAP = nrm_map;
-	NORMAL_MAP_DEPTH = normal_depth * mix(0.35, 1.0, expl_w);
+	NORMAL_MAP_DEPTH = normal_depth * pom_nrm_boost * mix(fp_nrm_floor, 1.0, expl_w);
 	AO = ao;
 	AO_LIGHT_AFFECT = 0.84;
 	ROUGHNESS = mix(0.92, rough, expl_w);

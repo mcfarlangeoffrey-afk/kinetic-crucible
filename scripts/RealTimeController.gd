@@ -2980,8 +2980,12 @@ func _move_body_with_tile_collision(ent: Dictionary, pos: Vector2, delta_v: Vect
 					var dir_sep: Vector2 = (diff / d) if d > 0.1 else Vector2(1.0, 0.0)
 					cur = _try_push_clear(ent, cur, dir_sep * (min_d - d), rad, allow_chasm_cross)
 			if not decor_cols.is_empty():
+				var ent_elev_dc: int = m._get_elev(ent.get("pos", _world_to_tile(cur)))
 				for dc_v in decor_cols:
 					var dc: Dictionary = dc_v
+					var dc_ev: int = int(dc.get("elev", -1))
+					if dc_ev >= 0 and absi(ent_elev_dc - dc_ev) >= 1:
+						continue
 					var dc_w: Vector2 = dc["wpos"]
 					if absf(cur.x - dc_w.x) >= 60.0 or absf(cur.y - dc_w.y) >= 60.0:
 						continue

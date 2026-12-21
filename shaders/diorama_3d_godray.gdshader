@@ -7,6 +7,7 @@ uniform vec4 ray_color : source_color = vec4(0.76, 0.86, 1.0, 0.18);
 uniform float ray_intensity : hint_range(0.0, 2.0) = 0.78;
 uniform float beam_half_height = 5.75;
 uniform float depth_softness : hint_range(0.05, 4.0) = 0.85;
+uniform float fp_view : hint_range(0.0, 1.0) = 0.0;
 
 varying vec3 v_world_pos;
 varying float v_local_y;
@@ -26,8 +27,10 @@ void fragment() {
 	// Early-discard grazing cylinder skirt & axial ends BEFORE depth_tex read!
 	float ndv = abs(dot(normalize(NORMAL), normalize(VIEW)));
 	float edge = (ndv * ndv) * mix(1.0, ndv, 0.65);
+	float edge_fp = (ndv * ndv) * (ndv * ndv);
+	edge = mix(edge, edge_fp, fp_view * 0.68);
 	float h = clamp((v_local_y + beam_half_height) / max(0.1, beam_half_height * 2.0), 0.0, 1.0);
-	float v_fade = smoothstep(0.0, 0.28, h) * (1.0 - smoothstep(0.72, 1.0, h));
+	float v_fade = smoothstep(0.0, mix(0.28, 0.20, fp_view), h) * (1.0 - smoothstep(mix(0.72, 0.24, fp_view), mix(1.0, 0.96, fp_view), h));
 	float env_a = edge * v_fade;
 	if (env_a < 0.004) {
 		discard;
@@ -63,7 +66,8 @@ void fragment() {
 
 	// Improved mid-beam readability with hue-preserving ALBEDO & clamped ALPHA (0% blown white with blend_add + cull_disabled)
 	float mid_boost = 0.86 + 0.28 * sin(h * 3.14159265);
-	float a = clamp(env_a * depth_fade * streak * mid_boost * (0.74 + dust * 0.40 + mote_s * 0.26) * ray_color.a * ray_intensity * 1.18, 0.0, 0.28);
+	float near_fp = mix(1.0, smoothstep(2.2, 6.8, frag_lin), fp_view);
+	float a = clamp(env_a * depth_fade * streak * mid_boost * (0.74 + dust * 0.40 + mote_s * 0.26) * ray_color.a * ray_intensity * 1.18 * near_fp * mix(1.0, 0.48, fp_view), 0.0, 0.28);
 	if (a < 0.003) {
 		discard;
 	}
