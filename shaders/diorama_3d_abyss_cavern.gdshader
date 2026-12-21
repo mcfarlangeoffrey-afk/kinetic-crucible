@@ -170,15 +170,16 @@ void fragment() {
 	}
 
 	if (ceiling_fissure_strength > 0.01) {
-		float dome_y_w = smoothstep(74.0, 28.0, v_world_pos.y);
+		float apex_fade = smoothstep(66.0, 48.0, v_world_pos.y);
+		float dome_y_w = smoothstep(74.0, 28.0, v_world_pos.y) * apex_fade;
 		vec2 warp_p = v_world_pos.xz * 0.022 + vec2(v_world_pos.y * 0.018, -v_world_pos.y * 0.014);
 		float w1 = vnoise(warp_p);
 		float w2 = vnoise(warp_p * 1.9 + vec2(4.3, -2.7));
 		vec2 q_p = v_world_pos.xz * 0.036 + vec2(w1 * 1.85 - w2 * 0.95, w2 * 1.65 + w1 * 0.85);
 		float f_raw = abs(vnoise(q_p) * 2.0 - 1.0);
-		float vein_a = 1.0 - smoothstep(0.025, 0.145, f_raw);
+		float vein_a = 1.0 - smoothstep(0.018, 0.095, f_raw);
 		float f_fine = abs(vnoise(q_p * 2.3 + vec2(-3.1, 5.4)) * 2.0 - 1.0);
-		float vein_b = (1.0 - smoothstep(0.02, 0.10, f_fine)) * 0.52;
+		float vein_b = (1.0 - smoothstep(0.014, 0.070, f_fine)) * 0.52;
 		float vein_m = clamp(vein_a + vein_b, 0.0, 1.0);
 		float v_pulse = 0.78 + 0.22 * sin(TIME * 0.85 + w1 * 6.2 + v_world_pos.x * 0.03 - v_world_pos.z * 0.025);
 		vec3 fissure_col = mix(vec3(0.58, 0.09, 0.012), vec3(0.98, 0.34, 0.045), vein_a);

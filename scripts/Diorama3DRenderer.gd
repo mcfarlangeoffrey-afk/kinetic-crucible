@@ -6292,6 +6292,7 @@ func _sync_fp_visual_state(ots_eff: float, fp_blend: float) -> void:
 		"_fmat_foundry_trim_prop",
 		"_fmat_foundry_trim_furnace",
 		"_fmat_foundry_trim_hang",
+		"_fmat_foundry_trim_oil_cask",
 		"_fmat_foundry_quad_iron",
 		"_fmat_foundry_rocks_world",
 		"_fmat_foundry_rocks_prop",

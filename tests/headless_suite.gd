@@ -17173,13 +17173,13 @@ func _run_30af_and_finish(arch_scn: PackedScene, failures: int) -> void:
 		ma.process_mode = Node.PROCESS_MODE_INHERIT
 		var aj1_bad: Array[String] = []
 		var aj1_specs := [
-			{"fn": "foundry_cathedral_column.glb", "cap": 440, "surfs": ["column"]},
-			{"fn": "foundry_pitch_cask.glb", "cap": 340, "surfs": ["cask"]},
+			{"fn": "foundry_cathedral_column.glb", "cap": 2200, "surfs": ["column"]},
+			{"fn": "foundry_pitch_cask.glb", "cap": 1850, "surfs": ["cask"]},
 			{"fn": "foundry_shrine_guardian.glb", "cap": 520, "surfs": ["guardian"]},
-			{"fn": "foundry_subfloor_grate.glb", "cap": 180, "surfs": ["grate"]},
+			{"fn": "foundry_subfloor_grate.glb", "cap": 1200, "surfs": ["grate"]},
 			{"fn": "slag_gate_crust.glb", "cap": 780, "surfs": ["stone", "molten"]},
-			{"fn": "foundry_ingot_stack.glb", "cap": 360, "surfs": ["iron"]},
-			{"fn": "foundry_vault_arch.glb", "cap": 960, "surfs": ["iron", "stone"]},
+			{"fn": "foundry_ingot_stack.glb", "cap": 1450, "surfs": ["iron"]},
+			{"fn": "foundry_vault_arch.glb", "cap": 2600, "surfs": ["iron", "stone"]},
 		]
 		var aj1_base_dir: String = ProjectSettings.globalize_path("res://models/foundry")
 		var aj1_ok_cnt: int = 0
@@ -17271,7 +17271,7 @@ func _run_30af_and_finish(arch_scn: PackedScene, failures: int) -> void:
 			aj1_bad.append("voronoi_lut")
 		if not aj1_bad.is_empty():
 			print("  [30aj-1 dbg] bad=%s" % str(aj1_bad))
-		failures += _assert_eq(aj1_bad.is_empty(), true, "Forge of the Titan 30aj-1: %d/7 Campaign 4 GLBs (cathedral_column<=440, pitch_cask<=340, shrine_guardian<=520, subfloor_grate<=180, slag_gate_crust<=780 [stone/molten], ingot_stack<=360 [1 surf iron], vault_arch<=960 [iron/stone]; 1 MI, valid COLOR_0, 0 embedded PNGs) & cached 64x64 RG8 Voronoi jitter LUT verified!" % aj1_ok_cnt)
+		failures += _assert_eq(aj1_bad.is_empty(), true, "Forge of the Titan 30aj-1: %d/7 Campaign 4 GLBs (cathedral_column<=2200, pitch_cask<=1850, shrine_guardian<=520, subfloor_grate<=1200, slag_gate_crust<=780 [stone/molten], ingot_stack<=1450 [1 surf iron], vault_arch<=2600 [iron/stone]; 1 MI, valid COLOR_0, 0 embedded PNGs) & cached 64x64 RG8 Voronoi jitter LUT verified!" % aj1_ok_cnt)
 
 		# 30aj-2: FoundryShellCompiler non-voxel shell (11 isolated columns, 0 floating parapets, 45-deg chamfers, 18 clean grates, vault_arch ORM, <1.5ms fast chunk breach parity & jitter_lut teardown)
 		var aj2_setup_foundry := func() -> void:

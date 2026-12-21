@@ -5611,9 +5611,31 @@ static func build_dungeon(m: Node2D, root: Node3D, mats: Dictionary, build_clutt
 						_add_foundry_perimeter_prop(st_iron, st_brass, st_trim, st_wood, 3, dpos, dyaw)
 						_append_solid_decor_collider(solid_decor_colliders, m, dpos, 0.50, dpp)
 				"WEAPON_RACK":
-					_add_box(st_iron, dpos + Vector3(0.0, 0.46, 0.0), Vector3(0.96, 0.07, 0.08), Color(0.28, 0.30, 0.36), 0.5)
-					for rpost_x in [-0.44, 0.44]:
-						_add_box(st_iron, dpos + Vector3(float(rpost_x), 0.48, 0.0), Vector3(0.07, 0.96, 0.09), Color(0.24, 0.26, 0.30), 0.5)
+					var r_iron_d := Color(0.22, 0.24, 0.29)
+					var r_iron_l := Color(0.32, 0.35, 0.41)
+					var r_wood_c := Color(0.42, 0.31, 0.21)
+					var r_brass_c := Color(0.68, 0.50, 0.24)
+					var r_tilt_f := Basis(Vector3.RIGHT, deg_to_rad(10.0))
+					var r_tilt_b := Basis(Vector3.RIGHT, deg_to_rad(-10.0))
+					# Heavy chamfered charred-oak sill & lower shield ledge
+					_add_beveled_box(st_wood, dpos + Vector3(0.0, 0.055, 0.0), Vector3(1.06, 0.09, 0.36), 0.014, r_wood_c, 0.6, true)
+					_add_beveled_box(st_wood, dpos + Vector3(0.0, 0.22, 0.06), Vector3(0.94, 0.045, 0.16), 0.008, r_wood_c, 0.6, false)
+					# Splayed beveled iron foot-brackets + corner bronze rivet studs
+					for rpost_x in [-0.46, 0.46]:
+						_add_beveled_box(st_iron, dpos + Vector3(float(rpost_x), 0.032, 0.0), Vector3(0.11, 0.064, 0.50), 0.010, r_iron_d, 0.5, true)
+						# Forged A-frame upright posts + diagonal side brace
+						_add_oriented_beveled_box(st_iron, dpos + Vector3(float(rpost_x), 0.49, 0.06), Vector3(0.072, 0.92, 0.072), r_tilt_b, 0.010, r_iron_d, 0.5, false)
+						_add_oriented_beveled_box(st_iron, dpos + Vector3(float(rpost_x), 0.49, -0.06), Vector3(0.072, 0.92, 0.072), r_tilt_f, 0.010, r_iron_d, 0.5, false)
+						_add_beveled_box(st_iron, dpos + Vector3(float(rpost_x), 0.96, 0.0), Vector3(0.105, 0.072, 0.145), 0.012, r_iron_l, 0.5, false)
+						_add_box(st_brass, dpos + Vector3(float(rpost_x), 0.066, 0.21), Vector3(0.032, 0.022, 0.032), r_brass_c, 0.6)
+						_add_box(st_brass, dpos + Vector3(float(rpost_x), 0.066, -0.21), Vector3(0.032, 0.022, 0.032), r_brass_c, 0.6)
+						_add_box(st_brass, dpos + Vector3(float(rpost_x), 0.96, 0.078), Vector3(0.034, 0.034, 0.022), r_brass_c, 0.6)
+						_add_box(st_brass, dpos + Vector3(float(rpost_x), 0.48, 0.0), Vector3(0.088, 0.036, 0.088), r_brass_c, 0.6)
+					# Notched riveted upper cradle bar & middle tie-bar
+					_add_beveled_box(st_iron, dpos + Vector3(0.0, 0.80, 0.0), Vector3(0.98, 0.068, 0.095), 0.010, r_iron_l, 0.5, false)
+					_add_beveled_box(st_iron, dpos + Vector3(0.0, 0.48, 0.0), Vector3(0.96, 0.052, 0.075), 0.008, r_iron_d, 0.5, false)
+					for notch_x in [-0.24, 0.0, 0.24]:
+						_add_box(st_brass, dpos + Vector3(float(notch_x), 0.80, 0.052), Vector3(0.028, 0.028, 0.020), r_brass_c, 0.6)
 					if m_cc0_shield != null:
 						var wr_xfs: Transform3D = _make_xform(dpos + Vector3(-0.18, 0.42, 0.14), dyaw, Vector3(0.82, 0.82, 0.82))
 						foundry_shield_xforms.append(wr_xfs)
@@ -13166,12 +13188,9 @@ static func build_foundry_fp_ceiling_canopy(m: Node2D, mats: Dictionary) -> Node
 			var arch_h: float = 1.0 - absf(u_b - 0.5) * 2.0
 			var y_cage: float = 12.6 + arch_h * 2.8 + (0.6 if (k_b + row_i) % 2 == 0 else -0.4)
 			var y_hook: float = y_cage + 1.42
-			# Heavy iron drop chain rooted inside the purlin beam at y=23.70
-			_add_trim_beam(st_tr, Vector3(bx, 23.70, bz), Vector3(bx, y_hook, bz), 0.09, 0.09, V7_0, V7_1, 0.50)
-			for cl_y in range(int(floor(y_hook + 0.8)), 23, 2):
-				var cl_w: float = 0.18 if (cl_y % 4 == 0) else 0.07
-				var cl_d: float = 0.07 if (cl_y % 4 == 0) else 0.18
-				_add_beveled_box(st_tr, Vector3(bx, float(cl_y), bz), Vector3(cl_w * 2.0, 0.56, cl_d * 2.0), 0.02, brazier_iron_col, 0.5, false)
+			# Continuous beveled iron suspension rod rooted inside purlin beam at y=23.70 (clean silhouette at distance!)
+			_add_trim_beam(st_tr, Vector3(bx, 23.70, bz), Vector3(bx, y_hook, bz), 0.065, 0.065, V7_0, V7_1, 0.45)
+			_add_beveled_box(st_tr, Vector3(bx, 23.45, bz), Vector3(0.46, 0.34, 0.46), 0.04, brazier_iron_col, 0.5, false)
 			_add_beveled_box(st_tr, Vector3(bx, y_hook, bz), Vector3(0.42, 0.24, 0.42), 0.04, brazier_iron_col, 0.5, false)
 			# Upper & lower octagonal iron cage rings + 4 suspension chains + 6 vertical grate bars
 			var r_top: float = 0.92
