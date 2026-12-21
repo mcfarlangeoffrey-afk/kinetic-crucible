@@ -45,6 +45,9 @@ uniform vec2 gobo_scroll = vec2(0.012, 0.007);
 uniform float micro_shadow_strength : hint_range(0.0, 0.85) = 0.0;
 uniform vec3 key_light_dir = vec3(-0.42, 0.78, -0.46);
 uniform float fp_view : hint_range(0.0, 1.0) = 0.0;
+uniform sampler2D detail_normal_tex : hint_normal, filter_linear_mipmap_anisotropic, repeat_enable;
+uniform bool has_detail_normal = false;
+uniform float detail_normal_strength : hint_range(0.0, 1.0) = 0.44;
 
 varying vec3 v_world_pos;
 varying vec3 v_world_norm;
@@ -286,7 +289,7 @@ void fragment() {
 		}
 	}
 
-	// 4c. Close-up eye-level stone/brick micro-grain (0 extra textures, 0 cost in Iso!)
+	// 4c. Close-up eye-level stone/brick micro-grain & basalt detail normal (0 cost in Iso!)
 	if (fp_view > 0.05) {
 		float cam_d_fp = length(CAMERA_POSITION_WORLD - v_world_pos);
 		float near_w = (1.0 - smoothstep(3.0, 11.5, cam_d_fp)) * fp_view;
@@ -294,6 +297,14 @@ void fragment() {
 			float micro_n = texture(noise_lut, sample_uv * 4.6).r;
 			alb *= 1.0 + (micro_n - 0.5) * 0.12 * near_w;
 			rough = clamp(rough + (0.5 - micro_n) * 0.10 * near_w, 0.16, 0.98);
+		}
+		float near_n_w = (1.0 - smoothstep(1.8, 5.2, cam_d_fp)) * fp_view;
+		if (has_detail_normal && near_n_w > 0.005) {
+			vec2 dn_xy = (texture(detail_normal_tex, sample_uv * 5.25).rg * 2.0 - 1.0) * (detail_normal_strength * near_n_w * mix(0.55, 1.0, mortar_cav));
+			vec3 nb = vec3(nrm_map.rg * 2.0 - 1.0, max(nrm_map.b * 2.0 - 1.0, 0.05));
+			vec3 nc = normalize(vec3(nb.xy + dn_xy, nb.z));
+			nrm_map = nc * 0.5 + 0.5;
+			ao *= mix(1.0, mix(0.84, 1.04, mortar_cav), near_n_w * 0.65);
 		}
 	}
 

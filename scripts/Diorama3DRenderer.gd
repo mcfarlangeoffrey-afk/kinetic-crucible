@@ -276,6 +276,10 @@ var _portrait_light_dict: Dictionary = {
 	"danger_amt": 0.0,
 	"oil_coat": 0.0,
 	"gas_haze": 0.0,
+	"steam_haze": 0.0,
+	"dread_level": 0.0,
+	"overhead_threat": 0.0,
+	"guard_brace": 0.0,
 	"hero_readiness": 0.0,
 	"vesper_reagent": "",
 }
@@ -678,6 +682,14 @@ func _exit_tree() -> void:
 			sm_c.set_shader_parameter("gi_tex", null)
 			sm_c.set_shader_parameter("history_tex", null)
 			sm_c.set_shader_parameter("gobo_tex", null)
+			sm_c.set_shader_parameter("detail_normal_tex", null)
+	var m_peri_c: ShaderMaterial = _mats.get("_fmat_fp_perimeter_wall") as ShaderMaterial
+	if m_peri_c != null:
+		m_peri_c.set_shader_parameter("gi_tex", null)
+		m_peri_c.set_shader_parameter("fov_tex", null)
+		m_peri_c.set_shader_parameter("detail_normal_tex", null)
+		m_peri_c.set_shader_parameter("gobo_tex", null)
+		m_peri_c.set_shader_parameter("history_tex", null)
 	var m_water_c: ShaderMaterial = _mats.get("water") as ShaderMaterial
 	if m_water_c != null:
 		m_water_c.set_shader_parameter("gi_tex", null)
@@ -6237,6 +6249,23 @@ func _update_camera_3d(delta: float) -> void:
 		if not is_instance_valid(_fp_ceiling_root):
 			_fp_ceiling_root = Builder.build_foundry_fp_ceiling_canopy(m, _mats)
 			level_root.add_child(_fp_ceiling_root)
+			var m_peri_fp: ShaderMaterial = _mats.get("_fmat_fp_perimeter_wall") as ShaderMaterial
+			if m_peri_fp != null and is_instance_valid(m_peri_fp):
+				var map_sz_fp := Vector2(float(maxi(1, _fov_w)) * TILE_3D, float(maxi(1, _fov_h)) * TILE_3D)
+				var gi_fp: Texture2D = _get_gi_texture()
+				m_peri_fp.set_shader_parameter("fov_tex", _fov_tex)
+				m_peri_fp.set_shader_parameter("map_size_3d", map_sz_fp)
+				m_peri_fp.set_shader_parameter("gi_tex", gi_fp)
+				m_peri_fp.set_shader_parameter("gi_strength", 0.24 if gi_fp != null else 0.0)
+				m_peri_fp.set_shader_parameter("bellows_pulse", _bellows_pulse)
+				m_peri_fp.set_shader_parameter("pan_reveal", 1.0)
+				m_peri_fp.set_shader_parameter("fp_view", fp_vis_ots)
+				m_peri_fp.set_shader_parameter("cutaway_enabled", 0.0)
+				if not _fov_shader_mats.has(m_peri_fp):
+					_fov_shader_mats.append(m_peri_fp)
+			var m_canopy_fp: ShaderMaterial = _mats.get("_fmat_foundry_trim_canopy_dark") as ShaderMaterial
+			if m_canopy_fp != null and is_instance_valid(m_canopy_fp):
+				m_canopy_fp.set_shader_parameter("fp_view", fp_vis_ots)
 		_fp_ceiling_root.visible = true
 	elif is_instance_valid(_fp_ceiling_root):
 		_fp_ceiling_root.visible = false
@@ -6293,9 +6322,11 @@ func _sync_fp_visual_state(ots_eff: float, fp_blend: float) -> void:
 		"_fmat_foundry_trim_furnace",
 		"_fmat_foundry_trim_hang",
 		"_fmat_foundry_trim_oil_cask",
+		"_fmat_foundry_trim_canopy_dark",
 		"_fmat_foundry_quad_iron",
 		"_fmat_foundry_rocks_world",
 		"_fmat_foundry_rocks_prop",
+		"_fmat_fp_perimeter_wall",
 	]:
 		var fmm_fp: ShaderMaterial = _mats.get(fmk_fp) as ShaderMaterial
 		if fmm_fp != null and is_instance_valid(fmm_fp):
@@ -7056,6 +7087,10 @@ func _update_hero_env_coupling_3d(rig: CharacterRig3D, ent: Dictionary, pos3: Ve
 				aim_p = clampf(vel_world.y * 0.055, -0.45, 0.45)
 		else:
 			aim_y = clampf(_portrait_bg_yaw_vel * 0.065, -0.65, 0.65)
+		var ots_blend_p: float = clampf((m.cam.zoom.x - 1.96) / (2.65 - 1.96), 0.0, 1.0) if m.cam != null else 0.0
+		var pitch_w_p: float = maxf(_cam_fp_blend, ots_blend_p * 0.45)
+		if pitch_w_p > 0.05:
+			aim_p = clampf(aim_p + clampf(-_cam_ots_pitch_offset_deg / 38.0, -0.75, 1.0) * pitch_w_p, -0.85, 1.0)
 		var cold_b: float = 0.0
 		var b_name: String = str(m.biome).to_upper() if m.get("biome") != null else ""
 		if b_name.contains("RIME") or b_name.contains("FROST") or b_name.contains("GLAC") or b_name.contains("ICE") or b_name.contains("CISTERN"):
@@ -7274,6 +7309,13 @@ func _sample_portrait_world_lighting_3d(ent: Dictionary, pos3: Vector3, vel_worl
 	var tgt_rack_focus: float = 0.0
 	var tgt_danger_dir_x: float = 0.0
 	var tgt_danger_amt: float = 0.0
+	var tgt_dread: float = 0.0
+	var tgt_overhead: float = 0.0
+	var best_ov_lx: float = 0.0
+	var foundry_liv: Variant = m.living
+	var foundry_liv_on: bool = (foundry_liv != null and foundry_liv.has_method("is_active_foundry") and bool(foundry_liv.is_active_foundry()))
+	if foundry_liv_on and int(foundry_liv.get("_act")) == 2:
+		tgt_dread = 0.32
 	var closest_rear_dist: float = 99.0
 	var closest_rear_side: float = 0.0
 	var rear_urgent: bool = false
@@ -7384,8 +7426,19 @@ func _sample_portrait_world_lighting_3d(ent: Dictionary, pos3: Vector3, vel_worl
 			edx = (float(ep_g.x) + 0.5) * TILE_3D - px3
 			edz = (float(ep_g.y) + 0.5) * TILE_3D - pz3
 		var de2: float = edx * edx + edz * edz
-		if de2 > 72.25: # > 8.5m
+		var is_stalker_e: bool = bool(ed.get("is_stalker", false))
+		if de2 > 100.0 or ((not is_stalker_e) and de2 > 72.25): # > 10m stalker / > 8.5m normal
 			continue
+		if is_stalker_e:
+			var st_d: float = clampf(1.0 - (sqrt(maxf(0.0, de2)) - 3.0) / 7.5, 0.75, 1.0)
+			if st_d > tgt_dread:
+				tgt_dread = st_d
+		if bool(ed.get("overhead_threat", false)) and de2 <= 72.25:
+			var ov_ed: float = clampf(1.0 - sqrt(maxf(0.0, de2)) / 8.5, 0.45, 1.0)
+			if ov_ed > tgt_overhead:
+				tgt_overhead = ov_ed
+				var inv_ov_e: float = 1.0 / maxf(0.25, sqrt(de2))
+				best_ov_lx = (edx * cos_y - edz * sin_y) * inv_ov_e
 		if de2 <= 30.25 and ((not spotted_close and de2 <= 20.25) or (need_unwary and not unwary_near)):
 			var e_alert: Variant = ed.get("alert")
 			if de2 <= 20.25 and e_alert == "HOSTILE":
@@ -7425,6 +7478,13 @@ func _sample_portrait_world_lighting_3d(ent: Dictionary, pos3: Vector3, vel_worl
 			if d_wind > tgt_danger_amt:
 				tgt_danger_amt = d_wind
 				tgt_danger_dir_x = clampf(le_x * 1.35, -1.0, 1.0)
+			if de < 7.5:
+				var wk_e: String = str(ed.get("windup_kind", ""))
+				var arch_e: String = str(ed.get("archetype", ""))
+				if wk_e == "BRUTE_CHARGE" or wk_e == "SHIELD_BASH" or wk_e == "HEAVY_SLAM" or arch_e == "BOSS" or arch_e == "FOUNDRY_BRUTE" or bool(ed.get("is_overseer", false)) or bool(ed.get("is_boss", false)):
+					var dr_w: float = clampf(0.55 + (1.0 - de / 7.5) * 0.40, 0.55, 0.95)
+					if dr_w > tgt_dread:
+						tgt_dread = dr_w
 			if de < urgent_windup_dist:
 				urgent_windup_dist = de
 				urgent_windup_side = le_x
@@ -7459,7 +7519,49 @@ func _sample_portrait_world_lighting_3d(ent: Dictionary, pos3: Vector3, vel_worl
 		tgt_accent_col = Color(clampf(acc_r / acc_w, 0.0, 1.0), clampf(acc_g / acc_w, 0.0, 1.0), clampf(acc_b / acc_w, 0.0, 1.0))
 		tgt_accent_amt = clampf(acc_w, 0.0, 1.0)
 
-	if (urgent_windup or rear_urgent) and _portrait_rear_glance_cd <= 0.0 and ui_node != null and ui_node.has_method("glance_portrait_toward"):
+	# 1d. Armed Overhead Chandeliers & Foundry Swinging Crane Hooks (<= 2.2 tiles -> overhead_threat & rafter glance!)
+	var ch_ov_list: Variant = m.get("chandeliers")
+	if ch_ov_list is Array and not (ch_ov_list as Array).is_empty():
+		for ch_ov_raw in (ch_ov_list as Array):
+			if not (ch_ov_raw is Dictionary):
+				continue
+			var ch_ov := ch_ov_raw as Dictionary
+			if bool(ch_ov.get("dropped", false)) or not ch_ov.has("pos"):
+				continue
+			var cp_ov: Vector2i = ch_ov["pos"]
+			var odx: float = (float(cp_ov.x) + 0.5) * TILE_3D - px3
+			var odz: float = (float(cp_ov.y) + 0.5) * TILE_3D - pz3
+			var od2: float = odx * odx + odz * odz
+			if od2 <= 19.36: # <= 2.2 tiles (4.4m)
+				var ov_c: float = clampf(1.0 - sqrt(od2) / 4.8, 0.32, 1.0)
+				if ov_c > tgt_overhead:
+					tgt_overhead = ov_c
+					var inv_oc: float = 1.0 / maxf(0.35, sqrt(od2))
+					best_ov_lx = (odx * cos_y - odz * sin_y) * inv_oc
+	if foundry_liv_on:
+		var hk_list: Variant = foundry_liv.get("_hooks")
+		if hk_list is Array and not (hk_list as Array).is_empty():
+			for hk_raw in (hk_list as Array):
+				if not (hk_raw is Dictionary):
+					continue
+				var hk_d := hk_raw as Dictionary
+				if (not bool(hk_d.get("active", true))) or (not bool(hk_d.get("available", true))) or (not hk_d.has("tile")):
+					continue
+				var hp_ov: Vector2i = hk_d["tile"]
+				var hdx_o: float = (float(hp_ov.x) + 0.5) * TILE_3D - px3
+				var hdz_o: float = (float(hp_ov.y) + 0.5) * TILE_3D - pz3
+				var hd2_o: float = hdx_o * hdx_o + hdz_o * hdz_o
+				if hd2_o <= 19.36:
+					var ov_h: float = clampf(1.0 - sqrt(hd2_o) / 4.8, 0.28, 0.95)
+					if ov_h > tgt_overhead:
+						tgt_overhead = ov_h
+						var inv_oh: float = 1.0 / maxf(0.35, sqrt(hd2_o))
+						best_ov_lx = (hdx_o * cos_y - hdz_o * sin_y) * inv_oh
+
+	if tgt_overhead > 0.55 and _portrait_rear_glance_cd <= 0.0 and ui_node != null and ui_node.has_method("glance_portrait_toward"):
+		ui_node.glance_portrait_toward(clampf(best_ov_lx, -0.5, 0.5), 0.92, 0.55)
+		_portrait_rear_glance_cd = 3.2
+	elif (urgent_windup or rear_urgent) and _portrait_rear_glance_cd <= 0.0 and ui_node != null and ui_node.has_method("glance_portrait_toward"):
 		if urgent_windup:
 			var glance_wx: float = clampf(urgent_windup_side * 1.45, -1.0, 1.0)
 			if urgent_windup_rear and absf(glance_wx) < 0.28:
@@ -7600,6 +7702,30 @@ func _sample_portrait_world_lighting_3d(ent: Dictionary, pos3: Vector3, vel_worl
 			lantern_on = bool(raw_hl)
 		elif hero_lantern != null:
 			lantern_on = hero_lantern.visible and hero_lantern.light_energy > 2.0
+	var tgt_steam: float = 0.0
+	var has_gases_s: bool = not gases.is_empty()
+	if has_surfs or has_gases_s:
+		for sy in range(-1, 2):
+			var sny: int = gp.y + sy
+			for sx in range(-1, 2):
+				var sp_s := Vector2i(gp.x + sx, sny)
+				var is_st_tile: bool = false
+				if has_surfs:
+					var sf_s: Variant = surfs.get(sp_s)
+					if sf_s == "STEAM" or sf_s == "SCALDING_STEAM":
+						is_st_tile = true
+				if not is_st_tile and has_gases_s and gases.has(sp_s):
+					var gs_v: Variant = gases[sp_s]
+					var gs_k: Variant = (gs_v as Dictionary).get("kind", "") if (gs_v is Dictionary) else gs_v
+					if gs_k == "STEAM" or gs_k == "SCALDING_STEAM":
+						is_st_tile = true
+				if is_st_tile:
+					var st_w_s: float = 1.0 if (sx == 0 and sy == 0) else (0.62 if (sx == 0 or sy == 0) else 0.36)
+					if st_w_s > tgt_steam:
+						tgt_steam = st_w_s
+	if _lingering_steam_timer > 0.0 and pos3.distance_squared_to(_lingering_steam_center_3d) <= 20.25:
+		tgt_steam = maxf(tgt_steam, clampf(_lingering_steam_timer * 0.45, 0.28, 0.85))
+	var tgt_guard_brace: float = 1.0 if (rt != null and bool(rt.guard_active)) else 0.0
 	var in_smoke: bool = (has_surfs and surfs.get(gp) == "SMOKE")
 	if not in_smoke and gases.has(gp):
 		var ag_val: Variant = gases[gp]
@@ -7698,9 +7824,13 @@ func _sample_portrait_world_lighting_3d(ent: Dictionary, pos3: Vector3, vel_worl
 		_portrait_light_dict["danger_dir_x"] = lerpf(float(_portrait_light_dict["danger_dir_x"]), 0.0, clampf(dt * 6.0, 0.0, 1.0))
 	_portrait_light_dict["oil_coat"] = lerpf(float(_portrait_light_dict["oil_coat"]), _hero_oil_level, sm_a)
 	_portrait_light_dict["gas_haze"] = lerpf(float(_portrait_light_dict["gas_haze"]), _hero_gas_level, clampf(dt * 10.0, 0.0, 1.0))
+	_portrait_light_dict["steam_haze"] = lerpf(float(_portrait_light_dict.get("steam_haze", 0.0)), tgt_steam, clampf(dt * 7.5, 0.0, 1.0))
+	_portrait_light_dict["dread_level"] = lerpf(float(_portrait_light_dict.get("dread_level", 0.0)), tgt_dread, clampf(dt * 9.0, 0.0, 1.0))
+	_portrait_light_dict["overhead_threat"] = lerpf(float(_portrait_light_dict.get("overhead_threat", 0.0)), tgt_overhead, clampf(dt * 11.0, 0.0, 1.0))
+	_portrait_light_dict["guard_brace"] = lerpf(float(_portrait_light_dict.get("guard_brace", 0.0)), tgt_guard_brace, clampf(dt * 14.0, 0.0, 1.0))
 	_portrait_light_dict["hero_readiness"] = lerpf(float(_portrait_light_dict["hero_readiness"]), tgt_readiness, clampf(dt * 8.0, 0.0, 1.0))
 	_portrait_light_dict["vesper_reagent"] = vesper_reag
-	_portrait_bg_fast = (float(_portrait_light_dict["rack_focus"]) > 0.05) or (float(_portrait_light_dict["danger_amt"]) > 0.15)
+	_portrait_bg_fast = (float(_portrait_light_dict["rack_focus"]) > 0.05) or (float(_portrait_light_dict["danger_amt"]) > 0.15) or (float(_portrait_light_dict.get("dread_level", 0.0)) > 0.15) or (float(_portrait_light_dict.get("steam_haze", 0.0)) > 0.15)
 	return _portrait_light_dict
 
 func _set_visual_layers_recursive(node: Node, layer_mask: int) -> void:
@@ -8114,6 +8244,9 @@ func _sync_dynamic_architecture_3d(delta: float) -> void:
 		var m_ideck_bp: Variant = _mats.get("iron_deck_plate")
 		if m_ideck_bp is ShaderMaterial:
 			(m_ideck_bp as ShaderMaterial).set_shader_parameter("bellows_pulse", _bellows_pulse)
+		var m_peri_bp: Variant = _mats.get("_fmat_fp_perimeter_wall")
+		if m_peri_bp is ShaderMaterial and is_instance_valid(m_peri_bp):
+			(m_peri_bp as ShaderMaterial).set_shader_parameter("bellows_pulse", _bellows_pulse)
 		var m_slag_ch: Variant = _mats.get("_cached_slag_channel_molten")
 		if m_slag_ch is ShaderMaterial:
 			var sm_sc := m_slag_ch as ShaderMaterial
@@ -15208,12 +15341,20 @@ func _sync_chapter_pbr_textures(chap: int) -> void:
 	}
 	if has_fw or has_ff or has_frs:
 		if has_fw:
+			var has_fdn: bool = _asset_exists("res://art/pbr3d/foundry_stone_detail_normal.png")
+			var fdn_tex: Texture2D = _load_pbr_tex("res://art/pbr3d/foundry_stone_detail_normal.png", false) if has_fdn else null
 			for wk in ["wall_cathedral", "trim_stone", "wall_cap"]:
 				var wm: ShaderMaterial = _mats.get(wk) as ShaderMaterial
 				if wm != null:
 					wm.set_shader_parameter("albedo_tex", _load_pbr_tex("res://art/pbr3d/foundry_wall_albedo.png", true))
 					wm.set_shader_parameter("normal_tex", _load_pbr_tex("res://art/pbr3d/foundry_wall_normal.png", false))
 					wm.set_shader_parameter("orm_tex", _load_pbr_tex("res://art/pbr3d/foundry_wall_orm.png", false))
+					if wk in ["wall_cathedral", "trim_stone"]:
+						wm.set_shader_parameter("detail_normal_tex", fdn_tex)
+						wm.set_shader_parameter("has_detail_normal", has_fdn and fdn_tex != null)
+					else:
+						wm.set_shader_parameter("detail_normal_tex", null)
+						wm.set_shader_parameter("has_detail_normal", false)
 		elif _foundry_pbr_bound and not want_ch5_wf:
 			for wk_r in ["wall_cathedral", "trim_stone", "wall_cap"]:
 				var wm_r: ShaderMaterial = _mats.get(wk_r) as ShaderMaterial
@@ -15222,6 +15363,9 @@ func _sync_chapter_pbr_textures(chap: int) -> void:
 					wm_r.set_shader_parameter("albedo_tex", _load_pbr_tex("res://art/pbr3d/%s_albedo.png" % bnw, true))
 					wm_r.set_shader_parameter("normal_tex", _load_pbr_tex("res://art/pbr3d/%s_normal.png" % bnw, false))
 					wm_r.set_shader_parameter("orm_tex", _load_pbr_tex("res://art/pbr3d/%s_orm.png" % bnw, false))
+					if wk_r in ["wall_cathedral", "trim_stone"]:
+						wm_r.set_shader_parameter("detail_normal_tex", null)
+						wm_r.set_shader_parameter("has_detail_normal", false)
 		if has_ff:
 			for fk in ["floor_mid", "floor_high", "floor_sunken", "fractured_floor", "fractured_floor_high"]:
 				var fm: ShaderMaterial = _mats.get(fk) as ShaderMaterial
@@ -15253,6 +15397,9 @@ func _sync_chapter_pbr_textures(chap: int) -> void:
 				sm.set_shader_parameter("albedo_tex", _load_pbr_tex("res://art/pbr3d/%s_albedo.png" % bn, true))
 				sm.set_shader_parameter("normal_tex", _load_pbr_tex("res://art/pbr3d/%s_normal.png" % bn, false))
 				sm.set_shader_parameter("orm_tex", _load_pbr_tex("res://art/pbr3d/%s_orm.png" % bn, false))
+				if mk in ["wall_cathedral", "trim_stone"]:
+					sm.set_shader_parameter("detail_normal_tex", null)
+					sm.set_shader_parameter("has_detail_normal", false)
 		_foundry_pbr_bound = false
 
 func _sync_world_visual_uniforms(chap_override: int = -1) -> void:
@@ -15364,6 +15511,24 @@ func _sync_world_visual_uniforms(chap_override: int = -1) -> void:
 	if m_abyss_u != null:
 		m_abyss_u.set_shader_parameter("low_quality", is_perf)
 
+	var m_peri_u: ShaderMaterial = _mats.get("_fmat_fp_perimeter_wall") as ShaderMaterial
+	if m_peri_u != null and is_instance_valid(m_peri_u):
+		m_peri_u.set_shader_parameter("map_size_3d", map_sz_3d)
+		m_peri_u.set_shader_parameter("fov_tex", _fov_tex)
+		if gi_tex != null:
+			m_peri_u.set_shader_parameter("gi_tex", gi_tex)
+			m_peri_u.set_shader_parameter("gi_strength", 0.24)
+		else:
+			m_peri_u.set_shader_parameter("gi_tex", null)
+			m_peri_u.set_shader_parameter("gi_strength", 0.0)
+		m_peri_u.set_shader_parameter("bellows_pulse", _bellows_pulse)
+		m_peri_u.set_shader_parameter("pan_reveal", 1.0)
+		m_peri_u.set_shader_parameter("cutaway_enabled", 0.0)
+		if gobo_tex != null:
+			m_peri_u.set_shader_parameter("gobo_tex", gobo_tex)
+		if hist_tex != null:
+			m_peri_u.set_shader_parameter("history_tex", hist_tex)
+
 	var m_water: ShaderMaterial = _mats.get("water") as ShaderMaterial
 	if m_water != null:
 		m_water.set_shader_parameter("map_size_3d", map_sz_3d)
@@ -15469,6 +15634,15 @@ func _rebind_gi_on_mounted_actors_and_props(force: bool = false) -> void:
 			else:
 				sm_fg.set_shader_parameter("gi_tex", null)
 				sm_fg.set_shader_parameter("gi_strength", 0.0)
+	if _mats.get("_fmat_fp_perimeter_wall") is ShaderMaterial:
+		var sm_peri_gi := _mats["_fmat_fp_perimeter_wall"] as ShaderMaterial
+		sm_peri_gi.set_shader_parameter("map_size_3d", map_sz_3d)
+		if gi_tex != null:
+			sm_peri_gi.set_shader_parameter("gi_tex", gi_tex)
+			sm_peri_gi.set_shader_parameter("gi_strength", 0.24)
+		else:
+			sm_peri_gi.set_shader_parameter("gi_tex", null)
+			sm_peri_gi.set_shader_parameter("gi_strength", 0.0)
 	_rebind_gi_on_grounded_tree(clutter_root, gi_tex, map_sz_3d)
 	_rebind_gi_on_grounded_tree(props_root, gi_tex, map_sz_3d)
 

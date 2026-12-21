@@ -5525,6 +5525,97 @@ func _process(_delta: float) -> bool:
 			all_28y_ok = sh_28y_ok and gaze_blink_ok and tel_28y_ok and dieg_y_ok and vesp_lens_ok
 		failures += _assert_eq(all_28y_ok, true, "Portrait v12 Living Soul & Diegetic Gameplay 28y: SFU-free gem shader, gaze blink, MONSTER rack-focus, Stealth Light-Gem, Oil/Gas breath-hold & Vesper reagent goggles verified")
 
+		# 28y2: Portrait v13 HUD Cinema Polish, Dread/Overhead Gaze, Steam Quench, Guard Brace & Sweet-Spot Over-Hold Fix!
+		var all_28y2_ok: bool = false
+		if lp_mount_ok and ma.diorama_3d != null and ma.realtime != null:
+			var lp13: LivePortrait3D = ma.ui.live_portrait
+			var svp13: SubViewport = lp13.get_subviewport()
+			var vp_320_ok: bool = (svp13 != null and svp13.size.x == 320 and svp13.size.y == 320)
+			# 1) Torvald HUD rest wrinkles preserved & closer framing
+			lp13.set_hero("crag_forge")
+			var fm13_t: ShaderMaterial = lp13.get_face_shader_mat()
+			var torv_hud_ok: bool = (fm13_t != null and float(fm13_t.get_shader_parameter("u_rest_wrinkle")) > 0.10)
+			# 2) DREAD QA pose unlocks upward eye pitch (> 0.15) & drives wide eyes + inner brows
+			lp13.apply_qa_pose("DREAD")
+			var dread_ep: float = float(lp13.get("_eye_pitch"))
+			var dread_skel: Skeleton3D = lp13.get("_skeleton") as Skeleton3D
+			var eye_l_idx: int = int(lp13.get("_bone_eye_l"))
+			var dread_eye_up_ok: bool = (
+				dread_ep > 0.15
+				and lp13.get_facs_value("eye_wide_l") > 0.40
+				and lp13.get_facs_value("brow_inner_up_l") > 0.45
+				and dread_skel != null and eye_l_idx >= 0
+			)
+			# 3) Live world_lighting consumers: steam_haze, dread_level, overhead_threat, guard_brace
+			lp13.qa_manual_mode = false
+			var dummy_bg_13 := ImageTexture.create_from_image(Image.create(4, 4, false, Image.FORMAT_RGBA8))
+			lp13.set_live_world_backdrop(dummy_bg_13, 1.0)
+			lp13.set_world_lighting({
+				"active": true, "steam_haze": 1.0, "dread_level": 0.9,
+				"overhead_threat": 0.95, "guard_brace": 1.0,
+			})
+			for _f13 in range(30):
+				lp13._process(0.016)
+			var dst13: Dictionary = lp13.get_diegetic_state()
+			var bgm13: ShaderMaterial = lp13.get_backdrop_mat()
+			var dieg_13_ok: bool = (
+				float(dst13.get("steam_haze", 0.0)) > 0.70
+				and float(dst13.get("dread_level", 0.0)) > 0.70
+				and float(dst13.get("overhead_threat", 0.0)) > 0.70
+				and float(dst13.get("guard_brace", 0.0)) > 0.70
+				and fm13_t != null and float(fm13_t.get_shader_parameter("u_steam_haze")) > 0.65
+				and bgm13 != null and float(bgm13.get_shader_parameter("u_steam_haze")) > 0.65
+				and lp13.get_facs_value("lip_compress") > 0.30
+			)
+			# Check live bone pitch exceeds old 0.11 rad clamp under overhead_threat!
+			var ov_eye_rot_ok: bool = (float(lp13.get("_eye_pitch")) > 0.14)
+			# 4) Diorama3DRenderer telemetry detects SCALDING_STEAM + armed overhead chandelier
+			var d3_13: Node3D = ma.diorama_3d
+			var h_gp13 := Vector2i(6, 6)
+			var h_pos13 := Vector3((float(h_gp13.x) + 0.5) * Diorama3DRenderer.TILE_3D, 0.0, (float(h_gp13.y) + 0.5) * Diorama3DRenderer.TILE_3D)
+			var orig_surfs13: Dictionary = ma.surfaces.duplicate()
+			var orig_gas13: Dictionary = ma.air_gases.duplicate()
+			var orig_ch13: Array = ma.chandeliers.duplicate()
+			ma.air_gases[h_gp13] = {"kind": "SCALDING_STEAM"}
+			ma.chandeliers.append({"pos": Vector2i(6, 6), "dropped": false})
+			var tel13: Dictionary = {}
+			for _t13 in range(14):
+				tel13 = d3_13._sample_portrait_world_lighting_3d({"pos": h_gp13, "hero_id": "crag_forge"}, h_pos13, Vector3.ZERO, 0.05)
+			var tel_13_ok: bool = (float(tel13.get("steam_haze", 0.0)) > 0.15 and float(tel13.get("overhead_threat", 0.0)) > 0.25)
+			ma.surfaces = orig_surfs13
+			ma.air_gases = orig_gas13
+			ma.chandeliers = orig_ch13
+			# 5) Sweet-Spot Heavy over-hold (> 0.62 s) clears GLINT_OPEN border cleanly
+			var rt13: RealTimeController = ma.realtime
+			var orig_lmb_h: bool = rt13.lmb_held
+			var orig_lmb_c: bool = rt13.lmb_charging
+			var orig_lmb_t: float = rt13.lmb_charge_t
+			var orig_clr: bool = bool(rt13.get("_lmb_sweet_glint_cleared"))
+			ma.ui.notify_combo_beat("GLINT_OPEN", "SWEET-SPOT HEAVY", "", Color("#fef08a"), Vector2.RIGHT)
+			rt13.lmb_held = true
+			rt13.lmb_charging = true
+			rt13.lmb_charge_t = 0.65
+			rt13.set("_lmb_sweet_glint_cleared", false)
+			rt13.step(0.016)
+			var glint_clr_ok: bool = (str(ma.ui.get_portrait_combo_phase()) != "GLINT_OPEN")
+			rt13.lmb_held = orig_lmb_h
+			rt13.lmb_charging = orig_lmb_c
+			rt13.lmb_charge_t = orig_lmb_t
+			rt13.set("_lmb_sweet_glint_cleared", orig_clr)
+			ma.ui.clear_combo_glint_border()
+			lp13.set_live_world_backdrop(null, 0.0)
+			lp13.set_world_lighting({"active": false})
+			if not (vp_320_ok and torv_hud_ok and dread_eye_up_ok and dieg_13_ok and ov_eye_rot_ok and tel_13_ok and glint_clr_ok):
+				print("  [28y2 dbg] vp320=%s torv=%s dread=%s(ep=%.2f ew=%.2f bi=%.2f) dieg=%s ov_eye=%s tel=%s(st=%.2f ov=%.2f) glint=%s" % [
+					str(vp_320_ok), str(torv_hud_ok), str(dread_eye_up_ok), dread_ep,
+					lp13.get_facs_value("eye_wide_l"), lp13.get_facs_value("brow_inner_up_l"),
+					str(dieg_13_ok), str(ov_eye_rot_ok), str(tel_13_ok),
+					float(tel13.get("steam_haze", 0.0)), float(tel13.get("overhead_threat", 0.0)),
+					str(glint_clr_ok)
+				])
+			all_28y2_ok = vp_320_ok and torv_hud_ok and dread_eye_up_ok and dieg_13_ok and ov_eye_rot_ok and tel_13_ok and glint_clr_ok
+		failures += _assert_eq(all_28y2_ok, true, "Portrait v13 HUD Cinema & Deep Dread 28y2: 320px HUD VP, Torvald rest wrinkles, unlocked upward DREAD gaze, steam_haze, guard_brace, chandelier overhead threat & Sweet-Spot over-hold fix verified")
+
 		# 28z: Player Doll Movement v2 & Dark-Cathedral Aesthetics (SFU-free hero rim shaders, alternating single-tap creep, standing aim-step IK, continuous 360-deg warp, per-hero biomechanics & diegetic doll parity!)
 		var all_28z_ok: bool = false
 		var ch_op_28z: String = FileAccess.get_file_as_string("res://shaders/diorama_3d_character_opaque.gdshader")
@@ -14230,7 +14321,7 @@ func _run_30ab_to_30ae(arch_scn: PackedScene, failures: int) -> void:
 		# ======================================================================
 		# 30ae: FOUNDRY PACKAGES A/B/C (ASSETS/ANIMS/SHADERS, 3D BUDGETS, LIVE MECHANICS)
 		# ======================================================================
-		# 30ae-1: All 46 models/foundry/*.glb (17 A/B/C + 2 Wow-Factor + 10 Cathedral + 3 Living Crucible + 10 Obsidian Monument + 4 Forge of the Titan; 1 mesh + COLOR_0 + 0 embedded PNGs), foundry_thrall_anims.glb exists, saboteur_blueprint.png BC7+mips, foundry_aaa_anims.glb merged (49+8=57), world shader 0 discard, piston_pad & heat_shimmer shaders load cleanly
+		# 30ae-1: All 52 models/foundry/*.glb (17 A/B/C + 2 Wow-Factor + 10 Cathedral + 3 Living Crucible + 10 Obsidian Monument + 4 Forge of the Titan + 6 Foundry 1P Wall Trim; 1 mesh + COLOR_0 + 0 embedded PNGs), foundry_thrall_anims.glb exists, saboteur_blueprint.png BC7+mips, foundry_aaa_anims.glb merged (49+8=57), world shader 0 discard, piston_pad & heat_shimmer shaders load cleanly
 		var ae1_expected_glbs := [
 			"forge_piston_frame.glb", "forge_piston_ram.glb", "molten_ladle.glb", "ladle_trolley.glb",
 			"blast_furnace.glb", "bellows_base.glb", "bellows_paddle.glb", "foundry_exit_gate.glb",
@@ -14249,6 +14340,9 @@ func _run_30ab_to_30ae(arch_scn: PackedScene, failures: int) -> void:
 			"foundry_thrall_shovel.glb",
 			"foundry_cathedral_column.glb", "foundry_pitch_cask.glb",
 			"foundry_shrine_guardian.glb", "foundry_subfloor_grate.glb",
+			"foundry_wall_plinth_sew.glb", "foundry_wall_plinth_n.glb",
+			"foundry_wall_pilaster.glb", "foundry_wall_brace.glb",
+			"foundry_wall_coping.glb", "foundry_corner_guard.glb",
 		]
 		var ae1_dir_cnt: int = 0
 		var ae1_png_cnt: int = 0
@@ -14408,7 +14502,7 @@ func _run_30ab_to_30ae(arch_scn: PackedScene, failures: int) -> void:
 			print("  [30ae-1 dbg] glb=%d/%d bp=%s anim=%s(%d->%d) sh=%s bad=%s" % [
 				ae1_glb_ok_cnt, ae1_dir_cnt, str(ae1_bp_ok), str(ae1_anim_ok), ae1_ref_cnt, ae1_aaa_cnt, str(ae1_sh_ok), str(ae1_bad),
 			])
-		failures += _assert_eq(ae1_all_ok, true, "Foundry A/B/C 30ae-1: 46/46 GLBs (17 A/B/C + 2 Wow-Factor + 10 Cathedral + 3 Living Crucible + 10 Obsidian Monument + 4 Forge of the Titan, 1 mesh + COLOR_0 + 0 embedded PNGs), foundry_thrall_anims.glb, saboteur_blueprint.png (BC7+mips), foundry_aaa_anims.glb merged (%d+8=%d, all 49 intact), world shader 0 discard & piston_pad/heat_shimmer shaders verified!" % [ae1_ref_cnt, ae1_aaa_cnt])
+		failures += _assert_eq(ae1_all_ok, true, "Foundry A/B/C 30ae-1: 52/52 GLBs (17 A/B/C + 2 Wow-Factor + 10 Cathedral + 3 Living Crucible + 10 Obsidian Monument + 4 Forge of the Titan + 6 Foundry 1P Wall Trim, 1 mesh + COLOR_0 + 0 embedded PNGs), foundry_thrall_anims.glb, saboteur_blueprint.png (BC7+mips), foundry_aaa_anims.glb merged (%d+8=%d, all 49 intact), world shader 0 discard & piston_pad/heat_shimmer shaders verified!" % [ae1_ref_cnt, ae1_aaa_cnt])
 
 		# 30ae-2: Live Foundry A/B/C 3D integration & budgets + Ch. I Abbey zero bleed
 		ma.start_map_maker_mode("crucible_foundry_grand_01", true)
@@ -21156,6 +21250,217 @@ func _run_30af_and_finish(arch_scn: PackedScene, failures: int) -> void:
 		if not aq1_bad.is_empty():
 			print("  [30aq-1 dbg] bad=%s" % str(aq1_bad))
 		failures += _assert_eq(aq1_bad.is_empty(), true, "3D Collision & Overlap Integrity 30aq-1: UNWARY/HOSTILE monster depenetration, wall-side SHRINE/BRAZIER slide, Abbey(%d)/Foundry(%d) solid_decor_colliders (0 door/ramp overlap + push-clear) & Foundry stockade colliders + thrall separation verified!" % [aq_a_dc.size(), aq_f_dc.size()])
+
+		# ======================================================================
+		# Section 30ar: Foundry Wall Architecture GLBs, Stone Detail Normal & 1P Clerestory
+		# ======================================================================
+		var ar1_bad: Array[String] = []
+		var ar_d3: Diorama3DRenderer = ma.diorama_3d
+		var ar_prev_active: bool = ar_d3.active if ar_d3 != null else false
+		var ar_prev_mm: bool = ma.is_map_maker_mode
+		var ar_prev_rt: bool = ma.realtime_mode
+		var ar_prev_depth: int = ma.depth
+		var ar_prev_biome: Dictionary = ma.current_biome.duplicate(true)
+		var ar_prev_ip: bool = bool(ma.intro_pan_active)
+		var ar_prev_mv: bool = ma.modal_overlay.visible if ma.modal_overlay != null else false
+		var ar_prev_zoom: Vector2 = ma.cam.zoom if ma.cam != null else Vector2(1.96, 1.96)
+		var ar_prev_tz: float = ma.target_zoom
+
+		# (a) 6 new Tier 1 GLBs: exists, 1 mesh, COLOR_0, 0 embedded images, strict tri caps
+		var ar_glb_specs := [
+			["res://models/foundry/foundry_wall_plinth_sew.glb", 180],
+			["res://models/foundry/foundry_wall_plinth_n.glb", 140],
+			["res://models/foundry/foundry_wall_pilaster.glb", 360],
+			["res://models/foundry/foundry_wall_brace.glb", 320],
+			["res://models/foundry/foundry_wall_coping.glb", 140],
+			["res://models/foundry/foundry_corner_guard.glb", 220],
+		]
+		var ar_glb_ok: int = 0
+		for ar_gs in ar_glb_specs:
+			var ar_gp: String = str(ar_gs[0])
+			var ar_cap: int = int(ar_gs[1])
+			var ar_gf := FileAccess.open(ar_gp, FileAccess.READ)
+			if ar_gf == null or ar_gf.get_length() < 20:
+				ar1_bad.append("glb_miss:" + ar_gp.get_file())
+				continue
+			ar_gf.seek(12)
+			var ar_clen: int = ar_gf.get_32()
+			var ar_ctype: int = ar_gf.get_32()
+			if ar_ctype != 0x4E4F534A or ar_clen <= 0 or ar_gf.get_length() < 20 + ar_clen:
+				ar_gf.close()
+				ar1_bad.append("glb_hdr:" + ar_gp.get_file())
+				continue
+			var ar_parsed: Variant = JSON.parse_string(ar_gf.get_buffer(ar_clen).get_string_from_utf8())
+			ar_gf.close()
+			if not (ar_parsed is Dictionary):
+				ar1_bad.append("glb_json:" + ar_gp.get_file())
+				continue
+			var ar_gd := ar_parsed as Dictionary
+			var ar_meshes: Array = ar_gd.get("meshes", []) as Array
+			var ar_imgs: Array = ar_gd.get("images", []) as Array
+			var ar_accs: Array = ar_gd.get("accessors", []) as Array
+			if ar_meshes.size() != 1:
+				ar1_bad.append("glb_meshes:%s=%d" % [ar_gp.get_file(), ar_meshes.size()])
+				continue
+			if not ar_imgs.is_empty():
+				ar1_bad.append("glb_imgs:%s=%d" % [ar_gp.get_file(), ar_imgs.size()])
+				continue
+			var ar_prims: Array = (ar_meshes[0] as Dictionary).get("primitives", []) as Array
+			if ar_prims.is_empty():
+				ar1_bad.append("glb_noprim:" + ar_gp.get_file())
+				continue
+			var ar_c0_ok: bool = true
+			var ar_tris: int = 0
+			for ar_pv in ar_prims:
+				var ar_pd := ar_pv as Dictionary
+				var ar_attrs: Dictionary = ar_pd.get("attributes", {}) as Dictionary
+				if not ar_attrs.has("COLOR_0"):
+					ar_c0_ok = false
+				if ar_pd.has("indices"):
+					var ar_iidx: int = int(ar_pd["indices"])
+					if ar_iidx >= 0 and ar_iidx < ar_accs.size():
+						ar_tris += int((ar_accs[ar_iidx] as Dictionary).get("count", 0)) / 3
+				elif ar_attrs.has("POSITION"):
+					var ar_pidx: int = int(ar_attrs["POSITION"])
+					if ar_pidx >= 0 and ar_pidx < ar_accs.size():
+						ar_tris += int((ar_accs[ar_pidx] as Dictionary).get("count", 0)) / 3
+			if not ar_c0_ok or ar_tris <= 0 or ar_tris > ar_cap:
+				ar1_bad.append("glb_spec:%s(c0=%s,tris=%d/%d)" % [ar_gp.get_file(), str(ar_c0_ok), ar_tris, ar_cap])
+				continue
+			ar_glb_ok += 1
+
+		# (b) foundry_stone_detail_normal.png (512x512 BC7+mips compress/normal_map=1) & shader hygiene
+		var ar_dn_path: String = "res://art/pbr3d/foundry_stone_detail_normal.png"
+		var ar_dn_tex: Variant = ResourceLoader.load(ar_dn_path) if ResourceLoader.exists(ar_dn_path) else null
+		if not (ar_dn_tex is Texture2D) or (ar_dn_tex as Texture2D).get_width() != 512 or (ar_dn_tex as Texture2D).get_height() != 512:
+			ar1_bad.append("detail_nrm_tex(ok=%s,w=%d,h=%d)" % [
+				str(ar_dn_tex is Texture2D),
+				(ar_dn_tex as Texture2D).get_width() if ar_dn_tex is Texture2D else -1,
+				(ar_dn_tex as Texture2D).get_height() if ar_dn_tex is Texture2D else -1,
+			])
+		var ar_dn_imp: String = FileAccess.get_file_as_string(ar_dn_path + ".import") if FileAccess.file_exists(ar_dn_path + ".import") else ""
+		if not (ar_dn_imp.contains("compress/mode=2") and ar_dn_imp.contains("compress/high_quality=true") and ar_dn_imp.contains("compress/normal_map=1") and ar_dn_imp.contains("mipmaps/generate=true")):
+			ar1_bad.append("detail_nrm_import_flags")
+		var ar_wsh_path: String = "res://shaders/diorama_3d_world_wall.gdshader"
+		var ar_wsh_src: String = FileAccess.get_file_as_string(ar_wsh_path) if FileAccess.file_exists(ar_wsh_path) else ""
+		if not ar_wsh_src.contains("has_detail_normal") or not ar_wsh_src.contains("CAMERA_POSITION_WORLD.y - hero_world_pos.y) > 2.2") or _shader_light_has_pow_exp(ar_wsh_path):
+			ar1_bad.append("wall_shader_hygiene")
+
+		# (c) Ch. V Foundry Iso spawn + FP zoom (3.20) + return to Iso (1.96)
+		var ar_f_mi: int = 0
+		var ar_f_omni: int = -1
+		var ar_f_surfs: int = -1
+		ma.cam.zoom = Vector2(1.96, 1.96)
+		ma.target_zoom = 1.96
+		af_setup_foundry.call()
+		if ar_d3 == null:
+			ar1_bad.append("d3_null")
+		else:
+			var ar_pl_f: MultiMeshInstance3D = ag_find_live.call(ar_d3.level_root, "WallPlinthsSEWMM3D") as MultiMeshInstance3D
+			var ar_pl_f_mat: Material = null
+			if ar_pl_f != null:
+				var ar_pl_f_m: Mesh = ar_pl_f.multimesh.mesh if ar_pl_f.multimesh != null else null
+				ar_pl_f_mat = ar_pl_f.material_override if ar_pl_f.material_override != null else (ar_pl_f_m.surface_get_material(0) if (ar_pl_f_m != null and ar_pl_f_m.get_surface_count() > 0) else null)
+			if ar_pl_f == null or ar_pl_f_mat == null or ar_pl_f_mat != ar_d3._mats.get("_fmat_foundry_trim_world"):
+				ar1_bad.append("foundry_plinth_sew_mat(found=%s,match=%s)" % [str(ar_pl_f != null), str(ar_pl_f_mat != null and ar_pl_f_mat == ar_d3._mats.get("_fmat_foundry_trim_world"))])
+			var ar_wc_f := ar_d3._mats.get("wall_cathedral") as ShaderMaterial
+			if ar_wc_f == null or not bool(ar_wc_f.get_shader_parameter("has_detail_normal")):
+				ar1_bad.append("foundry_wall_detail_normal_off")
+			ar_f_omni = 0
+			var ar_stk: Array[Node] = [ar_d3]
+			while not ar_stk.is_empty():
+				var ar_nd: Node = ar_stk.pop_back()
+				if ar_nd.is_queued_for_deletion():
+					continue
+				if ar_nd is MeshInstance3D:
+					ar_f_mi += 1
+				elif ar_nd is OmniLight3D and (ar_d3.actors_root == null or not ar_d3.actors_root.is_ancestor_of(ar_nd)):
+					ar_f_omni += 1
+				for ar_ch in ar_nd.get_children():
+					ar_stk.append(ar_ch)
+			if ar_f_mi <= 0 or ar_f_mi > 290 or ar_f_omni != 10 or ar_d3._fp_ceiling_root != null:
+				ar1_bad.append("foundry_iso_budget(mi=%d,omni=%d,ceil=%s)" % [ar_f_mi, ar_f_omni, str(ar_d3._fp_ceiling_root != null)])
+
+			# Zoom to FP (3.20)
+			ma.cam.zoom = Vector2(3.20, 3.20)
+			ma.target_zoom = 3.20
+			for _ar_si in range(30):
+				ar_d3._update_camera_3d(0.1)
+			if ar_d3._fp_ceiling_root == null or not is_instance_valid(ar_d3._fp_ceiling_root) or not ar_d3._fp_ceiling_root.visible:
+				ar1_bad.append("fp_ceil_missing")
+			else:
+				var ar_c_mis: Array[String] = []
+				var ar_c_omni: int = _count_live_omnis(ar_d3._fp_ceiling_root)
+				var ar_truss_mi: MeshInstance3D = null
+				for ar_cc in ar_d3._fp_ceiling_root.get_children():
+					if ar_cc is MeshInstance3D:
+						var ar_cmi := ar_cc as MeshInstance3D
+						ar_c_mis.append(ar_cmi.name)
+						if ar_cmi.name == "FoundryOverheadTrussCanopyMI":
+							ar_truss_mi = ar_cmi
+						if ar_cmi.cast_shadow != GeometryInstance3D.SHADOW_CASTING_SETTING_OFF or ar_cmi.layers != 2:
+							ar1_bad.append("fp_ceil_flags:%s" % ar_cmi.name)
+				ar_f_surfs = ar_truss_mi.mesh.get_surface_count() if (ar_truss_mi != null and ar_truss_mi.mesh != null) else -1
+				if ar_c_mis.size() != 2 or not ar_c_mis.has("FoundryCalderaCeilingDomeMI") or not ar_c_mis.has("FoundryOverheadTrussCanopyMI") or ar_c_omni != 0 or ar_f_surfs != 3 or (ar_truss_mi != null and ar_truss_mi.material_override != null):
+					ar1_bad.append("fp_ceil_layout(mis=%s,omni=%d,surfs=%d,ovr=%s)" % [str(ar_c_mis), ar_c_omni, ar_f_surfs, str(ar_truss_mi != null and ar_truss_mi.material_override != null)])
+			var ar_peri_mat := ar_d3._mats.get("_fmat_fp_perimeter_wall") as ShaderMaterial
+			if ar_peri_mat == null or not is_zero_approx(float(ar_peri_mat.get_shader_parameter("cutaway_enabled"))) or float(ar_peri_mat.get_shader_parameter("fp_view")) <= 0.9:
+				ar1_bad.append("fp_peri_mat(ex=%s,cut=%s,fpv=%s)" % [
+					str(ar_peri_mat != null),
+					str(ar_peri_mat.get_shader_parameter("cutaway_enabled") if ar_peri_mat != null else null),
+					str(ar_peri_mat.get_shader_parameter("fp_view") if ar_peri_mat != null else null),
+				])
+
+			# Return to Iso (1.96)
+			ma.cam.zoom = Vector2(1.96, 1.96)
+			ma.target_zoom = 1.96
+			for _ar_ri in range(25):
+				ar_d3._update_camera_3d(0.1)
+			if ar_d3._fp_ceiling_root == null or not is_instance_valid(ar_d3._fp_ceiling_root) or ar_d3._fp_ceiling_root.visible:
+				ar1_bad.append("ret196_ceil_still_vis")
+
+			# (d) Ch. I Abbey strict zero Ch. V bleed
+			ma.is_map_maker_mode = false
+			ma.depth = 1
+			ma.current_biome = BiomeSystem.get_biome_for_depth(1)
+			ma._start_new_run()
+			ma.realtime_mode = true
+			ma.intro_pan_active = false
+			if ma.modal_overlay != null:
+				ma.modal_overlay.visible = false
+			ar_d3.active = true
+			for ar_pn in [ar_d3.level_root, ar_d3.clutter_root, ar_d3.chandeliers_root, ar_d3.obstacles_root, ar_d3.vfx_root]:
+				if ar_pn != null:
+					for ar_old in ar_pn.get_children():
+						ar_pn.remove_child(ar_old)
+						ar_old.free()
+			ar_d3.rebuild_for_current_floor()
+			var ar_wc_a := ar_d3._mats.get("wall_cathedral") as ShaderMaterial
+			if ar_wc_a == null or bool(ar_wc_a.get_shader_parameter("has_detail_normal")):
+				ar1_bad.append("abbey_detail_normal_bleed")
+			var ar_pl_a: MultiMeshInstance3D = ag_find_live.call(ar_d3.level_root, "WallPlinthsSEWMM3D") as MultiMeshInstance3D
+			if ar_pl_a != null:
+				var ar_pl_a_m: Mesh = ar_pl_a.multimesh.mesh if ar_pl_a.multimesh != null else null
+				var ar_pl_a_mat: Material = ar_pl_a.material_override if ar_pl_a.material_override != null else (ar_pl_a_m.surface_get_material(0) if (ar_pl_a_m != null and ar_pl_a_m.get_surface_count() > 0) else null)
+				if ar_pl_a_mat != ar_d3._mats.get("trim_stone"):
+					ar1_bad.append("abbey_plinth_sew_bleed")
+
+		# Restore state cleanly
+		ma.cam.zoom = ar_prev_zoom
+		ma.target_zoom = ar_prev_tz
+		ma.depth = ar_prev_depth
+		ma.current_biome = ar_prev_biome
+		ma.is_map_maker_mode = ar_prev_mm
+		ma.realtime_mode = ar_prev_rt
+		ma.intro_pan_active = ar_prev_ip
+		if ma.modal_overlay != null:
+			ma.modal_overlay.visible = ar_prev_mv
+		if ar_d3 != null:
+			ar_d3.active = ar_prev_active
+
+		if not ar1_bad.is_empty():
+			print("  [30ar-1 dbg] bad=%s" % str(ar1_bad))
+		failures += _assert_eq(ar1_bad.is_empty(), true, "Foundry Wall Architecture 30ar-1: %d/6 Tier-1 GLBs (1 mesh, COLOR_0, 0 embedded PNGs, tri caps), 512x512 BC7+mips detail normal & wall shader hygiene, Ch. V plinth/detail_normal/budgets (MI=%d<=290, omni=%d==10), FP clerestory (2 MIs, %d surfs, cutaway=0, fp_view>0.9, hides@1.96) & Ch. I zero bleed verified!" % [ar_glb_ok, ar_f_mi, ar_f_omni, ar_f_surfs])
 
 		if ma.diorama_3d != null:
 			ma.diorama_3d.active = false
