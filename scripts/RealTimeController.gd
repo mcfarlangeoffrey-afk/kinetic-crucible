@@ -157,6 +157,7 @@ var _ram_supercharged: bool = false
 var _last_parry_riposte_t: float = 0.0
 var _ram_cleave_prime_t: float = 0.0
 var _lmb_sweet_glint_emitted: bool = false
+var _lmb_sweet_glint_cleared: bool = false
 var _inertia_super_glint_emitted: bool = false
 var _inertia_trail_cd: float = 0.0
 var _charge_coil_loop_active: bool = false
@@ -677,6 +678,11 @@ func _resolve_player_incoming_hit(
 		m._spawn_popup(pp, "GUARD BROKEN! -%d" % final_dmg, Color("#ef4444"))
 		if m.sfx != null:
 			m.sfx.play_at("shield_block", pw, -3.5, 0.72)
+		if m.ui != null:
+			if m.ui.has_method("trigger_portrait_expression"):
+				m.ui.trigger_portrait_expression("HEAVY_HIT", 1.25, hdir_n.x)
+			if m.ui.has_method("trigger_portrait_spell_flash"):
+				m.ui.trigger_portrait_spell_flash(Color("#ef4444"), hdir_n.x, 1.1)
 		if final_dmg > 0:
 			_damage_player_rt(final_dmg, Color("#ef4444"), "GUARD BROKEN -%d!", is_fire, true)
 		p["vel"] = hdir_n * (kb_speed * 1.15)
@@ -685,6 +691,8 @@ func _resolve_player_incoming_hit(
 		m._spawn_hit_sparks(pp, Color("#fbbf24"), 10)
 		if m.sfx != null:
 			m.sfx.play_at("shield_block", pw, -5.5, 1.0)
+		if m.ui != null and m.ui.has_method("trigger_portrait_expression"):
+			m.ui.trigger_portrait_expression("GUARD_BRACE", 0.95, hdir_n.x)
 		if final_dmg > 0:
 			_damage_player_rt(final_dmg, Color("#fbbf24"), "🛡 GUARD -%d", is_fire, true)
 		else:
@@ -1390,6 +1398,7 @@ func step(real_dt: float) -> void:
 		if not lmb_charging and lmb_charge_t >= 0.16:
 			lmb_charging = true
 			_lmb_sweet_glint_emitted = false
+			_lmb_sweet_glint_cleared = false
 			if not m.player_ent.is_empty() and is_instance_valid(m.player_ent.get("rig3d")):
 				(m.player_ent["rig3d"] as CharacterRig3D).play_windup("HEAVY_CHARGE", 0.90, aim_dir)
 			if m.sfx != null and not m.player_ent.is_empty():
@@ -1419,6 +1428,13 @@ func step(real_dt: float) -> void:
 				m.ui.set_portrait_anticipation(1.0)
 		elif lmb_charging and lmb_charge_t > 0.62:
 			_stop_charge_coil_loop()
+			if not _lmb_sweet_glint_cleared:
+				_lmb_sweet_glint_cleared = true
+				if m.ui != null:
+					if m.ui.has_method("set_portrait_anticipation"):
+						m.ui.set_portrait_anticipation(0.52)
+					if m.ui.has_method("get_portrait_combo_phase") and str(m.ui.get_portrait_combo_phase()) == "GLINT_OPEN" and m.ui.has_method("clear_combo_glint_border"):
+						m.ui.clear_combo_glint_border()
 	if guard_active:
 		guard_hold_t += real_dt
 	if parry_window_t > 0.0:

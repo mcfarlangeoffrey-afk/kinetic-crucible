@@ -1773,9 +1773,15 @@ static func _scan_maps_dir(base_uri: String, source_tag: String, by_slug: Dictio
 		fn = da.get_next()
 	da.list_dir_end()
 
-static func list_saved_maps() -> Array[Dictionary]:
+const ACTIVE_BUILTIN_MAP_SLUGS: Array[String] = ["crucible_foundry_grand_01"]
+
+static func list_saved_maps(include_archived: bool = false) -> Array[Dictionary]:
 	var by_slug: Dictionary = {}
 	_scan_maps_dir(MAPS_DIR, "builtin", by_slug)
+	if not include_archived:
+		for bk in by_slug.keys():
+			if not ACTIVE_BUILTIN_MAP_SLUGS.has(str(bk)):
+				by_slug.erase(bk)
 	_scan_maps_dir(USER_MAPS_DIR, "user", by_slug)
 	var out: Array[Dictionary] = []
 	for k in by_slug.keys():

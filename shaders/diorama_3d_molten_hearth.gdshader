@@ -9,6 +9,7 @@ render_mode blend_mix, depth_draw_opaque, cull_disabled, diffuse_burley, specula
 uniform int mode = 0; // 0 = FURNACE_CORE, 1 = HOT_CASTING_BED, 2 = IRON_DECK_PLATE
 uniform float cool_blend : hint_range(0.0, 1.0) = 0.0; // 0=molten hot, 1=quenched dark obsidian steel
 uniform float bellows_pulse : hint_range(0.0, 1.5) = 0.5; // rhythmic furnace blast flare
+uniform float coal_hearth_mode : hint_range(0.0, 1.0) = 0.0; // 1=dark soot kiln backwall + glowing heaped coal bed (pairs with live 3D furnace flames)
 
 // Optional world-space traveling molten slag surge wave (mode 0 only; default OFF -> zero visual change at rest!)
 uniform float slag_wave_active : hint_range(0.0, 1.0) = 0.0;
@@ -192,6 +193,11 @@ void fragment() {
 		vec2 cell_warp = warp * 1.45 + vec2(fbm3(flow_uv * 2.8 + vec2(3.1, TIME * conv_spd)) - 0.5) * 0.55;
 		vec2 cell = voronoi_cracks(flow_uv * 1.55 + cell_warp + vec2(0.0, TIME * conv_spd * 0.65));
 		float crust_veins = 1.0 - smoothstep(0.015, 0.24, cell.y);
+		// Multi-scale sculpted charcoal/slag crust lump mask for close-up 1P firebox depth
+		vec2 coal_cells = voronoi_cracks(flow_uv * 2.35 + warp * 0.85 + vec2(0.0, TIME * conv_spd * 0.22));
+		float coal_fissure = 1.0 - smoothstep(0.018, 0.16, coal_cells.y);
+		float coal_grit = fbm3(UV * 7.5 + warp * 1.2 + vec2(seed_off * 0.7, TIME * conv_spd * 0.18));
+		float coal_island = smoothstep(0.10, 0.28, coal_cells.y) * smoothstep(0.28, 0.74, coal_grit) * (0.52 + 0.48 * (1.0 - smoothstep(0.0, 0.45, coal_cells.x)));
 		float bubble_boil = fbm3(flow_uv * 2.45 + warp * 1.75 + vec2(sin(TIME * 1.4) * 0.15, TIME * conv_spd * 1.35));
 		// Rising convection flame tongues licking up the hearth mouth
 		float flame_tongues = fbm3(vec2(UV.x * 5.2 + warp.x * 1.85, UV.y * 2.7 + TIME * (1.25 + pulse * 0.90)));
@@ -201,31 +207,88 @@ void fragment() {
 		vec2 hearth_c = (UV - vec2(0.5, 0.58)) * vec2(1.85, 1.55);
 		float hearth_r = length(hearth_c);
 		float tuyere_core = 1.0 - smoothstep(0.14, 1.05, hearth_r - (warp.x * 0.16));
-		float rim_crust = smoothstep(0.46, 1.04, hearth_r + (bubble_boil - 0.5) * 0.42);
+		float rim_crust = smoothstep(0.42, 0.98, hearth_r + (bubble_boil - 0.5) * 0.42);
 
-		// Combine convection boil, incandescent crust fissures, and bellows-stoked flame surge
+		// Combine convection boil, incandescent crust fissures, charcoal lumps, and bellows-stoked flame surge
 		float flicker = 0.91 + 0.06 * sin(TIME * 7.4 + seed_off) + 0.03 * cos(TIME * 13.1 - UV.x * 5.0);
-		float raw_heat = tuyere_core * (0.48 + 0.48 * bubble_boil)
-			+ crust_veins * (0.44 + 0.20 * pulse)
-			+ flame_lick * (0.24 + 0.30 * pulse)
-			- rim_crust * 0.52;
-		float heat = clamp(raw_heat * (0.72 + 0.32 * pulse) * flicker, 0.0, 1.0);
+		float raw_heat = tuyere_core * (0.44 + 0.46 * bubble_boil)
+			+ crust_veins * (0.38 + 0.22 * pulse)
+			+ coal_fissure * (0.34 + 0.18 * pulse)
+			+ flame_lick * (0.22 + 0.30 * pulse)
+			- coal_island * (0.58 - 0.16 * clamp(pulse, 0.0, 1.0))
+			- rim_crust * 0.62;
+		float heat = clamp(raw_heat * (0.72 + 0.34 * pulse) * flicker, 0.0, 1.0);
 		heat *= (1.0 - cool * 0.92);
 
-		// Dark porous volcanic slag crust islands vs rich orange-crimson & tight white-gold molten iron core (AgX-tuned!)
-		float molten_mask = smoothstep(0.20, 0.66, heat);
-		vec3 slag_crust = vec3(0.038, 0.020, 0.018) * (0.70 + 0.55 * bubble_boil);
-		vec3 cherry_iron = vec3(0.92, 0.065, 0.005);
-		vec3 molten_orange = vec3(1.95, 0.38, 0.018);
-		vec3 white_gold = vec3(1.90, 0.92, 0.16);
+		// Dark porous volcanic slag crust & charcoal islands vs rich cherry-red, orange & tight amber-gold molten fissures (AgX-tuned!)
+		float molten_mask = smoothstep(0.20, 0.68, heat);
+		vec3 slag_crust = vec3(0.032, 0.017, 0.015) * (0.62 + 0.62 * coal_grit);
+		vec3 cherry_iron = vec3(0.95, 0.062, 0.004);
+		vec3 molten_orange = vec3(1.98, 0.38, 0.016);
+		vec3 white_gold = vec3(2.05, 0.96, 0.17);
 
-		vec3 hot_col = mix(cherry_iron, molten_orange, smoothstep(0.26, 0.68, heat));
+		vec3 hot_col = mix(cherry_iron, molten_orange, smoothstep(0.24, 0.66, heat));
 		hot_col = mix(hot_col, white_gold, smoothstep(0.74, 0.99, heat));
 
-		float hdr_boost = mix(0.85, 1.55, clamp(pulse / 1.35, 0.0, 1.0));
-		alb = mix(slag_crust * 0.65, vec3(0.010, 0.004, 0.002), molten_mask);
-		// Tightened HDR ceiling keeps furnace firebox grates rich gold-orange with <= 0.05% Rec.709 > 0.98 in FP close-ups
-		emit = min(hot_col * molten_mask * hdr_boost * 0.85 * (1.0 - cool), vec3(1.42, 0.58, 0.08));
+		float hdr_boost = mix(0.84, 1.62, clamp(pulse / 1.35, 0.0, 1.0));
+		alb = mix(slag_crust * 0.72, vec3(0.010, 0.004, 0.002), molten_mask);
+		// Smooth rational AgX highlight shoulder preserves inner coal-to-ember tonal separation while bounding bw98 <= 0.05%
+		vec3 e_raw = hot_col * molten_mask * hdr_boost * 1.12 * (1.0 - cool);
+		vec3 e_soft = (e_raw / (vec3(1.0) + e_raw * vec3(0.42, 0.52, 0.65))) * 1.32;
+		emit = min(e_soft, vec3(1.42, 0.58, 0.08));
+		rough = mix(0.92, 0.88, molten_mask);
+		metal = 0.0;
+		ao = mix(0.52, 1.0, molten_mask);
+		spec_out = 0.0;
+		if (coal_hearth_mode > 0.01) {
+			// Separate heaped 3D coal/coke bed from concave vertical refractory brick kiln backwall
+			float bed_mask = smoothstep(0.18, 0.50, v_local_norm.y);
+			// Weathered soot-blackened refractory firebrick courses behind real 3D furnace flames
+			vec2 br_warp = (warp * 0.14) + vec2(fbm3(UV * 6.5) - 0.5, fbm3(UV * 8.2 + vec2(4.1, -2.3)) - 0.5) * 0.16;
+			vec2 br_uv = (UV + br_warp * 0.28) * vec2(6.5, 10.5);
+			float br_row = floor(br_uv.y);
+			br_uv.x += mod(br_row, 2.0) * 0.5 + (hash21(vec2(br_row, 2.7)) - 0.5) * 0.28;
+			vec2 br_id = floor(br_uv);
+			vec2 br_f = fract(br_uv);
+			float m_jit = (coal_grit - 0.5) * 0.08;
+			float mortar_x = smoothstep(0.02, 0.11 + m_jit, br_f.x) * (1.0 - smoothstep(0.89 - m_jit, 0.98, br_f.x));
+			float mortar_y = smoothstep(0.03, 0.14 + m_jit, br_f.y) * (1.0 - smoothstep(0.86 - m_jit, 0.97, br_f.y));
+			float brick_mask = clamp(mortar_x * mortar_y, 0.0, 1.0);
+			float br_var = hash21(br_id + vec2(3.1, 7.7));
+			float br_chip = smoothstep(0.28, 0.80, fbm3(UV * 11.5 + br_id * 1.9));
+			vec3 brick_dark = vec3(0.014, 0.008, 0.007);
+			vec3 brick_warm = vec3(0.036, 0.018, 0.012);
+			vec3 wall_alb = mix(brick_dark * 0.35, mix(brick_dark, brick_warm, 0.25 + 0.75 * br_var) * (0.48 + 0.62 * br_chip), brick_mask);
+			// Soft bottom-up radiant firelight under-glow fading into heavy soot beneath the arch crown (Godot UV.y=0 top -> 1 bottom)
+			float kiln_glow = smoothstep(0.18, 0.96, UV.y) * (0.36 + 0.64 * br_chip) * (0.48 + 0.44 * clamp(pulse, 0.0, 1.5)) * flicker;
+			float wall_side_vig = 1.0 - smoothstep(0.32, 0.54, abs(UV.x - 0.5)) * 0.45;
+			vec3 wall_emit = vec3(0.28, 0.048, 0.005) * kiln_glow * wall_side_vig * mix(0.25, 1.0, brick_mask) * (1.0 - cool);
+			float wall_ao = mix(0.28, 0.66, brick_mask) * mix(0.55, 1.0, kiln_glow);
+
+			// Matte charred black-ash coke lumps with tight recessed ember crevices in the heaped coal bed
+			float lump_n = fbm3(UV * 11.0 + warp * 0.95 + vec2(seed_off * 0.5, 0.0));
+			float ash_ridge = smoothstep(0.62, 0.92, lump_n) * coal_island;
+			vec3 coke_alb = mix(vec3(0.016, 0.011, 0.010), vec3(0.042, 0.026, 0.020), lump_n * 0.75);
+			coke_alb = mix(coke_alb, vec3(0.095, 0.088, 0.086), ash_ridge * 0.32);
+			// Tighter broken glowing cracks nestled between dark craggy lumps (no wide smooth orange ribbons!)
+			float tight_crack = (1.0 - smoothstep(0.010, 0.085, coal_cells.y + (lump_n - 0.5) * 0.09)) * smoothstep(0.18, 0.72, coal_grit);
+			float deep_core = tuyere_core * (1.0 - smoothstep(0.18, 0.62, coal_island + lump_n * 0.38)) * 0.58;
+			float ember_seam = clamp((tight_crack * 0.92 + crust_veins * 0.24 * (1.0 - coal_island) + deep_core), 0.0, 1.0);
+			ember_seam *= (0.58 + 0.44 * clamp(pulse, 0.0, 1.5)) * flicker * (1.0 - cool);
+			vec3 coal_em_raw = mix(cherry_iron * 0.85, molten_orange * 0.92, smoothstep(0.28, 0.76, ember_seam));
+			coal_em_raw = mix(coal_em_raw, white_gold * 0.52, smoothstep(0.84, 0.99, ember_seam));
+			vec3 bed_emit = min(coal_em_raw * smoothstep(0.22, 0.68, ember_seam) * 0.88, vec3(1.18, 0.36, 0.035));
+			float bed_ao = mix(0.36, 0.88, ember_seam);
+
+			vec3 ch_alb = mix(wall_alb, coke_alb, bed_mask);
+			vec3 ch_emit = mix(wall_emit, bed_emit, bed_mask);
+			float ch_rough = mix(0.93, 0.95, bed_mask);
+			float ch_ao = mix(wall_ao, bed_ao, bed_mask);
+			alb = mix(alb, ch_alb, coal_hearth_mode);
+			emit = mix(emit, ch_emit, coal_hearth_mode);
+			rough = mix(rough, ch_rough, coal_hearth_mode);
+			ao = mix(ao, ch_ao, coal_hearth_mode);
+		}
 		if (slag_wave_active > 0.01 && cool < 0.999) {
 			float sw_r = max(slag_wave_radius, 0.25);
 			vec2 to_frag = wp - slag_wave_head_xz;
@@ -257,10 +320,6 @@ void fragment() {
 				alb = mix(alb, vec3(0.36, 0.09, 0.018), sw_crest * vein_open * slag_wave_active * 0.55 * (1.0 - cool));
 			}
 		}
-		rough = mix(0.92, 0.88, molten_mask);
-		metal = 0.0;
-		ao = mix(0.52, 1.0, molten_mask);
-		spec_out = 0.0;
 
 	} else if (mode == 1) {
 		// ======================================================================

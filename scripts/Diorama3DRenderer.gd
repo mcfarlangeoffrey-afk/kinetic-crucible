@@ -295,6 +295,7 @@ var _cam_breath_dist: float = 0.0
 var _cam_breath_pitch: float = 0.0
 var _cam_ots_shoulder_x: float = 0.0
 var _cam_ots_snap_active: bool = false
+var _cam_ots_glide_settled: bool = false
 var _cam_ots_snap_yaw_deg: float = 0.0
 var _cam_ots_pitch_offset_deg: float = 0.0
 var _cam_ots_mouse_captured: bool = false
@@ -2211,6 +2212,24 @@ void fragment() {
 	m_fire_sc.set_shader_parameter("multi_tongue", 0.25)
 	m_fire_sc.set_shader_parameter("tint_color", Color(1.0, 0.94, 0.84))
 	_mats["fire_sconce"] = m_fire_sc
+
+	var m_fire_furn := ShaderMaterial.new()
+	m_fire_furn.shader = sh_fire
+	m_fire_furn.render_priority = 3
+	if fire_fluid_tex != null:
+		m_fire_furn.set_shader_parameter("fluid_tex", fire_fluid_tex)
+	m_fire_furn.set_shader_parameter("speed", 1.44)
+	m_fire_furn.set_shader_parameter("hdr_intensity", 0.96)
+	m_fire_furn.set_shader_parameter("soft_depth", 0.08)
+	m_fire_furn.set_shader_parameter("billboard_y", 0.0)
+	m_fire_furn.set_shader_parameter("cam_tilt", 0.0)
+	m_fire_furn.set_shader_parameter("alpha_mult", 1.04)
+	m_fire_furn.set_shader_parameter("smoke_mode", 0.0)
+	m_fire_furn.set_shader_parameter("multi_tongue", 1.0)
+	m_fire_furn.set_shader_parameter("arch_clip", 1.0)
+	m_fire_furn.set_shader_parameter("bellows_boost", 0.4)
+	m_fire_furn.set_shader_parameter("tint_color", Color(1.0, 0.92, 0.80))
+	_mats["fire_furnace"] = m_fire_furn
 
 	var m_fire_smk := ShaderMaterial.new()
 	m_fire_smk.shader = sh_fire
@@ -5726,7 +5745,7 @@ func _input(event: InputEvent) -> void:
 			if _cam_fp_hide_hero:
 				_fp_sway_target = (_fp_sway_target + Vector2(-rel.x * 0.0007, rel.y * 0.0006)).limit_length(0.035)
 			# 1:1 zero-lag mouselook once entry glide finishes!
-			var ots_settled: bool = (m != null and m.cam != null and m.cam.zoom.x >= 2.45)
+			var ots_settled: bool = _cam_ots_glide_settled
 			if ots_settled:
 				_cam_yaw_deg = _cam_ots_snap_yaw_deg
 				var base_p_in: float = 0.0 if _cam_fp_active else CAM_OTS_PITCH_DEG
@@ -5751,15 +5770,24 @@ func _update_camera_3d(delta: float) -> void:
 		_cam_ots_capture_guard_t = maxf(0.0, _cam_ots_capture_guard_t - maxf(0.0, delta))
 	var is_mm_edit: bool = (m.is_map_maker_mode and m.map_maker != null and m.map_maker.is_editing)
 	var rm_on: bool = bool(m.get("reduced_motion_enabled"))
+	var dt_cam: float = clampf(delta, 0.0, 0.10)
 	var ots_u: float = clampf((m.cam.zoom.x - 1.96) / (2.65 - 1.96), 0.0, 1.0)
 	var ots_t: float = 0.0 if (is_mm_edit or m.intro_pan_active) else (ots_u * ots_u * (3.0 - 2.0 * ots_u))
 	var want_ots_mode: bool = (m.target_zoom >= 2.25 and not is_mm_edit and not m.intro_pan_active and not _crane_glide_active and not m.player_ent.is_empty())
 	var want_fp_mode: bool = (want_ots_mode and m.target_zoom >= CAM_FP_ZOOM_THRESH)
 	_cam_fp_active = want_fp_mode
-	_cam_fp_blend = lerpf(_cam_fp_blend, 1.0 if want_fp_mode else 0.0, minf(1.0, delta * 14.0))
-	if not want_ots_mode and _cam_fp_blend < 0.005:
+	var fp_u: float = clampf((m.cam.zoom.x - 2.65) / (3.20 - 2.65), 0.0, 1.0)
+	var fp_s: float = fp_u * fp_u * (3.0 - 2.0 * fp_u)
+	var fp_goal: float = 0.0
+	if want_fp_mode:
+		fp_goal = fp_s
+	elif want_ots_mode and _cam_fp_blend > 0.001 and m.cam.zoom.x > 2.76:
+		fp_goal = fp_s
+	var fp_alpha: float = 1.0 - exp(-(22.0 if rm_on else 12.0) * dt_cam)
+	_cam_fp_blend = lerpf(_cam_fp_blend, fp_goal, fp_alpha)
+	if not want_fp_mode and _cam_fp_blend < 0.004:
 		_cam_fp_blend = 0.0
-	elif want_fp_mode and _cam_fp_blend > 0.995:
+	elif want_fp_mode and _cam_fp_blend > 0.996:
 		_cam_fp_blend = 1.0
 	if want_ots_mode:
 		var ots_modal_open: bool = (m.modal_overlay != null and m.modal_overlay.visible)
@@ -5776,8 +5804,9 @@ func _update_camera_3d(delta: float) -> void:
 					ots_face = ots_fd.normalized()
 			_cam_ots_snap_yaw_deg = rad_to_deg(atan2(-ots_face.x, -ots_face.y))
 			_cam_ots_pitch_offset_deg = 0.0
-			_cam_ots_arm_dist = CAM_OTS_DIST_M
+			_cam_ots_arm_dist = maxf(_cam_dist, CAM_OTS_DIST_M)
 			_cam_ots_snap_active = true
+			_cam_ots_glide_settled = false
 		var want_cap: bool = (
 			m.realtime_mode
 			and not ots_modal_open
@@ -5817,6 +5846,7 @@ func _update_camera_3d(delta: float) -> void:
 					_cam_ots_snap_yaw_deg = rad_to_deg(lerp_angle(deg_to_rad(_cam_ots_snap_yaw_deg), vel_yaw_rad, minf(1.0, ots_dt * 3.5)))
 	else:
 		_cam_ots_snap_active = false
+		_cam_ots_glide_settled = false
 		_cam_ots_pitch_offset_deg = 0.0
 		_set_ots_mouse_captured(false)
 	var cam_off_2d: Vector2 = m.cam.offset
@@ -5967,7 +5997,7 @@ func _update_camera_3d(delta: float) -> void:
 		var goal_shoulder_x: float = 0.0
 		if not is_mm_edit and not m.intro_pan_active and not modal_up and not m.player_ent.is_empty():
 			goal_shoulder_x = (CAM_OTS_SHOULDER_MAX_M * ots_t * (1.0 - _cam_fp_blend)) if _cam_ots_snap_active else 0.0
-		_cam_ots_shoulder_x = lerpf(_cam_ots_shoulder_x, goal_shoulder_x, minf(1.0, delta * 4.5))
+		_cam_ots_shoulder_x = lerpf(_cam_ots_shoulder_x, goal_shoulder_x, 1.0 - exp(-(18.0 if rm_on else 7.5) * dt_cam))
 
 	var ots_right_yr: float = deg_to_rad(_cam_yaw_deg)
 	var ots_right_3d := Vector3(cos(ots_right_yr), 0.0, -sin(ots_right_yr))
@@ -6079,7 +6109,8 @@ func _update_camera_3d(delta: float) -> void:
 		goal_dist = maxf(goal_dist, lerpf(3.0, 0.0, _cam_fp_blend) if _cam_ots_snap_active else 4.95)
 	if crane_override:
 		goal_dist = lerpf(28.5, _zoom_to_cam_dist(1.48), crane_eu)
-	_cam_dist = lerpf(_cam_dist, goal_dist, minf(1.0, delta * (18.0 if zoom_punch_off > 0.001 else (12.0 if crane_override else (11.0 if _cam_ots_snap_active else 8.5)))))
+	var dist_rate: float = 18.0 if (zoom_punch_off > 0.001 or rm_on) else (12.0 if crane_override else 9.0)
+	_cam_dist = lerpf(_cam_dist, goal_dist, 1.0 - exp(-dist_rate * dt_cam))
 
 	# Heroic angled 3D diorama camera pitch (zoom-coupled 42.5°..35.5°, 39.5° at default 1.48 -> Band-3 OTS 12.0°!)
 	var z_norm_p: float = clampf((m.cam.zoom.x - 1.12) / (1.96 - 1.12), 0.0, 1.0)
@@ -6103,11 +6134,6 @@ func _update_camera_3d(delta: float) -> void:
 				goal_pitch = 85.0
 			_:
 				goal_pitch = lerpf(58.0, 44.0, clampf((m.cam.zoom.x - 0.45) / 1.05, 0.0, 1.0))
-	if _cam_ots_mouse_captured and ots_t >= 0.85:
-		_cam_pitch_deg = goal_pitch
-	else:
-		_cam_pitch_deg = lerpf(_cam_pitch_deg, goal_pitch, minf(1.0, delta * (14.0 if _cam_ots_snap_active else 5.0)))
-
 	var goal_yaw: float = editor_cam_yaw_deg if is_mm_edit else (_cam_ots_snap_yaw_deg if (_cam_ots_snap_active and not crane_override) else 0.0)
 	if _overlook_lean_01 > 0.001 and not _cam_ots_snap_active and not crane_override and not is_mm_edit and _overlook_vista_center != Vector3.ZERO:
 		var dx_ov: float = _overlook_vista_center.x - goal_3d.x
@@ -6115,13 +6141,18 @@ func _update_camera_3d(delta: float) -> void:
 		if dz_ov < -2.0:
 			var target_ov_yaw: float = -clampf(rad_to_deg(atan2(dx_ov, maxf(2.0, -dz_ov))), -OVERLOOK_MAX_YAW_DEG, OVERLOOK_MAX_YAW_DEG)
 			goal_yaw = lerpf(goal_yaw, target_ov_yaw, _overlook_lean_01)
-	if _cam_ots_mouse_captured and ots_t >= 0.85:
+	var yaw_diff_rad: float = wrapf(deg_to_rad(goal_yaw - _cam_yaw_deg), -PI, PI)
+	if _cam_ots_snap_active and ots_t >= 0.96 and absf(yaw_diff_rad) < 0.035 and absf(goal_pitch - _cam_pitch_deg) < 1.5:
+		_cam_ots_glide_settled = true
+	if _cam_ots_mouse_captured and _cam_ots_glide_settled:
+		_cam_pitch_deg = goal_pitch
 		_cam_yaw_deg = goal_yaw
 	else:
-		var yaw_diff_rad: float = wrapf(deg_to_rad(goal_yaw - _cam_yaw_deg), -PI, PI)
+		var pitch_rate: float = 18.0 if rm_on else (8.5 if _cam_ots_snap_active else 6.5)
+		_cam_pitch_deg = lerpf(_cam_pitch_deg, goal_pitch, 1.0 - exp(-pitch_rate * dt_cam))
 		if absf(yaw_diff_rad) > 0.0009:
-			var yaw_rate: float = 16.0 if _cam_ots_snap_active else 9.0
-			_cam_yaw_deg = rad_to_deg(lerp_angle(deg_to_rad(_cam_yaw_deg), deg_to_rad(goal_yaw), minf(1.0, delta * yaw_rate)))
+			var yaw_rate: float = 18.0 if rm_on else 8.5
+			_cam_yaw_deg = rad_to_deg(lerp_angle(deg_to_rad(_cam_yaw_deg), deg_to_rad(goal_yaw), 1.0 - exp(-yaw_rate * dt_cam)))
 		else:
 			_cam_yaw_deg = goal_yaw
 
@@ -6130,7 +6161,7 @@ func _update_camera_3d(delta: float) -> void:
 	if absf(_cam_yaw_deg) > 0.05:
 		cam_off_dir = cam_off_dir.rotated(Vector3.UP, deg_to_rad(_cam_yaw_deg))
 	var eff_arm_dist: float = _cam_dist
-	if _cam_ots_snap_active and _cam_dist > 0.25 and not is_mm_edit and not m.intro_pan_active and not crane_override and not m.player_ent.is_empty() and m.map_w > 0 and m.map_h > 0:
+	if _cam_ots_snap_active and _cam_dist > 0.25 and _cam_dist <= 7.5 and not is_mm_edit and not m.intro_pan_active and not crane_override and not m.player_ent.is_empty() and m.map_w > 0 and m.map_h > 0:
 		# Smooth 24-step spring-arm (walls + closed doors + large immovable props) with lateral clearance!
 		var arm_orig := Vector3(_cam_focus_3d.x, hero_ground_y + 1.48, _cam_focus_3d.z)
 		var arm_right := Vector3(cos(deg_to_rad(_cam_yaw_deg)), 0.0, -sin(deg_to_rad(_cam_yaw_deg))) * 0.26
@@ -6219,12 +6250,12 @@ func _update_camera_3d(delta: float) -> void:
 			if cam_pos_3d.y < min_cam_y:
 				cam_pos_3d.y = min_cam_y
 		if not is_mm_edit and not m.intro_pan_active and not crane_override and not m.player_ent.is_empty():
-			cam_pos_3d.y = maxf(cam_pos_3d.y, hero_ground_y + (0.55 if _cam_ots_snap_active else 2.55))
+			cam_pos_3d.y = maxf(cam_pos_3d.y, hero_ground_y + lerpf(2.55, 0.55, ots_eff))
 		cam3d.look_at_from_position(cam_pos_3d, _cam_focus_3d + cam_imp * 0.45, Vector3.UP)
 	cam3d.near = lerpf(0.60, lerpf(0.15, 0.10, _cam_fp_blend), ots_eff)
 
 	var goal_fov: float = lerpf(lerpf(CAM_BASE_FOV_DEG, CAM_OTS_FOV_DEG, ots_eff), CAM_FP_FOV_DEG, _cam_fp_blend)
-	_cam_base_fov_deg = lerpf(_cam_base_fov_deg, goal_fov, minf(1.0, delta * (12.0 if _cam_ots_snap_active else 7.5)))
+	_cam_base_fov_deg = lerpf(_cam_base_fov_deg, goal_fov, 1.0 - exp(-(18.0 if rm_on else 8.5) * dt_cam))
 	cam3d.fov = clampf(_cam_base_fov_deg + ACT3_BREATH_FOV_DEG * _get_act3_breath_weight(), 28.0, 78.0)
 
 	var want_cut_en: float = 0.0 if _cam_ots_snap_active else 1.0
@@ -8244,6 +8275,12 @@ func _sync_dynamic_architecture_3d(delta: float) -> void:
 		var m_ideck_bp: Variant = _mats.get("iron_deck_plate")
 		if m_ideck_bp is ShaderMaterial:
 			(m_ideck_bp as ShaderMaterial).set_shader_parameter("bellows_pulse", _bellows_pulse)
+		var m_fire_fn: Variant = _mats.get("fire_furnace")
+		if m_fire_fn is ShaderMaterial:
+			var sm_fn := m_fire_fn as ShaderMaterial
+			sm_fn.set_shader_parameter("hdr_intensity", lerpf(0.98, 1.18, _bellows_pulse) if is_overstoking else lerpf(0.84, 1.08, _bellows_pulse))
+			sm_fn.set_shader_parameter("speed", lerpf(1.65, 2.05, _bellows_pulse) if is_overstoking else lerpf(1.30, 1.72, _bellows_pulse))
+			sm_fn.set_shader_parameter("bellows_boost", lerpf(0.65, 1.25, _bellows_pulse) if is_overstoking else lerpf(0.15, 0.95, _bellows_pulse))
 		var m_peri_bp: Variant = _mats.get("_fmat_fp_perimeter_wall")
 		if m_peri_bp is ShaderMaterial and is_instance_valid(m_peri_bp):
 			(m_peri_bp as ShaderMaterial).set_shader_parameter("bellows_pulse", _bellows_pulse)
@@ -17005,6 +17042,7 @@ func _reset_campaign4_overlook_state() -> void:
 	_abyss_titan_pulse_cd = 0.0
 	_cam_ots_shoulder_x = 0.0
 	_cam_ots_snap_active = false
+	_cam_ots_glide_settled = false
 	_cam_ots_snap_yaw_deg = 0.0
 	_cam_ots_pitch_offset_deg = 0.0
 	_cam_ots_capture_guard_t = 0.0

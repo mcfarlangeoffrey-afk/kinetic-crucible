@@ -755,7 +755,7 @@ func rebuild_live_preview(preserve_cam: bool = true, defer_score: bool = false) 
 		m.player_ent["hp"] = max_hp
 		m.player_ent["ward"] = 0
 		m.refill_belt_for_floor(true)
-		m.target_zoom = 1.42
+		m.target_zoom = m.GAMEPLAY_ZOOM_DEFAULT
 		if m.cam != null:
 			m.cam.position = m._get_hero_camera_home()
 			m._apply_camera_zoom()

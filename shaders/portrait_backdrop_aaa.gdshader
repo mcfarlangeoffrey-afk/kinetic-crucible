@@ -15,6 +15,7 @@ uniform float u_wounded : hint_range(0.0, 1.0) = 0.0;
 uniform float u_time = 0.0;
 uniform float u_rack_focus : hint_range(0.0, 1.0) = 0.0;
 uniform float u_gas_haze : hint_range(0.0, 1.0) = 0.0;
+uniform float u_steam_haze : hint_range(0.0, 1.0) = 0.0;
 uniform float u_stealth_conceal : hint_range(0.0, 1.0) = 0.0;
 
 // Live 3D Dungeon World Bokeh Feed (64x64–128x128 shared World3D camera positioned at the player doll looking into the arena!)
@@ -95,6 +96,11 @@ void fragment() {
 			float gas_edge = 0.34 + 0.54 * smoothstep(0.24, 1.26, r);
 			live_c = mix(live_c, vec3(0.18, 0.23, 0.06) * gas_wave, gas_edge * u_gas_haze * 0.68);
 		}
+		if (u_steam_haze > 0.01) {
+			float st_billow = 0.76 + 0.24 * sin(u_time * 2.8 + p.x * 3.2 - p.y * 3.6);
+			float st_veil = 0.28 + 0.52 * smoothstep(0.18, 1.18, r);
+			live_c = mix(live_c, vec3(0.66, 0.78, 0.84) * st_billow, st_veil * u_steam_haze * 0.62);
+		}
 		if (u_stealth_conceal > 0.01) {
 			float st_edge = smoothstep(0.32, 1.24, r);
 			live_c = mix(live_c, live_c * vec3(0.76, 0.86, 1.08), u_stealth_conceal * 0.55);
@@ -147,6 +153,11 @@ void fragment() {
 		float gas_wave = 0.78 + 0.22 * sin(u_time * 2.1 + p.x * 3.5 + p.y * 2.4);
 		float gas_edge = 0.34 + 0.54 * smoothstep(0.24, 1.26, r);
 		col_core = mix(col_core, vec3(0.18, 0.23, 0.06) * gas_wave, gas_edge * u_gas_haze * 0.68);
+	}
+	if (u_steam_haze > 0.01) {
+		float st_billow = 0.76 + 0.24 * sin(u_time * 2.8 + p.x * 3.2 - p.y * 3.6);
+		float st_veil = 0.28 + 0.52 * smoothstep(0.18, 1.18, r);
+		col_core = mix(col_core, vec3(0.66, 0.78, 0.84) * st_billow, st_veil * u_steam_haze * 0.64);
 	}
 	if (u_stealth_conceal > 0.01) {
 		float st_edge = smoothstep(0.32, 1.24, r);

@@ -20,6 +20,8 @@ uniform float cam_tilt : hint_range(0.0, 0.6) = 0.22;
 uniform float alpha_mult : hint_range(0.1, 1.5) = 0.96;
 uniform float smoke_mode : hint_range(0.0, 1.0) = 0.0;
 uniform float multi_tongue : hint_range(0.0, 1.0) = 1.0;
+uniform float arch_clip : hint_range(0.0, 1.0) = 0.0;
+uniform float bellows_boost : hint_range(0.0, 1.5) = 0.0;
 uniform vec3 tint_color : source_color = vec3(1.0, 0.96, 0.90);
 
 varying float v_seed;
@@ -44,7 +46,7 @@ void vertex() {
 
 	float h = clamp(1.0 - UV.y, 0.0, 1.0);
 	float sway = sin(TIME * (3.8 + v_seed * 2.0) + v_seed * 25.0 + h * 3.6) * 0.095;
-	VERTEX.x += (wind_lean * 0.52 + sway) * h * h;
+	VERTEX.x += (wind_lean * 0.52 + sway * mix(0.42, 1.0, step(0.5, billboard_y))) * h * h;
 
 	if (billboard_y > 0.5) {
 		float sx = length(MODEL_MATRIX[0].xyz);
@@ -152,10 +154,18 @@ void fragment() {
 		float tip_cut = 1.0 - smoothstep(tip_thresh, 0.97, h + (0.52 - erode_wisp) * 0.66 - plasma_veins * 0.16);
 		float detached_lick = smoothstep(0.66, 0.92, plasma_veins * erode_wisp * 1.42) * smoothstep(0.32, 0.72, h) * (1.0 - smoothstep(0.76, 0.99, h)) * (1.0 - smoothstep(0.14, 0.74, dx));
 
-		float raw_flame = clamp(horiz_shape * base_soft * tip_cut * (0.42 + fluid_body * 0.96) + detached_lick * 0.74, 0.0, 1.0);
+		float arch_mask = 1.0;
+		if (arch_clip > 0.01) {
+			vec2 ap = vec2((UV.x - 0.5) * 2.0, max(0.0, (h - 0.44) / 0.56));
+			float arch_r = length(ap);
+			arch_mask = mix(1.0, 1.0 - smoothstep(0.76, 1.01, arch_r), arch_clip);
+			// Gently soften lower sill attachment so flame roots emerge organically out of the coal mound
+			arch_mask *= mix(1.0, smoothstep(0.0, 0.14, h), arch_clip);
+		}
+		float raw_flame = clamp((horiz_shape * base_soft * tip_cut * (0.42 + fluid_body * 0.96) + detached_lick * 0.74) * (1.0 + bellows_boost * 0.14), 0.0, 1.0) * arch_mask;
 		float density = smoothstep(0.14, 0.88, raw_flame);
 		// Silky translucent outer scarlet/crimson tendrils + rich dense molten interior!
-		float alpha = clamp(pow(density, 1.05) * 0.88 * alpha_mult * depth_fade * edge_x, 0.0, 0.92);
+		float alpha = clamp(pow(density, 1.05) * 0.88 * alpha_mult * depth_fade * edge_x * arch_mask, 0.0, 0.92);
 		if (alpha < 0.015) {
 			discard;
 		}
@@ -165,6 +175,7 @@ void fragment() {
 		float pulse = 0.91 + 0.10 * sin(TIME * 10.6 + v_seed * 23.0) + 0.05 * cos(TIME * 17.8 - v_seed * 11.0);
 		float core_bias = (1.0 - smoothstep(0.06, 0.64, h)) * (1.0 - smoothstep(0.0, 0.52, dx));
 		float temp = clamp(density * (0.44 + core_bias * 0.30) + pow(plasma_veins, 1.45) * density * 0.46 - h * 0.26, 0.0, 1.0);
+		temp = clamp(temp + bellows_boost * 0.10 * density, 0.0, 1.0);
 
 		vec3 c_crimson = vec3(0.30, 0.006, 0.001);
 		vec3 c_scarlet = vec3(0.92, 0.068, 0.002);
@@ -180,7 +191,12 @@ void fragment() {
 		// Electric bright curl filament highlights tracing internal flame vortices
 		fire_col += vec3(0.85, 0.32, 0.04) * smoothstep(0.72, 0.97, plasma_veins) * density * (1.0 - h * 0.48);
 
-		ALBEDO = fire_col * tint_color * hdr_intensity * pulse;
+		vec3 out_col = fire_col * tint_color * hdr_intensity * pulse;
+		if (arch_clip > 0.5) {
+			out_col = (out_col / (vec3(1.0) + out_col * vec3(0.32, 0.42, 0.55))) * 1.48;
+			out_col = min(out_col, vec3(1.62, 0.82, 0.18));
+		}
+		ALBEDO = out_col;
 		ALPHA = alpha;
 	}
 }

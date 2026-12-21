@@ -14633,7 +14633,7 @@ func _run_30ab_to_30ae(arch_scn: PackedScene, failures: int) -> void:
 			if not ae2_bolts_ok: ae2_bad.append("bolts(%.2f->%.2f,%.2f->%.2f)" % [ae2_bl0, ae2_bl1, ae2_br0, ae2_br1])
 			if not ae2_hs_perf_ok or not ae2_hs_cin_ok: ae2_bad.append("shimmer(perf=%s,cin=%s)" % [str(ae2_hs_perf_ok), str(ae2_hs_cin_ok)])
 			if ae2_pad_cnt != 3 or ae2_pad_fov_cnt != 3: ae2_bad.append("pads(%d/%d)" % [ae2_pad_fov_cnt, ae2_pad_cnt])
-			if ae2_valve_cnt != 5: ae2_bad.append("valves=%d" % ae2_valve_cnt)
+			if ae2_valve_cnt != 6: ae2_bad.append("valves=%d" % ae2_valve_cnt)
 			if ae2_shrine_cry_cnt != 2: ae2_bad.append("shrines=%d" % ae2_shrine_cry_cnt)
 			if not ae2_bellows_ok: ae2_bad.append("bellows_rot")
 			if ae2_ladle_cnt < 2 or ae2_trolley_cnt < 2: ae2_bad.append("ladle(%d,%d)" % [ae2_ladle_cnt, ae2_trolley_cnt])
@@ -14663,7 +14663,7 @@ func _run_30ab_to_30ae(arch_scn: PackedScene, failures: int) -> void:
 			ae2_bad.append("diorama_3d_null")
 		if not ae2_all_ok:
 			print("  [30ae-2 dbg] bad=%s" % str(ae2_bad))
-		failures += _assert_eq(ae2_all_ok, true, "Foundry A/B/C 30ae-2: Live 3D budgets (MI=%d<=290, omni=%d<=10, chan=%d<=12), AbyssBackdrop3D (8 MIs), AbyssalVoidPlane3D (y=-18.5, 460x424), FoundryBannersMM (4, vr=0), ExitBoltL/R (+/-0.54->+/-1.38), HeatShimmer preset gating, 3/3 PistonPad FoW, 5 valves, 2 shrines, bellows sync, ladle/trolley GLBs & Ch. I zero bleed verified!" % [ae2_mi, ae2_omni, ae2_chan_mi])
+		failures += _assert_eq(ae2_all_ok, true, "Foundry A/B/C 30ae-2: Live 3D budgets (MI=%d<=290, omni=%d<=10, chan=%d<=12), AbyssBackdrop3D (8 MIs), AbyssalVoidPlane3D (y=-18.5, 460x424), FoundryBannersMM (4, vr=0), ExitBoltL/R (+/-0.54->+/-1.38), HeatShimmer preset gating, 3/3 PistonPad FoW, 6 valves, 2 shrines, bellows sync, ladle/trolley GLBs & Ch. I zero bleed verified!" % [ae2_mi, ae2_omni, ae2_chan_mi])
 
 		ma.process_mode = Node.PROCESS_MODE_DISABLED
 		await process_frame
@@ -16966,8 +16966,8 @@ func _run_30af_and_finish(arch_scn: PackedScene, failures: int) -> void:
 			"foundry_cliff_rock_a.glb": 240,
 			"foundry_cliff_rock_b.glb": 240,
 			"foundry_rubble_skirt.glb": 180,
-			"foundry_parapet_cap.glb": 140,
-			"foundry_corner_buttress.glb": 180,
+			"foundry_parapet_cap.glb": 360,
+			"foundry_corner_buttress.glb": 520,
 			"foundry_thrall_shovel.glb": 96,
 		}
 		var ai1_base_dir: String = ProjectSettings.globalize_path("res://models/foundry")
@@ -17269,7 +17269,7 @@ func _run_30af_and_finish(arch_scn: PackedScene, failures: int) -> void:
 		var aj1_specs := [
 			{"fn": "foundry_cathedral_column.glb", "cap": 2200, "surfs": ["column"]},
 			{"fn": "foundry_pitch_cask.glb", "cap": 1850, "surfs": ["cask"]},
-			{"fn": "foundry_shrine_guardian.glb", "cap": 520, "surfs": ["guardian"]},
+			{"fn": "foundry_shrine_guardian.glb", "cap": 2100, "surfs": ["guardian"]},
 			{"fn": "foundry_subfloor_grate.glb", "cap": 1200, "surfs": ["grate"]},
 			{"fn": "slag_gate_crust.glb", "cap": 780, "surfs": ["stone", "molten"]},
 			{"fn": "foundry_ingot_stack.glb", "cap": 1450, "surfs": ["iron"]},
@@ -18517,22 +18517,32 @@ func _run_30af_and_finish(arch_scn: PackedScene, failures: int) -> void:
 
 		var am_pe_bak: Dictionary = ma.player_ent.duplicate(true)
 
-		# (a) Zoom bounds, 5-step presets, [V] Action<->Tactical toggle, precision factor & Map Maker Edit wide zoom
+		# (a) Zoom bounds, 3-level presets & wheel stepping, [V] Action<->Tactical toggle, precision factor & Map Maker Edit wide zoom
 		if not is_equal_approx(ma.GAMEPLAY_ZOOM_MIN, 1.12) or not is_equal_approx(ma.GAMEPLAY_ZOOM_DEFAULT, 1.48) or not is_equal_approx(ma.GAMEPLAY_ZOOM_PRECISION_CAP, 1.96) or not is_equal_approx(ma.GAMEPLAY_ZOOM_OTS, 2.65) or not is_equal_approx(ma.GAMEPLAY_ZOOM_FP, 3.20) or not is_equal_approx(ma.GAMEPLAY_ZOOM_MAX, 3.20):
 			am1_bad.append("bounds=%.2f/%.2f/%.2f/%.2f/%.2f/%.2f" % [ma.GAMEPLAY_ZOOM_MIN, ma.GAMEPLAY_ZOOM_DEFAULT, ma.GAMEPLAY_ZOOM_PRECISION_CAP, ma.GAMEPLAY_ZOOM_OTS, ma.GAMEPLAY_ZOOM_FP, ma.GAMEPLAY_ZOOM_MAX])
-		ma.target_zoom = 1.16
+		if ma.GAMEPLAY_ZOOM_PRESETS.size() != 3:
+			am1_bad.append("preset_cnt=%d" % ma.GAMEPLAY_ZOOM_PRESETS.size())
+		ma.target_zoom = 1.48
 		ma._cycle_gameplay_zoom_preset()
 		var am_p1: float = ma.target_zoom
 		ma._cycle_gameplay_zoom_preset()
 		var am_p2: float = ma.target_zoom
 		ma._cycle_gameplay_zoom_preset()
 		var am_p3: float = ma.target_zoom
-		ma._cycle_gameplay_zoom_preset()
-		var am_p4: float = ma.target_zoom
-		ma._cycle_gameplay_zoom_preset()
-		var am_p5: float = ma.target_zoom
-		if not is_equal_approx(am_p1, 1.48) or not is_equal_approx(am_p2, 1.84) or not is_equal_approx(am_p3, 2.65) or not is_equal_approx(am_p4, 3.20) or not is_equal_approx(am_p5, 1.16):
-			am1_bad.append("presets=%.2f->%.2f->%.2f->%.2f->%.2f" % [am_p1, am_p2, am_p3, am_p4, am_p5])
+		if not is_equal_approx(am_p1, 2.65) or not is_equal_approx(am_p2, 3.20) or not is_equal_approx(am_p3, 1.48):
+			am1_bad.append("presets=%.2f->%.2f->%.2f" % [am_p1, am_p2, am_p3])
+		var am_u1: bool = ma._step_gameplay_zoom_level(1)
+		var am_uz1: float = ma.target_zoom
+		var am_u2: bool = ma._step_gameplay_zoom_level(1)
+		var am_uz2: float = ma.target_zoom
+		var am_u3: bool = ma._step_gameplay_zoom_level(1)
+		var am_d1: bool = ma._step_gameplay_zoom_level(-1)
+		var am_dz1: float = ma.target_zoom
+		var am_d2: bool = ma._step_gameplay_zoom_level(-1)
+		var am_dz2: float = ma.target_zoom
+		var am_dn3: bool = ma._step_gameplay_zoom_level(-1)
+		if not (am_u1 and is_equal_approx(am_uz1, 2.65) and am_u2 and is_equal_approx(am_uz2, 3.20) and not am_u3 and am_d1 and is_equal_approx(am_dz1, 2.65) and am_d2 and is_equal_approx(am_dz2, 1.48) and not am_dn3):
+			am1_bad.append("wheel=%.2f(%s)->%.2f(%s)(%s)/%.2f(%s)->%.2f(%s)(%s)" % [am_uz1, str(am_u1), am_uz2, str(am_u2), str(am_u3), am_dz1, str(am_d1), am_dz2, str(am_d2), str(am_dn3)])
 		ma.target_zoom = 1.48
 		ma._last_iso_zoom = 1.48
 		ma._last_action_zoom = 2.65

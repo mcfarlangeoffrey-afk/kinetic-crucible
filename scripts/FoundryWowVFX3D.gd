@@ -2662,6 +2662,8 @@ func _init_micro_drips() -> void:
 				continue
 			var wh := wh_raw as Dictionary
 			if str(wh.get("kind", "")).to_upper() == "WATER_GRATE":
+				if bool(wh.get("continuous_flow", false)) or bool(wh.get("ruptured", false)):
+					continue
 				var wp: Vector2i = wk as Vector2i if wk is Vector2i else Vector2i(-1, -1)
 				if wp.x < 0:
 					continue
@@ -2751,10 +2753,10 @@ func _step_micro_drips(dt: float, player_pos: Vector3) -> void:
 				if (pdx * pdx + pdz * pdz) <= 324.0:
 					_play_drip_hiss_at(hit_p)
 			continue
-		var stretch: float = clampf(0.24 + absf(vy) * 0.032, 0.24, 0.56)
-		var b := Basis.from_scale(Vector3(0.065, stretch, 0.065))
+		var stretch: float = clampf(0.08 + absf(vy) * 0.014, 0.08, 0.18)
+		var b := Basis.from_scale(Vector3(0.024, stretch, 0.024))
 		mm.set_instance_transform(vis_n, Transform3D(b, pos))
-		mm.set_instance_color(vis_n, Color(0.56, 0.76, 0.86, 0.68))
+		mm.set_instance_color(vis_n, Color(0.42, 0.58, 0.68, 0.42))
 		mm.set_instance_custom_data(vis_n, Color(float(d["seed"]), 0.0, 0.0, 0.0))
 		vis_n += 1
 		if vis_n >= MAX_MICRO_DRIPS:

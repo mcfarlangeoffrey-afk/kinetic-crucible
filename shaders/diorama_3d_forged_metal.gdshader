@@ -47,14 +47,17 @@ void fragment() {
 		b_w = vec3(0.0, -1.0, 0.0);
 	}
 
-	// 2. Macro oxidation patina + hammered dimple relief (2 fast isotropic LUT taps: R=macro patina, G=4x fine hammered grain!)
+	// 2. Macro oxidation patina + hammered dimple relief + high-frequency 1P micro-grain (fast LUT taps)
 	vec2 uv_m = p_uv * 0.18;
 	vec4 s_main = texture(noise_lut, uv_m);
 	float gd = texture(noise_lut, uv_m + vec2(0.014, 0.011)).g - s_main.g;
+	vec2 uv_f = p_uv * 1.45;
+	vec4 s_fine = texture(noise_lut, uv_f);
+	float gd_fine = texture(noise_lut, uv_f + vec2(0.032, 0.025)).g - s_fine.g;
 
-	// Subtle forged hammering + fine brushed surface ripples (safely 0.0 if noise_lut falls back to hint_default_white)
+	// Subtle forged hammering + fine cast-metal pitting for 0.8m 1P close-ups (safely 0.0 if noise_lut falls back to hint_default_white)
 	float bump_str = 0.85 + foundry_mode * 0.22;
-	vec3 n_perturbed = normalize(nw - (t_w + b_w * 0.78) * (gd * bump_str));
+	vec3 n_perturbed = normalize(nw - (t_w + b_w * 0.78) * ((gd + gd_fine * 0.55) * bump_str));
 	NORMAL = normalize((VIEW_MATRIX * vec4(n_perturbed, 0.0)).xyz);
 
 	// 3. Multi-tier + explicit ao_floor_y grounding grime via 1-op periodic wrap
@@ -66,28 +69,29 @@ void fragment() {
 	float base_grime = (1.0 - smoothstep(0.0, max(0.08, grime_h), d_base)) * (1.0 - smoothstep(0.55, 0.92, nw.y) * 0.55);
 
 	// 4. Oxidized cavities, forged dimple ridges, burnished upward bevels & SFU-free grazing Fresnel edge wear
-	float grain_blend = s_main.r * 0.52 + s_main.g * 0.48;
+	float grain_blend = s_main.r * 0.38 + s_main.g * 0.30 + s_fine.g * 0.32;
 	float cavity = clamp(1.0 - smoothstep(0.18, 0.62, grain_blend), 0.0, 1.0);
-	float ridge_hi = smoothstep(0.56, 0.88, s_main.g) * (0.45 + 0.55 * s_main.r);
+	float ridge_hi = smoothstep(0.54, 0.88, s_main.g * 0.55 + s_fine.g * 0.45) * (0.45 + 0.55 * s_main.r);
 	float up_catch = smoothstep(0.32, 0.88, nw.y);
 
 	float ndv = clamp(dot(normalize(NORMAL), normalize(VIEW)), 0.0, 1.0);
 	float f1 = 1.0 - ndv;
 	float fres = f1 * f1 * f1;
 
-	float wear_mask = clamp(ridge_hi * 0.58 + up_catch * 0.28 + fres * 0.42, 0.0, 1.0) * (1.0 - base_grime * 0.72);
+	float wear_mask = clamp(ridge_hi * 0.62 + up_catch * 0.28 + fres * 0.42, 0.0, 1.0) * (1.0 - base_grime * 0.72);
 	float patina_mask = clamp(cavity * 0.56 + base_grime * 0.68, 0.0, 0.88);
 
 	// Warm forge-scale / cool slate micro-tint variation breaks up uniform metallic blocks
 	vec3 temper_shift = mix(vec3(0.92, 0.95, 1.05), vec3(1.06, 0.98, 0.90), s_main.r);
-	vec3 alb = base_tint * temper_shift * mix(0.84, 1.14, s_main.g);
-	alb = mix(alb, edge_tint, wear_mask * 0.62);
+	vec3 alb = base_tint * temper_shift * mix(0.80, 1.18, s_main.g * 0.52 + s_fine.g * 0.48);
+	alb = mix(alb, edge_tint, wear_mask * (0.62 + foundry_mode * 0.08 * ridge_hi));
 	alb = mix(alb, soot_tint, patina_mask * (0.58 + foundry_mode * 0.16));
 
-	// Oxidized cavity roughness breakup (stays cleanly in 0.20..0.78 metallic-to-soot PBR range)
+	// Oxidized cavity roughness breakup (stays cleanly in >= 0.26 Foundry / 0.20..0.84 metallic-to-soot PBR range)
+	float r_min = (foundry_mode > 0.01) ? 0.26 : 0.18;
 	float rough = clamp(
-		roughness_base + cavity * 0.24 - ridge_hi * 0.11 - up_catch * 0.05 + base_grime * 0.24 + foundry_mode * 0.04,
-		0.18,
+		roughness_base + cavity * 0.24 - ridge_hi * (0.11 + foundry_mode * 0.04) - up_catch * 0.05 + base_grime * 0.24 + foundry_mode * 0.04 + (s_fine.r - 0.5) * 0.08,
+		r_min,
 		0.84
 	);
 	float metal = clamp(metallic_val * (1.0 - cavity * 0.20 - base_grime * 0.42), 0.24, 0.98);

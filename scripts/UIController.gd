@@ -74,6 +74,7 @@ var _combo_border_phase: String = ""
 var _combo_border_timer: float = 0.0
 var _combo_lbl_timer: float = 0.0
 var _portrait_frame_pop: float = 1.0
+var _portrait_stealth_border_active: bool = false
 var lbl_footing_status: Label = null
 var lbl_high_ground: Label = null
 var lbl_flume_flash: Label = null
@@ -695,7 +696,7 @@ func build_hud() -> void:
 	_hero_portrait_hid = init_hid
 	port_stack.add_child(_hero_portrait_rect)
 
-	live_portrait = LivePortraitScript.new(256)
+	live_portrait = LivePortraitScript.new(320)
 	live_portrait.set_anchors_preset(Control.PRESET_FULL_RECT)
 	port_stack.add_child(live_portrait)
 	var mounted_live: bool = live_portrait.set_hero(init_hid)
@@ -1725,6 +1726,14 @@ func set_portrait_world_backdrop_sync(updated_this_frame: bool, active_60hz: boo
 func sync_portrait_world_lighting(data: Dictionary) -> void:
 	if live_portrait != null and is_instance_valid(live_portrait) and live_portrait.has_method("set_world_lighting"):
 		live_portrait.set_world_lighting(data)
+	if _combo_border_timer <= 0.0 and _combo_border_phase.is_empty():
+		var want_stealth_border: bool = float(data.get("stealth_conceal", 0.0)) > 0.45
+		if want_stealth_border and not _portrait_stealth_border_active:
+			_portrait_stealth_border_active = true
+			_apply_portrait_border_style(Color("#4a6694"), 3, 0.38, 7)
+		elif (not want_stealth_border) and _portrait_stealth_border_active:
+			_portrait_stealth_border_active = false
+			_apply_portrait_border_style(Color("#d4a44a"), 2, 0.0, 0)
 
 func trigger_portrait_spell_flash(col: Color, dir_x: float = 0.0, intensity: float = 1.0) -> void:
 	if live_portrait != null and is_instance_valid(live_portrait) and live_portrait.has_method("trigger_spell_flash"):
@@ -1763,7 +1772,15 @@ func clear_combo_glint_border() -> void:
 	_combo_border_timer = 0.0
 	_portrait_frame_pop = 1.0
 	_apply_portrait_frame_scale()
-	_apply_portrait_border_style(Color("#d4a44a"), 2, 0.0, 0)
+	var still_stealth: bool = false
+	if live_portrait != null and is_instance_valid(live_portrait) and live_portrait.has_method("get_diegetic_state"):
+		still_stealth = float(live_portrait.get_diegetic_state().get("stealth_conceal", 0.0)) > 0.45
+	if still_stealth:
+		_portrait_stealth_border_active = true
+		_apply_portrait_border_style(Color("#4a6694"), 3, 0.38, 7)
+	else:
+		_portrait_stealth_border_active = false
+		_apply_portrait_border_style(Color("#d4a44a"), 2, 0.0, 0)
 	if _portrait_combo_lbl != null and is_instance_valid(_portrait_combo_lbl) and _combo_lbl_timer <= 0.0:
 		_portrait_combo_lbl.visible = false
 
@@ -2903,16 +2920,14 @@ func show_title_screen() -> void:
 			m._load_saved_run(),
 		func():
 			dismiss_title_screen()
-			m._start_new_run(),
+			m.start_crucible_descent(),
 		func():
 			_title_open = false
 			show_hero_picker(),
 		m.art.title_crest_tex,
 		m._pick_hero_model_key(),
 		m.art.ember_tex,
-		func():
-			dismiss_title_screen()
-			m._start_puzzle_trial(1),
+		Callable(),
 		func(step_dir: int):
 			var all_h: Array = m._get_all_heroes()
 			if all_h.is_empty():
@@ -3278,8 +3293,9 @@ func show_chronicle_modal(victory: bool) -> void:
 	vbox.offset_bottom = -24
 	vbox.alignment = BoxContainer.ALIGNMENT_CENTER
 	vbox.add_theme_constant_override("separation", 14)
+	var is_foundry_opening: bool = str(m.get("active_campaign_map_slug")).strip_edges() != ""
 	var head := Label.new()
-	head.text = "CRUCIBLE VICTORY" if victory else "FALLEN IN THE CRUCIBLE"
+	head.text = ("OUTER CHARGING KILNS CLEARED" if is_foundry_opening else "CRUCIBLE VICTORY") if victory else "FALLEN IN THE CRUCIBLE"
 	head.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	head.add_theme_color_override("font_color", Color("#fef0c7") if victory else Color("#fda4af"))
 	head.add_theme_font_size_override("font_size", 28)
@@ -3304,20 +3320,29 @@ func show_chronicle_modal(victory: bool) -> void:
 	btn_row.add_theme_constant_override("separation", 14)
 	if victory:
 		var cont := Button.new()
-		cont.text = "Keep Descending (Endless)"
-		cont.custom_minimum_size = Vector2(268, 42)
-		GothicFrame.style_forged_button(cont, "iron", Color(1.0, 0.94, 0.80), Color("#f7df9e"), Color("#fef9c3"), 22, 7)
-		cont.pressed.connect(func(): dismiss_modal_overlay())
+		if is_foundry_opening:
+			cont.text = "Title Screen"
+			cont.custom_minimum_size = Vector2(200, 42)
+			GothicFrame.style_forged_button(cont, "iron", Color(1.0, 0.94, 0.80), Color("#f7df9e"), Color("#fef9c3"), 22, 7)
+			cont.pressed.connect(func():
+				dismiss_modal_overlay()
+				show_title_screen()
+			)
+		else:
+			cont.text = "Keep Descending (Endless)"
+			cont.custom_minimum_size = Vector2(268, 42)
+			GothicFrame.style_forged_button(cont, "iron", Color(1.0, 0.94, 0.80), Color("#f7df9e"), Color("#fef9c3"), 22, 7)
+			cont.pressed.connect(func(): dismiss_modal_overlay())
 		_wire_btn_audio(cont, false, false)
 		btn_row.add_child(cont)
 	var new_btn := Button.new()
-	new_btn.text = "Start New Run"
+	new_btn.text = "Descend Again" if (victory and is_foundry_opening) else "Start New Run"
 	new_btn.custom_minimum_size = Vector2(220, 44)
 	_apply_display_font(new_btn)
 	GothicFrame.style_forged_button(new_btn, "ember", Color.WHITE, Color("#fef0c7"), Color("#ffffff"), 22, 8)
 	new_btn.pressed.connect(func():
 		dismiss_modal_overlay()
-		m._start_new_run()
+		m.start_crucible_descent()
 	)
 	_wire_btn_audio(new_btn, true, false)
 	btn_row.add_child(new_btn)
@@ -3463,7 +3488,7 @@ func show_hero_picker() -> void:
 		b.pressed.connect(func():
 			m.selected_hero_idx = idx_c
 			dismiss_modal_overlay()
-			m._start_new_run()
+			m.start_crucible_descent()
 		)
 		_wire_btn_audio(b, true, false)
 		grid.add_child(b)
@@ -4266,10 +4291,9 @@ func show_pause_menu_modal() -> void:
 	var menu_items: Array = [
 		{"lbl": "Resume Game (Esc)", "fn": func(): dismiss_modal_overlay()},
 		{"lbl": "Switch Hero", "fn": show_hero_picker},
-		{"lbl": "Start New Run", "fn": func(): dismiss_modal_overlay(); m._start_new_run()},
+		{"lbl": "Start New Run", "fn": func(): dismiss_modal_overlay(); m.start_crucible_descent()},
 		{"lbl": "Proving Grounds (Sandbox)" if not m.is_sandbox_mode else "Reset Sandbox Arena", "fn": fn_sandbox},
 		{"lbl": "Map Studio (Curated Map Maker)" if not m.is_map_maker_mode else "Return to Map Editor", "fn": fn_map_maker},
-		{"lbl": "Physics Puzzle Trials", "fn": func(): dismiss_modal_overlay(); m._start_puzzle_trial(1)},
 		{"lbl": "Save Run", "fn": func(): m._save_current_run(false); dismiss_modal_overlay()},
 		{"lbl": "Load Saved Run", "fn": func(): dismiss_modal_overlay(); m._load_saved_run()},
 		{"lbl": "3D Diorama Mode (F8): %s" % ("ON" if m.diorama_3d_enabled else "OFF"), "fn": fn_3d},

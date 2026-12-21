@@ -10,6 +10,7 @@ var m: Node2D
 var _shared_fire_mats: Dictionary = {}
 var _vfx_flipbook_shader: Shader = null
 var _vfx_flipbook_cache: Dictionary = {}
+var _zoom_tween: Tween = null
 
 func _get_vfx_flipbook_tex(kind: String) -> Texture2D:
 	if _vfx_flipbook_cache.has(kind):
@@ -1256,8 +1257,15 @@ func play_boulder_slam_fx(ent: Dictionary, slam_dir: Vector2i, intensity: int = 
 	spawn_hit_sparks(ent["pos"], Color("#d6c2a3"), 9 + inten * 4)
 
 func apply_camera_zoom() -> void:
+	if _zoom_tween != null and is_instance_valid(_zoom_tween):
+		_zoom_tween.kill()
+		_zoom_tween = null
+	if m.realtime_mode:
+		return
 	var tw := m.create_tween()
-	tw.tween_property(m.cam, "zoom", Vector2(m.target_zoom, m.target_zoom), 0.14).set_ease(Tween.EASE_OUT)
+	var dur: float = 0.08 if bool(m.get("reduced_motion_enabled")) else 0.36
+	tw.tween_property(m.cam, "zoom", Vector2(m.target_zoom, m.target_zoom), dur).set_trans(Tween.TRANS_CUBIC).set_ease(Tween.EASE_OUT)
+	_zoom_tween = tw
 
 func do_camera_zoom_punch(peak_zoom: float) -> void:
 	var punch: float = clampf(peak_zoom, m.target_zoom + 0.025, m.target_zoom + 0.055)

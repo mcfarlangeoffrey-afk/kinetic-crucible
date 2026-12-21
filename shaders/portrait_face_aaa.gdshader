@@ -80,6 +80,7 @@ uniform float u_soot_level : hint_range(0.0, 1.0) = 0.0;
 uniform float u_wet_level : hint_range(0.0, 1.0) = 0.0;
 uniform float u_chronos_glow : hint_range(0.0, 1.0) = 0.0;
 uniform float u_oil_coat : hint_range(0.0, 1.0) = 0.0;
+uniform float u_steam_haze : hint_range(0.0, 1.0) = 0.0;
 uniform float u_stealth_conceal : hint_range(0.0, 1.0) = 0.0;
 uniform float ao_strength : hint_range(0.0, 1.0) = 0.30;
 
@@ -443,6 +444,9 @@ void fragment() {
 	}
 	if (oil_w > 0.01) {
 		emit += vec3(0.34, 0.22, 0.07) * f_g3 * oil_w * 0.20 * seam_emit_gate;
+	}
+	if (u_steam_haze > 0.01) {
+		emit += vec3(0.42, 0.56, 0.64) * f_g3 * u_steam_haze * 0.16 * seam_emit_gate;
 	}
 	if (u_stealth_conceal > 0.01) {
 		alb = mix(alb, alb * vec3(0.84, 0.90, 1.04), u_stealth_conceal * 0.42);

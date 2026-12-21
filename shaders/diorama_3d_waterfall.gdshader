@@ -122,27 +122,50 @@ void fragment() {
 		float molten_bot = 1.0 - smoothstep(0.90, 1.0, y);
 		alpha = clamp(molten_side * top_lip * (0.88 + magma * 0.12) * max(molten_bot, impact_flare * 0.85), 0.0, 0.98);
 	} else {
-		// AAA CRYSTAL-CLEAR REFRACTIVE CATHEDRAL WATERFALL WITH LACY WHITEWATER FOAM!
-		vec2 ref_uv = clamp(SCREEN_UV + rush_n * 0.022 * side_mask, vec2(0.002), vec2(0.998));
-		vec3 bg_behind = texture(screen_tex, ref_uv).rgb;
+		// Broad cohesive tumbling liquid curtains & rolling cool aqua-slate surge waves (ZERO tinsel streaks, ZERO warm peach mud!)
+		vec2 w_uv1 = vec2(UV.x * 0.64, y_accel * 0.34 - TIME * spd * 0.42);
+		vec4 w1 = texture(water_ns_tex, w_uv1);
+		vec2 w_warp = (w1.rg - 0.5) * 0.28;
+		vec2 w_uv2 = vec2(UV.x * 1.05 + 0.19, y_accel * 0.52 - TIME * spd * 0.62) + w_warp;
+		vec4 w2 = texture(water_ns_tex, w_uv2);
 
-		// Perturb surface normal for crisp specular glint off rushing water ribs
-		NORMAL = normalize(NORMAL + vec3(rush_n.x * 0.55, rush_n.y * 0.35, 0.0));
+		vec2 smooth_n = (w1.rg - 0.5) * 0.62 + (w2.rg - 0.5) * 0.38;
+		// Calibrated to vfx_water_ns_512.png A channel (p10=0.000, p50=0.255, p90=0.604) with soft gravity-elongated blend
+		float surge = 0.5 + 0.5 * sin(y_accel * 7.4 - TIME * spd * 4.2 + (w1.a - 0.3) * 3.0 + sin(UV.x * 4.2) * 0.65);
+		float billow = clamp((w1.a * 0.52 + w2.a * 0.48) * 1.02 + surge * 0.36, 0.0, 1.0);
+		float wf_edge = (w1.r - 0.5) * 0.16 + (w2.r - 0.5) * 0.09;
+		float wf_side = 1.0 - smoothstep(0.62, 0.96, x + wf_edge);
+		float wf_top = smoothstep(0.0, 0.06, y);
+		float wf_bot = 1.0 - smoothstep(0.92, 1.0, y);
+		float wf_soft = smoothstep(0.0, 0.14, depth_diff);
+		// Vertex alpha fades concentric catch-basin boil disc cleanly into dark water (stays 1.0 on waterfall curtain!)
+		float v_fade = clamp(COLOR.a, 0.0, 1.0);
+
+		// Cohesive aerated zones: weir lip roll-over, smooth flowing streaks, plunge boil & ragged edge spray
+		float wf_lip = (1.0 - smoothstep(0.03, 0.24, y)) * smoothstep(0.14, 0.78, billow + 0.20) * 0.66;
+		float wf_mid = smoothstep(0.18, 0.88, billow) * 0.56;
+		float wf_plunge = smoothstep(0.66, 0.90, y) * smoothstep(0.14, 0.74, billow + 0.28) * 0.78;
+		float wf_side_spray = smoothstep(0.60, 0.94, x) * smoothstep(0.16, 0.80, billow) * 0.36;
+		float foam = clamp(wf_mid + wf_lip + wf_plunge + wf_side_spray, 0.0, 0.90);
+
+		// Gentle broad cylindrical liquid normal (one cohesive highlight shoulder, zero glitter hairs!)
+		NORMAL = normalize(NORMAL + vec3((UV.x - 0.5) * 0.36 + smooth_n.x * 0.14, smooth_n.y * 0.12, 0.0));
 		float ndv = clamp(abs(dot(normalize(NORMAL), normalize(VIEW))), 0.0, 1.0);
 		float f1 = 1.0 - ndv;
 		float fres = f1 * f1 * f1;
 
-		// Translucent dark-teal glassy water core refracting the cathedral cliff behind it!
-		vec3 glass_water = bg_behind * vec3(0.68, 0.84, 0.90) + vec3(0.06, 0.16, 0.22) * (0.45 + streak_ribs * 0.55);
-		glass_water += vec3(0.45, 0.62, 0.72) * fres * 0.55;
+		// Cool skylight-balanced refraction & internal aqua-slate scattering (resists warm furnace orange muddying!)
+		vec2 ref_uv = clamp(SCREEN_UV + smooth_n * 0.010 * wf_side, vec2(0.002), vec2(0.998));
+		vec3 bg_behind = texture(screen_tex, ref_uv).rgb;
+		vec3 vol_water = mix(vec3(0.04, 0.10, 0.15), vec3(0.11, 0.24, 0.32), 0.35 + surge * 0.45 + fres * 0.30);
+		vec3 glass_water = mix(bg_behind * vec3(0.32, 0.56, 0.74), vol_water, 0.74);
 
-		// Crisp aerated lacy whitewater streaks (breaks up the sheet organically -> ZERO flat cyan stripes!)
-		float foam = clamp(smoothstep(0.42, 0.88, lace * 0.78 + streak_ribs * 0.42) * 0.74 + lip_crest * 0.78 + plunge_spray * 0.88 + edge_foam, 0.0, 0.95);
-		vec3 foam_c = mix(vec3(0.68, 0.78, 0.84), vec3(0.92, 0.96, 1.0), clamp(0.45 + streak_ribs * 0.55, 0.0, 1.0));
-		col = mix(glass_water, foam_c, foam);
-		emit = vec3(0.06, 0.14, 0.18) * (foam * 0.32 + streak_ribs * 0.16);
-		rough = mix(0.04, 0.42, foam);
-		alpha = clamp(side_mask * top_lip * mix(0.76, 0.96, foam) * (0.20 + 0.80 * bot_fade) * mix(0.45, 1.0, soft_int), 0.0, 0.96);
+		// Cool natural aerated whitewater foam (keeps falling sheet & horizontal basin matched!)
+		vec3 foam_c = mix(vec3(0.28, 0.42, 0.52), vec3(0.56, 0.68, 0.76), clamp(0.30 + surge * 0.45 + wf_plunge * 0.30, 0.0, 1.0));
+		col = mix(glass_water, foam_c, foam) * 0.45;
+		emit = mix(vec3(0.05, 0.11, 0.16), vec3(0.22, 0.32, 0.38), foam) * (0.68 + surge * 0.22);
+		rough = mix(0.26, 0.64, foam);
+		alpha = clamp(wf_side * wf_top * mix(0.76, 0.94, foam) * mix(0.35, 1.0, wf_bot) * mix(0.55, 1.0, wf_soft) * v_fade, 0.0, 0.94);
 	}
 
 	if (alpha < 0.03) {
@@ -150,8 +173,8 @@ void fragment() {
 	}
 	ALBEDO = col;
 	ROUGHNESS = rough;
-	METALLIC = (fluid_mode == 1) ? 0.35 : 0.02;
-	SPECULAR = 0.96;
+	METALLIC = (fluid_mode == 1) ? 0.35 : ((fluid_mode == 0) ? 0.0 : 0.02);
+	SPECULAR = (fluid_mode == 0) ? 0.34 : 0.96;
 	EMISSION = emit;
 	ALPHA = alpha * alpha_mult;
 }

@@ -2490,13 +2490,9 @@ func _build_tab_files() -> void:
 	png_row.add_child(b_ip)
 	tab_body.add_child(png_row)
 
-	tab_body.add_child(_make_section_label("IMPORT STARTER / BUILT-IN DIORAMAS", Color("#38bdf8")))
+	tab_body.add_child(_make_section_label("IMPORT FLAGSHIP FOUNDRY MAP", Color("#38bdf8")))
 	for imp in [
-		{"idx": -1, "lbl": "★ Grand Multi-Floor: Terraced Crucible Works (Ch.V · 56x36)"},
-		{"idx": 0, "lbl": "★ Gauntlet: Obsidian Stamping Floor (Ch.V · 36x24)"},
-		{"idx": 1, "lbl": "Import Depth 1: Cistern Gatehouse (44x28)"},
-		{"idx": 2, "lbl": "Import Depth 2: Smelting Works (44x28)"},
-		{"idx": 3, "lbl": "Import Depth 3: Spillway Cathedral (44x28)"},
+		{"idx": -1, "lbl": "★ Flagship Foundry: Outer Charging Kilns (50x32)"},
 	]:
 		var bi := Button.new()
 		bi.text = str(imp["lbl"])

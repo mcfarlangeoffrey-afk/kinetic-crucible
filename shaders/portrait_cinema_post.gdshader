@@ -5,8 +5,8 @@ shader_type canvas_item;
 
 uniform float vignette_strength : hint_range(0.0, 0.6) = 0.22;
 uniform float grain_strength : hint_range(0.0, 0.06) = 0.014;
-uniform float contrast_boost : hint_range(0.9, 1.25) = 1.06;
-uniform float sharp_strength : hint_range(0.0, 0.6) = 0.12;
+uniform float contrast_boost : hint_range(0.9, 1.25) = 1.09;
+uniform float sharp_strength : hint_range(0.0, 0.6) = 0.24;
 uniform float u_time = 0.0;
 
 float hash12(vec2 p) {

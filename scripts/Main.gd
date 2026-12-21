@@ -19,7 +19,8 @@ const GAMEPLAY_ZOOM_PRECISION_CAP: float = 1.96
 const GAMEPLAY_ZOOM_OTS: float = 2.65
 const GAMEPLAY_ZOOM_FP: float = 3.20
 const GAMEPLAY_ZOOM_MAX: float = 3.20
-const GAMEPLAY_ZOOM_PRESETS := [1.16, 1.48, 1.84, 2.65, 3.20]
+const GAMEPLAY_ZOOM_PRESETS := [GAMEPLAY_ZOOM_DEFAULT, GAMEPLAY_ZOOM_OTS, GAMEPLAY_ZOOM_FP]
+const ZOOM_WHEEL_DEBOUNCE_MS: int = 120
 const RelicSys = preload("res://scripts/RelicSystem.gd")
 const ProgressionSys = preload("res://scripts/ProgressionSystem.gd")
 const PropRig3DScript = preload("res://scripts/PropRig3D.gd")
@@ -139,7 +140,10 @@ var player_acted_on_floor: bool = false # True once player performs any combat/s
 var player_altered_tiles: Dictionary = {} # Vector2i -> true (fluids/hazards created or disturbed by the player!)
 var accident_challenges: Array = [] # Array of { id, title, desc, reward_slag, done }
 var crucible_condition: Dictionary = {} # Active Floor Condition mutator
+const CAMPAIGN_OPENING_MAP_SLUG: String = "crucible_foundry_grand_01"
 var current_diorama_title: String = ""
+var diorama_id: String = ""
+var active_campaign_map_slug: String = ""
 var use_handcrafted_dioramas: bool = true
 var doors: Dictionary = {}          # Vector2i -> Dictionary { pos, material, open, node }
 var elevation: Dictionary = {}      # Vector2i -> int (0=Sunken Basin, 1=Main Floor, 2=High Dais)
@@ -314,6 +318,8 @@ var flicker_time: float = 0.0
 var target_zoom: float = GAMEPLAY_ZOOM_DEFAULT
 var _last_iso_zoom: float = GAMEPLAY_ZOOM_DEFAULT
 var _last_action_zoom: float = GAMEPLAY_ZOOM_OTS
+var _last_zoom_wheel_ms: int = 0
+var _last_zoom_wheel_dir: int = 0
 var hover_tile: Vector2i = Vector2i(-1, -1)
 var last_mouse_vp: Vector2 = Vector2(-1.0, -1.0)
 var _last_hover_preview_key: String = ""
@@ -445,7 +451,7 @@ func _ready() -> void:
 	diorama_3d.set_enabled(diorama_3d_enabled)
 	if _should_auto_load_visual_settings():
 		load_visual_settings()
-	_start_new_run()
+	start_crucible_descent()
 	_show_title_screen()
 	_boot_init_done = true
 
@@ -543,7 +549,11 @@ func _process(delta: float) -> void:
 		cam.offset = cam_look_offset + shake_off
 		var focus_z_cap: float = GAMEPLAY_ZOOM_PRECISION_CAP if target_zoom <= GAMEPLAY_ZOOM_PRECISION_CAP + 0.001 else (GAMEPLAY_ZOOM_OTS + 0.09 if target_zoom < 2.90 else GAMEPLAY_ZOOM_MAX + 0.09)
 		var focus_z: float = clampf(target_zoom + realtime.focus_blend * 0.09, GAMEPLAY_ZOOM_MIN, focus_z_cap)
-		cam.zoom = cam.zoom.lerp(Vector2(focus_z, focus_z), minf(1.0, delta * (14.0 if ots_on_m else 9.5)))
+		var zoom_rate: float = 18.0 if reduced_motion_enabled else 6.5
+		var zoom_alpha: float = 1.0 - exp(-zoom_rate * clampf(delta, 0.0, 0.10))
+		cam.zoom = cam.zoom.lerp(Vector2(focus_z, focus_z), zoom_alpha)
+		if absf(cam.zoom.x - focus_z) < 0.0015:
+			cam.zoom = Vector2(focus_z, focus_z)
 	else:
 		cam_look_offset = cam_look_offset.lerp(m_rel, minf(1.0, delta * 6.0))
 		cam.offset = cam_look_offset + shake_off
@@ -970,30 +980,17 @@ func _unhandled_input(event: InputEvent) -> void:
 			skip_floor_intro_pan()
 			get_viewport().set_input_as_handled()
 		return
-	# Mouse Wheel Smooth Camera Zoom (Iso 1.12..1.96 -> OTS 2.65 -> 1st-Person 3.20)
-	if mb.button_index == MOUSE_BUTTON_WHEEL_UP:
-		if target_zoom >= GAMEPLAY_ZOOM_OTS - 0.05:
-			target_zoom = GAMEPLAY_ZOOM_FP
-			_last_action_zoom = GAMEPLAY_ZOOM_FP
-		elif target_zoom >= GAMEPLAY_ZOOM_PRECISION_CAP - 0.02:
-			target_zoom = GAMEPLAY_ZOOM_OTS
-			_last_action_zoom = GAMEPLAY_ZOOM_OTS
-		else:
-			target_zoom = minf(GAMEPLAY_ZOOM_PRECISION_CAP, target_zoom + 0.10)
-			_last_iso_zoom = target_zoom
-		_apply_camera_zoom()
-		return
-	elif mb.button_index == MOUSE_BUTTON_WHEEL_DOWN:
-		if target_zoom > 2.90:
-			target_zoom = GAMEPLAY_ZOOM_OTS
-			_last_action_zoom = GAMEPLAY_ZOOM_OTS
-		elif target_zoom > 2.20:
-			target_zoom = GAMEPLAY_ZOOM_PRECISION_CAP
-			_last_iso_zoom = GAMEPLAY_ZOOM_PRECISION_CAP
-		else:
-			target_zoom = maxf(GAMEPLAY_ZOOM_MIN, target_zoom - 0.10)
-			_last_iso_zoom = target_zoom
-		_apply_camera_zoom()
+	# Mouse Wheel Smooth 3-Level Camera Zoom (Isometric 1.48 <-> 3rd-Person OTS 2.65 <-> First-Person 3.20)
+	if mb.button_index == MOUSE_BUTTON_WHEEL_UP or mb.button_index == MOUSE_BUTTON_WHEEL_DOWN:
+		var z_dir: int = 1 if mb.button_index == MOUSE_BUTTON_WHEEL_UP else -1
+		var now_ms: int = Time.get_ticks_msec()
+		if z_dir == _last_zoom_wheel_dir and (now_ms - _last_zoom_wheel_ms) < ZOOM_WHEEL_DEBOUNCE_MS:
+			get_viewport().set_input_as_handled()
+			return
+		if _step_gameplay_zoom_level(z_dir):
+			_last_zoom_wheel_ms = now_ms
+			_last_zoom_wheel_dir = z_dir
+		get_viewport().set_input_as_handled()
 		return
 
 	# In Real-Time mode, compact HUD panels consume their own clicks via MOUSE_FILTER_STOP;
@@ -1758,7 +1755,10 @@ func _update_combo_preview(gp: Vector2i, ent: Dictionary) -> void:
 func _update_hover_inspector(gp: Vector2i, ent: Dictionary, surf: String) -> void: ui.update_hover_inspector(gp, ent, surf)
 func _get_all_heroes() -> Array: return DataDB.all_heroes
 
-func _start_new_run() -> void:
+func start_crucible_descent() -> void:
+	_start_new_run(CAMPAIGN_OPENING_MAP_SLUG)
+
+func _start_new_run(campaign_map_slug: String = "") -> void:
 	if ui != null:
 		ui.dismiss_modal_overlay()
 	elif modal_overlay != null:
@@ -1766,6 +1766,7 @@ func _start_new_run() -> void:
 	is_puzzle_mode = false
 	is_sandbox_mode = false
 	is_map_maker_mode = false
+	active_campaign_map_slug = campaign_map_slug.strip_edges()
 	active_difficulty = 1
 	if map_maker_ui != null:
 		map_maker_ui.set_visible_all(false)
@@ -1879,6 +1880,7 @@ func _start_puzzle_trial(trial_num: int = 1) -> void:
 	is_puzzle_mode = true
 	is_sandbox_mode = false
 	is_map_maker_mode = false
+	active_campaign_map_slug = ""
 	if sandbox_ui != null:
 		sandbox_ui.set_visible_all(false)
 	if map_maker_ui != null:
@@ -1978,6 +1980,7 @@ func start_sandbox_mode(hero_idx: int = -1) -> void:
 	is_puzzle_mode = false
 	is_sandbox_mode = true
 	is_map_maker_mode = false
+	active_campaign_map_slug = ""
 	if map_maker_ui != null:
 		map_maker_ui.set_visible_all(false)
 	for hc_s in hud_chrome_nodes:
@@ -2082,6 +2085,7 @@ func start_map_maker_mode(load_slug: String = "", start_in_playtest: bool = fals
 	is_puzzle_mode = false
 	is_sandbox_mode = false
 	is_map_maker_mode = true
+	active_campaign_map_slug = ""
 	realtime_mode = true
 	intro_pan_active = false
 	_pending_intro_pan = false
@@ -2488,39 +2492,51 @@ func get_zoom_precision_factor() -> float:
 func set_smart_zoom(on: bool) -> void:
 	smart_zoom_enabled = on
 
+func get_gameplay_zoom_level_index() -> int:
+	if target_zoom < 2.20:
+		return 0
+	if target_zoom < 2.90:
+		return 1
+	return 2
+
+func _step_gameplay_zoom_level(dir: int) -> bool:
+	var cur_idx: int = get_gameplay_zoom_level_index()
+	var next_idx: int = clampi(cur_idx + dir, 0, GAMEPLAY_ZOOM_PRESETS.size() - 1)
+	if next_idx == cur_idx:
+		return false
+	target_zoom = float(GAMEPLAY_ZOOM_PRESETS[next_idx])
+	if next_idx == 0:
+		_last_iso_zoom = GAMEPLAY_ZOOM_DEFAULT
+	else:
+		_last_action_zoom = target_zoom
+	_apply_camera_zoom()
+	return true
+
 func _cycle_gameplay_zoom_preset() -> void:
-	var mode_tag: String = ""
-	if target_zoom < 1.32:
-		target_zoom = float(GAMEPLAY_ZOOM_PRESETS[1])
-		_last_iso_zoom = target_zoom
-		mode_tag = "BALANCED"
-	elif target_zoom < 1.66:
-		target_zoom = float(GAMEPLAY_ZOOM_PRESETS[2])
-		_last_iso_zoom = target_zoom
-		mode_tag = "PRECISION"
-	elif target_zoom < 2.20:
-		target_zoom = float(GAMEPLAY_ZOOM_PRESETS[3])
+	var next_idx: int = (get_gameplay_zoom_level_index() + 1) % GAMEPLAY_ZOOM_PRESETS.size()
+	target_zoom = float(GAMEPLAY_ZOOM_PRESETS[next_idx])
+	var mode_tag: String = "ISOMETRIC"
+	if next_idx == 0:
+		_last_iso_zoom = GAMEPLAY_ZOOM_DEFAULT
+		mode_tag = "ISOMETRIC"
+	elif next_idx == 1:
 		_last_action_zoom = target_zoom
 		mode_tag = "3RD-PERSON OTS"
-	elif target_zoom < 2.90:
-		target_zoom = float(GAMEPLAY_ZOOM_PRESETS[4])
+	else:
 		_last_action_zoom = target_zoom
 		mode_tag = "FIRST-PERSON"
-	else:
-		target_zoom = float(GAMEPLAY_ZOOM_PRESETS[0])
-		_last_iso_zoom = target_zoom
-		mode_tag = "TACTICAL"
 	_apply_camera_zoom()
 	_log("🔍 Camera Zoom: %s %d%% (Mouse Wheel, Z, or V)" % [mode_tag, int(round(target_zoom * 100.0))])
 
 func _toggle_action_tactical_view() -> void:
 	if target_zoom > 2.20:
 		_last_action_zoom = target_zoom
-		target_zoom = clampf(_last_iso_zoom, GAMEPLAY_ZOOM_MIN, GAMEPLAY_ZOOM_PRECISION_CAP)
+		target_zoom = GAMEPLAY_ZOOM_DEFAULT
+		_last_iso_zoom = GAMEPLAY_ZOOM_DEFAULT
 	else:
-		_last_iso_zoom = target_zoom
+		_last_iso_zoom = GAMEPLAY_ZOOM_DEFAULT
 		target_zoom = clampf(_last_action_zoom, GAMEPLAY_ZOOM_OTS, GAMEPLAY_ZOOM_FP)
-	var mode_tag: String = "FIRST-PERSON" if target_zoom > 2.90 else ("OTS" if target_zoom > 2.20 else "TACTICAL")
+	var mode_tag: String = "FIRST-PERSON" if target_zoom > 2.90 else ("OTS" if target_zoom > 2.20 else "ISOMETRIC")
 	_apply_camera_zoom()
 	_log("🎥 Camera View: %s %d%% (V to toggle, Wheel/Z to step)" % [mode_tag, int(round(target_zoom * 100.0))])
 
@@ -2668,6 +2684,17 @@ func _descend_stairs() -> void:
 			_spawn_popup(stairs_pos, "⚠ EXIT CONTESTED — CLEAR OR SEAL OUT PURSUERS!", Color("#f43f5e"))
 			_log("⚠ Cannot unlatch descent hatch while hostile pursuers contest the exit room! Eliminate them, close a door/portcullis, or drop Smoke!")
 			return
+	if active_campaign_map_slug != "":
+		if sfx != null:
+			if sfx.has_method("set_boss_music"):
+				sfx.set_boss_music("")
+			sfx.play_stinger("floor_cleared", -2.0)
+		shake_strength = 4.5
+		_spawn_popup(stairs_pos, "🔓 OUTER CHARGING KILNS CLEARED!", Color("#fde047"))
+		_play_hero_voice("descend_floor", "The Outer Kilns are breached. Deeper shafts wait below.")
+		_log("🔓 Outer Charging Kilns Cleared! Deeper strata of the Great Crucible lie sealed ahead.")
+		_show_chronicle_modal(true)
+		return
 	if has_crown:
 		if depth <= 1:
 			_play_hero_voice("crown_escape", "We escaped the Crucible with the Crown!")
@@ -2759,6 +2786,7 @@ func _generate_and_build_floor() -> void:
 	accident_challenges.clear()
 	crucible_condition = {}
 	current_diorama_title = ""
+	diorama_id = ""
 	doors.clear()
 	elevation.clear()
 	ramps.clear()
@@ -2851,7 +2879,27 @@ func _generate_and_build_floor() -> void:
 	entities.clear()
 	stairs_node = null
 
-	current_biome = BiomeSystem.get_biome_for_depth(depth)
+	var gen: Dictionary = {}
+	var biome_depth_use: int = depth
+	if is_map_maker_mode and map_maker != null:
+		gen = map_maker.get_active_floor_gen()
+	elif is_sandbox_mode:
+		gen = SandboxArenaScript.generate_arena()
+	elif is_puzzle_mode:
+		gen = PuzzleTrials.generate_trial(current_trial_num)
+	elif active_campaign_map_slug != "":
+		var camp_doc: Dictionary = MapSchemaScript.load_map_json(active_campaign_map_slug)
+		if camp_doc.is_empty():
+			camp_doc = MapSchemaScript.build_grand_foundry_doc()
+		gen = MapSchemaScript.compile_to_floor_gen(camp_doc, active_difficulty, rng)
+		biome_depth_use = clampi(int(gen.get("biome_depth", 13)), 1, 18)
+		var clean_ctitle: String = str(camp_doc.get("title", "")).strip_edges()
+		if clean_ctitle != "":
+			gen["diorama_title"] = clean_ctitle
+	else:
+		gen = DioramaLib.generate_diorama_floor(depth, rng) if use_handcrafted_dioramas else DungeonGen.generate_floor(depth, rng)
+
+	current_biome = BiomeSystem.get_biome_for_depth(biome_depth_use)
 	if sfx != null:
 		if sfx.has_method("set_boss_music"):
 			sfx.set_boss_music("")
@@ -2901,7 +2949,6 @@ func _generate_and_build_floor() -> void:
 		vig_mat.set_shader_parameter("dof_strength", 0.35 if dof_enabled else 0.0)
 	wet_boot_steps = 0
 
-	var gen: Dictionary = map_maker.get_active_floor_gen() if (is_map_maker_mode and map_maker != null) else (SandboxArenaScript.generate_arena() if is_sandbox_mode else (PuzzleTrials.generate_trial(current_trial_num) if is_puzzle_mode else (DioramaLib.generate_diorama_floor(depth, rng) if use_handcrafted_dioramas else DungeonGen.generate_floor(depth, rng))))
 	map_w = int(gen["map_w"])
 	map_h = int(gen["map_h"])
 	walls = gen["walls"]
@@ -2912,6 +2959,7 @@ func _generate_and_build_floor() -> void:
 	accident_challenges = gen.get("accident_challenges", [])
 	crucible_condition = (gen.get("crucible_condition", {}) as Dictionary).duplicate(true)
 	current_diorama_title = str(gen.get("diorama_title", ""))
+	diorama_id = str(gen.get("diorama_id", active_campaign_map_slug))
 	doors = gen.get("doors", {})
 	elevation = gen.get("elevation", {})
 	ramps = gen.get("ramps", {})
@@ -2926,7 +2974,7 @@ func _generate_and_build_floor() -> void:
 	# Per-diorama abyssal vista tint override applies ONLY inside Chapter 1 (e.g., Depth 2 Molten Foundry vs Depth 1/3 Aqueduct rivers);
 	# Chapter II+ (Ember Crypts, Flooded Cisterns, Mirror Catacombs, Obsidian Foundry, Throne Sanctum) always honor their BiomeSystem palettes!
 	var cur_chapter: int = int(current_biome.get("chapter", 1))
-	var allow_abyss_ov: bool = (cur_chapter == 1 or is_map_maker_mode) and gen.has("abyss_glow_override")
+	var allow_abyss_ov: bool = (cur_chapter == 1 or is_map_maker_mode or active_campaign_map_slug != "") and gen.has("abyss_glow_override")
 	current_abyss_glow = gen["abyss_glow_override"] if allow_abyss_ov else null
 	if chasm_mat != null and allow_abyss_ov:
 		var ov_glow: Color = gen["abyss_glow_override"]
@@ -5085,6 +5133,8 @@ func _collapse_pillar(pillar: Dictionary, collapse_dir: Vector2i = Vector2i(0, 1
 func _collapse_weak_ledge(p: Vector2i) -> void: arch.collapse_weak_ledge(p)
 func _rebuild_local_cliffs(center: Vector2i, old_el: int, new_el: int) -> void: arch.rebuild_local_cliffs(center, old_el, new_el)
 func is_foundry_chapter() -> bool:
+	if int(current_biome.get("chapter", 0)) >= 5:
+		return true
 	return (int(floor(float(maxi(1, depth) - 1) / 3.0)) + 1) >= 5
 
 func is_foundry_metal_plate_at(p: Vector2i) -> bool:
@@ -8880,6 +8930,7 @@ func _save_current_run(silent: bool) -> void:
 			})
 	var payload := {
 		"selected_hero_idx": selected_hero_idx,
+		"campaign_map_slug": active_campaign_map_slug,
 		"depth": depth,
 		"turn_num": turn_num,
 		"xp_total": xp_total,
@@ -8919,6 +8970,12 @@ func _load_saved_run() -> void:
 	selected_hero_idx = clampi(int(data.get("selected_hero_idx", 0)), 0, maxi(0, DataDB.all_heroes.size() - 1))
 	if DataDB.all_heroes.size() > 0:
 		hero_data = DataDB.all_heroes[clampi(selected_hero_idx, 0, DataDB.all_heroes.size() - 1)]
+	is_puzzle_mode = false
+	is_sandbox_mode = false
+	is_map_maker_mode = false
+	active_campaign_map_slug = str(data.get("campaign_map_slug", CAMPAIGN_OPENING_MAP_SLUG)).strip_edges()
+	if active_campaign_map_slug == "":
+		active_campaign_map_slug = CAMPAIGN_OPENING_MAP_SLUG
 	depth = int(data.get("depth", 1))
 	turn_num = int(data.get("turn_num", 1))
 	xp_total = int(data.get("xp_total", 0))

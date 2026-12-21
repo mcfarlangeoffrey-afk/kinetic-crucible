@@ -351,6 +351,14 @@ var _wl_oil_coat_tgt: float = 0.0
 var _wl_oil_coat: float = 0.0
 var _wl_gas_haze_tgt: float = 0.0
 var _wl_gas_haze: float = 0.0
+var _wl_steam_haze_tgt: float = 0.0
+var _wl_steam_haze: float = 0.0
+var _wl_dread_level_tgt: float = 0.0
+var _wl_dread_level: float = 0.0
+var _wl_overhead_threat_tgt: float = 0.0
+var _wl_overhead_threat: float = 0.0
+var _wl_guard_brace_tgt: float = 0.0
+var _wl_guard_brace: float = 0.0
 var _wl_hero_readiness_tgt: float = 0.0
 var _wl_hero_readiness: float = 0.0
 var _wl_vesper_reagent: String = ""
@@ -555,7 +563,7 @@ func _ensure_viewport_rig() -> void:
 		env.sky = sky
 		env.ambient_light_source = Environment.AMBIENT_SOURCE_SKY
 		env.ambient_light_sky_contribution = 0.64 if viewport_resolution <= 400 else 0.56
-		env.ambient_light_energy = 0.27 if viewport_resolution <= 400 else 0.18
+		env.ambient_light_energy = 0.20 if viewport_resolution <= 400 else 0.18
 		env.reflected_light_source = Environment.REFLECTION_SOURCE_SKY
 		_hdri_bound = true
 	if viewport_resolution > 400:
@@ -650,13 +658,13 @@ func _ensure_viewport_rig() -> void:
 	_key_light = DirectionalLight3D.new()
 	_key_light.light_color = Color(1.0, 0.955, 0.90)
 	_key_light.light_energy = 1.54
-	_key_light.light_angular_distance = 0.0 if viewport_resolution <= 400 else 0.85
+	_key_light.light_angular_distance = 0.45 if viewport_resolution <= 400 else 0.85
 	_key_light.shadow_enabled = true
 	_key_light.directional_shadow_mode = DirectionalLight3D.SHADOW_ORTHOGONAL
 	_key_light.directional_shadow_max_distance = 1.25
 	_key_light.shadow_bias = 0.0016
 	_key_light.shadow_normal_bias = 0.34
-	_key_light.shadow_blur = 2.4 if viewport_resolution <= 400 else 5.4
+	_key_light.shadow_blur = 3.0 if viewport_resolution <= 400 else 5.4
 	_world_root.add_child(_key_light)
 	_key_light.look_at_from_position(Vector3(0.76, 0.54, 0.78), Vector3(0.0, 0.0, 0.0), Vector3.UP)
 
@@ -745,7 +753,7 @@ func _apply_backdrop_palette(bkey: String) -> void:
 		_backdrop_mat.set_shader_parameter("bg_center_col", pal["center"])
 		_backdrop_mat.set_shader_parameter("bg_accent_col", pal["accent"])
 	# v8 True 3.5:1 Rembrandt Chiaroscuro 4-Point Cinema Rigs across ALL 4 heroes (Nyx v8 100% untouched!)
-	var hud_sblur: float = 2.4 if viewport_resolution <= 400 else 3.8
+	var hud_sblur: float = 3.0 if viewport_resolution <= 400 else 3.8
 	if bkey == "nyx":
 		if _key_light != null:
 			_key_light.light_color = Color(1.0, 0.930, 0.845)
@@ -1104,7 +1112,7 @@ func _upgrade_bust_materials() -> void:
 				sm.set_shader_parameter("u_sss_scale", float(skin_tune["sss_scale"]) if is_v8_cinema else 0.72)
 				sm.set_shader_parameter("u_sebum_scale", float(skin_tune.get("sebum", 0.68)) if is_v8_cinema else 0.35)
 				sm.set_shader_parameter("u_color_zone_strength", float(skin_tune.get("color_zone", 0.72)) if is_v8_cinema else 0.0)
-				sm.set_shader_parameter("u_rest_wrinkle", float(skin_tune.get("rest_wrinkle", 0.0)) if (is_v8_cinema and viewport_resolution > 400) else 0.0)
+				sm.set_shader_parameter("u_rest_wrinkle", float(skin_tune.get("rest_wrinkle", 0.0)) * (0.75 if viewport_resolution <= 400 else 1.0) if is_v8_cinema else 0.0)
 				sm.set_shader_parameter("u_freckle_strength", float(skin_tune.get("freckle", 0.0)) if is_v8_cinema else 0.0)
 				sm.set_shader_parameter("u_wrinkle_strength", float(skin_tune["wrinkle"]) if is_v8_cinema else float(WRINKLE_STRENGTH_BY_HERO.get(current_bust_key, 0.55)))
 				sm.set_shader_parameter("u_lipid_coat", float(skin_tune.get("lipid_coat", 0.08)))
@@ -1486,8 +1494,8 @@ func _frame_camera_for_hero(bkey: String) -> void:
 			cam_pos = Vector3(0.016, 0.016, 0.90)
 			look_tgt = Vector3(0.003, -0.002, 0.0)
 		"torvald":
-			cam_pos = Vector3(0.016, 0.012, 1.00)
-			look_tgt = Vector3(0.003, -0.008, 0.0)
+			cam_pos = Vector3(0.015, 0.013, 0.935)
+			look_tgt = Vector3(0.002, -0.004, 0.0)
 	_camera.set_meta("base_pos", cam_pos)
 	_camera.set_meta("base_tgt", look_tgt)
 	_camera.look_at_from_position(cam_pos, look_tgt, Vector3.UP)
@@ -1542,6 +1550,14 @@ func trigger_expression(kind: String, intensity: float = 1.0, dir_x: float = 0.0
 			_blink_phase = 0.0
 			_blink_double = true
 			_head_jolt_pitch = -0.09 * intensity
+		"DREAD":
+			dur = 0.85
+			_exertion_level = minf(1.0, _exertion_level + 0.32 * intensity)
+			_head_jolt_pitch = -0.07 * intensity
+		"GUARD_BRACE":
+			dur = 0.38
+			_exertion_level = minf(1.0, _exertion_level + 0.20 * intensity)
+			_head_jolt_pitch = 0.05 * intensity
 	var cur_prio: int = _expr_priority(_expr_kind) if _expr_timer > 0.05 else 0
 	var new_prio: int = _expr_priority(k)
 	if new_prio >= cur_prio or _expr_timer < 0.12:
@@ -1555,11 +1571,11 @@ func trigger_expression(kind: String, intensity: float = 1.0, dir_x: float = 0.0
 func _expr_priority(k: String) -> int:
 	match k:
 		"HEAVY_HIT", "HIT_WINCE": return 6
-		"HIT": return 5
+		"HIT", "DREAD": return 5
 		"APEX": return 4
 		"HEAVY_ATTACK", "BATTLE_ROAR", "GRAZE": return 3
 		"SMIRK", "COMBO", "CRIT", "PARRY": return 3
-		"ATTACK", "FLINCH": return 2
+		"ATTACK", "FLINCH", "GUARD_BRACE": return 2
 	return 1
 
 
@@ -1611,6 +1627,10 @@ func _reset_diegetic_state(clear_cur: bool = false) -> void:
 	_wl_danger_amt_tgt = 0.0
 	_wl_oil_coat_tgt = 0.0
 	_wl_gas_haze_tgt = 0.0
+	_wl_steam_haze_tgt = 0.0
+	_wl_dread_level_tgt = 0.0
+	_wl_overhead_threat_tgt = 0.0
+	_wl_guard_brace_tgt = 0.0
 	_wl_hero_readiness_tgt = 0.0
 	_wl_vesper_reagent = ""
 	if clear_cur:
@@ -1620,6 +1640,10 @@ func _reset_diegetic_state(clear_cur: bool = false) -> void:
 		_wl_danger_amt = 0.0
 		_wl_oil_coat = 0.0
 		_wl_gas_haze = 0.0
+		_wl_steam_haze = 0.0
+		_wl_dread_level = 0.0
+		_wl_overhead_threat = 0.0
+		_wl_guard_brace = 0.0
 		_wl_hero_readiness = 0.0
 		_reset_vesper_lens_defaults()
 
@@ -1701,6 +1725,10 @@ func set_world_lighting(data: Dictionary) -> void:
 	_wl_danger_amt_tgt = clampf(float(data.get("danger_amt", 0.0)), 0.0, 1.0)
 	_wl_oil_coat_tgt = clampf(float(data.get("oil_coat", 0.0)), 0.0, 1.0)
 	_wl_gas_haze_tgt = clampf(float(data.get("gas_haze", 0.0)), 0.0, 1.0)
+	_wl_steam_haze_tgt = clampf(float(data.get("steam_haze", 0.0)), 0.0, 1.0)
+	_wl_dread_level_tgt = clampf(float(data.get("dread_level", 0.0)), 0.0, 1.0)
+	_wl_overhead_threat_tgt = clampf(float(data.get("overhead_threat", 0.0)), 0.0, 1.0)
+	_wl_guard_brace_tgt = clampf(float(data.get("guard_brace", 0.0)), 0.0, 1.0)
 	_wl_hero_readiness_tgt = clampf(float(data.get("hero_readiness", 0.0)), 0.0, 1.0)
 	_wl_vesper_reagent = str(data.get("vesper_reagent", "")).to_upper()
 
@@ -1729,7 +1757,7 @@ func get_rim_light() -> DirectionalLight3D:
 
 func glance_toward(dir_x: float, dir_y: float = 0.0, duration: float = 0.42) -> void:
 	_threat_glance_yaw = clampf(dir_x * 0.30, -0.32, 0.32)
-	_threat_glance_pitch = clampf(dir_y * 0.18, -0.20, 0.20)
+	_threat_glance_pitch = clampf(dir_y * 0.26, -0.20, 0.28)
 	_threat_glance_timer = maxf(_threat_glance_timer, clampf(duration, 0.15, 1.2))
 
 
@@ -1813,6 +1841,10 @@ func get_diegetic_state() -> Dictionary:
 		"danger_amt": _wl_danger_amt,
 		"oil_coat": _wl_oil_coat,
 		"gas_haze": _wl_gas_haze,
+		"steam_haze": _wl_steam_haze,
+		"dread_level": _wl_dread_level,
+		"overhead_threat": _wl_overhead_threat,
+		"guard_brace": _wl_guard_brace,
 		"hero_readiness": _wl_hero_readiness,
 		"vesper_reagent": _wl_vesper_reagent,
 		"breath_hz": _cur_breath_hz,
@@ -1886,6 +1918,10 @@ func _process(delta: float) -> void:
 		_wl_danger_amt = lerpf(_wl_danger_amt, _wl_danger_amt_tgt, clampf(dt * 12.0, 0.0, 1.0))
 		_wl_oil_coat = lerpf(_wl_oil_coat, _wl_oil_coat_tgt, clampf(dt * 8.0, 0.0, 1.0))
 		_wl_gas_haze = lerpf(_wl_gas_haze, _wl_gas_haze_tgt, clampf(dt * 10.0, 0.0, 1.0))
+		_wl_steam_haze = lerpf(_wl_steam_haze, _wl_steam_haze_tgt, clampf(dt * 7.5, 0.0, 1.0))
+		_wl_dread_level = lerpf(_wl_dread_level, _wl_dread_level_tgt, clampf(dt * 9.0, 0.0, 1.0))
+		_wl_overhead_threat = lerpf(_wl_overhead_threat, _wl_overhead_threat_tgt, clampf(dt * 11.0, 0.0, 1.0))
+		_wl_guard_brace = lerpf(_wl_guard_brace, _wl_guard_brace_tgt, clampf(dt * 14.0, 0.0, 1.0))
 		_wl_hero_readiness = lerpf(_wl_hero_readiness, _wl_hero_readiness_tgt, clampf(dt * 9.0, 0.0, 1.0))
 		var pan_tgt: float = clampf((absf(_wl_yaw_vel) - 1.2) / 7.5, 0.0, 1.0) * _world_light_blend
 		_pan_blur_cur = lerpf(_pan_blur_cur, pan_tgt, clampf(dt * 18.0, 0.0, 1.0))
@@ -1907,6 +1943,10 @@ func _process(delta: float) -> void:
 		_wl_danger_amt = lerpf(_wl_danger_amt, 0.0, dieg_off_a)
 		_wl_oil_coat = lerpf(_wl_oil_coat, 0.0, dieg_off_a)
 		_wl_gas_haze = lerpf(_wl_gas_haze, 0.0, dieg_off_a)
+		_wl_steam_haze = lerpf(_wl_steam_haze, 0.0, dieg_off_a)
+		_wl_dread_level = lerpf(_wl_dread_level, 0.0, dieg_off_a)
+		_wl_overhead_threat = lerpf(_wl_overhead_threat, 0.0, dieg_off_a)
+		_wl_guard_brace = lerpf(_wl_guard_brace, 0.0, dieg_off_a)
 		_wl_hero_readiness = lerpf(_wl_hero_readiness, 0.0, dieg_off_a)
 		_pan_blur_cur = lerpf(_pan_blur_cur, 0.0, clampf(dt * 14.0, 0.0, 1.0))
 		_dash_zoom_cur = lerpf(_dash_zoom_cur, 0.0, clampf(dt * 10.0, 0.0, 1.0))
@@ -1951,9 +1991,12 @@ func _process(delta: float) -> void:
 			_expr_kind = "CALM"
 			_expr_intensity = 0.0
 
-	# Live 65 -> 150 BPM Cardiac Pulse (arterial chest/neck throb + combo intensity!)
+	# Live 65 -> 150 BPM Cardiac Pulse (arterial chest/neck throb + combo intensity + Stalker dread!)
+	var dread_phys: float = clampf(_wl_dread_level * _world_light_blend, 0.0, 1.0)
+	var overhead_phys: float = clampf(_wl_overhead_threat * _world_light_blend, 0.0, 1.0)
+	var guard_phys: float = clampf(_wl_guard_brace * _world_light_blend, 0.0, 1.0)
 	var wounded_w: float = clampf((0.38 - _vitality_ratio) / 0.30, 0.0, 1.0)
-	var bpm: float = lerpf(65.0, 150.0, clampf(_exertion_level * 0.60 + _combat_intensity * 0.38 + wounded_w * 0.72, 0.0, 1.0))
+	var bpm: float = lerpf(65.0, 150.0, clampf(_exertion_level * 0.60 + _combat_intensity * 0.38 + wounded_w * 0.72, 0.0, 1.0)) + dread_phys * 35.0
 	_heartbeat_phase = fmod(_heartbeat_phase + dt * (bpm / 60.0), 1.0)
 	var hb_pulse: float = exp(-pow((_heartbeat_phase - 0.12) / 0.055, 2.0)) + 0.45 * exp(-pow((_heartbeat_phase - 0.28) / 0.050, 2.0))
 
@@ -1966,7 +2009,9 @@ func _process(delta: float) -> void:
 		_saccade_pitch = randf_range(-0.07, 0.07)
 
 	var tgt_eye_yaw: float = clampf(_aim_yaw_target * 0.24 + _saccade_yaw, -0.32, 0.32)
-	var tgt_eye_pitch: float = clampf(_aim_pitch_target * 0.16 + _saccade_pitch, -0.22, 0.22)
+	var tgt_eye_pitch: float = clampf(_aim_pitch_target * 0.16 + _saccade_pitch, -0.22, 0.26)
+	if overhead_phys > 0.05:
+		tgt_eye_pitch = maxf(tgt_eye_pitch, overhead_phys * 0.24)
 	if _threat_glance_timer > 0.0:
 		_threat_glance_timer = maxf(0.0, _threat_glance_timer - dt)
 		tgt_eye_yaw = _threat_glance_yaw
@@ -2007,14 +2052,17 @@ func _process(delta: float) -> void:
 	var move_mag_h: float = sqrt(_wl_fwd_speed * _wl_fwd_speed + _wl_lat_speed * _wl_lat_speed) if _world_light_blend > 0.05 else 0.0
 	var sprint_w: float = clampf((move_mag_h - 2.5) / 1.5, 0.0, 1.0)
 	var wounded_breath_w: float = clampf((0.35 - _vitality_ratio) / 0.12, 0.0, 1.0)
-	var tgt_breath_hz: float = maxf(lerpf(0.30, 0.54, sprint_w), lerpf(0.30, 0.78, wounded_breath_w))
+	var tgt_breath_hz: float = maxf(lerpf(0.30, 0.54, sprint_w), lerpf(0.30, 0.78, wounded_breath_w)) + dread_phys * 0.32
 	_cur_breath_hz = lerpf(_cur_breath_hz, tgt_breath_hz, clampf(dt * 4.5, 0.0, 1.0))
 	_breath_phase = fmod(_breath_phase + dt * _cur_breath_hz, 1.0)
 	var breath_wave: float = sin(_breath_phase * TAU)
 	var breath_in: float = maxf(0.0, breath_wave)
 
 	var tgt_head_yaw: float = _aim_yaw_target * 0.16 + sin(_time * 0.65) * 0.025
-	var tgt_head_pitch: float = _aim_pitch_target * 0.09 + breath_wave * 0.016 - wounded_w * 0.06 + _drop_pitch_cur
+	var ov_head_tilt: float = -overhead_phys * 0.075
+	if _threat_glance_timer > 0.0 and _threat_glance_pitch > 0.08:
+		ov_head_tilt = minf(ov_head_tilt, -clampf(_threat_glance_pitch * 0.28, 0.0, 0.075))
+	var tgt_head_pitch: float = _aim_pitch_target * 0.09 + breath_wave * 0.016 - wounded_w * 0.06 + ov_head_tilt + guard_phys * 0.045 + _drop_pitch_cur
 	var tgt_head_roll: float = sin(_time * 0.48) * 0.022 - _aim_yaw_target * 0.04 + clampf(_wl_yaw_vel * 0.010, -0.055, 0.055) * _world_light_blend
 	if _expr_kind in ["COMBO", "CRIT", "PARRY", "GRAZE"]:
 		tgt_head_pitch += 0.040
@@ -2170,6 +2218,25 @@ func _process(delta: float) -> void:
 			_tgt_facs["squint_l"] += 0.34 * gas_f
 			_tgt_facs["squint_r"] += 0.34 * gas_f
 			_tgt_facs["nostril_flare"] += 0.28 * gas_f
+		if _wl_steam_haze > 0.02:
+			var steam_f: float = clampf(_wl_steam_haze * _world_light_blend, 0.0, 1.0)
+			_tgt_facs["squint_l"] += 0.24 * steam_f
+			_tgt_facs["squint_r"] += 0.24 * steam_f
+		if dread_phys > 0.02:
+			_tgt_facs["eye_wide_l"] += 0.46 * dread_phys
+			_tgt_facs["eye_wide_r"] += 0.46 * dread_phys
+			_tgt_facs["brow_inner_up_l"] += 0.54 * dread_phys
+			_tgt_facs["brow_inner_up_r"] += 0.54 * dread_phys
+			_tgt_facs["jaw_open"] += 0.14 * dread_phys
+			_tgt_facs["nostril_flare"] += 0.30 * dread_phys
+			_tgt_facs["neck_strain"] += 0.24 * dread_phys
+		if guard_phys > 0.02:
+			_tgt_facs["brow_down_l"] += 0.48 * guard_phys
+			_tgt_facs["brow_down_r"] += 0.48 * guard_phys
+			_tgt_facs["lip_compress"] += 0.46 * guard_phys
+			_tgt_facs["squint_l"] += 0.22 * guard_phys
+			_tgt_facs["squint_r"] += 0.22 * guard_phys
+			_tgt_facs["neck_strain"] += 0.32 * guard_phys
 		if _wl_hero_readiness > 0.05:
 			var rd_f: float = clampf(_wl_hero_readiness * _world_light_blend, 0.0, 1.0)
 			if current_bust_key == "torvald":
@@ -2219,7 +2286,7 @@ func _process(delta: float) -> void:
 	_apply_shader_uniforms(hb_pulse, breath_wave)
 
 	# 5) Smart 30Hz Calm / Lockstep 60Hz Moving, Turning, Rack-Focus & Active-Combat SubViewport Render Throttle (ZERO backdrop delay!)
-	var is_active: bool = (_live_world_fast_60hz or _expr_timer > 0.01 or _blink_phase >= 0.0 or _slow_mo_amount > 0.05 or _fire_glow > 0.15 or _hair_gust > 0.08 or _threat_glance_timer > 0.01 or _spell_flash_energy > 0.01 or _anticipation > 0.01 or absf(_wl_yaw_vel) > 0.05 or _wl_dash_ratio > 0.05 or _pan_blur_cur > 0.01 or _wl_rack_focus > 0.05 or _wl_danger_amt > 0.05 or (_world_light_blend > 0.05 and _wl_fire_amt > 0.12))
+	var is_active: bool = (_live_world_fast_60hz or _expr_timer > 0.01 or _blink_phase >= 0.0 or _slow_mo_amount > 0.05 or _fire_glow > 0.15 or _hair_gust > 0.08 or _threat_glance_timer > 0.01 or _spell_flash_energy > 0.01 or _anticipation > 0.01 or absf(_wl_yaw_vel) > 0.05 or _wl_dash_ratio > 0.05 or _pan_blur_cur > 0.01 or _wl_rack_focus > 0.05 or _wl_danger_amt > 0.05 or _wl_dread_level > 0.05 or _wl_overhead_threat > 0.05 or _wl_steam_haze > 0.05 or _wl_guard_brace > 0.05 or (_world_light_blend > 0.05 and _wl_fire_amt > 0.12))
 	var target_step: float = (1.0 / 60.0) if is_active else (1.0 / 30.0)
 	_render_accum += dt
 	if (_live_world_sync_dirty or _render_accum >= target_step) and _viewport != null:
@@ -2410,6 +2477,22 @@ func _apply_combat_expression_targets(kind: String, w: float) -> void:
 			_tgt_facs["brow_down_l"] += 0.48 * w
 			_tgt_facs["brow_down_r"] += 0.48 * w
 			_tgt_facs["lip_compress"] += 0.42 * w
+		"DREAD":
+			_tgt_facs["eye_wide_l"] += 0.68 * w
+			_tgt_facs["eye_wide_r"] += 0.68 * w
+			_tgt_facs["brow_inner_up_l"] += 0.74 * w
+			_tgt_facs["brow_inner_up_r"] += 0.74 * w
+			_tgt_facs["jaw_open"] += 0.22 * w
+			_tgt_facs["nostril_flare"] += 0.48 * w
+			_tgt_facs["neck_strain"] += 0.34 * w
+			_tgt_facs["frown"] += 0.28 * w
+		"GUARD_BRACE":
+			_tgt_facs["brow_down_l"] += 0.62 * w
+			_tgt_facs["brow_down_r"] += 0.62 * w
+			_tgt_facs["lip_compress"] += 0.56 * w
+			_tgt_facs["squint_l"] += 0.26 * w
+			_tgt_facs["squint_r"] += 0.26 * w
+			_tgt_facs["neck_strain"] += 0.42 * w
 
 
 func _set_bone_world_euler(bone_idx: int, world_euler: Vector3) -> void:
@@ -2434,7 +2517,7 @@ func _apply_skeleton_pose(breath_wave: float, wounded_w: float, hb_pulse: float 
 	# Exact Binocular Lens-Lock Gaze Convergence across ALL 4 v8 heroes (centers both irises dead-on the 105mm portrait lens!)
 	var gaze_comp: float = 0.64
 	var eye_rel_yaw: float = clampf(_eye_yaw - hy * 0.52 - deg_to_rad(float(HERO_BASE_YAW_DEG.get(current_bust_key, 12.5))) * gaze_comp, -0.26, 0.26)
-	var eye_rel_pitch: float = clampf(_eye_pitch - hp * 0.40 + 0.012, -0.11, 0.11)
+	var eye_rel_pitch: float = clampf(_eye_pitch - hp * 0.40 + 0.012, -0.11, 0.24)
 	var vergence: float = 0.004
 	_set_bone_world_euler(_bone_eye_l, Vector3(-eye_rel_pitch, eye_rel_yaw - vergence, 0.0))
 	_set_bone_world_euler(_bone_eye_r, Vector3(-eye_rel_pitch, eye_rel_yaw + vergence, 0.0))
@@ -2476,6 +2559,10 @@ func _apply_shader_uniforms(hb_pulse: float = 0.0, breath_wave: float = 0.0) -> 
 	var dg_w: float = clampf(_wl_danger_amt * wb, 0.0, 1.0)
 	var oil_w: float = clampf(_wl_oil_coat * wb, 0.0, 1.0)
 	var gas_w: float = clampf(_wl_gas_haze * wb, 0.0, 1.0)
+	var steam_w: float = clampf(_wl_steam_haze * wb, 0.0, 1.0)
+	var dread_w: float = clampf(_wl_dread_level * wb, 0.0, 1.0)
+	var eff_pallor: float = maxf(wounded_w, dread_w * 0.42)
+	var eff_wet_skin: float = maxf(_wet_level, steam_w * 0.68)
 	var eff_bounce := Color(_wl_bounce_col.r * wb, _wl_bounce_col.g * wb, _wl_bounce_col.b * wb, 1.0)
 	if current_bust_key == "torvald" and _wl_hero_readiness > 0.05 and wb > 0.01:
 		var forge_b: float = _wl_hero_readiness * wb
@@ -2522,11 +2609,11 @@ func _apply_shader_uniforms(hb_pulse: float = 0.0, breath_wave: float = 0.0) -> 
 		fm.set_shader_parameter("u_blink_l", bl_l)
 		fm.set_shader_parameter("u_blink_r", bl_r)
 		fm.set_shader_parameter("u_flush", flush_v)
-		fm.set_shader_parameter("u_pallor", wounded_w)
+		fm.set_shader_parameter("u_pallor", eff_pallor)
 		fm.set_shader_parameter("u_sweat", sweat_v)
 		fm.set_shader_parameter("u_fire_glow", eff_face_fire)
 		fm.set_shader_parameter("u_soot_level", _soot_level)
-		fm.set_shader_parameter("u_wet_level", _wet_level)
+		fm.set_shader_parameter("u_wet_level", eff_wet_skin)
 		fm.set_shader_parameter("u_chronos_glow", _chronos_glow)
 		fm.set_shader_parameter("u_world_bounce_col", eff_bounce)
 		fm.set_shader_parameter("u_spell_flash_col", eff_sf)
@@ -2534,6 +2621,7 @@ func _apply_shader_uniforms(hb_pulse: float = 0.0, breath_wave: float = 0.0) -> 
 		fm.set_shader_parameter("u_key_dir_world", key_dir_w)
 		fm.set_shader_parameter("u_rim_dir_world", rim_dir_w)
 		fm.set_shader_parameter("u_oil_coat", oil_w)
+		fm.set_shader_parameter("u_steam_haze", steam_w)
 		fm.set_shader_parameter("u_stealth_conceal", st_w)
 
 	var pupil_d: float = clampf(-_fire_glow * 0.36 + _chronos_glow * 0.38 + _exertion_level * 0.16 + st_w * 0.16, -0.40, 0.48)
@@ -2602,6 +2690,7 @@ func _apply_shader_uniforms(hb_pulse: float = 0.0, breath_wave: float = 0.0) -> 
 		_backdrop_mat.set_shader_parameter("u_pan_blur", _pan_blur_cur)
 		_backdrop_mat.set_shader_parameter("u_rack_focus", rf_w)
 		_backdrop_mat.set_shader_parameter("u_gas_haze", gas_w)
+		_backdrop_mat.set_shader_parameter("u_steam_haze", steam_w)
 		_backdrop_mat.set_shader_parameter("u_stealth_conceal", st_w)
 
 	if _fore_motes_mat != null:
@@ -2646,6 +2735,7 @@ func _update_dynamic_camera_and_lights(wounded_w: float) -> void:
 
 	var wb: float = clampf(_world_light_blend, 0.0, 1.0)
 	var st_w: float = clampf(_wl_stealth_conceal * wb, 0.0, 1.0)
+	var dread_w: float = clampf(_wl_dread_level * wb, 0.0, 1.0)
 	var wf: float = clampf(_wl_fire_amt, 0.0, 1.0) * wb
 	var fdir: Vector3 = _wl_fire_dir.normalized() if _wl_fire_dir.length_squared() > 0.0001 else Vector3(-0.7, 0.18, 0.45).normalized()
 	var kdir: Vector3 = _wl_key_dir.normalized() if _wl_key_dir.length_squared() > 0.0001 else Vector3(0.55, 0.72, 0.42).normalized()
@@ -2662,7 +2752,7 @@ func _update_dynamic_camera_and_lights(wounded_w: float) -> void:
 	var side_w: float = clampf(absf(fdir.x) * (1.0 - absf(fdir.z) * 0.55), 0.0, 1.0)
 
 	if _env_node != null and _env_node.environment != null:
-		var base_amb_e: float = (0.27 if viewport_resolution <= 400 else 0.18) if _hdri_bound else 0.16
+		var base_amb_e: float = (0.20 if viewport_resolution <= 400 else 0.18) if _hdri_bound else 0.16
 		_env_node.environment.ambient_light_energy = base_amb_e * clampf(dim_eff, 0.52, 1.15)
 
 	if _rim_light != null:
@@ -2714,12 +2804,15 @@ func _update_dynamic_camera_and_lights(wounded_w: float) -> void:
 		rim_c = rim_c.lerp(fire_col, clampf(eff_fire_r * 0.92, 0.0, 1.0))
 		rim_c = rim_c.lerp(chronos_col, clampf(_chronos_glow * 0.90, 0.0, 1.0))
 		if st_w > 0.01:
-			rim_c = rim_c.lerp(Color(0.36, 0.64, 1.0), st_w * 0.74)
-		var flick: float = 1.0 + sin(_time * 18.5) * 0.14 * eff_fire_r + cos(_time * 27.3) * 0.05 * rim_fire_w
+			rim_c = rim_c.lerp(Color(0.36, 0.64, 1.0), st_w * 0.78)
+		if dread_w > 0.01:
+			rim_c = rim_c.lerp(Color(0.86, 0.36, 0.22), dread_w * 0.42)
+		var dread_trem: float = 1.0 + sin(_time * 21.0) * 0.08 * dread_w
+		var flick: float = (1.0 + sin(_time * 18.5) * 0.14 * eff_fire_r + cos(_time * 27.3) * 0.05 * rim_fire_w) * dread_trem
 		var back_boost: float = wf * (back_w * 1.48 + side_w * 0.52)
 		var front_rim_ease: float = 1.0 - wf * front_w * 0.28
 		_rim_light.light_color = rim_c
-		_rim_light.light_energy = (base_rim_e * lerpf(1.0, clampf(dim_eff, 0.62, 1.12), 0.55) * front_rim_ease + back_boost + ac_amt * 0.48 + _chronos_glow * 0.72 + st_w * 0.58) * flick
+		_rim_light.light_energy = (base_rim_e * lerpf(1.0, clampf(dim_eff, 0.62, 1.12), 0.55) * front_rim_ease + back_boost + ac_amt * 0.48 + _chronos_glow * 0.72 + st_w * 0.72 + dread_w * 0.36) * flick
 
 	if _hair_kicker_light != null:
 		var base_hk_col := Color(0.96, 0.86, 0.72)
@@ -2811,12 +2904,14 @@ func _update_dynamic_camera_and_lights(wounded_w: float) -> void:
 		key_c = key_c.lerp(Color(1.0, 0.66, 0.32), clampf(key_warm_amt * 0.68, 0.0, 0.76))
 		key_c = key_c.lerp(Color(0.84, 0.88, 0.96), wounded_w * 0.24)
 		if st_w > 0.01:
-			key_c = key_c.lerp(Color(0.56, 0.72, 1.0), st_w * 0.62)
+			key_c = key_c.lerp(Color(0.54, 0.70, 1.0), st_w * 0.68)
+		if dread_w > 0.01:
+			key_c = key_c.lerp(Color(0.76, 0.84, 0.96), dread_w * 0.28)
 		var key_flick: float = 1.0 + sin(_time * 17.8) * 0.06 * key_fire_w
 		var key_back_cool: float = 1.0 - wf * back_w * 0.22
 		var key_e: float = (base_key_e * lerpf(1.0, clampf(dim_eff, 0.58, 1.10), 0.72) * key_back_cool + key_fire_w * 0.38) * key_flick
 		if st_w > 0.01:
-			key_e = maxf(base_key_e * 0.56, key_e * lerpf(1.0, 0.66, st_w))
+			key_e = maxf(base_key_e * 0.44, key_e * lerpf(1.0, 0.48, st_w))
 		_key_light.light_color = key_c
 		_key_light.light_energy = key_e
 
@@ -3110,6 +3205,61 @@ func apply_qa_pose(pose_name: String) -> void:
 			_cur_facs["jaw_open"] = 0.34
 			_cur_facs["nostril_flare"] = 0.64
 			_cur_facs["neck_strain"] = 0.52
+		"STEALTH":
+			_head_yaw = 0.05
+			_head_pitch = 0.03
+			_eye_yaw = -0.04
+			_eye_pitch = 0.02
+			_cur_facs["brow_down_l"] = 0.36
+			_cur_facs["brow_down_r"] = 0.36
+			_cur_facs["squint_l"] = 0.22
+			_cur_facs["squint_r"] = 0.22
+			_cur_facs["lip_compress"] = 0.34
+			_world_light_active = true
+			_world_light_blend = 1.0
+			_wl_stealth_conceal = 1.0
+			_wl_stealth_conceal_tgt = 1.0
+			_wl_lantern_on = false
+			_wl_ambient_dim = 0.58
+			_wl_ambient_dim_tgt = 0.58
+		"STEAM_QUENCH":
+			_sweat_level = 0.58
+			_head_yaw = -0.04
+			_head_pitch = 0.02
+			_eye_yaw = 0.02
+			_eye_pitch = 0.01
+			_cur_facs["squint_l"] = 0.30
+			_cur_facs["squint_r"] = 0.30
+			_cur_facs["brow_down_l"] = 0.22
+			_cur_facs["brow_down_r"] = 0.22
+			_world_light_active = true
+			_world_light_blend = 1.0
+			_wl_steam_haze = 0.92
+			_wl_steam_haze_tgt = 0.92
+		"DREAD":
+			_exertion_level = 0.45
+			_sweat_level = 0.38
+			_head_yaw = -0.03
+			_head_pitch = -0.05
+			_head_roll = -0.02
+			_eye_yaw = 0.02
+			_eye_pitch = 0.22
+			_cur_facs["eye_wide_l"] = 0.66
+			_cur_facs["eye_wide_r"] = 0.66
+			_cur_facs["brow_inner_up_l"] = 0.72
+			_cur_facs["brow_inner_up_r"] = 0.72
+			_cur_facs["jaw_open"] = 0.22
+			_cur_facs["frown"] = 0.26
+			_cur_facs["nostril_flare"] = 0.46
+			_cur_facs["neck_strain"] = 0.34
+			_world_light_active = true
+			_world_light_blend = 1.0
+			_wl_dread_level = 0.95
+			_wl_dread_level_tgt = 0.95
+			_wl_overhead_threat = 0.95
+			_wl_overhead_threat_tgt = 0.95
+			_wl_ambient_dim = 0.66
+			_wl_ambient_dim_tgt = 0.66
 
 	_apply_skeleton_pose(0.2, clampf((0.38 - _vitality_ratio) / 0.30, 0.0, 1.0), 0.0)
 	_apply_facs_to_meshes()
