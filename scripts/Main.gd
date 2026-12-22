@@ -2893,6 +2893,7 @@ func _generate_and_build_floor() -> void:
 			camp_doc = MapSchemaScript.build_grand_foundry_doc()
 		gen = MapSchemaScript.compile_to_floor_gen(camp_doc, active_difficulty, rng)
 		biome_depth_use = clampi(int(gen.get("biome_depth", 13)), 1, 18)
+		depth = biome_depth_use
 		var clean_ctitle: String = str(camp_doc.get("title", "")).strip_edges()
 		if clean_ctitle != "":
 			gen["diorama_title"] = clean_ctitle
@@ -5132,6 +5133,11 @@ func _fire_wall_jet(tr: Dictionary, _trigger_ent: Dictionary) -> void: arch.fire
 func _collapse_pillar(pillar: Dictionary, collapse_dir: Vector2i = Vector2i(0, 1)) -> void: arch.collapse_pillar(pillar, collapse_dir)
 func _collapse_weak_ledge(p: Vector2i) -> void: arch.collapse_weak_ledge(p)
 func _rebuild_local_cliffs(center: Vector2i, old_el: int, new_el: int) -> void: arch.rebuild_local_cliffs(center, old_el, new_el)
+func get_display_depth() -> int:
+	if active_campaign_map_slug != "":
+		return 1
+	return depth
+
 func is_foundry_chapter() -> bool:
 	if int(current_biome.get("chapter", 0)) >= 5:
 		return true

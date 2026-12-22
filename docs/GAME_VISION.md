@@ -1,6 +1,6 @@
-# Kinetic Crucible — Locked Game Vision & Physics Bible (v3.0 — Great Crucible & Three-View Sandbox)
+# Kinetic Crucible — Locked Game Vision & Physics Bible (v3.1 — Great Crucible, Living Siege & Three-View Sandbox)
 
-> **Status:** LOCKED MASTER NORTH STAR (v3.0 — Aligned with Draft 6.0 Lore Bible, Three-View Camera Spec & Shipped Combat Footsies)
+> **Status:** LOCKED MASTER NORTH STAR (v3.1 — Aligned with Draft 6.1 Lore Bible, 6-Stage Living Siege, Three-View Camera Spec & Shipped Combat Footsies)
 > **Internal Doc Note:** This file uses shorthand design references for internal clarity. For **zero-competitor-IP** public marketing/storefront copy and canon plot, always pull from [LORE_BIBLE.md](LORE_BIBLE.md).
 > **One-Sentence Pitch:** A dark, real-time 3D Forward+ action-physics sandbox set inside a living subterranean mega-foundry—where upper decks play like clockwork assassination dioramas, lower decks escalate into cat-and-mouse survival against **steel-proof, reproducing obsidian stalkers**, **`Hold Shift`** drops time to `0.2×` bullet-time, and your weapon isn't your sword — **it's the room.**
 
@@ -40,7 +40,7 @@ Every handcrafted diorama obeys **5 strict construction rules** while shifting t
    - Standardized **Acoustic Radii**: `Silent (0t)` · `Footstep/Splash (2t)` · `Coin Lure Clink (5.5t → ? Investigate)` · `Melee/Kick/Door Crash (6t → !)` · `Explosion/Pillar/Chandelier/Wall Breach (11t → !)` *(also draws Stalkers on infested decks!)*.
 3. **Floor VIP Anchor (*The Crucible Overseer*):**
    - Every diorama features **1–2 named Elite Overseers** (e.g., *Overseer Kael*, *Foundry Captain*, *Arc Inquisitor*) whose patrol threads through **3+ distinct environmental accident opportunities**.
-   - **Quarantine Bulkhead Seal Rule:** Eliminating the Overseer drops their gilded crown key and unseals the Bulkhead Lift down—carrying the tragic irony that every seal you crack opens a quarantine layer behind you.
+   - **Quarantine Bulkhead Seal Rule:** Eliminating the Overseer drops their gilded **Bulkhead Signet** key (distinct from Severin's Depth 18 Control Crown) and unseals the Bulkhead Lift down—carrying the tragic irony that every seal you crack opens a quarantine layer behind you while the third royal assault pushes closer to breaking the outer bridge above.
 4. **Organic World Signposting (Zero Hand-Holding Arrows):**
    - Frayed crane winches next to Marksman lanes, cracked bridges under Brutes, dripping oil joints beside brazier stops, downward-welded blast doors, and falling ash/slag hints from vaulted rafters (see Overhead Fairness Rule in Pillar 6).
 5. **Playful "Accident Challenges" & Mastery Unlocks:**
@@ -99,12 +99,12 @@ Enemies run a real-time alert loop (**Patrolling `UNWARY` → Investigating `❓
 
 ## 4. Six-Strata Descent, Crucible Sparks & *The Crucible Hoist Ascent*
 - **6 Interconnected Wings of *The Great Crucible* (Depths 1–18):**
-  1. **Ch. I (Depths 1–3) · Outer Charging Kilns** — *Overseer Kael* *(flagship Foundry look from frame one; complacent patrols, shackled smiths, Saboteur's Workbench, Colossus vista)*
-  2. **Ch. II (Depths 4–6) · Quenching Cisterns** — *Captain Garrick* *(flooded cooling reservoirs, vitriol runoff, snapped royal vanguard blades; Thermal-Shock onboarding)*
-  3. **Ch. III (Depths 7–9) · Pitch-Oil Fuel Vaults** — *Deacon Maren* *(breached breeding pens, Vitrified Clutches, killable Untempered Hatchlings, shaft silhouettes)*
-  4. **Ch. IV (Depths 10–12) · Optical Ignition Halls** *(Mirror Catacombs)* — *High-Cantor Orlov* *(90° sapphire prisms blocking deep extraction; **first active unkillable Mature Stalker patrols**; Gideon realizes containment failed)*
-  5. **Ch. V (Depths 13–15) · Quarantine Deep Smelters** — *Iron-Smith Hagan* *(downward-welded bulkheads, panicking guards, rogue Warplate constructs; **rescue Torvald's brother & surviving smiths**, who hold the Main Crucible Ore-Hoist)*
-  6. **Ch. VI (Depths 16–18) · The Casting Pit & Colossus Nest** — **Phase 1:** *Lord-Marshal Severin* (steel & footsies duel) → **Phase 2:** *Colossus-Nested Brood-Matriarch* (pure room-weaponry climax) → **Choice:** **Bury the Mountain (*Scorched Seal*)** vs. **The Council's Gambit (*Take or Steal the Crown*)**
+  1. **Ch. I (Depths 1–3) · Outer Charging Kilns** — *Overseer Kael* *(flagship Foundry look from frame one; live Outer Siege Viaduct clash across the northern chasm, complacent patrols, shackled smiths, Bram's Saboteur's Workbench, Colossus vista)*
+  2. **Ch. II (Depths 4–6) · Quenching Cisterns** — *Captain Garrick* *(flooded cooling reservoirs, vitriol runoff, snapped royal vanguard blades, overhead siege ash/ramming thuds; Thermal-Shock onboarding)*
+  3. **Ch. III (Depths 7–9) · Pitch-Oil Fuel Vaults** — *Deacon Maren* *(overhead trebuchet tremors starving lower pens of fuel & guards; breached breeding pens, Vitrified Clutches, killable Untempered Hatchlings, shaft silhouettes)*
+  4. **Ch. IV (Depths 10–12) · Optical Ignition Halls** *(Mirror Catacombs)* — *High-Cantor Orlov* *(90° sapphire prisms; **first active unkillable Mature Stalker patrols**; **Siege Inversion**—royal vanguard takes the bridgehead just as Gideon & you realize containment failed)*
+  5. **Ch. V (Depths 13–15) · Quarantine Deep Smelters** — *Iron-Smith Hagan* *(outer gate falls overhead; downward-welded bulkheads, panicking guards, rogue Warplate constructs; **rescue Torvald's brother Bram & surviving smiths** holding the Main Crucible Ore-Hoist)*
+  6. **Ch. VI (Depths 16–18) · The Casting Pit & Colossus Nest** — **Phase 1:** *Lord-Marshal Severin* (steel & footsies duel) → **Phase 2:** *Colossus-Nested Brood-Matriarch* (pure room-weaponry climax) → **Choice:** **Bury the Mountain (*Scorched Seal*)** vs. **The Council's Gambit (*Take or Steal the Crown*)** → **Bridge Evacuation Finale**
 - **The Crucible Hoist Ascent *(5-Minute Vertical Finale, Zero Backtracking)*:** Freed smiths power the Main Crucible Ore-Hoist upward ahead of the bottom-up **Founders' Burial Protocol** collapse (with 1–2 frantic emergency deck jams and climbing Stalkers) to slam the Depth 1 Iron Gate shut. If the Crown is shattered, **runaway Depth 18 Leyline feedback** keeps `Shift` (`0.2×`) bullet-time and floor Sparks running until clearing Depth 1.
 - **Per-Floor `3 Crucible Sparks`:** Dying snaps time back to that floor's Entry Gatehouse for clean replay experimentation; unspent Sparks award Flawless Gold/Silver/Scrap Mastery tiers.
 

@@ -5636,7 +5636,7 @@ static func build_dungeon(m: Node2D, root: Node3D, mats: Dictionary, build_clutt
 							if m_foundry_pitch_cask == null:
 								var m_pc_raw: ArrayMesh = _load_foundry_glb_mesh("res://models/foundry/foundry_pitch_cask.glb")
 								if m_pc_raw != null:
-									var mat_pc: Material = _make_foundry_trim_mat(mats, "_fmat_foundry_trim_prop", 0.62, 0.44)
+									var mat_pc: Material = _make_foundry_vcol_mat(mats, "_fmat_foundry_pitch_cask", Color(0.88, 0.82, 0.76, 1.0), 1.0, 0.64, Color.BLACK, 0.0, 0.52, 0.34, 0.22, "foundry_trim", true, "", false, 0.0, 0.0, 0.74, 0.38, 0.16, 1.18)
 									m_foundry_pitch_cask = _build_foundry_slot_array_mesh(m_pc_raw, {"cask": mat_pc})
 									if m_foundry_pitch_cask != null:
 										mats["_mesh_foundry_pitch_cask"] = m_foundry_pitch_cask
@@ -5679,6 +5679,8 @@ static func build_dungeon(m: Node2D, root: Node3D, mats: Dictionary, build_clutt
 							foundry_pitch_cask_xforms.append(sb_p2)
 							_add_decor_mm_pending(decor_mm_pending, dpp, "FoundryPitchCasksMM3D", foundry_pitch_cask_xforms.size() - 1, sb_p2, dpk)
 							ao_pos = b1_pos
+							_add_contact_ao_quad(st_contact_ao, best_b2.x, dpy, best_b2.z, 0.50, 0.50, 0.014)
+							contact_ao_count += 1
 							_append_solid_decor_collider(solid_decor_colliders, m, b1_pos, 0.44, dpp)
 							_append_solid_decor_collider(solid_decor_colliders, m, best_b2, 0.40, dpp)
 						elif m_cc0_bucket != null:
@@ -5701,10 +5703,10 @@ static func build_dungeon(m: Node2D, root: Node3D, mats: Dictionary, build_clutt
 						_add_foundry_perimeter_prop(st_iron, st_brass, st_trim, st_wood, 3, dpos, dyaw)
 						_append_solid_decor_collider(solid_decor_colliders, m, dpos, 0.50, dpp)
 				"WEAPON_RACK":
-					var r_iron_d := Color(0.22, 0.24, 0.29)
-					var r_iron_l := Color(0.32, 0.35, 0.41)
-					var r_wood_c := Color(0.42, 0.31, 0.21)
-					var r_brass_c := Color(0.68, 0.50, 0.24)
+					var r_iron_d := Color(0.16, 0.18, 0.22)
+					var r_iron_l := Color(0.26, 0.29, 0.35)
+					var r_wood_c := Color(0.31, 0.22, 0.15)
+					var r_brass_c := Color(0.62, 0.44, 0.20)
 					var r_tilt_f := Basis(Vector3.RIGHT, deg_to_rad(10.0))
 					var r_tilt_b := Basis(Vector3.RIGHT, deg_to_rad(-10.0))
 					# Heavy chamfered charred-oak sill & lower shield ledge
@@ -5778,7 +5780,14 @@ static func build_dungeon(m: Node2D, root: Node3D, mats: Dictionary, build_clutt
 						foundry_crate_xforms.append(fb_xf)
 						_add_decor_mm_pending(decor_mm_pending, dpp, "FoundryCratesMM3D", foundry_crate_xforms.size() - 1, fb_xf, dpk)
 			(wow_data["decor_kind_by_tile"] as Dictionary)[dpp] = dpk
-			_add_contact_ao_quad(st_contact_ao, ao_pos.x, dpy, ao_pos.z, 0.68, 0.68, 0.014)
+			if dpk == "WEAPON_RACK":
+				_add_contact_ao_quad(st_contact_ao, ao_pos.x, dpy, ao_pos.z, 0.72, 0.36, 0.014, dyaw)
+			elif dpk == "SUPPLY_BARRELS":
+				_add_contact_ao_quad(st_contact_ao, ao_pos.x, dpy, ao_pos.z, 0.56, 0.56, 0.014)
+			elif dpk == "CRATE_STACK":
+				_add_contact_ao_quad(st_contact_ao, ao_pos.x, dpy, ao_pos.z, 0.74, 0.74, 0.014)
+			else:
+				_add_contact_ao_quad(st_contact_ao, ao_pos.x, dpy, ao_pos.z, 0.68, 0.68, 0.014)
 			contact_ao_count += 1
 			if is_foundry_chap:
 				var dp_seed: float = float((dpp.x * 29 + dpp.y * 61) % 97) / 97.0
@@ -6174,7 +6183,7 @@ static func build_dungeon(m: Node2D, root: Node3D, mats: Dictionary, build_clutt
 					_append_solid_decor_collider(solid_decor_colliders, m, bf_rpos + Vector3(0.0, 0.0, 0.56 * sscale), 0.72 * sscale, spos + Vector2i(0, 1))
 					foundry_furnace_pts.append(bf_rpos + Vector3(0.0, 1.35, 1.05))
 					foundry_furnace_tiles.append(spos)
-					_add_contact_ao_quad(st_contact_ao, bf_rpos.x, bf_rpos.y, bf_rpos.z + 0.35, 1.48 * sscale, 1.05 * sscale, 0.013)
+					_add_contact_ao_quad(st_contact_ao, bf_rpos.x, bf_rpos.y, bf_rpos.z + 0.35, 1.62 * sscale, 1.18 * sscale, 0.013)
 					contact_ao_count += 1
 					if is_foundry_chap:
 						var bf_seed: float = float((spos.x * 31 + spos.y * 67) % 97) / 97.0
@@ -6197,7 +6206,7 @@ static func build_dungeon(m: Node2D, root: Node3D, mats: Dictionary, build_clutt
 					result["scenic_landmark_nodes"].append({"pos": bl_vis_p, "node": bl_d["root"], "kind": "BELLOWS_RIG"})
 					var bl_rpos: Vector3 = (bl_d["root"] as Node3D).position
 					_append_solid_decor_collider(solid_decor_colliders, m, bl_rpos, 0.56 * sscale, bl_vis_p)
-					_add_contact_ao_quad(st_contact_ao, bl_rpos.x, bl_rpos.y, bl_rpos.z, 0.88 * sscale, 0.88 * sscale, 0.013)
+					_add_contact_ao_quad(st_contact_ao, bl_rpos.x, bl_rpos.y, bl_rpos.z, 1.06 * sscale, 1.06 * sscale, 0.013)
 					contact_ao_count += 1
 				"CASTING_BED":
 					var cb_d := _build_casting_bed_3d(m, spos, sdir, sscale, mats, static_buckets)
@@ -7048,6 +7057,55 @@ static func build_dungeon(m: Node2D, root: Node3D, mats: Dictionary, build_clutt
 							var pc_pos: Vector3 = pcd.get("pos", Vector3.ZERO) as Vector3
 							var pc_sc: Vector3 = pcd.get("scale", Vector3.ONE) as Vector3
 							foundry_parallax_chain_xforms.append(Transform3D(Basis(Vector3.UP, float(pc_i) * 1.13).scaled_local(pc_sc), pc_pos))
+	var m_crate_batch: Mesh = m_cc0_crate
+	var m_bucket_batch: Mesh = m_cc0_bucket
+	var foundry_chain_mat: Material = null
+	if is_foundry_chap:
+		if m_cc0_crate != null:
+			var m_cg: Mesh = mats.get("_mesh_foundry_crate_graded") as Mesh
+			if m_cg == null:
+				m_cg = m_cc0_crate.duplicate() as Mesh
+				if m_cg != null:
+					for si_c in range(m_cg.get_surface_count()):
+						var sm_c: Material = m_cg.surface_get_material(si_c)
+						if sm_c is StandardMaterial3D:
+							var dup_c := (sm_c as StandardMaterial3D).duplicate() as StandardMaterial3D
+							dup_c.albedo_color = Color(0.76, 0.72, 0.68)
+							dup_c.normal_scale = 1.35
+							dup_c.roughness = minf(1.0, dup_c.roughness * 1.06)
+							dup_c.ao_enabled = true
+							m_cg.surface_set_material(si_c, dup_c)
+					mats["_mesh_foundry_crate_graded"] = m_cg
+			if m_cg != null:
+				m_crate_batch = m_cg
+		if m_cc0_bucket != null:
+			var m_bg: Mesh = mats.get("_mesh_foundry_bucket_graded") as Mesh
+			if m_bg == null:
+				m_bg = m_cc0_bucket.duplicate() as Mesh
+				if m_bg != null:
+					for si_b in range(m_bg.get_surface_count()):
+						var sm_b: Material = m_bg.surface_get_material(si_b)
+						if sm_b is StandardMaterial3D:
+							var dup_b := (sm_b as StandardMaterial3D).duplicate() as StandardMaterial3D
+							dup_b.albedo_color = Color(0.76, 0.72, 0.68)
+							dup_b.normal_scale = 1.35
+							dup_b.roughness = minf(1.0, dup_b.roughness * 1.06)
+							dup_b.ao_enabled = true
+							m_bg.surface_set_material(si_b, dup_b)
+					mats["_mesh_foundry_bucket_graded"] = m_bg
+			if m_bg != null:
+				m_bucket_batch = m_bg
+		foundry_chain_mat = mats.get("_fmat_foundry_chain_iron") as Material
+		if foundry_chain_mat == null and mats.get("iron") is ShaderMaterial:
+			var fc_sm := (mats["iron"] as ShaderMaterial).duplicate() as ShaderMaterial
+			fc_sm.set_shader_parameter("base_tint", Color(0.065, 0.070, 0.082))
+			fc_sm.set_shader_parameter("edge_tint", Color(0.18, 0.21, 0.27))
+			fc_sm.set_shader_parameter("soot_tint", Color(0.024, 0.026, 0.032))
+			fc_sm.set_shader_parameter("roughness_base", 0.72)
+			fc_sm.set_shader_parameter("metallic_val", 0.42)
+			fc_sm.set_shader_parameter("foundry_mode", 0.0)
+			mats["_fmat_foundry_chain_iron"] = fc_sm
+			foundry_chain_mat = fc_sm
 	var mm_batches := [
 		[m_pilaster, pilaster_xforms, "PilastersMultiMesh3D", GeometryInstance3D.SHADOW_CASTING_SETTING_OFF, 1, null, 0.35, 0.0],
 		[m_archway, archway_xforms, "ArchwaysMultiMesh3D", GeometryInstance3D.SHADOW_CASTING_SETTING_ON, 1, null, 0.40, 0.0],
@@ -7070,13 +7128,13 @@ static func build_dungeon(m: Node2D, root: Node3D, mats: Dictionary, build_clutt
 		[m_flagstone_relief, flagstone_xforms, "FlagstoneReliefMultiMesh3D", GeometryInstance3D.SHADOW_CASTING_SETTING_OFF, 2, null, 0.35, 0.0],
 		[m_chasm_arch, chasm_arch_xforms, "ChasmRuinArches3D", GeometryInstance3D.SHADOW_CASTING_SETTING_OFF, 1, null, 0.40, 0.0],
 		[m_chasm_pillar, chasm_pillar_xforms, "ChasmRuinPillars3D", GeometryInstance3D.SHADOW_CASTING_SETTING_OFF, 1, null, 0.40, 0.0],
-		[m_cc0_crate, foundry_crate_xforms, "FoundryCratesMM3D", GeometryInstance3D.SHADOW_CASTING_SETTING_OFF, 2, null, 0.35, 0.0],
-		[m_cc0_bucket, foundry_bucket_xforms, "FoundryBucketsMM3D", GeometryInstance3D.SHADOW_CASTING_SETTING_OFF, 2, null, 0.30, 0.0],
+		[m_crate_batch, foundry_crate_xforms, "FoundryCratesMM3D", GeometryInstance3D.SHADOW_CASTING_SETTING_OFF, 2, null, 0.35, 0.0],
+		[m_bucket_batch, foundry_bucket_xforms, "FoundryBucketsMM3D", GeometryInstance3D.SHADOW_CASTING_SETTING_OFF, 2, null, 0.30, 0.0],
 		[m_foundry_pitch_cask, foundry_pitch_cask_xforms, "FoundryPitchCasksMM3D", GeometryInstance3D.SHADOW_CASTING_SETTING_OFF, 2, null, 0.35, 0.0],
 		[m_cc0_boulder, foundry_ore_xforms, "FoundryOreBouldersMM3D", GeometryInstance3D.SHADOW_CASTING_SETTING_OFF, 2, foundry_slag_rub_mat, 0.35, 0.0],
 		[m_cc0_shield, foundry_shield_xforms, "FoundryShieldsMM3D", GeometryInstance3D.SHADOW_CASTING_SETTING_OFF, 2, null, 0.30, 0.0],
 		[m_cc0_hammer, foundry_hammer_xforms, "FoundryHammersMM3D", GeometryInstance3D.SHADOW_CASTING_SETTING_OFF, 2, null, 0.28, 0.0],
-		[m_cc0_chain, foundry_chain_xforms, "FoundryChainsMM3D", GeometryInstance3D.SHADOW_CASTING_SETTING_OFF, 2, null, 0.35, 0.0],
+		[m_cc0_chain, foundry_chain_xforms, "FoundryChainsMM3D", GeometryInstance3D.SHADOW_CASTING_SETTING_OFF, 2, foundry_chain_mat, 0.35, 0.0],
 		[m_ore_cart, foundry_ore_cart_xforms, "FoundryOreCartsMM3D", GeometryInstance3D.SHADOW_CASTING_SETTING_OFF, 2, null, 1.0, 0.0],
 		[m_foundry_warplate, foundry_warplate_xforms, "FoundryWarplatesMM3D", GeometryInstance3D.SHADOW_CASTING_SETTING_OFF, 2, null, 0.40, 0.0],
 		[m_foundry_ingot, foundry_ingot_xforms, "FoundryIngotsMM3D", GeometryInstance3D.SHADOW_CASTING_SETTING_OFF, 2, null, 0.35, 0.0],
@@ -11710,7 +11768,7 @@ static func build_abyss_backdrop_3d(m: Node2D, root: Node3D, mats: Dictionary, a
 
 	var ab_iron: StandardMaterial3D = null
 	if not abyss_props.is_empty() or not abyss_waterfalls.is_empty():
-		ab_iron = _get_cached_mat(mats, "_fmat_abyss_iron", Color(0.28, 0.22, 0.20), 0.66, 0.40, Color(0.62, 0.22, 0.05), 0.48)
+		ab_iron = _get_cached_mat(mats, "_fmat_abyss_iron", Color(0.14, 0.15, 0.18), 0.72, 0.55, Color(0.065, 0.078, 0.105), 0.38)
 		ab_iron.disable_fog = true
 		ab_iron.vertex_color_use_as_albedo = false
 		if ab_ntex != null:
@@ -11782,6 +11840,7 @@ static func build_abyss_backdrop_3d(m: Node2D, root: Node3D, mats: Dictionary, a
 	var cav_haze_col: Color = mats.get("_foundry_cavern_haze", Color(0.085, 0.078, 0.082, 1.0)) as Color
 	var trim_pset_ab: Dictionary = _get_foundry_pbr_set(mats, "foundry_trim")
 	var trim_emit_tex: Texture2D = trim_pset_ab.get("emit") as Texture2D
+	var is_open_sky_ab: bool = _is_open_caldera_sky_map(m)
 	var m_cavern: ArrayMesh = _load_foundry_glb_mesh("res://models/foundry/foundry_cavern_shell.glb")
 	if m_cavern != null:
 		var sh_cav: Shader = mats.get("_sh_abyss_cavern") as Shader
@@ -11817,9 +11876,9 @@ static func build_abyss_backdrop_3d(m: Node2D, root: Node3D, mats: Dictionary, a
 				cb_sm.set_shader_parameter("cavern_fade_end", 128.0)
 				cb_sm.set_shader_parameter("cavern_haze_color", cav_haze_col)
 				cb_sm.set_shader_parameter("haze_strength", 0.52)
-				cb_sm.set_shader_parameter("roof_fade_start", 14.0)
-				cb_sm.set_shader_parameter("roof_fade_end", 50.0)
-				cb_sm.set_shader_parameter("roof_rock_color", Color(0.14, 0.15, 0.19))
+				cb_sm.set_shader_parameter("roof_fade_start", 18.0)
+				cb_sm.set_shader_parameter("roof_fade_end", 48.0)
+				cb_sm.set_shader_parameter("roof_rock_color", Color(0.028, 0.030, 0.038))
 				mats["_fmat_abyss_cavern_basalt"] = cb_sm
 				cav_basalt_mat = cb_sm
 			if cav_arch_mat == null and cav_basalt_mat is ShaderMaterial:
@@ -11833,11 +11892,13 @@ static func build_abyss_backdrop_3d(m: Node2D, root: Node3D, mats: Dictionary, a
 				mats["_fmat_abyss_cavern_arch"] = ca_sm
 				cav_arch_mat = ca_sm
 			if cav_basalt_mat is ShaderMaterial:
-				(cav_basalt_mat as ShaderMaterial).set_shader_parameter("cavern_haze_color", cav_haze_col)
-				(cav_basalt_mat as ShaderMaterial).set_shader_parameter("cavern_center_xz", Vector2(cx, cz))
+				var cb_live := cav_basalt_mat as ShaderMaterial
+				cb_live.set_shader_parameter("cavern_haze_color", cav_haze_col)
+				_bind_caldera_sky_params(mats, cb_live, cx, cz, is_open_sky_ab)
 			if cav_arch_mat is ShaderMaterial:
-				(cav_arch_mat as ShaderMaterial).set_shader_parameter("cavern_haze_color", cav_haze_col)
-				(cav_arch_mat as ShaderMaterial).set_shader_parameter("cavern_center_xz", Vector2(cx, cz))
+				var ca_live := cav_arch_mat as ShaderMaterial
+				ca_live.set_shader_parameter("cavern_haze_color", cav_haze_col)
+				_bind_caldera_sky_params(mats, ca_live, cx, cz, is_open_sky_ab)
 		if cav_basalt_mat == null:
 			cav_basalt_mat = ab_body
 		if cav_arch_mat == null:
@@ -11861,7 +11922,7 @@ static func build_abyss_backdrop_3d(m: Node2D, root: Node3D, mats: Dictionary, a
 	if smk_mesh == null:
 		var st_smk := SurfaceTool.new(); st_smk.begin(Mesh.PRIMITIVE_TRIANGLES)
 		var hs_smk: float = 130.0
-		var strata_y: Array[float] = [-6.5, -11.5, -16.0]
+		var strata_y: Array[float] = [-4.2, -10.2, -15.8]
 		for si_s in range(strata_y.size()):
 			var sy_s: float = strata_y[si_s]
 			var lr_s: float = float(si_s) / 2.0
@@ -11883,8 +11944,8 @@ static func build_abyss_backdrop_3d(m: Node2D, root: Node3D, mats: Dictionary, a
 				ss_m.shader = sh_smk
 				ss_m.set_shader_parameter("outer_fade_start", 84.0)
 				ss_m.set_shader_parameter("outer_fade_end", 128.0)
-				ss_m.set_shader_parameter("top_y", -6.5)
-				ss_m.set_shader_parameter("bot_y", -16.0)
+				ss_m.set_shader_parameter("top_y", -4.2)
+				ss_m.set_shader_parameter("bot_y", -15.8)
 				ss_m.set_shader_parameter("use_vertex_layer", false)
 				ss_m.set_shader_parameter("max_alpha", 0.28)
 				ss_m.set_shader_parameter("drift_speed", 1.0)
@@ -11899,6 +11960,7 @@ static func build_abyss_backdrop_3d(m: Node2D, root: Node3D, mats: Dictionary, a
 				var ss_u := smk_mat as ShaderMaterial
 				ss_u.set_shader_parameter("island_bounds", isl_bounds)
 				ss_u.set_shader_parameter("cavern_center_xz", Vector2(cx, cz))
+				ss_u.set_shader_parameter("moon_rim_strength", 1.0 if is_open_sky_ab else 0.0)
 		if smk_mat == null:
 			smk_mat = _get_cached_mat(mats, "_std_abyss_smoke_fb", Color(0.12, 0.10, 0.10, 0.18), 0.95, 0.0, Color.BLACK, 0.0, true, true)
 		var smk_mi := MeshInstance3D.new()
@@ -13719,6 +13781,45 @@ static func _append_foundry_fp_perimeter_clerestory(
 				emitted_tiles += 1
 	return emitted_tiles
 
+static func _bind_caldera_sky_params(mats: Dictionary, sm: ShaderMaterial, cx: float, cz: float, is_open_sky: bool) -> void:
+	if sm == null:
+		return
+	sm.set_shader_parameter("cavern_center_xz", Vector2(cx, cz))
+	sm.set_shader_parameter("sky_oculus_strength", 1.0 if is_open_sky else 0.0)
+	sm.set_shader_parameter("siege_flash", 0.0)
+	var moon_glaze: float = 1.0 if is_open_sky else 0.0
+	for wmk in ["floor_mid", "floor_high", "floor_sunken", "trim_stone"]:
+		if mats.get(wmk) is ShaderMaterial:
+			(mats[wmk] as ShaderMaterial).set_shader_parameter("moon_glaze_strength", moon_glaze)
+	var moon_tex: Texture2D = mats.get("_tex_moon_vael") as Texture2D
+	if moon_tex == null and ResourceLoader.exists("res://art/env/moon_vael_surface.png"):
+		moon_tex = ResourceLoader.load("res://art/env/moon_vael_surface.png") as Texture2D
+		if moon_tex != null:
+			mats["_tex_moon_vael"] = moon_tex
+	if moon_tex != null:
+		sm.set_shader_parameter("moon_surface_tex", moon_tex)
+		sm.set_shader_parameter("has_moon_surface_tex", true)
+	var clouds_tex: Texture2D = mats.get("_tex_sky_volcanic_clouds") as Texture2D
+	if clouds_tex == null and ResourceLoader.exists("res://art/env/sky_volcanic_clouds.png"):
+		clouds_tex = ResourceLoader.load("res://art/env/sky_volcanic_clouds.png") as Texture2D
+		if clouds_tex != null:
+			mats["_tex_sky_volcanic_clouds"] = clouds_tex
+	if clouds_tex != null:
+		sm.set_shader_parameter("sky_clouds_tex", clouds_tex)
+		sm.set_shader_parameter("has_sky_clouds_tex", true)
+
+static func _is_open_caldera_sky_map(m: Node2D) -> bool:
+	if m == null:
+		return false
+	if m.get("map_maker") != null:
+		var mm_doc: Variant = m.map_maker.get("doc")
+		if mm_doc is Dictionary and str((mm_doc as Dictionary).get("id", "")) == "crucible_foundry_grand_01":
+			return true
+	var did_v: Variant = m.get("diorama_id")
+	if did_v != null and str(did_v) == "crucible_foundry_grand_01":
+		return true
+	return false
+
 static func build_foundry_fp_ceiling_canopy(m: Node2D, mats: Dictionary) -> Node3D:
 	# Lazy Action-View-Only Foundry vaulted caldera ceiling dome + Gothic-industrial vaulted iron ribs.
 	# Strictly 2 MeshInstance3Ds, 0 extra lights, SHADOW_OFF, layers=2, 0 new textures!
@@ -13731,26 +13832,26 @@ static func build_foundry_fp_ceiling_canopy(m: Node2D, mats: Dictionary) -> Node
 	var cx: float = span_x * 0.5
 	var cz: float = span_z * 0.5
 
-	# 1. FoundryCalderaCeilingDomeMI — inward-facing subterranean volcanic dome capping foundry_cavern_shell (+24..+68m)
+	# 1. FoundryCalderaCeilingDomeMI — inward-facing subterranean volcanic dome capping foundry_cavern_shell (+22..+72m)
 	var st_dome := SurfaceTool.new()
 	st_dome.begin(Mesh.PRIMITIVE_TRIANGLES)
-	const SEGS_A: int = 40
-	const RINGS_Y: int = 10
+	const SEGS_A: int = 48
+	const RINGS_Y: int = 14
 	var r_base: float = 152.0
-	var y_base: float = 24.0
-	var y_apex: float = 68.0
+	var y_base: float = 28.0
+	var y_apex: float = 76.0
 	var ring_pts: Array = []
 	for ri in range(RINGS_Y + 1):
 		var t_r: float = float(ri) / float(RINGS_Y)
 		var ang_el: float = t_r * (PI * 0.5)
-		var rad_cur: float = r_base * cos(ang_el)
+		var rad_cur: float = r_base * pow(maxf(0.0, cos(ang_el)), 0.65)
 		var y_cur: float = y_base + (y_apex - y_base) * sin(ang_el)
 		var pts_row: Array[Vector3] = []
 		for ai in range(SEGS_A):
 			var ang: float = (float(ai) / float(SEGS_A)) * TAU
-			var rib: float = sin(ang * 7.0 + t_r * 3.2) * 3.0 + cos(ang * 13.0 - t_r * 5.0) * 1.8 + sin(ang * 23.0 + t_r * 7.0) * 1.1
-			var crag_w: float = (1.0 - t_r * 0.65)
-			var rr: float = rad_cur + rib * crag_w * 1.4 if ri < RINGS_Y else 0.0
+			var rib: float = sin(ang * 7.0 + t_r * 2.8) * 4.2 + cos(ang * 13.0 - t_r * 4.5) * 2.4 + sin(ang * 23.0 + t_r * 6.2) * 1.4
+			var crag_w: float = (1.0 - t_r) * (1.0 - t_r * 0.45)
+			var rr: float = rad_cur + rib * crag_w * 0.9 if ri < RINGS_Y else 0.0
 			var yy: float = y_cur + rib * crag_w
 			pts_row.append(Vector3(cx + cos(ang) * rr, yy, cz + sin(ang) * rr))
 		ring_pts.append(pts_row)
@@ -13767,32 +13868,43 @@ static func build_foundry_fp_ceiling_canopy(m: Node2D, mats: Dictionary) -> Node
 			var p11: Vector3 = row1[an] as Vector3
 			var p01: Vector3 = row1[ai] as Vector3
 			# Godot 4 front faces are CW: (p00, p01, p10) & (p10, p01, p11) point inward/downward toward (cx, 0, cz)!
-			var n_in: Vector3 = (Vector3(cx, 0.0, cz) - (p00 + p10 + p11 + p01) * 0.25).normalized()
+			var c_tri0: Vector3 = (p00 + p01 + p10) / 3.0
+			var n_rad0: Vector3 = (Vector3(cx, 0.0, cz) - c_tri0).normalized()
+			var n_tri0: Vector3 = (p01 - p00).cross(p10 - p00).normalized()
+			if n_tri0.dot(n_rad0) < 0.0:
+				n_tri0 = -n_tri0
+			var n_final0: Vector3 = n_tri0.lerp(n_rad0, 0.35).normalized()
 			var u0_uv: float = float(ai) / float(SEGS_A) * 6.0
 			var u1_uv: float = float(ai + 1) / float(SEGS_A) * 6.0
 			st_dome.set_color(dome_col)
-			st_dome.set_normal(n_in)
+			st_dome.set_normal(n_final0)
 			st_dome.set_uv(Vector2(u0_uv, v0_uv))
 			st_dome.add_vertex(p00)
 			st_dome.set_color(dome_col)
-			st_dome.set_normal(n_in)
+			st_dome.set_normal(n_final0)
 			st_dome.set_uv(Vector2(u0_uv, v1_uv))
 			st_dome.add_vertex(p01)
 			st_dome.set_color(dome_col)
-			st_dome.set_normal(n_in)
+			st_dome.set_normal(n_final0)
 			st_dome.set_uv(Vector2(u1_uv, v0_uv))
 			st_dome.add_vertex(p10)
 			if ri < RINGS_Y - 1:
+				var c_tri1: Vector3 = (p10 + p01 + p11) / 3.0
+				var n_rad1: Vector3 = (Vector3(cx, 0.0, cz) - c_tri1).normalized()
+				var n_tri1: Vector3 = (p01 - p10).cross(p11 - p10).normalized()
+				if n_tri1.dot(n_rad1) < 0.0:
+					n_tri1 = -n_tri1
+				var n_final1: Vector3 = n_tri1.lerp(n_rad1, 0.35).normalized()
 				st_dome.set_color(dome_col)
-				st_dome.set_normal(n_in)
+				st_dome.set_normal(n_final1)
 				st_dome.set_uv(Vector2(u1_uv, v0_uv))
 				st_dome.add_vertex(p10)
 				st_dome.set_color(dome_col)
-				st_dome.set_normal(n_in)
+				st_dome.set_normal(n_final1)
 				st_dome.set_uv(Vector2(u0_uv, v1_uv))
 				st_dome.add_vertex(p01)
 				st_dome.set_color(dome_col)
-				st_dome.set_normal(n_in)
+				st_dome.set_normal(n_final1)
 				st_dome.set_uv(Vector2(u1_uv, v1_uv))
 				st_dome.add_vertex(p11)
 	var dome_mesh: ArrayMesh = st_dome.commit()
@@ -13801,14 +13913,15 @@ static func build_foundry_fp_ceiling_canopy(m: Node2D, mats: Dictionary) -> Node
 		var base_cav: Material = mats.get("_fmat_abyss_cavern_basalt") as Material
 		if base_cav is ShaderMaterial:
 			var dm_sm := (base_cav as ShaderMaterial).duplicate() as ShaderMaterial
-			dm_sm.set_shader_parameter("rock_color", Color(0.68, 0.68, 0.74))
-			dm_sm.set_shader_parameter("roof_rock_color", Color(0.055, 0.062, 0.078))
-			dm_sm.set_shader_parameter("magma_glow_strength", 4.6)
-			dm_sm.set_shader_parameter("underlight_height", 118.0)
-			dm_sm.set_shader_parameter("roof_fade_start", 42.0)
-			dm_sm.set_shader_parameter("roof_fade_end", 74.0)
-			dm_sm.set_shader_parameter("haze_strength", 0.24)
-			dm_sm.set_shader_parameter("ceiling_fissure_strength", 0.88)
+			dm_sm.set_shader_parameter("rock_color", Color(0.56, 0.56, 0.62))
+			dm_sm.set_shader_parameter("roof_rock_color", Color(0.018, 0.020, 0.028))
+			dm_sm.set_shader_parameter("magma_glow_color", Color(0.84, 0.19, 0.028))
+			dm_sm.set_shader_parameter("magma_glow_strength", 2.6)
+			dm_sm.set_shader_parameter("underlight_height", 86.0)
+			dm_sm.set_shader_parameter("roof_fade_start", 34.0)
+			dm_sm.set_shader_parameter("roof_fade_end", 68.0)
+			dm_sm.set_shader_parameter("haze_strength", 0.36)
+			dm_sm.set_shader_parameter("ceiling_fissure_strength", 0.85)
 			dm_sm.set_shader_parameter("cavern_center_xz", Vector2(cx, cz))
 			mats["_fmat_fp_caldera_dome"] = dm_sm
 			dome_mat = dm_sm
@@ -13818,6 +13931,9 @@ static func build_foundry_fp_ceiling_canopy(m: Node2D, mats: Dictionary) -> Node
 			fb_dm.albedo_color = Color(0.055, 0.062, 0.078)
 			mats["_fmat_fp_caldera_dome"] = fb_dm
 			dome_mat = fb_dm
+	var is_open_caldera_sky: bool = _is_open_caldera_sky_map(m)
+	if dome_mat is ShaderMaterial:
+		_bind_caldera_sky_params(mats, dome_mat as ShaderMaterial, cx, cz, is_open_caldera_sky)
 	var dome_mi := MeshInstance3D.new()
 	dome_mi.name = "FoundryCalderaCeilingDomeMI"
 	dome_mi.mesh = dome_mesh
@@ -13837,10 +13953,12 @@ static func build_foundry_fp_ceiling_canopy(m: Node2D, mats: Dictionary) -> Node
 	var z0_h: float = -8.0
 	var z1_h: float = span_z + 8.0
 	var y_ridge: float = 26.4
-	const V6_0 := 0.76
-	const V6_1 := 0.86
+	const V5_0 := 0.635
+	const V5_1 := 0.740
 	const V7_0 := 0.885
 	const V7_1 := 0.985
+	var gusset_col := Color(0.50, 0.44, 0.0, 1.0)
+	var purlin_specs: Array = [[0.14, 20.15], [0.30, 23.70], [0.70, 23.70], [0.86, 20.15]]
 
 	# 6 transverse pointed Gothic vaulted arched ribs rooted deep outside perimeter walls (y=-4.0 -> 15.6 -> 20.8 -> 24.4 -> 26.4)
 	var n_truss: int = 6
@@ -13858,15 +13976,21 @@ static func build_foundry_fp_ceiling_canopy(m: Node2D, mats: Dictionary) -> Node
 		var p_s2 := Vector3(tx, 24.4, lerpf(z1_h, cz, 0.68))
 		var p_peak := Vector3(tx, y_ridge, cz)
 		# Deep perimeter cliff piers (zero floating stubs!)
-		_add_trim_beam(st_tr, p_bn, p_n0, 0.72, 0.72, V6_0, V6_1, 0.18)
-		_add_trim_beam(st_tr, p_bs, p_s0, 0.72, 0.72, V6_0, V6_1, 0.18)
+		_add_trim_beam(st_tr, p_bn, p_n0, 0.72, 0.72, V5_0, V5_1, 0.18)
+		_add_trim_beam(st_tr, p_bs, p_s0, 0.72, 0.72, V5_0, V5_1, 0.18)
+		# Riveted bolted structural gusset collars at pier-to-arch spring points (+0 MIs/draws)
+		_add_beveled_box(st_tr, p_n0, Vector3(1.06, 0.92, 1.06), 0.06, gusset_col, 0.24, false)
+		_add_beveled_box(st_tr, p_s0, Vector3(1.06, 0.92, 1.06), 0.06, gusset_col, 0.24, false)
 		# Pointed Gothic arched vault rib segments
-		_add_trim_beam(st_tr, p_n0, p_n1, 0.56, 0.66, V6_0, V6_1, 0.16)
-		_add_trim_beam(st_tr, p_n1, p_n2, 0.52, 0.62, V6_0, V6_1, 0.16)
-		_add_trim_beam(st_tr, p_n2, p_peak, 0.48, 0.58, V6_0, V6_1, 0.16)
-		_add_trim_beam(st_tr, p_s0, p_s1, 0.56, 0.66, V6_0, V6_1, 0.16)
-		_add_trim_beam(st_tr, p_s1, p_s2, 0.52, 0.62, V6_0, V6_1, 0.16)
-		_add_trim_beam(st_tr, p_s2, p_peak, 0.48, 0.58, V6_0, V6_1, 0.16)
+		_add_trim_beam(st_tr, p_n0, p_n1, 0.56, 0.66, V7_0, V7_1, 0.16)
+		_add_trim_beam(st_tr, p_n1, p_n2, 0.52, 0.62, V7_0, V7_1, 0.16)
+		_add_trim_beam(st_tr, p_n2, p_peak, 0.48, 0.58, V7_0, V7_1, 0.16)
+		_add_trim_beam(st_tr, p_s0, p_s1, 0.56, 0.66, V7_0, V7_1, 0.16)
+		_add_trim_beam(st_tr, p_s1, p_s2, 0.52, 0.62, V7_0, V7_1, 0.16)
+		_add_trim_beam(st_tr, p_s2, p_peak, 0.48, 0.58, V7_0, V7_1, 0.16)
+		# Riveted bolted structural gusset collars at rib-to-purlin intersections (+0 MIs/draws)
+		for purlin_g in purlin_specs:
+			_add_beveled_box(st_tr, Vector3(tx, float(purlin_g[1]), lerpf(z0_h, z1_h, float(purlin_g[0]))), Vector3(0.88, 0.78, 0.88), 0.05, gusset_col, 0.24, false)
 		# Subtle high collar tie uniting upper vault ribs (y=23.2, high above sightline!)
 		_add_trim_beam(st_tr, Vector3(tx, 23.2, lerpf(z0_h, cz, 0.54)), Vector3(tx, 23.2, lerpf(z1_h, cz, 0.54)), 0.30, 0.34, V7_0, V7_1, 0.22)
 		# Knee-brace gussets stiffening arch-to-pier & upper rib haunches
@@ -13878,11 +14002,11 @@ static func build_foundry_fp_ceiling_canopy(m: Node2D, mats: Dictionary) -> Node
 		_add_beveled_box(st_tr, p_peak + Vector3(0.0, -0.35, 0.0), Vector3(1.45, 1.35, 1.55), 0.14, Color(0.50, 0.44, 0.0, 1.0), 0.24, false)
 
 	# 4 longitudinal dark iron purlins seated directly along the vaulted ribs + central ridge spine (open bays reveal magma-veined dome!)
-	for purlin_p in [[0.14, 20.15], [0.30, 23.70], [0.70, 23.70], [0.86, 20.15]]:
+	for purlin_p in purlin_specs:
 		var p_frac: float = float(purlin_p[0])
 		var py_lvl: float = float(purlin_p[1])
 		var rz: float = lerpf(z0_h, z1_h, p_frac)
-		_add_trim_beam(st_tr, Vector3(x0_h, py_lvl, rz), Vector3(x1_h, py_lvl, rz), 0.38, 0.48, V6_0, V6_1, 0.18)
+		_add_trim_beam(st_tr, Vector3(x0_h, py_lvl, rz), Vector3(x1_h, py_lvl, rz), 0.38, 0.48, V5_0, V5_1, 0.18)
 	_add_trim_beam(st_tr, Vector3(x0_h, 26.2, cz), Vector3(x1_h, 26.2, cz), 0.56, 0.64, V7_0, V7_1, 0.16)
 
 	# Diagonal X-bracing cross-struts across every bay along outer vault slopes (z_frac 0.14..0.30 & 0.70..0.86)
@@ -13926,8 +14050,8 @@ static func build_foundry_fp_ceiling_canopy(m: Node2D, mats: Dictionary) -> Node
 				var pt1 := Vector3(bx + cos(a1) * r_top, y_top_r, bz + sin(a1) * r_top)
 				var pb0 := Vector3(bx + cos(a0) * r_bot, y_bot_r, bz + sin(a0) * r_bot)
 				var pb1 := Vector3(bx + cos(a1) * r_bot, y_bot_r, bz + sin(a1) * r_bot)
-				_add_trim_beam(st_tr, pt0, pt1, 0.085, 0.095, V6_0, V6_1, 0.45)
-				_add_trim_beam(st_tr, pb0, pb1, 0.075, 0.085, V6_0, V6_1, 0.45)
+				_add_trim_beam(st_tr, pt0, pt1, 0.085, 0.095, V7_0, V7_1, 0.45)
+				_add_trim_beam(st_tr, pb0, pb1, 0.075, 0.085, V7_0, V7_1, 0.45)
 				if si % 2 == 0:
 					_add_trim_beam(st_tr, Vector3(bx, y_hook, bz), pt0, 0.048, 0.048, V7_0, V7_1, 0.50)
 			for bi_c in range(6):
@@ -13937,8 +14061,8 @@ static func build_foundry_fp_ceiling_canopy(m: Node2D, mats: Dictionary) -> Node
 			_add_beveled_box(st_tr, Vector3(bx, y_bot_r - 0.10, bz), Vector3(1.12, 0.18, 1.12), 0.06, brazier_iron_col, 0.4, false)
 			_add_beveled_box(st_tr, Vector3(bx, y_bot_r - 0.25, bz), Vector3(0.68, 0.16, 0.68), 0.05, brazier_iron_col, 0.4, false)
 			_add_beveled_box(st_tr, Vector3(bx, y_bot_r - 0.36, bz), Vector3(0.30, 0.12, 0.30), 0.03, brazier_iron_col, 0.4, false)
-			# Faceted glowing molten-coal ember basket nestled inside the cage (surface 1)
-			_add_beveled_box(st_ember, Vector3(bx, y_cage + 0.14, bz), Vector3(0.96, 0.42, 0.96), 0.10, ember_vcol, 0.5, false)
+			# Faceted glowing molten-coal ember basket nestled inside the cage (surface 1; local UVs remapped to [0.22..0.78] so tuyere core heats 360°)
+			_add_oriented_beveled_box(st_ember, Vector3(bx, y_cage + 0.14, bz), Vector3(0.96, 0.42, 0.96), Basis.IDENTITY, 0.10, ember_vcol, 0.5, false)
 			_add_oriented_beveled_box(st_ember, Vector3(bx + 0.16, y_cage + 0.36, bz - 0.10), Vector3(0.56, 0.32, 0.52), Basis(Vector3.UP, 0.62) * Basis(Vector3.RIGHT, 0.22), 0.08, ember_vcol, 0.5, false)
 			_add_oriented_beveled_box(st_ember, Vector3(bx - 0.20, y_cage + 0.32, bz + 0.14), Vector3(0.48, 0.28, 0.46), Basis(Vector3.UP, -0.78) * Basis(Vector3.BACK, 0.18), 0.07, ember_vcol, 0.5, false)
 
@@ -13948,22 +14072,43 @@ static func build_foundry_fp_ceiling_canopy(m: Node2D, mats: Dictionary) -> Node
 
 	var truss_mat: Material = _make_foundry_vcol_mat(
 		mats, "_fmat_foundry_trim_canopy_dark",
-		Color(0.32, 0.30, 0.32, 1.0), 0.78, 0.42,
-		Color.BLACK, 0.0, 0.55, 0.16, 0.0,
+		Color(0.08, 0.082, 0.098, 1.0), 1.0, 0.22,
+		Color.BLACK, 0.0, 0.82, 0.05, 0.0,
 		"foundry_trim", true, "", false, 0.0, 0.0,
-		0.0, 0.14, 0.08, 0.95
+		0.0, 0.0, 0.015, 1.05
 	)
-	var ember_mat: Material = _make_foundry_vcol_mat(
-		mats, "_fmat_fp_canopy_brazier_core",
-		Color(0.18, 0.05, 0.02, 1.0), 0.92, 0.0,
-		Color(0.95, 0.42, 0.08, 1.0), 1.35, 0.35, 0.10, 0.0,
-		"", false, "", true, 1.6, 0.22,
-		0.0, 0.0, 0.0, 0.0
-	)
+	var ember_mat: Material = mats.get("_fmat_fp_canopy_brazier_core") as Material
+	if ember_mat == null and ResourceLoader.exists("res://shaders/diorama_3d_molten_hearth.gdshader"):
+		var sh_mh: Shader = ResourceLoader.load("res://shaders/diorama_3d_molten_hearth.gdshader") as Shader
+		if sh_mh != null:
+			var em_sm := ShaderMaterial.new()
+			em_sm.shader = sh_mh
+			em_sm.set_shader_parameter("mode", 0)
+			em_sm.set_shader_parameter("coal_hearth_mode", 0.0)
+			em_sm.set_shader_parameter("cool_blend", 0.54)
+			em_sm.set_shader_parameter("bellows_pulse", 0.28)
+			em_sm.set_shader_parameter("pan_reveal", 1.0)
+			mats["_fmat_fp_canopy_brazier_core"] = em_sm
+			ember_mat = em_sm
+	if ember_mat == null:
+		ember_mat = _make_foundry_vcol_mat(
+			mats, "_fmat_fp_canopy_brazier_core",
+			Color(0.18, 0.05, 0.02, 1.0), 0.92, 0.0,
+			Color(0.95, 0.42, 0.08, 1.0), 1.35, 0.35, 0.10, 0.0,
+			"", false, "", true, 1.6, 0.22,
+			0.0, 0.0, 0.0, 0.0
+		)
 	st_tr.set_material(truss_mat)
 	var truss_mesh: ArrayMesh = st_tr.commit()
-	st_ember.set_material(ember_mat)
-	truss_mesh = st_ember.commit(truss_mesh)
+	var arr_ember: Array = st_ember.commit_to_arrays()
+	if arr_ember.size() > Mesh.ARRAY_TEX_UV and arr_ember[Mesh.ARRAY_TEX_UV] is PackedVector2Array:
+		var uvs_e: PackedVector2Array = arr_ember[Mesh.ARRAY_TEX_UV]
+		for vi_e in range(uvs_e.size()):
+			var uv_e: Vector2 = uvs_e[vi_e]
+			uvs_e[vi_e] = Vector2(clampf(0.24 + uv_e.x * 1.15, 0.22, 0.78), clampf(0.24 + uv_e.y * 1.15, 0.22, 0.78))
+		arr_ember[Mesh.ARRAY_TEX_UV] = uvs_e
+	truss_mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arr_ember)
+	truss_mesh.surface_set_material(1, ember_mat)
 	if peri_tiles > 0:
 		var peri_mat: Material = _get_or_refresh_fp_perimeter_wall_mat(mats)
 		st_wall.generate_tangents()

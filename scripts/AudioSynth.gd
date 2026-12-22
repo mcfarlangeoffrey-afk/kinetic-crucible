@@ -1649,3 +1649,225 @@ static func gen_biome_layer(chapter: int) -> AudioStreamWAV:
 
 		_push_sample(buf, i, clampf(sig, -0.34, 0.34))
 	return _make_wav(buf, AMBIENCE_RATE)
+
+
+static func gen_siege_horn_distant() -> AudioStreamWAV:
+	# Haunting distant royal war-horn echoing across the volcanic canyon (rich brass + delayed canyon echo)
+	var dur: float = 2.35
+	var n: int = int(dur * float(SAMPLE_RATE))
+	var buf := PackedByteArray()
+	buf.resize(n * 2)
+	var raw := PackedFloat32Array()
+	raw.resize(n)
+	var lp: float = 0.0
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 4109
+	for i in range(n):
+		var t: float = float(i) / float(SAMPLE_RATE)
+		var env: float = smoothstep(0.0, 0.24, t) * (1.0 - smoothstep(1.15, 1.72, t))
+		var bend: float = 1.0 + 0.015 * smoothstep(0.0, 0.35, t) - 0.03 * smoothstep(1.05, 1.70, t)
+		var f0: float = 110.0 * bend
+		var s: float = (
+			0.52 * sin(TAU * f0 * t)
+			+ 0.36 * sin(TAU * f0 * 1.498 * t + 0.3)
+			+ 0.28 * sin(TAU * f0 * 2.0 * t + 0.8)
+			+ 0.16 * sin(TAU * f0 * 3.0 * t + 0.2)
+			+ 0.08 * sin(TAU * f0 * 4.0 * t)
+			+ 0.06 * rng.randf_range(-1.0, 1.0)
+		) * env
+		lp += (s - lp) * 0.14
+		raw[i] = lp * 0.62
+	var d1: int = int(0.34 * float(SAMPLE_RATE))
+	var d2: int = int(0.68 * float(SAMPLE_RATE))
+	for i in range(n):
+		var v: float = raw[i]
+		if i >= d1:
+			v += raw[i - d1] * 0.34
+		if i >= d2:
+			v += raw[i - d2] * 0.16
+		_push_sample(buf, i, clampf(v, -0.86, 0.86))
+	return _make_wav(buf, SAMPLE_RATE)
+
+
+static func gen_siege_clash_distant() -> AudioStreamWAV:
+	# Muffled distant battle surge: overlapping steel clangs, shield impacts, war-drums & faint canyon crowd roar
+	var dur: float = 1.75
+	var n: int = int(dur * float(SAMPLE_RATE))
+	var buf := PackedByteArray()
+	buf.resize(n * 2)
+	var lp: float = 0.0
+	var hp: float = 0.0
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 4111
+	var clang_times: Array[float] = [0.14, 0.31, 0.48, 0.69, 0.86, 1.08, 1.26]
+	var clang_freqs: Array[float] = [428.0, 562.0, 384.0, 615.0, 472.0, 396.0, 524.0]
+	for i in range(n):
+		var t: float = float(i) / float(SAMPLE_RATE)
+		var env: float = smoothstep(0.0, 0.18, t) * (1.0 - smoothstep(1.05, dur, t))
+		var steel: float = 0.0
+		for ci in range(clang_times.size()):
+			var dt_c: float = t - clang_times[ci]
+			if dt_c >= 0.0 and dt_c < 0.28:
+				var f_c: float = clang_freqs[ci]
+				steel += (sin(TAU * f_c * dt_c) + 0.55 * sin(TAU * f_c * 1.41 * dt_c)) * exp(-dt_c * 15.0) * 0.42
+		# Distant muffled war-drum double-beat + crowd formant swell
+		var drum: float = (
+			sin(TAU * 68.0 * t) * exp(-absf(t - 0.25) * 9.0)
+			+ 0.85 * sin(TAU * 64.0 * t) * exp(-absf(t - 0.72) * 9.0)
+			+ 0.70 * sin(TAU * 66.0 * t) * exp(-absf(t - 1.12) * 9.0)
+		) * 0.65
+		var crowd_roar: float = rng.randf_range(-1.0, 1.0) * (0.48 + 0.22 * sin(TAU * 2.2 * t))
+		var raw: float = (steel * 0.52 + drum * 0.45 + crowd_roar * 0.42) * env
+		lp += (raw - lp) * 0.18
+		hp += (lp - hp) * 0.010
+		_push_sample(buf, i, clampf((lp - hp) * 0.78, -0.84, 0.84))
+	return _make_wav(buf, SAMPLE_RATE)
+
+
+static func gen_siege_trebuchet_thud() -> AudioStreamWAV:
+	# Heavy distant catapult/trebuchet fireball detonation echoing across the gorge
+	var dur: float = 1.45
+	var n: int = int(dur * float(SAMPLE_RATE))
+	var buf := PackedByteArray()
+	buf.resize(n * 2)
+	var lp: float = 0.0
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 4117
+	var phase: float = 0.0
+	for i in range(n):
+		var t: float = float(i) / float(SAMPLE_RATE)
+		var freq: float = lerpf(64.0, 25.0, clampf(t * 2.2, 0.0, 1.0))
+		phase += TAU * freq / float(SAMPLE_RATE)
+		var sub: float = sin(phase) * exp(-t * 2.9)
+		var boom_crackle: float = rng.randf_range(-1.0, 1.0) * exp(-t * 3.4) * 0.68
+		var echo: float = sin(phase * 0.92) * exp(-maxf(0.0, t - 0.36) * 3.2) * (0.34 if t >= 0.36 else 0.0)
+		lp += ((sub * 0.82 + boom_crackle + echo) - lp) * 0.14
+		_push_sample(buf, i, clampf(lp * 0.92, -0.90, 0.90))
+	return _make_wav(buf, SAMPLE_RATE)
+
+
+static func gen_siege_arrow_volley() -> AudioStreamWAV:
+	# Soft distant hiss/whoosh of an arrow volley arcing across the misty chasm
+	var dur: float = 1.05
+	var n: int = int(dur * float(SAMPLE_RATE))
+	var buf := PackedByteArray()
+	buf.resize(n * 2)
+	var lp: float = 0.0
+	var hp: float = 0.0
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 4123
+	for i in range(n):
+		var t: float = float(i) / float(SAMPLE_RATE)
+		var env: float = smoothstep(0.0, 0.22, t) * (1.0 - smoothstep(0.45, dur, t))
+		var flutter: float = 0.65 + 0.35 * sin(TAU * 14.0 * t)
+		var raw: float = rng.randf_range(-1.0, 1.0) * env * flutter
+		lp += (raw - lp) * 0.24
+		hp += (lp - hp) * 0.06
+		_push_sample(buf, i, clampf((lp - hp) * 0.65, -0.80, 0.80))
+	return _make_wav(buf, SAMPLE_RATE)
+
+
+static func gen_siege_battle_bed() -> AudioStreamWAV:
+	# Seamless 6.0 s low-volume distant siege bed: slow war-drums, canyon battle-clamor murmur & faint steel glints
+	var dur: float = 6.0
+	var n: int = int(dur * float(AMBIENCE_RATE))
+	var xfade: int = int(0.8 * float(AMBIENCE_RATE))
+	var raw := PackedFloat32Array()
+	raw.resize(n + xfade)
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 4133
+	var lp1: float = 0.0
+	var lp2: float = 0.0
+	var hp1: float = 0.0
+	# Pre-generate scattered faint distant metallic clinks
+	var clink_ts: Array[float] = [0.42, 1.18, 1.95, 2.64, 3.38, 4.12, 4.88, 5.52]
+	var clink_fs: Array[float] = [440.0, 520.0, 392.0, 585.0, 466.0, 412.0, 548.0, 488.0]
+	for i in range(n + xfade):
+		var t: float = float(i) / float(AMBIENCE_RATE)
+		var t_mod: float = fposmod(t, dur)
+		# Distant muffled war-drum cadence (60 BPM double-throb)
+		var beat_t: float = fposmod(t_mod, 1.0)
+		var drum: float = (
+			sin(TAU * 62.0 * beat_t) * exp(-beat_t * 10.5) * 0.55
+			+ sin(TAU * 58.0 * maxf(0.0, beat_t - 0.24)) * exp(-maxf(0.0, beat_t - 0.24) * 12.0) * (0.34 if beat_t >= 0.24 else 0.0)
+		)
+		# Wind-carried distant battle clamor (band-passed noise pulsing organically)
+		var swell: float = 0.58 + 0.26 * sin(TAU * (1.0 / dur) * t) + 0.16 * cos(TAU * (2.0 / dur) * t + 0.8)
+		var n_in: float = rng.randf_range(-1.0, 1.0) * swell
+		lp1 += (n_in - lp1) * 0.15
+		lp2 += (lp1 - lp2) * 0.12
+		hp1 += (lp2 - hp1) * 0.018
+		var clamor: float = (lp2 - hp1) * 1.15
+		# Faint distant steel clinks
+		var steel: float = 0.0
+		for ci in range(clink_ts.size()):
+			var dt_c: float = t_mod - clink_ts[ci]
+			if dt_c >= 0.0 and dt_c < 0.18:
+				steel += sin(TAU * clink_fs[ci] * dt_c) * exp(-dt_c * 19.0) * 0.18
+		raw[i] = clamor * 0.58 + drum * 0.32 + steel * 0.35
+
+	var buf := PackedByteArray()
+	buf.resize(n * 2)
+	for i in range(n):
+		var sig: float = raw[i]
+		if i < xfade:
+			var ang: float = (float(i) / float(xfade)) * PI * 0.5
+			sig = raw[n + i] * cos(ang) + raw[i] * sin(ang)
+		_push_sample(buf, i, clampf(sig * 0.65, -0.58, 0.58))
+	var wav: AudioStreamWAV = _make_wav(buf, AMBIENCE_RATE)
+	wav.loop_mode = AudioStreamWAV.LOOP_FORWARD
+	wav.loop_begin = 0
+	wav.loop_end = n
+	return wav
+
+
+static func gen_deep_shaft_scrape() -> AudioStreamWAV:
+	# 3-beat eerie obsidian-on-iron metallic scrape rising from beneath the unsealed descent hatch
+	var dur: float = 2.35
+	var n: int = int(dur * float(SAMPLE_RATE))
+	var buf := PackedByteArray()
+	buf.resize(n * 2)
+	var lp: float = 0.0
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 4129
+	for i in range(n):
+		var t: float = float(i) / float(SAMPLE_RATE)
+		var b1: float = smoothstep(0.10, 0.24, t) * (1.0 - smoothstep(0.42, 0.62, t))
+		var b2: float = smoothstep(0.84, 0.96, t) * (1.0 - smoothstep(1.14, 1.32, t))
+		var b3: float = smoothstep(1.52, 1.66, t) * (1.0 - smoothstep(1.92, 2.28, t)) * 1.15
+		var gate: float = clampf(b1 + b2 + b3, 0.0, 1.2)
+		var fm: float = sin(TAU * 17.0 * t) * 42.0
+		var screech: float = (
+			0.45 * sin(TAU * (312.0 + fm) * t)
+			+ 0.35 * sin(TAU * (468.0 - fm * 0.7) * t)
+			+ 0.30 * rng.randf_range(-1.0, 1.0)
+		) * gate
+		var drone: float = 0.38 * sin(TAU * 46.0 * t) * smoothstep(0.0, 0.35, t) * (1.0 - smoothstep(1.85, dur, t))
+		lp += ((screech * 0.55 + drone) - lp) * 0.18
+		_push_sample(buf, i, clampf(lp * 0.76, -0.86, 0.86))
+	return _make_wav(buf, SAMPLE_RATE)
+
+
+static func gen_colossus_core_pulse() -> AudioStreamWAV:
+	# Ominous low mechanical furnace-reactor charge climb + pressurized iron steam-vent hiss
+	var dur: float = 2.15
+	var n: int = int(dur * float(SAMPLE_RATE))
+	var buf := PackedByteArray()
+	buf.resize(n * 2)
+	var lp: float = 0.0
+	var hp: float = 0.0
+	var phase: float = 0.0
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 4151
+	for i in range(n):
+		var t: float = float(i) / float(SAMPLE_RATE)
+		var climb: float = smoothstep(0.0, 1.15, t) * (1.0 - smoothstep(1.20, 1.95, t))
+		var f0: float = lerpf(44.0, 68.0, clampf(t / 1.25, 0.0, 1.0))
+		phase += TAU * f0 / float(SAMPLE_RATE)
+		var hum: float = (0.62 * sin(phase) + 0.34 * sin(phase * 2.0 + 0.4) + 0.16 * sin(phase * 3.0)) * climb
+		var vent_env: float = smoothstep(1.02, 1.18, t) * (1.0 - smoothstep(1.42, dur, t))
+		var steam: float = rng.randf_range(-1.0, 1.0) * vent_env * 0.55
+		lp += ((hum * 0.72 + steam) - lp) * 0.16
+		hp += (lp - hp) * 0.006
+		_push_sample(buf, i, clampf((lp - hp) * 0.82, -0.86, 0.86))
+	return _make_wav(buf, SAMPLE_RATE)

@@ -1975,7 +1975,8 @@ func refresh_hud() -> void:
 	if live_portrait != null and is_instance_valid(live_portrait):
 		live_portrait.set_vitality(clampf(float(cur_hp) / float(max_hp), 0.0, 1.0))
 	if m.lbl_biome != null:
-		var depth_tag: String = "D%d BOSS" % m.depth if (not m.is_puzzle_mode and m.depth % 3 == 0) else ("Trial" if m.is_puzzle_mode else "D%d" % m.depth)
+		var disp_d: int = int(m.call("get_display_depth")) if m.has_method("get_display_depth") else m.depth
+		var depth_tag: String = "D%d BOSS" % disp_d if (not m.is_puzzle_mode and disp_d % 3 == 0) else ("Trial" if m.is_puzzle_mode else "D%d" % disp_d)
 		m.lbl_biome.text = "%s · %s" % [depth_tag, m.current_room_name]
 	if m.lbl_dread != null:
 		var p_nm: String = str(m.hero_passive.get("name", "Crucible Hero"))
@@ -3310,8 +3311,9 @@ func show_chronicle_modal(victory: bool) -> void:
 	body.add_theme_color_override("font_color", Color("#f1f5f9"))
 	body.add_theme_color_override("font_outline_color", Color("#090b10"))
 	body.add_theme_constant_override("outline_size", 4)
+	var disp_d_chr: int = int(m.call("get_display_depth")) if m.has_method("get_display_depth") else m.depth
 	body.text = "Hero: %s\nDepth Reached: %d\nTurns Survived: %d\nMonsters Slain: %d\nAbilities Cast: %d\nTotal XP: %d\nRelics Collected: %d" % [
-		m.player_ent.get("name", "Hero"), m.depth, m.turn_num, m.monsters_slain, m.spells_cast, m.xp_total, m.active_relics.size()
+		m.player_ent.get("name", "Hero"), disp_d_chr, m.turn_num, m.monsters_slain, m.spells_cast, m.xp_total, m.active_relics.size()
 	]
 	vbox.add_child(body)
 

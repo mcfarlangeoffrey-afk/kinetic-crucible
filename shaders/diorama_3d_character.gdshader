@@ -49,6 +49,7 @@ uniform float emission_energy : hint_range(0.0, 6.0) = 0.0;
 uniform vec3 move_vel_local = vec3(0.0, 0.0, 0.0);
 uniform vec3 wind_vec_local = vec3(0.0, 0.0, 0.0);
 uniform float wet_level : hint_range(0.0, 1.0) = 0.0;
+uniform float oil_level : hint_range(0.0, 1.0) = 0.0;
 uniform float fire_glow : hint_range(0.0, 1.0) = 0.0;
 uniform float soot_level : hint_range(0.0, 1.0) = 0.0;
 uniform float feet_world_y = 0.0;
@@ -257,14 +258,35 @@ void fragment() {
 		emit = emission_color * min(emission_energy, 2.2);
 	}
 
-	// LIVE ARENA ENVIRONMENTAL COUPLING (Grounds the hero directly into Water, Fire & Explosions!)
+	// LIVE ARENA ENVIRONMENTAL COUPLING (Grounds the hero directly into Water, Oil, Fire & Explosions!)
 	float h_above_feet = max(0.0, v_world_pos.y - feet_world_y);
+	float hem_wave = sin(v_world_pos.x * 9.0 + v_world_pos.z * 7.5) * 0.045;
 	if (wet_level > 0.01 && mat_class != 5 && mat_class != 6) {
 		// Knee-high wet darkening & slick glossy water film when wading through pools & waterfalls!
-		float wet_h = (1.0 - smoothstep(0.12, 0.58, h_above_feet)) * wet_level;
-		alb *= mix(1.0, 0.52, wet_h);
-		rough = mix(rough, 0.07, wet_h * 0.88);
-		spec = mix(spec, 0.94, wet_h * 0.80);
+		float wet_top = (mat_class == 2 && v_flex > 0.15) ? 0.78 : 0.58;
+		float wet_h = (1.0 - smoothstep(0.10, wet_top, h_above_feet + hem_wave)) * wet_level;
+		alb *= mix(1.0, 0.48, wet_h);
+		rough = mix(rough, 0.07, wet_h * 0.90);
+		spec = mix(spec, 0.95, wet_h * 0.84);
+		if (mat_class == 3 || mat_class == 4) {
+			CLEARCOAT = max(CLEARCOAT, wet_h * 0.45);
+			CLEARCOAT_ROUGHNESS = 0.08;
+		}
+	}
+	if (oil_level > 0.01 && mat_class != 5 && mat_class != 6) {
+		// Distinct viscous crude-oil coating & SFU-free cubic Fresnel petrol-iridescent sheen
+		float oil_top = (mat_class == 2 && v_flex > 0.15) ? 0.64 : 0.50;
+		float oil_h = (1.0 - smoothstep(0.08, oil_top, h_above_feet + hem_wave * 0.85)) * oil_level;
+		alb = mix(alb, alb * 0.26 + vec3(0.006, 0.007, 0.009), oil_h * 0.92);
+		rough = mix(rough, 0.045, oil_h * 0.94);
+		spec = mix(spec, 0.98, oil_h * 0.92);
+		CLEARCOAT = max(CLEARCOAT, oil_h * 0.72);
+		CLEARCOAT_ROUGHNESS = 0.05;
+		float o_f1 = 1.0 - clamp(dot(normalize(NORMAL), normalize(VIEW)), 0.0, 1.0);
+		float o_f3 = o_f1 * o_f1 * o_f1;
+		float o_ph = h_above_feet * 14.0 + o_f1 * 5.0;
+		vec3 o_irid = vec3(0.14 + 0.10 * cos(o_ph), 0.16 + 0.10 * cos(o_ph + 2.1), 0.18 + 0.10 * cos(o_ph + 4.2));
+		emit += o_irid * o_f3 * oil_h * 0.28;
 	}
 	if (soot_level > 0.01 && mat_class != 5 && mat_class != 6) {
 		// Matte charcoal blast ash dusting armor & cloth after close-range detonations

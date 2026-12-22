@@ -31,9 +31,11 @@ uniform float heat_pulse : hint_range(0.0, 1.0) = 0.0;
 uniform float rim_strength : hint_range(0.0, 0.5) = 0.14;
 uniform vec3 env_bounce_col : source_color = vec3(0.24, 0.14, 0.08);
 uniform float bellows_pulse : hint_range(0.0, 1.0) = 0.0;
+uniform float moonlight_expose : hint_range(0.0, 1.0) = 0.0;
 
 varying float v_local_y;
 varying vec3 v_local_pos;
+varying vec3 v_world_nrm;
 
 vec3 eval_forge_heat(float t) {
 	vec3 c_cherry = vec3(0.45, 0.04, 0.008);
@@ -46,6 +48,7 @@ vec3 eval_forge_heat(float t) {
 void vertex() {
 	v_local_y = VERTEX.y;
 	v_local_pos = VERTEX;
+	v_world_nrm = normalize((MODEL_MATRIX * vec4(NORMAL, 0.0)).xyz);
 }
 
 void fragment() {
@@ -93,6 +96,10 @@ void fragment() {
 		em = min(em, vec3(0.36, 0.17, 0.05));
 	}
 
+	float m_align = smoothstep(-0.10, 0.85, dot(normalize(v_world_nrm), normalize(vec3(0.2688, 0.6184, -0.7385))));
+	vec3 moon_rim = vec3(0.32, 0.45, 0.66) * m_align * f3 * (0.35 + 0.65 * metal) * clamp(moonlight_expose, 0.0, 1.0) * (1.0 - heat_w * 0.65);
+	moon_rim = min(moon_rim, vec3(0.16, 0.22, 0.30));
+
 	ALBEDO = alb;
 	ROUGHNESS = rough;
 	METALLIC = metal;
@@ -101,5 +108,5 @@ void fragment() {
 		NORMAL_MAP = texture(normal_tex, UV).rgb;
 		NORMAL_MAP_DEPTH = normal_scale;
 	}
-	EMISSION = em + steel_rim;
+	EMISSION = em + steel_rim + moon_rim;
 }

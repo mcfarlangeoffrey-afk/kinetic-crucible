@@ -594,7 +594,22 @@ func on_interact_tile(tile: Vector2i) -> bool:
 		_spawn_popup(tile, "SURVEY PINGED (%d)!" % pings.size(), Color("#fde047"))
 		var pe: Dictionary = _get_player_ent()
 		if not pe.is_empty():
-			_try_show_bark(pe, "Now I see how they built it.", "hero", "workbench_inspect", true)
+			var hid_wb: String = ""
+			if m != null and is_instance_valid(m):
+				var hd_wb: Variant = m.get("hero_data")
+				if hd_wb is Dictionary:
+					hid_wb = str((hd_wb as Dictionary).get("id", "")).strip_edges().to_lower()
+			var wb_line: String = "Now I see how they built it."
+			match hid_wb:
+				"crag_forge", "torvald":
+					wb_line = "Bram's smith-mark… he rigged the quench valves before Kael hauled him down."
+				"night_veil", "nyx", "wren":
+					wb_line = "Someone inside mapped every guard shift… and fled in a hurry."
+				"cinder_pact", "vesper":
+					wb_line = "Severin bypassed my safety sluices—he's overstoking the deep rift."
+				"rime_court", "seraphina", "kiyomi":
+					wb_line = "Prism-ward schematics under the kilns… the Council lied about the depth."
+			_try_show_bark(pe, wb_line, "hero", "workbench_inspect", true)
 	else:
 		_spawn_popup(tile, "BLUEPRINT OPENED", Color("#fde047"))
 	return true
@@ -1108,6 +1123,11 @@ func on_bellows_overstoke(ob: Dictionary) -> void:
 	_trigger_chain_sway(_tile_to_3d(op, 1.5), 1.0)
 	_masterwork_overstoke_done = true
 	_try_complete_masterwork_cast()
+	if not _bark_once_flags.has("thermal_shock_lore"):
+		_bark_once_flags["thermal_shock_lore"] = true
+		var ui_ts: Control = _get_wow_ui()
+		if ui_ts != null and ui_ts.has_method("show_overlook_whisper"):
+			ui_ts.call("show_overlook_whisper", "Cold quench shatters superheated volcanic obsidian faster than steel ever could.")
 
 	# #20 Kael Over-Stoke pre-alert bark
 	var kael: Dictionary = _find_living_overseer()
@@ -1157,6 +1177,11 @@ func on_thermal_shock(tile: Vector2i) -> void:
 	_trigger_chain_sway(_tile_to_3d(tile, 1.2), 0.85)
 	_masterwork_overstoke_done = true
 	_try_complete_masterwork_cast()
+	if not _bark_once_flags.has("thermal_shock_lore"):
+		_bark_once_flags["thermal_shock_lore"] = true
+		var ui_ts: Control = _get_wow_ui()
+		if ui_ts != null and ui_ts.has_method("show_overlook_whisper"):
+			ui_ts.call("show_overlook_whisper", "Cold quench shatters superheated volcanic obsidian faster than steel ever could.")
 
 	# #20 lockhouse_warden bark if slag vault gate melted behind their back
 	var warden: Dictionary = _find_living_entity_by_id("lockhouse_warden")
@@ -1217,6 +1242,8 @@ func on_overseer_slain(ent: Dictionary, cause: String = "", last_solid_tile: Vec
 		_try_show_bark(ent, "…not the… mold…", "kael", "kael_death_irony", true)
 		_register_combo("FORGEMASTER'S IRONY!")
 		_spawn_popup(ep, "FORGEMASTER'S IRONY!", Color("#fde047"))
+	else:
+		_try_show_bark(ent, "Don't… unlatch… the lower lift…", "kael", "kael_death_warn", true)
 
 	# #12 Launch clattering crown (once per floor)
 	if not _crown_dropped:
@@ -1233,6 +1260,7 @@ func on_overseer_slain(ent: Dictionary, cause: String = "", last_solid_tile: Vec
 		if solid_t == Vector2i(-1, -1):
 			solid_t = ep
 		_crown_land_tile = solid_t
+		_spawn_popup(solid_t, "🔑 KAEL'S BULKHEAD SIGNET DROPPED!", Color("#fde047"))
 
 		var start3: Vector3 = _tile_to_3d(ep, 1.9)
 		var land3: Vector3 = _tile_to_3d(solid_t, 0.04)

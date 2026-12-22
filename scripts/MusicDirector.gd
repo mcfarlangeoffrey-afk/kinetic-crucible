@@ -90,6 +90,7 @@ const TRANS_TO_EXPLORE_DB := -2.0
 const COMBAT_TAIL_COOLDOWN_SEC := 5.0
 const STEM_FADE_TAU_SEC := 1.45
 const MOTIF_FADE_TAU_SEC := 1.80
+const ROTATION_SWAP_TAU_SEC := 0.22
 const XFADE_UP_SEC := 1.15
 const XFADE_DOWN_SEC := 2.40
 const XFADE_SILENT_SEC := 0.90
@@ -101,8 +102,8 @@ const FOCUS_BASE_DIP_DB := -0.8
 const ACCENT_DECAY_TAU_SEC := 0.08
 const COMBAT_CHORD_CHART: Array[String] = ["DM", "DM9", "BBM7", "GM9", "DM", "BBM7", "GM9", "A7SB9", "DM", "DM9", "BBM7", "GM9", "EBM7", "C_E", "GM9", "A7SB9"]
 const TITLE_CHORD_CHART: Array[String] = ["DM", "DM", "DM9", "DM9", "BBM7", "BBM7", "GM9", "GM9", "DM", "DM", "BBM7", "BBM7", "GM9", "GM9", "DM9", "DM"]
-const EXPLORE_CHORD_CHART: Array[String] = ["DM", "DM9", "BBM7", "GM9", "DM", "DM9", "BBM7", "GM9", "DM", "DM9", "BBM7", "GM9", "DM", "DM9", "BBM7", "GM9"]
-const TENSION_CHORD_CHART: Array[String] = ["DM9", "A7SUS", "BBM7", "EBM7", "DM9", "A7SUS", "BBM7", "EBM7", "DM9", "A7SUS", "BBM7", "EBM7", "DM9", "A7SUS", "BBM7", "EBM7"]
+const EXPLORE_CHORD_CHART: Array[String] = ["DM", "DM9", "BBM7", "GM9", "DM", "DM9", "BBM7", "A7SUS", "DM", "DM9", "BBM7", "GM9", "DM", "DM9", "BBM7", "A7SUS"]
+const TENSION_CHORD_CHART: Array[String] = ["DM", "DM9", "BBM7", "GM9", "DM", "DM9", "BBM7", "A7SUS", "DM", "DM9", "BBM7", "GM9", "DM", "DM9", "BBM7", "A7SUS"]
 const APEX_CHORD_CHART: Array[String] = ["DM", "C", "BBM7", "A7SB9", "DM", "EBM7", "BBM7", "A7SB9", "GM9", "DM", "EBM7", "A7SB9", "DM", "C", "BBM7", "A7SB9"]
 const BOSS_CHORD_CHART: Array[String] = ["DM", "EBM7", "GM9", "A7SB9", "BBM7", "EBM7", "C_E", "A7SB9", "DM", "DM9", "EBM7", "GM9", "BBM7", "EBM7", "C_E", "A7SB9"]
 const CHORD_HARMONIC_CHIMES: Dictionary = {
@@ -503,6 +504,7 @@ func _process(delta: float) -> void:
 
 	var stem_alpha := 1.0 - exp(-dt / STEM_FADE_TAU_SEC)
 	var motif_alpha := 1.0 - exp(-dt / MOTIF_FADE_TAU_SEC)
+	var rot_alpha := 1.0 - exp(-dt / ROTATION_SWAP_TAU_SEC)
 
 	for i in range(_decks.size()):
 		var d: Dictionary = _decks[i]
@@ -547,7 +549,8 @@ func _process(delta: float) -> void:
 			for s_idx in range(keys.size()):
 				var stem_key := String(keys[s_idx])
 				var target_lin := _compute_stem_target_linear(state_for_deck, stem_key, active_motif_key)
-				var alpha := motif_alpha if (stem_key.begins_with("explore_ch") or stem_key == "combat_ch5") else stem_alpha
+				var is_rot := (stem_key == "combat_lead" or stem_key == "combat_lead_b" or stem_key == "apex_brass" or stem_key == "apex_brass_b" or stem_key == "boss_kael_p2_lead" or stem_key == "boss_kael_p2_lead_b")
+				var alpha := rot_alpha if is_rot else (motif_alpha if (stem_key.begins_with("explore_ch") or stem_key == "combat_ch5") else stem_alpha)
 				var g_now := lerpf(gains[s_idx], target_lin, alpha)
 				gains[s_idx] = g_now
 				var db := SILENT_DB if g_now <= 0.0012 else clampf(linear_to_db(g_now), SILENT_DB, 6.0)
@@ -794,7 +797,7 @@ func _compute_stem_target_linear(state_name: String, stem_key: String, active_mo
 			if stem_key == "explore_bed":
 				base = 1.0
 			elif stem_key == active_motif_key and active_motif_key != "":
-				base = clampf(lerpf(0.55, 1.0, _intensity), 0.45, 1.0)
+				base = clampf(lerpf(0.80, 1.0, _intensity), 0.72, 1.0)
 				is_upper = true
 			elif stem_key == "tension_pulse":
 				base = clampf((_intensity - 0.55) / 0.45, 0.0, 0.40)
@@ -816,10 +819,10 @@ func _compute_stem_target_linear(state_name: String, stem_key: String, active_mo
 					base = lerpf(0.75, 1.0, clampf(_intensity * 1.35, 0.0, 1.0))
 					is_perc = true
 				"combat_lead":
-					base = smoothstep(0.28, 0.82, _intensity) if not _combat_lead_alt else 0.0
+					base = lerpf(0.58, 1.0, smoothstep(0.10, 0.78, _intensity)) if not _combat_lead_alt else 0.0
 					is_upper = true
 				"combat_lead_b":
-					base = smoothstep(0.28, 0.82, _intensity) if _combat_lead_alt else 0.0
+					base = lerpf(0.58, 1.0, smoothstep(0.10, 0.78, _intensity)) if _combat_lead_alt else 0.0
 					is_upper = true
 				"combat_ch5":
 					base = lerpf(0.80, 1.0, _intensity) if _biome_chapter == 5 else 0.0

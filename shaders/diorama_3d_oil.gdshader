@@ -152,14 +152,16 @@ void fragment() {
 		d_org *= (0.28 + 0.72 * slick_marble);
 	}
 
-	if (d_org < 0.24) {
+	float rim_grit = (vnoise(v_world_pos.xz * 7.8 + vec2(3.1, -4.7)) - 0.5) * 0.075;
+	float d_crisp = d_org + rim_grit * (1.0 - smoothstep(0.50, 0.72, d_org));
+	if (d_crisp < 0.30) {
 		discard;
 	}
 
-	// Wet-soaked bitumen stone fringe (0.24..0.44) -> raised glossy meniscus rim (0.36..0.66) -> deep obsidian tar core
-	float stain_mask = smoothstep(0.24, 0.44, d_org);
-	float body_mask = smoothstep(0.40, 0.58, d_org);
-	float rim_band = smoothstep(0.36, 0.48, d_org) * (1.0 - smoothstep(0.50, 0.66, d_org));
+	// Wet-soaked bitumen stone fringe (0.30..0.43) -> raised glossy meniscus rim (0.38..0.61) -> deep obsidian tar core
+	float stain_mask = smoothstep(0.30, 0.43, d_crisp);
+	float body_mask = smoothstep(0.41, 0.51, d_crisp);
+	float rim_band = smoothstep(0.38, 0.47, d_crisp) * (1.0 - smoothstep(0.49, 0.61, d_crisp));
 
 	// 3. Raised Meniscus Lip Normal (gated to rim_band > 0.005 -> skips 4 taps on 80% of interior!) + Soft-Clamped Slope
 	vec2 meniscus_slope = vec2(0.0);
@@ -213,7 +215,9 @@ void fragment() {
 
 	float ridge_mask = smoothstep(0.70, 0.94, film_thick);
 	float slick_boost = mix(1.0, 1.38, is_slick_on_water);
-	float irid_mask = clamp((graz_f * 1.15 + rim_band * 0.22 + ridge_mask * (0.04 + fres * 0.42)) * slick_boost, 0.0, 0.42) * body_mask;
+	float slope_glint = clamp(length(total_slope) * 1.9, 0.0, 1.0);
+	float iso_fres = mix(0.22, 1.0, graz_f);
+	float irid_mask = clamp((graz_f * 1.05 + iso_fres * slope_glint * 0.48 + rim_band * 0.26 + ridge_mask * (0.10 + fres * 0.42)) * slick_boost, 0.0, 0.46) * body_mask;
 
 	// Pitch-black Liquid Obsidian core at normal incidence — sinister viscous crude tar!
 	vec3 obsidian = vec3(0.004, 0.004, 0.006);
@@ -258,7 +262,7 @@ void fragment() {
 	oil_col += vec3(0.76, 0.88, 0.98) * moon_spec * 0.18 * body_mask * vis_mult;
 	oil_col += vec3(1.0, 0.62, 0.26) * torch_spec * 0.22 * body_mask * vis_mult;
 	oil_col += (vec3(0.12, 0.18, 0.22) + petrol_tint * 0.50) * ns_crest_spec * 0.18 * body_mask * vis_mult;
-	oil_col = min(oil_col, vec3(0.28));
+	oil_col = min(oil_col, vec3(0.30));
 
 	// 7. Subtle Volatile Fire-Proximity Rim Shimmer (single bilinear tap of liquid_extra_tex.r; 0 extra taps on slicks!)
 	if (is_slick_on_water < 0.5) {
@@ -274,7 +278,7 @@ void fragment() {
 	float thick = smoothstep(0.46, 0.78, field_d);
 	float alpha = (is_slick_on_water > 0.5)
 		? (body_mask * clamp(0.62 + slick_marble * 0.30, 0.0, 0.88))
-		: mix(stain_mask * 0.68, mix(0.86, 0.98, thick), body_mask);
+		: mix(stain_mask * 0.48, mix(0.88, 0.98, thick), body_mask);
 
 	vec3 emit = petrol_tint * (graz_f * 0.16 + rim_band * 0.04) * body_mask * vis_mult;
 	emit += scene_mir * lum_refl_mask * (0.14 + fres * 0.28) * 0.12 * body_mask * vis_mult;
@@ -282,9 +286,9 @@ void fragment() {
 	emit += vec3(1.05, 0.36, 0.06) * volatile_rim * 0.28 * vis_mult;
 
 	ALBEDO = out_col;
-	ROUGHNESS = mix(0.42, 0.24, body_mask);
+	ROUGHNESS = mix(0.42, 0.28, body_mask);
 	METALLIC = 0.0;
-	SPECULAR = 0.26;
-	EMISSION = min(emit, vec3(0.42));
+	SPECULAR = 0.20;
+	EMISSION = min(emit, vec3(0.34));
 	ALPHA = alpha * smoothstep(0.04, 0.30, expl);
 }

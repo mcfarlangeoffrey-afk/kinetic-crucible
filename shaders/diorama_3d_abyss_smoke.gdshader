@@ -21,6 +21,7 @@ uniform vec3 smoke_dark_color : source_color = vec3(0.105, 0.112, 0.128);
 uniform vec3 smoke_ember_color : source_color = vec3(0.56, 0.30, 0.18);
 uniform float ember_underlight : hint_range(0.0, 2.0) = 1.0;
 uniform float perimeter_boost : hint_range(0.0, 1.0) = 0.48;
+uniform float moon_rim_strength : hint_range(0.0, 1.0) = 0.0;
 
 varying vec3 v_world_pos;
 varying float v_layer_r;
@@ -126,7 +127,9 @@ void fragment() {
 	vec3 ash_dark = mix(vec3(dk_l) * vec3(0.94, 0.98, 1.06), smoke_dark_color, 0.50);
 
 	vec3 smoke_col = mix(ash_dark, ember_muted * 0.36 * glow_pulse, ember_mix);
+	float moon_w = (1.0 - layer_t) * smoothstep(26.0, -10.0, wp.y) * smoothstep(0.22, 0.76, billow_hi) * clamp(moon_rim_strength, 0.0, 1.0);
+	smoke_col = mix(smoke_col, vec3(0.14, 0.175, 0.24), moon_w * 0.42);
 	// Premultiplied alpha output: strictly (0,0,0,0) when a == 0, clamped so stacked layers never blow white
-	ALBEDO = min(smoke_col * a, vec3(0.24, 0.095, 0.038));
+	ALBEDO = min(smoke_col * a, vec3(0.24, 0.11, 0.085));
 	ALPHA = a;
 }

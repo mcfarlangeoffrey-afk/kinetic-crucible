@@ -87,8 +87,8 @@ const THRALL_FLEE_LINES: Array[String] = [
 ]
 
 const THRALL_FREED_LINES: Array[String] = [
-	"I'm free—bless you!",
-	"The chains are broken—thank you!",
+	"Bram bought us time at the locks—Kael dragged him toward the Deep Smelters!",
+	"They dropped two troublemakers down Ore-Chute 4 last night… nobody heard them hit bottom.",
 ]
 
 const THRALL_FREED_OFFSET_M: float = 0.70
@@ -183,6 +183,8 @@ var _kael_cinder_acc: float = 0.0
 var _molten_boot_steps: Dictionary = {}   # String uid -> int remaining steps
 var _chain_sfx_timer: float = 10.5
 var _overlook_whisper_played: bool = false
+var _arrival_whisper_played: bool = false
+var _arrival_whisper_timer: float = 1.20
 
 # Re-entrancy guards
 var _in_blast_hook: bool = false
@@ -238,6 +240,8 @@ func reset_floor(living_data: Dictionary = {}) -> void:
 
 	_molten_boot_steps.clear()
 	_overlook_whisper_played = false
+	_arrival_whisper_played = false
+	_arrival_whisper_timer = 1.20
 	_in_blast_hook = false
 	_in_fire_hook = false
 
@@ -323,6 +327,12 @@ func step(dt: float) -> void:
 		return
 
 	_sim_time += dt
+
+	if not _arrival_whisper_played:
+		_arrival_whisper_timer -= dt
+		if _arrival_whisper_timer <= 0.0:
+			_arrival_whisper_played = true
+			_trigger_depth1_arrival_whisper()
 
 	if _thrall_bark_cd > 0.0:
 		_thrall_bark_cd = maxf(0.0, _thrall_bark_cd - dt)
@@ -704,8 +714,11 @@ func on_overseer_aggro(ent: Dictionary) -> void:
 	_kael_banner_shown = true
 
 	var ui_n: Control = _get_wow_ui()
-	if ui_n != null and ui_n.has_method("show_boss_banner"):
-		ui_n.call("show_boss_banner", "OVERSEER KAEL", "MASTER OF THE KILN", KAEL_BANNER_DUR_SEC)
+	if ui_n != null:
+		if ui_n.has_method("show_boss_banner"):
+			ui_n.call("show_boss_banner", "OVERSEER KAEL", "MASTER OF THE KILN", KAEL_BANNER_DUR_SEC)
+		if ui_n.has_method("show_bark"):
+			ui_n.call("show_bark", _ent_uid(ent), "Another High Circle rat past the wards? Shovel what's left into the kiln!", _ent_wpos(ent), _ent_pos3(ent, 3.55), "kael", 3.0, ent)
 
 	var kp: Vector2i = _as_vec2i(ent.get("pos", Vector2i.ZERO))
 	var kw: Vector2 = _ent_wpos(ent)
@@ -784,13 +797,13 @@ func on_overlook_vista_enter(hero_id: String, world_pos: Vector3) -> bool:
 	var line: String = "The foundry remembers what sleeps below."
 	match hero_id.strip_edges().to_lower():
 		"crag_forge", "torvald":
-			line = "By the Mountain... that's my clan's ore."
-		"night_veil", "nyx":
-			line = "They're building an army down here."
+			line = "Gods… its barred furnace chest is already blazing, and those mooring chains are straining to snap. Hold on, Bram."
+		"night_veil", "nyx", "wren":
+			line = "The royal army is bleeding on that bridge with no idea a chained iron giant—sword in hand, furnace heart burning—is one surge from breaking loose."
 		"cinder_pact", "vesper":
-			line = "That crucible could burn a kingdom."
-		"rime_court", "seraphina":
-			line = "The leyline feeds something waking below."
+			line = "My sluices are feeding that iron furnace… they haven't even finished hoisting its left pauldron and it's already waking in the slag!"
+		"rime_court", "seraphina", "kiyomi":
+			line = "Look behind those iron chest bars—that fire isn't ordinary coal, and those mooring chains won't hold much longer."
 
 	var sfx_n: Node = _get_sfx()
 	if sfx_n != null and sfx_n.has_method("play_machinery_at"):
@@ -2846,6 +2859,37 @@ func _check_act3_unsealed(force_no_locks: bool = false) -> void:
 		Engine.time_scale = ACT3_SLOWMO_SCALE
 
 	_shift_thralls_to_cheer()
+	_trigger_act3_exit_hatch_dread_beat()
+
+
+func _trigger_depth1_arrival_whisper() -> void:
+	if m == null or not is_instance_valid(m):
+		return
+	if bool(m.get("is_map_maker_mode")) and m.get("map_maker") != null and bool(m.get("map_maker").get("is_editing")):
+		return
+	var ui_n: Control = _get_wow_ui()
+	if ui_n != null and ui_n.has_method("show_tether_whisper"):
+		ui_n.call("show_tether_whisper", "Breach held. The third assault has Severin's legion pinned on the bridge—take his Control Crown, and leave the lower shafts welded shut.", 5.2)
+	var lp: Variant = m.get("live_portrait")
+	if lp != null and is_instance_valid(lp) and lp.has_method("trigger_spell_flash"):
+		lp.call("trigger_spell_flash", Color(0.62, 0.36, 1.0), 0.0, 0.85)
+
+
+func _trigger_act3_exit_hatch_dread_beat() -> void:
+	if m == null or not is_instance_valid(m):
+		return
+	var exit_t: Vector2i = _as_vec2i(m.get("stairs_pos"))
+	var exit_w: Vector2 = _grid_to_world(exit_t) if exit_t != Vector2i(-1, -1) else Vector2.ZERO
+	_play_sfx_at("deep_shaft_scrape", exit_w, -4.5, 0.96, true)
+	var lp: Variant = m.get("live_portrait")
+	if lp != null and is_instance_valid(lp):
+		if lp.has_method("trigger_expression"):
+			lp.call("trigger_expression", "DREAD", 0.95, 0.0)
+		if lp.has_method("set_aim_look"):
+			lp.call("set_aim_look", 0.0, -0.78)
+	var ui_n: Control = _get_wow_ui()
+	if ui_n != null and ui_n.has_method("show_tether_whisper"):
+		ui_n.call("show_tether_whisper", "Just slag-pressure venting from the lower kilns. Keep moving—Severin's Crown won't wait.", 5.2)
 
 
 func _step_slowmo(dt: float) -> void:
@@ -2983,7 +3027,7 @@ func _check_kael_phase2(kael: Dictionary) -> void:
 	# Use canonical "kael" bark tone in FoundryWowUI (falls back from unknown tones)
 	var ui_n: Control = _get_wow_ui()
 	if ui_n != null and ui_n.has_method("show_bark"):
-		ui_n.call("show_bark", _ent_uid(kael), "ENOUGH! Into the crucible with you!", kw, k3 + Vector3(0.0, 3.55, 0.0), "kael", 2.8, kael)
+		ui_n.call("show_bark", _ent_uid(kael), "You fools don't know what holds this mountain down! Keep the seals shut or we ALL burn!", kw, k3 + Vector3(0.0, 3.55, 0.0), "kael", 3.2, kael)
 
 
 func _ensure_steam_jet_fallback() -> void:

@@ -989,7 +989,7 @@ func _apply_doll_diegetic_visuals(delta: float) -> void:
 					sm3.set_shader_parameter("hero_accent_col", chrono_col)
 					sm3.set_shader_parameter("hero_accent_amt", chrono_amt)
 
-func set_env_coupling(wet: float, fire_glow: float, soot: float, feet_y: float, vel_local: Vector3, wind_local: Vector3) -> void:
+func set_env_coupling(wet: float, fire_glow: float, soot: float, feet_y: float, vel_local: Vector3, wind_local: Vector3, oil_level: float = 0.0) -> void:
 	if _hero_shader_mats.is_empty() and _tempered_live_mats.is_empty():
 		return
 	for sm in _hero_shader_mats:
@@ -997,6 +997,7 @@ func set_env_coupling(wet: float, fire_glow: float, soot: float, feet_y: float, 
 			continue
 		var fg_eff: float = maxf(fire_glow, 0.90) if (_boss_phase2_glow_active and not _boss_p2_weapon_mats.has(sm)) else fire_glow
 		sm.set_shader_parameter("wet_level", wet)
+		sm.set_shader_parameter("oil_level", oil_level)
 		sm.set_shader_parameter("fire_glow", fg_eff)
 		sm.set_shader_parameter("soot_level", soot)
 		sm.set_shader_parameter("feet_world_y", feet_y)
@@ -1006,6 +1007,7 @@ func set_env_coupling(wet: float, fire_glow: float, soot: float, feet_y: float, 
 		if is_instance_valid(raw_tm) and raw_tm is ShaderMaterial:
 			var tsm := raw_tm as ShaderMaterial
 			tsm.set_shader_parameter("wet_level", wet)
+			tsm.set_shader_parameter("oil_level", oil_level)
 			tsm.set_shader_parameter("fire_glow", fire_glow)
 			tsm.set_shader_parameter("soot_level", soot)
 			tsm.set_shader_parameter("feet_world_y", feet_y)
@@ -1642,7 +1644,7 @@ func _build_hero_pauldrons_and_cloak(
 	cape_pivot = Node3D.new()
 	if _has_baked_pbr_rig:
 		if hero_id == "crag_forge":
-			cape_pivot.position = Vector3(0.0, 0.29, -0.165)
+			cape_pivot.position = Vector3(0.0, 0.365, -0.172)
 		elif hero_id == "cinder_pact":
 			cape_pivot.position = Vector3(0.0, 0.24, -0.175)
 		elif is_female:
@@ -1652,6 +1654,48 @@ func _build_hero_pauldrons_and_cloak(
 	else:
 		cape_pivot.position = Vector3(0.0, 0.20, -0.18)
 	chest_att.add_child(cape_pivot)
+	if _has_baked_pbr_rig and hero_id == "crag_forge":
+		# Dorsal spine-guard bridge plate sealing the center-back cleft between left/right hammered-iron plates
+		# (chest bone rest origin = (0, 1.3963, -0.0285) model space; iron plates at |x|=0.02..0.10, y=1.35..1.74, z=-0.12..-0.156)
+		var spine_guard := Node3D.new()
+		spine_guard.name = "TorvaldBackSpineGuard"
+		spine_guard.position = Vector3(0.0, 0.135, -0.116)
+		spine_guard.rotation_degrees = Vector3(-7.0, 0.0, 0.0)
+		var sg_iron_src := StandardMaterial3D.new()
+		sg_iron_src.albedo_color = Color(0.20, 0.22, 0.26)
+		sg_iron_src.metallic = 0.85
+		sg_iron_src.roughness = 0.42
+		var sg_iron_sm: ShaderMaterial = _make_character_shader_mat(sg_iron_src, 4, false, false)
+		var m_sg_iron: Material = sg_iron_sm if sg_iron_sm != null else sg_iron_src
+		var sg_bronze_src := StandardMaterial3D.new()
+		sg_bronze_src.albedo_color = Color(0.58, 0.36, 0.18)
+		sg_bronze_src.metallic = 0.82
+		sg_bronze_src.roughness = 0.36
+		var sg_bronze_sm: ShaderMaterial = _make_character_shader_mat(sg_bronze_src, 4, false, false)
+		var m_sg_bronze: Material = sg_bronze_sm if sg_bronze_sm != null else sg_bronze_src
+		var sg_parts: Array[MeshInstance3D] = []
+		sg_parts.append(_add_box(spine_guard, Vector3(0.14, 0.34, 0.024), Vector3.ZERO, m_sg_iron))
+		sg_parts.append(_add_box(spine_guard, Vector3(0.036, 0.30, 0.018), Vector3(-0.068, 0.0, 0.008), m_sg_iron, Vector3(0.0, 18.0, 0.0)))
+		sg_parts.append(_add_box(spine_guard, Vector3(0.036, 0.30, 0.018), Vector3(0.068, 0.0, 0.008), m_sg_iron, Vector3(0.0, -18.0, 0.0)))
+		sg_parts.append(_add_box(spine_guard, Vector3(0.024, 0.33, 0.016), Vector3(0.0, 0.005, -0.013), m_sg_bronze))
+		for ri in range(4):
+			var y_r: float = -0.112 + float(ri) * 0.075
+			sg_parts.append(_add_box(spine_guard, Vector3(0.128, 0.016, 0.010), Vector3(0.0, y_r, -0.012), m_sg_bronze))
+			var rivet_mi := MeshInstance3D.new()
+			var rivet_cm := CylinderMesh.new()
+			rivet_cm.top_radius = 0.008
+			rivet_cm.bottom_radius = 0.010
+			rivet_cm.height = 0.012
+			rivet_cm.radial_segments = 8
+			rivet_mi.mesh = rivet_cm
+			rivet_mi.material_override = m_sg_bronze
+			rivet_mi.position = Vector3(0.0, y_r, -0.021)
+			rivet_mi.rotation_degrees = Vector3(90.0, 0.0, 0.0)
+			spine_guard.add_child(rivet_mi)
+			sg_parts.append(rivet_mi)
+		for sg_mi in sg_parts:
+			sg_mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		chest_att.add_child(spine_guard)
 	if str(profile.get("back_gear", "")) == "ALCHEMIST_PACK":
 		var pack_glb: Node3D = _load_gear_glb("alchemist_pack")
 		if pack_glb != null:

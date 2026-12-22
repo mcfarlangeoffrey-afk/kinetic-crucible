@@ -8,6 +8,8 @@ uniform float ray_intensity : hint_range(0.0, 2.0) = 0.78;
 uniform float beam_half_height = 5.75;
 uniform float depth_softness : hint_range(0.05, 4.0) = 0.85;
 uniform float fp_view : hint_range(0.0, 1.0) = 0.0;
+uniform vec3 hero_world_pos = vec3(0.0, -999.0, 0.0);
+uniform float hero_fade_radius : hint_range(0.5, 4.0) = 1.95;
 
 varying vec3 v_world_pos;
 varying float v_local_y;
@@ -26,9 +28,8 @@ void vertex() {
 void fragment() {
 	// Early-discard grazing cylinder skirt & axial ends BEFORE depth_tex read!
 	float ndv = abs(dot(normalize(NORMAL), normalize(VIEW)));
-	float edge = (ndv * ndv) * mix(1.0, ndv, 0.65);
-	float edge_fp = (ndv * ndv) * (ndv * ndv);
-	edge = mix(edge, edge_fp, fp_view * 0.68);
+	float ndv2 = ndv * ndv;
+	float edge = ndv2 * ndv2;
 	float h = clamp((v_local_y + beam_half_height) / max(0.1, beam_half_height * 2.0), 0.0, 1.0);
 	float v_fade = smoothstep(0.0, mix(0.28, 0.20, fp_view), h) * (1.0 - smoothstep(mix(0.72, 0.24, fp_view), mix(1.0, 0.96, fp_view), h));
 	float env_a = edge * v_fade;
@@ -64,10 +65,13 @@ void fragment() {
 	float mote = smoothstep(0.82, 0.985, w_m);
 	float mote_s = mote * mote;
 
-	// Improved mid-beam readability with hue-preserving ALBEDO & clamped ALPHA (0% blown white with blend_add + cull_disabled)
+	// Improved mid-beam readability with hue-preserving ALBEDO, hero-safe radial clearing & clamped ALPHA
 	float mid_boost = 0.86 + 0.28 * sin(h * 3.14159265);
 	float near_fp = mix(1.0, smoothstep(2.2, 6.8, frag_lin), fp_view);
-	float a = clamp(env_a * depth_fade * streak * mid_boost * (0.74 + dust * 0.40 + mote_s * 0.26) * ray_color.a * ray_intensity * 1.18 * near_fp * mix(1.0, 0.48, fp_view), 0.0, 0.28);
+	float hero_d = length((v_world_pos - hero_world_pos) * vec3(1.0, 0.55, 1.0));
+	float hero_clear = smoothstep(hero_fade_radius * 0.45, hero_fade_radius, hero_d);
+	float alpha_cap = mix(0.18, 0.11, fp_view);
+	float a = clamp(env_a * depth_fade * streak * mid_boost * (0.74 + dust * 0.40 + mote_s * 0.26) * ray_color.a * ray_intensity * 1.12 * near_fp * mix(1.0, 0.48, fp_view) * mix(0.18, 1.0, hero_clear), 0.0, alpha_cap);
 	if (a < 0.003) {
 		discard;
 	}

@@ -54,6 +54,7 @@ uniform vec4 gantry_shadow_0 = vec4(0.0, 0.0, 0.0, 0.0);
 uniform vec4 gantry_shadow_1 = vec4(0.0, 0.0, 0.0, 0.0);
 uniform float gantry_shadow_strength : hint_range(0.0, 0.65) = 0.0;
 uniform float fp_view : hint_range(0.0, 1.0) = 0.0;
+uniform float moon_glaze_strength : hint_range(0.0, 1.0) = 0.0;
 
 varying vec3 v_world_pos;
 varying vec3 v_world_norm;
@@ -489,6 +490,18 @@ void fragment() {
 	final_emit += magma_hist_emit * vis_mult;
 	if (gobo_caustic_lift > 0.001) {
 		final_emit += vec3(0.24, 0.58, 0.68) * gobo_caustic_lift * smoothstep(0.25, 0.75, v_world_norm.y) * vis_mult * 0.24;
+	}
+	if (foundry_mode > 0.5 && moon_glaze_strength > 0.01) {
+		float north_exp = smoothstep(22.0, 8.0, v_world_pos.z) * clamp(moon_glaze_strength, 0.0, 1.0);
+		vec3 moon_d = normalize(vec3(0.2688, 0.6184, -0.7385));
+		float m_ndl = max(dot(normalize(v_world_norm), moon_d), 0.0);
+		float m_ndv = clamp(dot(normalize(NORMAL), normalize(VIEW)), 0.0, 1.0);
+		float m_f1 = 1.0 - m_ndv;
+		float m_f3 = m_f1 * m_f1 * m_f1;
+		float dim_gi = 1.0 - smoothstep(0.06, 0.38, dot(gi_col, vec3(0.2126, 0.7152, 0.0722)));
+		float wet_m = 0.38 + 0.62 * max(wet_sheen, h_wet);
+		final_emit += min(vec3(0.11, 0.155, 0.23) * (m_ndl * 0.32 + m_f3 * 0.42) * north_exp * dim_gi * wet_m * vis_mult, vec3(0.055, 0.075, 0.11));
+		rough = max(0.14, rough - north_exp * m_ndl * 0.06);
 	}
 
 	// 5b. Foundry dual-scrolled noise_lut caustics (0 extra samplers: Voronoi f2-f1 in noise_lut.b, FBM in .r)

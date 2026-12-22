@@ -1,4 +1,4 @@
-# Kinetic Crucible — World Lore, Story & Commercial Steam Bible (Draft 6.0 — Adversarially Bulletproofed)
+# Kinetic Crucible — World Lore, Story & Commercial Steam Bible (Draft 6.1 — Living Siege & Adversarially Bulletproofed)
 
 > **Plausibility Standard:** Every plot point survives ruthless questioning—*why the mountain foundry already existed*, *why upper Overseers stay complacent while lower decks burn*, *why dry fire fails against a magma-tempered stalker*, *why explosions banish it instead of permanently killing it*, *why kicking it into a chasm doesn't break the rules*, *why the kingdom couldn't cave in Depth 1 from outside*, *why both endings stay morally compelling*, and *how you ride a hoist out of a collapsing mountain with working `Shift` bullet-time*.
 > **Public Marketing Rule:** **Zero competitor game titles or outside IP** anywhere in Steam store copy, trailers, ads, or in-game text.
@@ -6,7 +6,7 @@
 
 ---
 
-## 0. Adversarial Autopsy (All 14 Cracks Found & Sealed — Waves 5–7)
+## 0. Adversarial Autopsy (All 15 Cracks Found & Sealed — Waves 5–8)
 
 1. **Teleport vs. Time-Link (*Mass vs. Pulse*):** Pushing physical mass through eighteen strata of warded mountain stone is only possible at the shallow outer breach (Depth 1). Holding a live Chronos Tether to an already-inside soul to pulse `0.2×` slow-motion or snap a floor back `10 s` to that stratum's anchored Entry Gatehouse costs `1/1000`th the energy.
 2. **Why an 18-Floor Volcanic Foundry Already Existed (*Timeline*):** Centuries ago, the kingdom's Founders engineered **The Great Crucible** over a volcanic rift for two purposes at once: an imperial subterranean siege-foundry *and* a million-ton containment lid sealing an abyssal rift at Depth 18. Generations buried the bottom quarantine in High Circle archives; **Vesper** plumbed the upper royal kilns without knowing why the deepest bulkheads were welded shut—until **Lord-Marshal Severin** uncovered the Founders' records after his failed coup one year ago and broke the Depth 18 seal.
@@ -22,6 +22,7 @@
 12. **Runaway Leyline Feedback (*Keeping `Shift` Bullet-Time & Sparks During the Escape*):** Shattering the Crown severs **Archmage Gideon's** voice, control, and unexplored blueprint ink—but jams the Chronos Tether wide open on **runaway Depth 18 Leyline feedback**. That keeps `Shift` (`0.2×`) slow-motion and floor-anchor Sparks active all the way up the collapsing shaft until the link burns out in a violet flash past the Depth 1 Iron Gate.
 13. **Camera Perspective vs. Tether Continuity (`Iso / OTS / FP`):** All three camera views are the operative's own trained **Calibration Cloister** cognitive gears—**Floor-Sense**, **Fight-Space**, and **Iron-Sight**. Gideon's tether *only* feeds `0.2×` temporal pulses and unexplored Abbey Blueprint ink, so prism interference in Ch. IV touches only that ink and all three views keep working in the Proving Grounds and post-tether *Ascent* (see [CAMERA_PERSPECTIVES_DESIGN.md](CAMERA_PERSPECTIVES_DESIGN.md)).
 14. **Four Distinct Agendas & Living Handler (*Archmage Gideon*):** **Wren** takes a gallows pardon fully intending to keep leverage; **Kiyomi** read the suppressed Cistern scout report and broke rank to step through herself; **Gideon** acts as a cold pragmatist who genuinely discovers the full containment failure over your live tether in Chapter IV before cracking under Council orders at Depth 18.
+15. **The Living 6-Stage Outer Siege & Why Severin Can't Field a Stalker on the Bridge (*Active Siege Continuity*):** Two royal assaults died at the gates over the past year; **tonight is the kingdom's desperate third assault**, already pinned in a grinding bridgehead clash on the Outer Siege Viaduct when the High Circle uses the siege chaos to slip one Black Writ specialist past the outer wards. This simultaneously explains (a) why the upper kilns hold only skeleton crews instead of 500 legionaries, (b) why upper foremen like Kael mistake tremors and horns for the surface siege, (c) why Severin **cannot** unleash a Stalker onto the bridge (his leash snapped a week ago—doing so would slaughter his own gatehouse legion in full view of the kingdom), and (d) the **Chapter IV–V dramatic inversion**: once you uncover the reproducing brood below, **the Royal Army *winning* the siege becomes a catastrophe**—if they breach the outer gates before you bury the rift, they will march straight into the hive and crack the mountain open to the surface.
 
 ---
 
@@ -31,18 +32,18 @@
 > Armies died at the gate—so the High Wizards burned their last reserves to drop one killer inside. Sabotage a living mega-foundry, slow time, and descend past steel-proof stalkers to claim the Control Crown—or collapse the mountain over them before they reach the surface.
 
 ### Store Page Opening Hook *(About This Game)*
-> **Two royal armies died at the gates of the Great Crucible. So the High Circle burned its last reserves to drop one specialist behind its walls.**
+> **Two royal armies died at the gates of the Great Crucible. Tonight, while a desperate third assault burns on the outer bridge, the High Circle drops one specialist behind its walls.**
 >
 > Centuries ago, the realm's Founders raised **The Great Crucible**—an eighteen-stratum subterranean mega-foundry built over volcanic veins to arm an empire *and* seal an abyssal rift beneath the mountain. After his coup failed, rebel commander **Lord-Marshal Severin** retreated underground, broke the Depth 18 seal, and woke a reproducing subterranean brood whose magma-tempered hides shrug off forged steel.
 >
-> Royal scouts saw one leashed creature tear apart a vanguard and return to Severin's **Control Crown**. Thinking it could be stolen, **Archmage Gideon** and the High Circle gave you a clean lie (*"kill the usurper, bring back his Crown"*), punched one breach past the outer kilns, and tethered your pulse to bend time (`0.2×`) from the surface.
+> Royal scouts saw one leashed creature tear apart a vanguard and return to Severin's **Control Crown**. Thinking it could be stolen, **Archmage Gideon** and the High Circle used tonight's siege chaos to punch one breach past the outer kilns, gave you a clean lie (*"kill the usurper, bring back his Crown"*), and tethered your pulse to bend time (`0.2×`) from the surface.
 >
-> Deeper down, the lie unravels. Upper foremen still bully shackled smiths behind welded blast doors—never realizing the lower smelters have already fallen. Outwit patrols with coins, steam quenches, and 2-ton crane hooks; crack vitrified clutches before they hatch; flee and trap **steel-proof Tempered Stalkers** that walk straight through fire; and reach the **Colossus Casting Pit** at Depth 18 to **claim the Crown for the Council—or shatter it and bury the entire mountain forever.**
+> Deeper down, the lie unravels—and the siege raging overhead turns from salvation into a ticking bomb. Upper foremen still bully shackled smiths behind welded blast doors while the royal vanguard pushes closer to breaking the outer gate. Outwit patrols with coins, steam quenches, and 2-ton crane hooks; crack vitrified clutches before they hatch; flee and trap **steel-proof Tempered Stalkers** that walk straight through fire; and reach the **Colossus Casting Pit** at Depth 18 to **claim the Crown for the Council—or shatter it and bury the entire mountain before the breaching armies crack it open to the sky.**
 
 ### 40-Second Steam Reveal Trailer Beat Sheet
-1. **[0:00–0:07 · The Breach]:** Slow glide over wet basalt, roaring blast furnaces, a half-cast **Iron Colossus** looming out of the chasm, and a violet translocation flash fading beneath the **Outer Charging Kilns**.
-   - *Archmage Gideon (whispered over the tether):* *"Breach held. You're past the outer kilns. Take Severin's Crown—and don't ask what's behind the lower bulkheads."*
-   - *Caption:* **ARMIES DIED AT THE GATE. ONE SPECIALIST GOT INSIDE.**
+1. **[0:00–0:07 · The Breach & The Bridge]:** Slow glide over wet basalt, roaring blast furnaces, the **chained Iron Colossus** emerging thigh-deep from the boiling lava caldera—horned blackened-iron greathelm, thick vertical furnace bars silhouetting a blazing molten heart, straining mooring chains, battered medieval greatsword, and a timber pulley hoist still sparking over its unfinished left pauldron—and the distant **Outer Siege Viaduct** where royal banners and Severin's legion clash under fire arrows, ending in a violet translocation flash fading beneath the **Outer Charging Kilns**.
+   - *Archmage Gideon (whispered over the tether):* *"Breach held. The third assault has Severin's legion pinned on the bridge. Take his Crown—and leave the lower shafts welded shut."*
+   - *Caption:* **TWO ARMIES DIED AT THE GATE. TONIGHT ONE SPECIALIST GOT INSIDE.**
 2. **[0:07–0:15 · Clockwork Sabotage]:** Overseer **Kael** warms his hands beside shackled smiths; Torvald tips an aqueduct valve to quench a molten bed in scalding steam, Wren cuts a swinging crane hook across an armored squad, and Vesper floods an oil ramp with fire.
    - *Caption:* **YOUR WEAPON ISN'T YOUR SWORD. IT'S THE ROOM.**
 3. **[0:15–0:24 · Something Down Below]:** Hard cut to lower decks—blast doors welded facing *downward*, pale **Untempered Hatchlings** erupting from slag-cocoons, and a **first-person** glance straight up into vaulted rafters as ash trickles from a grate. Torvald slams a `100%` Heavy Strike into a soot-black **Tempered Stalker**—*blinding sparks, zero scratch*—before the beast stalks straight through burning oil.
@@ -61,10 +62,10 @@ Beneath a seized mountain abbey runs **The Great Crucible**—one unified, eight
 ### Timeline of the Collapse
 1. **Centuries Ago (*The Founders*):** Built The Great Crucible as both an imperial siege-foundry and a million-ton containment lid, forging the harmonic **Control Crown** and the bottom-up **Burial Protocol** to keep the rift sealed.
 2. **Last Decade (*Royal Kilns*):** With the deep seal forgotten outside High Circle vaults, royal engineers—including **Vesper**—maintained the upper oil lines, sluices, and aqueducts while wondering why the lowest blast doors were welded shut.
-3. **One Year Ago (*Severin's Coup & Breach*):** After failing to hold the capital, **Lord-Marshal Severin** seized the Crucible, uncovered the Founders' records, pressed captured royal siege-smiths (including **Torvald's brother**) into service, and cracked the Depth 18 seal to build a **Colossus** war-shell around the ancient **Control Crown**.
+3. **One Year Ago (*Severin's Coup & Breach*):** After failing to hold the capital, **Lord-Marshal Severin** seized the Crucible, uncovered the Founders' records, pressed captured royal siege-smiths (including **Torvald's brother**) into service, and cracked the Depth 18 seal to forge a towering **Iron Colossus**—blackened Gothic siege-plate built around an iron-barred furnace heart—around the ancient **Control Crown**.
 4. **Two Months Ago (*The Cistern Field Test*):** When the second royal vanguard fought into the **Quenching Cisterns**, Severin unleashed *one* leashed Stalker on command. Surviving scouts saw steel blades snap harmlessly off its hide before the Crown whistled it back underground.
 5. **One Week Ago (*Containment Failure*):** Warmth from Severin's overstoked blast furnaces sent the brood into a reproductive frenzy. Lower smelting pens collapsed. Severin sealed the lower lifts and hid the truth from upper foremen like **Overseer Kael** (*"restricted high-yield smelting"*).
-6. **Tonight (*Your Insertion*):** Believing Severin still holds the leash, the High Circle burns its last astral prisms to drop **one Black Writ specialist** silently inside Depth 1's Outer Charging Kilns.
+6. **Tonight (*The Third Assault & Your Insertion*):** While the kingdom's desperate third assault grinds against Severin's legion on the **Outer Siege Viaduct**—starving the lower decks of reinforcements—the High Circle burns its last astral prisms to drop **one Black Writ specialist** silently inside Depth 1's Outer Charging Kilns.
 
 ### The Crucible Brood — Lifecycle & Metallurgy Rules
 *Zero derivative body-horror tropes—strictly grounded in volcanic metallurgy and obsidian-iron chemistry.*
@@ -77,7 +78,7 @@ Beneath a seized mountain abbey runs **The Great Crucible**—one unified, eight
 
 ### Why Armies Failed, Quarantine Irony & *The Ascent*
 - **Anti-Army Bottlenecks:** Narrow descent shafts, single-file bridges, and kill-box cisterns shredded two royal regiments—forcing one lone insertion at Depth 1.
-- **The Quarantine Irony:** Each floor's sealed **Bulkhead Lift** is keyed to its Overseer's gilded iron crown. Upper Overseers kept those bulkheads locked to contain what they believed were "foul kiln vapors and rogue thralls." **Every seal you break on your way down cracks open a quarantine layer behind you.**
+- **The Quarantine Irony & Bulkhead Signets:** Each floor's sealed **Bulkhead Lift** is keyed to its Overseer's gilded **Bulkhead Signet** (distinct from Severin's Depth 18 **Control Crown**). Upper Overseers kept those bulkheads locked to contain what they believed were "foul kiln vapors and rogue thralls." **Every seal you break on your way down cracks open a quarantine layer behind you—while the Royal Army pushes ever closer to kicking open the outer gates from above.**
 - **Why *The Ascent* Works Without Backtracking:** After freeing Torvald's brother and surviving smiths in Chapter V, they rally at the **Main Crucible Ore-Hoist** engine. Once Depth 18 resolves, *The Ascent* is a taut **5-minute vertical escape gauntlet**—racing rising collapse plumes and climbing Stalkers with 1–2 frantic emergency deck jams before slamming the **Depth 1 Iron Gate** shut from outside.
 - **Future Expansion Hook (*4-Operative Squad Breach*):** Tapping enough deep **Leyline Shrines** feeds the anchor from within—eventually allowing Gideon (or surviving architects) to widen the rift for all four specialists at once.
 
@@ -123,16 +124,16 @@ With royal armies broken and only one priceless breach left, the Council opened 
 
 ---
 
-## 5. The Six-Strata Descent (*The Great Crucible* Mega-Foundry, Depth 1 → 18)
+## 5. The Six-Strata Descent & Living Siege (*The Great Crucible*, Depth 1 → 18)
 
-| Ch. | Depths | Foundry Wing | Overseer / Boss | Escalation, Dread Beat & Role |
-| :--- | :--- | :--- | :--- | :--- |
-| **I** | 1–3 | **Outer Charging Kilns** | **Overseer Kael**, *Master of the Kiln* | Flagship Obsidian Foundry look from frame one: blazing furnaces, shackled smiths, **Saboteur's Workbench**, half-cast Colossus rising in the bay, arrogant patrols—and eerie downward-welded ore chutes whose bells stopped answering. |
-| **II** | 4–6 | **Quenching Cisterns** | **Captain Garrick** | Flooded cooling reservoirs and vitriol runoff where the second royal vanguard fell during Severin's *controlled field test*—snapped royal swords beside gouged tower shields. First Thermal-Shock tools introduced naturally. |
-| **III** | 7–9 | **Pitch-Oil Fuel Vaults** | **Deacon Maren** | Pressurized fuel corridors and breached containment pens beneath warm catwalks. First pulsing **Vitrified Clutches**, killable **Untempered Hatchlings** shrieking toward kilns, and fleeting silhouettes climbing distant shaft chains. |
-| **IV** | 10–12 | **Optical Ignition Halls** *(Mirror Catacombs)* | **High-Cantor Orlov** | Twilight 90° sapphire prism vaults blocking deep extraction and putting sapphire refraction static on unexplored blueprint ink. **First active unkillable Mature Stalker patrols**—forcing Lantern dimming, noise misdirection, and room-repel survival. Gideon realizes containment failed. |
-| **V** | 13–15 | **Quarantine Deep Smelters** | **Iron-Smith Hagan** | Overrun lower kilns with bulkheads welded facing downward, panicking guards fighting for escape, and rogue **Warplate** constructs stuck in purge protocol. **Rescue Torvald's brother & surviving smiths**, who hold the **Main Crucible Ore-Hoist** ready for the climb. |
-| **VI** | 16–18 | **The Casting Pit & Colossus Nest** | **Lord-Marshal Severin** *(P1)* + **Colossus-Nested Brood-Matriarch** *(P2)* | Molten heart of the mountain where the Matriarch colonized Severin's hollow **Colossus Mold**. Defeat Severin, weaponize the entire pit to **Bury the Mountain** or **Claim the Crown**, and survive **The Crucible Hoist Ascent** back to Depth 1. |
+| Ch. | Depths | Foundry Wing | Overseer / Boss | Living Siege Stage Overhead | Escalation, Dread Beat & Role |
+| :--- | :--- | :--- | :--- | :--- | :--- |
+| **I** | 1–3 | **Outer Charging Kilns** | **Overseer Kael**, *Master of the Kiln* | **Stage 1 · Bridgehead Clash *(Live Visual!)***: Fire-arrow volleys, catapult fireballs, clash glints & muffled siege horns roar along the distant **Outer Siege Viaduct** across the chasm (escalating across Acts 1–3). | Flagship Obsidian Foundry look from frame one: blazing furnaces, shackled smiths, Bram's **Saboteur's Workbench**, the **chained Iron Colossus** rising waist-deep from the northern lava caldera—horned iron greathelm, vertical furnace-cage chest blazing alive, taut mooring chains straining against the rock, blackened greatsword braced in the slag, and a foundry pulley hoist raining warm forge-sparks onto an unfinished pauldron—arrogant patrols blaming horns/tremors on the bridge, and eerie downward-welded chutes whose bells stopped answering. |
+| **II** | 4–6 | **Quenching Cisterns** | **Captain Garrick** | **Stage 2 · The Flanking Push**: Smoke & ash drift through high ceiling grates; muffled ramming thuds rattle chains; fresh royal banners mark a failed aqueduct flank. | Flooded cooling reservoirs and vitriol runoff where the second royal vanguard fell during Severin's *controlled field test*—snapped royal swords beside gouged tower shields. First Thermal-Shock tools introduced naturally. |
+| **III** | 7–9 | **Pitch-Oil Fuel Vaults** | **Deacon Maren** | **Stage 3 · Heavy Trebuchet Barrage**: Periodic muffled ceiling shocks shake dust from rafters as Severin pumps pitch-oil *upward* to hold the bridge—starving the breached lower pens of guards. | Pressurized fuel corridors and breached containment pens beneath warm catwalks. First pulsing **Vitrified Clutches**, killable **Untempered Hatchlings** shrieking toward kilns, and fleeting silhouettes climbing distant shaft chains. |
+| **IV** | 10–12 | **Optical Ignition Halls** *(Mirror Catacombs)* | **High-Cantor Orlov** | **Stage 4 · The Inversion *(Bridgehead Taken)***: Gideon radios triumph that the Royal Vanguard took the north bridgehead—moments before discovering the brood is loose inside. | Twilight 90° sapphire prism vaults blocking deep extraction and putting sapphire refraction static on unexplored blueprint ink. **First active unkillable Mature Stalker patrols**. Realization: **the Royal Army winning above will open the hive to the surface!** |
+| **V** | 13–15 | **Quarantine Deep Smelters** | **Iron-Smith Hagan** | **Stage 5 · Outer Gate Breached!**: Deep shocks roll down the **Main Crucible Ore-Hoist** as Royal banners break the outer arch and drive Severin's legion downward toward the open quarantine doors. | Overrun lower kilns with bulkheads welded facing downward, panicking guards, and rogue **Warplate** constructs stuck in purge protocol. **Rescue Torvald's brother (Bram) & surviving smiths**, who hold the **Main Crucible Ore-Hoist** ready for the climb. |
+| **VI** | 16–18 | **The Casting Pit & Colossus Nest** | **Lord-Marshal Severin** *(P1)* + **Colossus-Nested Brood-Matriarch** *(P2)* | **Stage 6 · Bridge Evacuation Finale**: Riding the smoking Ore-Hoist back to Depth 1 bursts out beside the **Outer Siege Viaduct**—either royal trumpets sounding full retreat off the span as the mountain caves inward, or stepping onto the captured bridge with the Crown. | Molten heart of the mountain where the Matriarch colonized Severin's hollow **Colossus Mold**. Defeat Severin, weaponize the entire pit to **Bury the Mountain** or **Claim the Crown**, and survive **The Crucible Hoist Ascent** back to Depth 1. |
 
 ---
 
@@ -142,9 +143,10 @@ With royal armies broken and only one priceless breach left, the Council opened 
 > *Armies died at the gate. What sleeps beneath the kilns must never reach the sky.*
 
 ### B. Sample Live Tether Whispers (*Archmage Gideon* — 1 Line, Zero Cutscenes)
-- **Depth 1 Insertion:** *"Breach held. You're past the Outer Kilns—kill Severin, take his Control Crown, and leave the lower shafts welded shut."*
+- **Depth 1 Insertion:** *"Breach held. The third assault has Severin's legion pinned on the bridge—kill Severin, take his Control Crown, and leave the lower shafts welded shut."*
+- **Depth 1 Exit Hatch Unsealed *(Cover-Up Over Distant Subterranean Scrapes)*:** *"Just slag-pressure venting from the lower kilns. Keep moving—Severin's Crown won't wait."*
 - **Last Crucible Spark (`1` Left):** *"Last capacitor on this floor! One more fatal hit and I can't pull you back to the gatehouse!"*
-- **Ch. IV Arrival (*Optical Ignition Halls*):** *"Wait—the prism-wards are tearing my link… those aren't kiln shadows moving on the rafters. Severin lost containment."*
+- **Ch. IV Arrival (*Optical Ignition Halls — The Siege Inversion*):** *"Our vanguard just took the north bridgehead—wait, the prism-wards are tearing my link… those aren't kiln shadows on the rafters. Severin lost containment!"*
 - **Depth 18 Mask-Off Demand:** *"Do NOT drop the Colossus! Bring the Crown and one dormant Clutch straight to the Hoist—if Severin nearly leashed them, the High Circle will finish it!"*
 - **Crown Shattered (*Scorched Seal*):** *"Step away from the altar! Do NOT crack that Crown—the Council—"* *(voice severs into raw Leyline static)*
 
@@ -171,3 +173,24 @@ With royal armies broken and only one priceless breach left, the Council opened 
 6. **Vesper · Crown Taken (*Council's Gambit*):** *Vesper blows only the mid-shaft seals behind him and hands the humming Crown to the Council alongside a ledger of warning formulas—knowing full well politicians never leave a sealed door locked forever.*
 7. **Kiyomi · Mountain Buried (*Scorched Seal*):** *Shattering the Crown severs Gideon's voice mid-scream while runaway Leyline power carries her up the collapsing shaft. Past the Depth 1 Gate, the rift vanishes beneath half a mountain of cold basalt.*
 8. **Kiyomi · Crown Taken (*Council's Gambit*):** *Using the Crown's harmonic chime to hold the dark at bay, Kiyomi escapes the Hoist, seals the relic inside a deep Stasis casket beneath the Eastern Observatory, and keeps one sleepless ear on the mountain every night.*
+
+---
+
+## 7. The Night Sky of the Siege — Observatory Canon (*Depth 1 & Surface Only*)
+
+### Sky-Visibility Law (The Claustrophobia Arc)
+- **Open Night Sky:** Visible *only* through the shattered northern caldera mouth of **Depth 1 (*Outer Charging Kilns*)** directly above the **Outer Siege Viaduct**, inside the outdoor **Calibration Cloister (*Proving Grounds*)**, and upon bursting back out past the Depth 1 Iron Gate during **The Crucible Hoist Ascent**.
+- **Sealed Mountain Strata:** **Depths 4–18 (Ch. II–VI)** remain **100% sealed beneath solid basalt and cast iron**—zero sky, moon, or stars. Losing sight of Vael and the Observatory stars as you descend—and seeing them again only if you survive the climb—turns the night sky itself into a measure of how far below the world you have gone.
+
+### Vael, the Ashen Moon
+- A lone, cold pale-silver moon waning to a razor-sharp **~26% crescent** on the night of the kingdom's third royal assault, hanging **North-Northeast** above the burning **Outer Siege Viaduct** behind drifting kiln soot and siege smoke.
+- Observatory almanacs call a waning Vael seen through volcanic ash **"the Quenched Rim"**—the narrow astronomical tide when **Archmage Gideon's** and **Kiyomi's** astral prisms can punch a single silent breach past Depth 1's outer wards without shattering.
+- Across the ash-hazed caldera lip, Vael's dark unlit disc still blocks the stars behind it, ringed only by cold steel-blue moonlight scattered through drifting smoke—never a bright lantern, always an indifferent witness to the siege below.
+
+### The Four Observatory Constellations
+*Rendered diegetically as sparse, variable-magnitude pinpoint stars—zero painted sky-lines—sighted by the **Eastern Observatory** for survey bearings and siege-almanac navigation:*
+
+1. **The Great Anvil** *(7 stars, NNW looming over the Iron Colossus)* — A flared blacksmith's anvil with a protruding western horn, centered on the lone amber-gold heart-star **Crucible's Heart**. Centuries ago, the Founders aligned the mountain's primary volcanic chimney directly beneath its base.
+2. **The Severed Crown** *(6 stars, NNE arching above Vael & the Outer Siege Viaduct)* — A broken, tilted coronet whose sheared central peak (**The Sovereign Shard**) hangs detached in cold white above the gap. Royal vanguard soldiers crossing the viaduct read it as the omen of a broken oath.
+3. **The Tether** *(5 stars, ENE descending plumb-line)* — Five taut silver-cyan anchor stars dropping cleanly like a weighted hoist chain toward the eastern ridge. Chronos Architects align temporal relays and anchor prisms along its axis.
+4. **The Watcher's Prism** *(5 stars, zenith overhead through the vaulted iron trusses)* — A sharp sapphire-white diamond framing the cyan focal star **The Astral Eye**—emblem of **Kiyomi's** Eastern Observatory, visible only when you look straight up past the Foundry's ribs into the cold ash-drifted crown of the night.

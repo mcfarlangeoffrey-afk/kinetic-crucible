@@ -381,7 +381,27 @@ func show_overlook_whisper(text: String) -> void:
 	_whisper_elapsed = 0.0
 	_whisper_duration = WHISPER_DURATION_SEC
 	if is_instance_valid(_whisper_lbl) and _whisper_lbl is Label:
+		_whisper_lbl.add_theme_color_override("font_color", WHISPER_TEXT_COLOR)
 		_whisper_lbl.text = clean_text
+	_sync_whisper_layout()
+	_sync_clip_visibility()
+	if is_instance_valid(_whisper_root) and _whisper_root is Control:
+		_whisper_root.visible = true
+	_update_whisper_visuals()
+
+
+func show_tether_whisper(text: String, duration: float = 4.8) -> void:
+	var clean_text: String = text.strip_edges()
+	if clean_text.is_empty():
+		hide_overlook_whisper()
+		return
+	_ensure_built()
+	_whisper_open = true
+	_whisper_elapsed = 0.0
+	_whisper_duration = maxf(2.4, duration)
+	if is_instance_valid(_whisper_lbl) and _whisper_lbl is Label:
+		_whisper_lbl.add_theme_color_override("font_color", Color(0.84, 0.78, 1.0, 0.96))
+		_whisper_lbl.text = "ARCHMAGE GIDEON:  \"%s\"" % clean_text
 	_sync_whisper_layout()
 	_sync_clip_visibility()
 	if is_instance_valid(_whisper_root) and _whisper_root is Control:
@@ -1303,7 +1323,7 @@ func _refresh_blueprint_legend_text() -> void:
 		return
 	var d_tag: String = "[color=#fbbf24]◆[/color]"
 	_blueprint_legend_rtl.text = (
-		"[center]%s Cracked Walls  %s Slag Gate  %s Dampers  %s Winches  %s Traps — [color=#fde68a]MARKED IN GOLD[/color][/center]"
+		"[center]%s Cracked Walls  %s Slag Gate  %s Dampers  %s Winches  %s Traps — [color=#fde68a]MARKED IN GOLD[/color]\n[color=#fca5a5][i]Bram's Note: \"Don't open the bottom hoist. Cold water cracks the black hide—use the quench valves!\"[/i][/color][/center]"
 		% [d_tag, d_tag, d_tag, d_tag, d_tag]
 	)
 

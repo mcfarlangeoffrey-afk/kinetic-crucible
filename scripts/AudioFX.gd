@@ -1223,6 +1223,13 @@ func _build_streams() -> void:
 	_reg_sfx("cask_shatter_0", Callable(AudioSynth, "gen_flask_shatter"))
 	_reg_sfx("cask_shatter_1", Callable(AudioSynth, "gen_flask_shatter"))
 	_reg_sfx("brute_horn", func(): return AudioSynth.gen_hurt_thud(0.28, 0.44, 1307))
+	_reg_sfx("siege_horn_distant", Callable(AudioSynth, "gen_siege_horn_distant"))
+	_reg_sfx("siege_clash_distant", Callable(AudioSynth, "gen_siege_clash_distant"))
+	_reg_sfx("siege_trebuchet_thud", Callable(AudioSynth, "gen_siege_trebuchet_thud"))
+	_reg_sfx("siege_arrow_volley", Callable(AudioSynth, "gen_siege_arrow_volley"))
+	_reg_sfx("siege_battle_bed", Callable(AudioSynth, "gen_siege_battle_bed"))
+	_reg_sfx("colossus_core_pulse", Callable(AudioSynth, "gen_colossus_core_pulse"))
+	_reg_sfx("deep_shaft_scrape", Callable(AudioSynth, "gen_deep_shaft_scrape"))
 
 	_reg_sfx("stasis_lock", Callable(AudioSynth, "gen_stasis_lock"))
 	_reg_sfx("stasis_tick", Callable(AudioSynth, "gen_stasis_tick"))
