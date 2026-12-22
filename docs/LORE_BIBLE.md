@@ -194,3 +194,52 @@ With royal armies broken and only one priceless breach left, the Council opened 
 2. **The Severed Crown** *(6 stars, NNE arching above Vael & the Outer Siege Viaduct)* — A broken, tilted coronet whose sheared central peak (**The Sovereign Shard**) hangs detached in cold white above the gap. Royal vanguard soldiers crossing the viaduct read it as the omen of a broken oath.
 3. **The Tether** *(5 stars, ENE descending plumb-line)* — Five taut silver-cyan anchor stars dropping cleanly like a weighted hoist chain toward the eastern ridge. Chronos Architects align temporal relays and anchor prisms along its axis.
 4. **The Watcher's Prism** *(5 stars, zenith overhead through the vaulted iron trusses)* — A sharp sapphire-white diamond framing the cyan focal star **The Astral Eye**—emblem of **Kiyomi's** Eastern Observatory, visible only when you look straight up past the Foundry's ribs into the cold ash-drifted crown of the night.
+
+---
+
+## 8. Design & Lore Considerations Backlog *(Under Review — Not Yet Canon-Locked)*
+
+> **Status:** Candidate refinements captured for review ahead of Phase 4 (Vertical Slice Focus & Emergent Chain-Accidents). Sections 0–7 remain canon until these items are explicitly approved and reconciled into gameplay, UI, and data files.
+
+### 8.1 Core Focus — *"Steel Buys Space; The Foundry Gets the Kill"*
+
+- **Primary Loop Reframe:** Center the playable loop on a **~10-second `Floor-Sense` (Isometric) room-read → optional quiet setup → loud kinetic improvisation**, rather than mindless weapon mashing or mandatory slow stealth.
+- **Armored-Guard Incentive:** Tune armored upper-deck guards to resist plain light swings while staying lethally vulnerable to multi-step industrial chain reactions—pushing players naturally toward weaponizing the room whether quiet or loud.
+- **5 Discoverable Signature Clockwork Chain-Accidents** in the Grand Obsidian Foundry (`crucible_foundry_grand_01`), tracked as replayable Hidden Accidents (`X / 5`):
+  1. ***Quenched & Fried*** — Slag Coin lure onto iron deck plates → Aqueduct Valve → 3-story cascade quenches the molten Casting Bed in scalding steam & floods the Shock Coil.
+  2. ***Return to Sender*** — Kick an Oil Cask onto the moving Saw Carriage / Rail Shuttle → Express Reverse back across the chasm into a brazier/furnace patrol.
+  3. ***The Matador's Own Grave*** — Bait a Foundry Brute's bull-charge into a Crumbling Pillar or pressurized Oil Pipe and vault clear so *he* triggers the collapse or rupture onto his own squad.
+  4. ***Thermal Shock Sabotage*** — Over-stoke Bellows alongside active Aqueduct flow to detonate the Slag-Sealed Gate in a violent Thermal Shock blast.
+  5. ***The Crucible's Will*** — Hidden zero-weapon industrial kill on **Overseer Kael** during his foundry inspection routine (e.g., Molten Ladle / overhead winch chain).
+- **Discovery & Payoff Rule:** Rely on subtle environmental breadcrumbs (frayed ropes, perched casks, traceable pipes, guard routines) instead of hand-holding quest arrows; reward any 3+ link chain kill with a `~0.35 s` dramatic micro-slow beat, an acoustic stinger, a named Foundry Epitaph stamp, and a subtle **Torvald** portrait expression.
+
+### 8.2 Specialist Asymmetry & Exclusive Temporal Dilation *(Candidate Canon Revision)*
+
+- **Vertical Slice Scope:** Lock the initial vertical slice strictly to **Torvald + Grand Obsidian Foundry** (`crucible_foundry_grand_01`); park the other specialists and wings behind post-slice expansion so every hero represents a distinct way to weaponize the exact same lethal arenas:
+  - **Torvald *(Siege Juggernaut — Vertical Slice Hero #1)*:** Forgiving fusion of tactical setup and loud kinetic brawling. Heavy forge-hardened plate grants **high resistance to self-triggered/collateral blast, steam, and splash damage** to encourage fearless experimentation. **Candidate control cleanup:** remove the manual `Shift` Bullet-Time bar from Pure-Steel Torvald; give him grounded automatic `0.25–0.40 s` adrenaline micro-slow beats strictly on clutch moments (Perfect Parry, last-second dodge, 3+ link chain kills) plus calm `Floor-Sense` Iso room-reading.
+  - **Wren *(code alias `Nyx`, Veil-Wraith — Expansion Hero #2)*:** Pure shadow-saboteur. Fragile in direct brawls and against collateral blasts, turning the exact same Foundry into a tense zero-contact silent-accident puzzle (light snuffing, sightline reading, coin misdirection).
+  - **Vesper *(Crucible Alchemist)*:** Volatile kiln-chemistry specialist (gas, vitriol acid, and oil-front chain amplifiers).
+  - **Kiyomi *(code alias `Seraphina`, Chronos Architect)*:** **Sole owner of manual `0.15×` Bullet-Time and `Chronos Stasis`** (freezing rolling boulders and bodies mid-air to stack kinetic vectors and angle 90° Prism ricochets).
+- **Lore Reconciliation Note *(if adopted — updates Section 0 Items #1 & #12)*:** **Archmage Gideon's** Chronos Tether transmits voice whispers, Abbey Blueprint ink, and Crucible Spark floor-anchors to all four specialists, while only **Kiyomi's** Observatory Chronometer (and Depth 18 runaway Leyline feedback) can draw full manual `0.15×` temporal dilation.
+
+### 8.3 Emergent Physics Rules Matrix, Hardening & Adversarial QA Gate *(Phase 4 Engineering)*
+
+- **Architecture Decision:** Build emergent play on the existing deterministic 2.5D vector + fluid + thermal simulation (no 3D rigid-body engine rewrite) via **5 Universal Rules of Nature**:
+  1. ***Universal Physical Actuation*** — High-force impacts (boulders, launched bodies, casks, parried bolts, Brute charges) actuate Valves, Winches, Bellows, Slag Sluices, Switches, and Doors.
+  2. ***Bodies as Kinetic & Elemental Carriers*** — Launched enemies carry mass, force, and active surface states (`BURNING`, `OIL`, `WET`, metal conduction) into props and electrical arcs.
+  3. ***Rolling Props Carry & Trail Surfaces*** — Boulders rolling through burning oil become flaming rollers; ruptured oil rides active waterfalls across elevation tiers.
+  4. ***Universal Weight / Jam / Snap Tags*** — Heavy bodies hold pressure plates or jam pistons, shuttles, and gates; sharp or high-force strikes snap ropes, chains, and winches.
+  5. ***Causal `EmergentChainTracker`*** — Tracks player root actions across multi-second (`<= 10 s`) multi-floor domino chains so unscripted 3+ link kills earn dynamic payoffs even past the existing `2.4 s` combo flush.
+- **Pre-Emergence Physics Hardening *(6 Audited Flaws in `scripts/RealTimeController.gd`)*:**
+  1. Distance-adaptive sub-stepping (`<= 12 px`/substep) in `_step_kinetic_bodies` with wall check before chasm check and validated wall/chasm separation (fixes `600–940 px/s` hitch tunneling and unchecked pushback at `L5072`).
+  2. True 3D vertical elevation/height banding (`abs(y3_a - y3_b) <= 1.15 m`) in `_check_kinetic_entity_collisions` (`L4799-L4803`) to prevent cross-floor ghost collisions.
+  3. Global rebound & energy conservation caps (`bounce_count <= 6` including Prisms & Ricochet Wards; remove perpetual-motion velocity floors).
+  4. Defer cliff-fall damage and aerial Oil Cask shatter from cliff-lip crossing (`L4260-L4293`) to actual ground touchdown (`L4052-L4086`).
+  5. Event-driven fluid micro-wake on grate/cask rupture and replace `Time.get_ticks_msec()` (`L3881`) with accumulated `sim_time` for slow-mo/replay determinism.
+  6. Wire `ObstacleSystem` mechanisms and elemental state transfer into kinetic body impact paths (`L4532`).
+- **Mandatory 5-Category Adversarial Physics Suite (`tests/physics_adversarial_suite.gd`):**
+  1. *Tunneling & Frame-Hitch Fuzzer* (`dt = 0.008..0.100`, up to `1400 px/s`)
+  2. *3D Elevation & Arc Isolation*
+  3. *Perpetual-Motion & 16-Cask Detonation Stress Bombs*
+  4. *Multi-Floor Causality (`> 4 s`) & Soft-Lock Torture*
+  5. *Slow-Mo & Replay Determinism*
