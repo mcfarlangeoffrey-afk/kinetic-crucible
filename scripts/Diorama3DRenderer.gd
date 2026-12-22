@@ -161,17 +161,17 @@ var _aim_dot_3d: MeshInstance3D = null
 var _reticle_mat: ShaderMaterial = null
 var _kick_beam_3d: MeshInstance3D = null
 var _kick_bounce_beam_3d: MeshInstance3D = null
-var _kick_tip_3d: MeshInstance3D = null
 var _kick_mat: StandardMaterial3D = null
 var _kick_ribbon_mat: ShaderMaterial = null
 var _kick_bounce_ribbon_mat: ShaderMaterial = null
 var _kick_tip_mat: ShaderMaterial = null
-var _kick_chain_rings_3d: Array[MeshInstance3D] = []
-var _kick_chain_mats: Array[ShaderMaterial] = []
 var _kick_col: Color = Color(1.0, 0.78, 0.28)
-var _spell_ring_3d: MeshInstance3D = null
 var _spell_mat: StandardMaterial3D = null
 var _spell_ring_mat: ShaderMaterial = null
+var _aux_reticles_mmi: MultiMeshInstance3D = null
+var _aux_reticles_mat: ShaderMaterial = null
+var _kick_tip_visible: bool = false
+var _kick_tip_pos: Vector3 = Vector3.ZERO
 var _danger_ring_nodes: Dictionary = {} # String key -> MeshInstance3D
 var _stasis_arrows_3d: Dictionary = {}  # String eid -> Dictionary { root, shaft, head, aura, mat, aura_mat }
 var _stasis_shaft_mesh: CylinderMesh = null
@@ -488,7 +488,8 @@ var _flume_plunge_mat: ShaderMaterial = null
 var _flume_plunge_last_mask: int = -1
 var _flume_plunge_rings: Array = []      # { xf: Transform3D, tile_pos: Vector2i }
 var _flume_cliff_mist_mat: ShaderMaterial = null
-var _flume_cliff_mists: Array = []       # { node: MeshInstance3D, base_pos: Vector3, phase: float, tile_pos: Vector2i }
+var _flume_cliff_mist_mmi: MultiMeshInstance3D = null
+var _flume_cliff_mists: Array = []       # { base_pos: Vector3, phase: float, tile_pos: Vector2i }
 var _flume_glint_beacons: Array = []     # { node: MultiMeshInstance3D, mat: StandardMaterial3D, base_pos: Vector3, flume_id: String, win_lo: float, win_hi: float }
 var _flume_glint_tex: GradientTexture2D = null
 var _lingering_steam_timer: float = 0.0
@@ -824,8 +825,9 @@ func _exit_tree() -> void:
 	_kick_ribbon_mat = null
 	_kick_bounce_ribbon_mat = null
 	_kick_tip_mat = null
-	_kick_chain_rings_3d.clear()
-	_kick_chain_mats.clear()
+	_aux_reticles_mmi = null
+	_aux_reticles_mat = null
+	_kick_tip_visible = false
 	_spell_ring_mat = null
 	_slash_shader = null
 	_kick_ribbon_shader = null
@@ -953,6 +955,7 @@ func _exit_tree() -> void:
 	if _flume_cliff_mist_mat != null:
 		_flume_cliff_mist_mat.set_shader_parameter("smoke_vol_tex", null)
 	_flume_cliff_mist_mat = null
+	_flume_cliff_mist_mmi = null
 	_flume_cliff_mists.clear()
 	for gb_c in _flume_glint_beacons:
 		var gbm_c: Variant = gb_c.get("mat")
@@ -1515,53 +1518,41 @@ func _build_3d_reticles() -> void:
 	_kick_bounce_beam_3d.visible = false
 	reticle_root.add_child(_kick_bounce_beam_3d)
 
-	_kick_chain_rings_3d.clear()
-	_kick_chain_mats.clear()
-	for _ci_r in range(3):
-		var cr := MeshInstance3D.new()
-		var crq := QuadMesh.new()
-		crq.size = Vector2(1.56, 1.56)
-		cr.mesh = crq
-		cr.rotation_degrees = Vector3(-90.0, 0.0, 0.0)
-		var cmat: ShaderMaterial = null
-		if _kick_tip_mat != null:
-			cmat = _kick_tip_mat.duplicate() as ShaderMaterial
-			cmat.set_shader_parameter("reticle_alpha", 0.90)
-			cmat.set_shader_parameter("spin_speed", 3.0)
-			cr.material_override = cmat
-		else:
-			cr.material_override = _kick_mat
-		cr.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-		cr.visible = false
-		reticle_root.add_child(cr)
-		_kick_chain_rings_3d.append(cr)
-		if cmat != null:
-			_kick_chain_mats.append(cmat)
-
-	_kick_tip_3d = MeshInstance3D.new()
-	var ktq := QuadMesh.new()
-	ktq.size = Vector2(1.42, 1.42)
-	_kick_tip_3d.mesh = ktq
-	_kick_tip_3d.rotation_degrees = Vector3(-90.0, 0.0, 0.0)
-	_kick_tip_3d.material_override = _kick_tip_mat if _kick_tip_mat != null else _kick_mat
-	_kick_tip_3d.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	_kick_tip_3d.visible = false
-	reticle_root.add_child(_kick_tip_3d)
-
-	# 3. Armed Spell Engraved Arcane Target Ring in 3D!
+	# 2b-3. Batched Auxiliary Reticles (3 chain impact rings [0..2], kick tip [3], armed spell ring [4]) -> 1 MultiMeshInstance3D (-5 MIs!)
 	_spell_mat = StandardMaterial3D.new()
 	_spell_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
 	_spell_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
 	_spell_mat.albedo_color = Color(0.42, 0.85, 1.0, 0.78)
-	_spell_ring_3d = MeshInstance3D.new()
-	var srq := QuadMesh.new()
-	srq.size = Vector2(3.65, 3.65)
-	_spell_ring_3d.mesh = srq
-	_spell_ring_3d.rotation_degrees = Vector3(-90.0, 0.0, 0.0)
-	_spell_ring_3d.material_override = _spell_ring_mat if _spell_ring_mat != null else _spell_mat
-	_spell_ring_3d.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	_spell_ring_3d.visible = false
-	reticle_root.add_child(_spell_ring_3d)
+	_aux_reticles_mat = null
+	if _kick_tip_mat != null and _kick_tip_mat.shader != null:
+		_aux_reticles_mat = ShaderMaterial.new()
+		_aux_reticles_mat.shader = _kick_tip_mat.shader
+		_aux_reticles_mat.set_shader_parameter("use_instance_data", true)
+	var aux_q := QuadMesh.new()
+	aux_q.size = Vector2(1.0, 1.0)
+	var aux_mm := MultiMesh.new()
+	aux_mm.transform_format = MultiMesh.TRANSFORM_3D
+	aux_mm.use_colors = true
+	aux_mm.use_custom_data = true
+	aux_mm.mesh = aux_q
+	aux_mm.instance_count = 5
+	var hide_ret_xf := Transform3D(Basis(Vector3.ZERO, Vector3.ZERO, Vector3.ZERO), Vector3(0.0, -999.0, 0.0))
+	for ai_r in range(5):
+		aux_mm.set_instance_transform(ai_r, hide_ret_xf)
+		aux_mm.set_instance_color(ai_r, Color(0.0, 0.0, 0.0, 0.0))
+		aux_mm.set_instance_custom_data(ai_r, Color(0.0, 0.0, 0.0, 0.0))
+	_aux_reticles_mmi = MultiMeshInstance3D.new()
+	_aux_reticles_mmi.name = "AuxReticlesMM3D"
+	_aux_reticles_mmi.multimesh = aux_mm
+	_aux_reticles_mmi.material_override = _aux_reticles_mat if _aux_reticles_mat != null else _kick_mat
+	_aux_reticles_mmi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	_aux_reticles_mmi.layers = 1
+	_aux_reticles_mmi.visibility_range_end = 0.0
+	_aux_reticles_mmi.extra_cull_margin = 64.0
+	_aux_reticles_mmi.visible = false
+	reticle_root.add_child(_aux_reticles_mmi)
+	_kick_tip_visible = false
+	_kick_tip_pos = Vector3.ZERO
 
 func _build_2d_overlay() -> void:
 	# Subtle Foreground Silhouette Parallax Framing (strictly outer top/bottom 8%, below MicroHUD, HUD & AudioAuditionUI!)
@@ -2310,7 +2301,7 @@ void fragment() {
 	_mats["godray"] = m_godray
 	var m_godray_cool := ShaderMaterial.new()
 	m_godray_cool.shader = sh_godray
-	m_godray_cool.set_shader_parameter("ray_color", Color(0.62, 0.88, 1.0, 0.16))
+	m_godray_cool.set_shader_parameter("ray_color", Color(0.50, 0.80, 1.0, 0.18))
 	_mats["godray_cool"] = m_godray_cool
 	var m_godray_crimson := ShaderMaterial.new()
 	m_godray_crimson.shader = sh_godray
@@ -2318,7 +2309,7 @@ void fragment() {
 	_mats["godray_crimson"] = m_godray_crimson
 	var m_godray_slate := ShaderMaterial.new()
 	m_godray_slate.shader = sh_godray
-	m_godray_slate.set_shader_parameter("ray_color", Color(0.56, 0.72, 0.92, 0.16))
+	m_godray_slate.set_shader_parameter("ray_color", Color(0.46, 0.68, 0.94, 0.19))
 	_mats["godray_slate"] = m_godray_slate
 	var m_godray_amethyst: ShaderMaterial = m_godray.duplicate() as ShaderMaterial
 	if m_godray_amethyst == null:
@@ -2419,8 +2410,10 @@ void fragment() {
 	var m_cshad := ShaderMaterial.new()
 	m_cshad.shader = sh_cshad
 	m_cshad.set_shader_parameter("shadow_color", Vector3(0.004, 0.006, 0.014))
-	m_cshad.set_shader_parameter("shadow_opacity", 0.88)
+	m_cshad.set_shader_parameter("shadow_opacity", 0.92)
 	m_cshad.set_shader_parameter("softness", 2.65)
+	m_cshad.set_shader_parameter("core_strength", 0.70)
+	m_cshad.set_shader_parameter("halo_strength", 0.38)
 	_mats["contact_shadow"] = m_cshad
 
 	# Diegetic Engraved Tarnished-Brass / Arcane Ground Reticle + Pillar #4 Combat VFX Shaders!
@@ -2904,7 +2897,10 @@ func _sync_portrait_backdrop_preset() -> void:
 	if changed and active:
 		_portrait_bg_bound = false
 		_portrait_bg_accum = 0.0
-		_portrait_bg_vp.render_target_update_mode = SubViewport.UPDATE_ONCE
+		if m == null or not bool(m.get("painted_portraits_enabled")):
+			_portrait_bg_vp.render_target_update_mode = SubViewport.UPDATE_ONCE
+		else:
+			_portrait_bg_vp.render_target_update_mode = SubViewport.UPDATE_DISABLED
 
 func set_atmosphere_preset(preset: String) -> void:
 	if preset not in ATMOSPHERE_PRESETS:
@@ -3043,9 +3039,10 @@ func _configure_world_environment(use_3d: bool) -> void:
 		# Diablo IV Chiaroscuro Cathedral Ambient — HDRI sky-driven architectural bounce with desaturated shadow floor (avoids black crush!)
 		var amb_raw := Color(clampf(b_amb.r * 0.56, 0.16, 0.42), clampf(b_amb.g * 0.58, 0.16, 0.44), clampf(b_amb.b * 0.68, 0.18, 0.52))
 		var amb_l: float = amb_raw.r * 0.2126 + amb_raw.g * 0.7152 + amb_raw.b * 0.0722
+		var amb_base: Color = amb_raw.lerp(Color(amb_l, amb_l, amb_l), 0.58)
 		env.ambient_light_source = Environment.AMBIENT_SOURCE_SKY
-		env.ambient_light_color = amb_raw.lerp(Color(amb_l, amb_l, amb_l), 0.58)
-		env.ambient_light_energy = 0.46 if chap >= 5 else 0.34
+		env.ambient_light_color = amb_base.lerp(Color(0.24, 0.30, 0.42), 0.35) if chap >= 5 else amb_base
+		env.ambient_light_energy = 0.33 if chap >= 5 else 0.34
 		env.ambient_light_sky_contribution = 0.60
 
 		# Layered Exponential + Subterranean Height Fog pooling richly in sunken tiers & chasms
@@ -3061,7 +3058,7 @@ func _configure_world_environment(use_3d: bool) -> void:
 		var use_ssao: bool = (atmosphere_preset != "PERFORMANCE")
 		env.ssao_enabled = use_ssao
 		env.ssao_radius = 1.20
-		env.ssao_intensity = 1.45
+		env.ssao_intensity = 1.65
 		env.ssao_power = 1.45
 		env.ssao_detail = 0.0
 		env.ssao_light_affect = 0.24
@@ -3069,11 +3066,11 @@ func _configure_world_environment(use_3d: bool) -> void:
 		# Forward+ Volumetric Fog (Ch. V-VI smoky ember-lit anisotropy=0.76; Abbey cool cathedral air!)
 		var use_vfog: bool = (atmosphere_preset == "CINEMATIC")
 		env.volumetric_fog_enabled = use_vfog
-		env.volumetric_fog_density = 0.018 if chap >= 5 else (0.016 if chap in [2, 3] else 0.014)
+		env.volumetric_fog_density = 0.013 if chap >= 5 else (0.016 if chap in [2, 3] else 0.014)
 		if chap >= 5:
-			env.volumetric_fog_albedo = Color(0.56, 0.44, 0.36)
+			env.volumetric_fog_albedo = Color(0.36, 0.42, 0.52)
 			env.volumetric_fog_emission = Color(0.24, 0.09, 0.02)
-			env.volumetric_fog_emission_energy = 0.11
+			env.volumetric_fog_emission_energy = 0.055
 			env.volumetric_fog_anisotropy = 0.76
 		else:
 			env.volumetric_fog_albedo = Color(
@@ -3089,7 +3086,7 @@ func _configure_world_environment(use_3d: bool) -> void:
 		env.volumetric_fog_temporal_reprojection_amount = 0.90
 
 		# Modern AgX Filmic Exposure + Multi-Octave Cinema Bloom + Runtime 16^3 Chapter Filmic Color-Grade LUT (0.0ms extra!)
-		env.tonemap_exposure = 1.22
+		env.tonemap_exposure = 1.20 if chap >= 5 else 1.22
 		env.glow_normalized = true
 		env.glow_blend_mode = Environment.GLOW_BLEND_MODE_SCREEN
 		env.set_glow_level(0, 0.0)
@@ -3107,8 +3104,8 @@ func _configure_world_environment(use_3d: bool) -> void:
 
 		var chap_lut: Texture3D = _get_chapter_lut(chap)
 		env.adjustment_enabled = true
-		env.adjustment_brightness = 1.02
-		env.adjustment_contrast = 1.03 if chap_lut != null else 1.06
+		env.adjustment_brightness = 1.00 if chap >= 5 else 1.02
+		env.adjustment_contrast = 1.08 if chap >= 5 else (1.03 if chap_lut != null else 1.06)
 		env.adjustment_saturation = 0.88 if chap_lut != null else 0.90
 		env.adjustment_color_correction = chap_lut
 
@@ -3827,6 +3824,7 @@ func _clear_level_nodes() -> void:
 	if _flume_cliff_mist_mat != null:
 		_flume_cliff_mist_mat.set_shader_parameter("smoke_vol_tex", null)
 	_flume_cliff_mist_mat = null
+	_flume_cliff_mist_mmi = null
 	_flume_cliff_mists.clear()
 	for gb_cl in _flume_glint_beacons:
 		var gbm_cl: Variant = gb_cl.get("mat")
@@ -4006,7 +4004,7 @@ func apply_biome(biome: Dictionary) -> void:
 			gm.set_shader_parameter("ray_intensity", 0.78)
 	if _mats.has("godray_cool"):
 		var gmc: ShaderMaterial = _mats["godray_cool"]
-		gmc.set_shader_parameter("ray_color", Color(0.62, 0.88, 1.0, 0.16))
+		gmc.set_shader_parameter("ray_color", Color(0.50, 0.80, 1.0, 0.18))
 		gmc.set_shader_parameter("ray_intensity", 0.92 if chap >= 5 else 0.78)
 	if _mats.has("godray_crimson"):
 		var gmcr: ShaderMaterial = _mats["godray_crimson"]
@@ -4014,7 +4012,7 @@ func apply_biome(biome: Dictionary) -> void:
 		gmcr.set_shader_parameter("ray_intensity", 0.88 if chap >= 5 else 0.78)
 	if _mats.has("godray_slate"):
 		var gmsl: ShaderMaterial = _mats["godray_slate"]
-		gmsl.set_shader_parameter("ray_color", Color(0.56, 0.72, 0.92, 0.16))
+		gmsl.set_shader_parameter("ray_color", Color(0.46, 0.68, 0.94, 0.19))
 		gmsl.set_shader_parameter("ray_intensity", 0.90 if chap >= 5 else 0.78)
 	if _mats.has("godray_amethyst"):
 		var gmam: ShaderMaterial = _mats["godray_amethyst"] as ShaderMaterial
@@ -7970,6 +7968,9 @@ func _update_portrait_backdrop_cam_3d(hero_3d: Vector3, delta: float) -> void:
 		return
 	if not is_instance_valid(_portrait_bg_vp) or not is_instance_valid(_portrait_bg_cam):
 		return
+	if m != null and bool(m.get("painted_portraits_enabled")):
+		_portrait_bg_vp.render_target_update_mode = SubViewport.UPDATE_DISABLED
+		return
 	var ui_ok: bool = (m.ui != null and m.ui.has_method("set_portrait_world_backdrop"))
 	if not ui_ok:
 		return
@@ -9496,43 +9497,33 @@ func _sync_waterfalls_3d() -> void:
 		fall_mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 		wf_root.add_child(fall_mi)
 
-		# Sparkling aerated foam crest lip + dramatic multi-layer plunge spray mist (scales with multi-floor drop height!)
+		# Sparkling aerated foam crest lip + dramatic multi-layer plunge spray mist (merged into 1 draw call!)
 		var is_water_wf: bool = kind in ["WET", "WATER"]
 		if is_water_wf:
 			var mist_mat: Material = _mats.get("waterfall_mist", _mats.get("gas_steam")) as Material
 			if mist_mat != null:
+				var st_sp := SurfaceTool.new()
+				st_sp.begin(Mesh.PRIMITIVE_TRIANGLES)
 				# White-water crest curl along the upper stone lip
-				var crest_mi := MeshInstance3D.new()
 				var cr_q := QuadMesh.new()
 				cr_q.size = Vector2(wf_w * 1.06, 0.56)
-				crest_mi.mesh = cr_q
-				crest_mi.position = Vector3(0.0, 0.04, 0.14)
-				crest_mi.rotation_degrees = Vector3(-68.0, 0.0, 0.0)
-				crest_mi.material_override = mist_mat
-				crest_mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-				wf_root.add_child(crest_mi)
+				st_sp.append_from(cr_q, 0, Transform3D(Basis(Vector3.RIGHT, deg_to_rad(-68.0)), Vector3(0.0, 0.04, 0.14)))
 				if not to_chasm:
 					var tall_boost: float = clampf(fall_h / 2.2, 0.95, 1.55)
 					# Wide churning horizontal foam plume at impact line
-					var sp_mi := MeshInstance3D.new()
 					var sp_q := QuadMesh.new()
 					sp_q.size = Vector2(2.28 * tall_boost, 1.32 * tall_boost)
-					sp_mi.mesh = sp_q
-					sp_mi.position = Vector3(0.0, -fall_h + 0.28, arc_out + 0.16)
-					sp_mi.rotation_degrees = Vector3(-56.0, 0.0, 0.0)
-					sp_mi.material_override = mist_mat
-					sp_mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-					wf_root.add_child(sp_mi)
+					st_sp.append_from(sp_q, 0, Transform3D(Basis(Vector3.RIGHT, deg_to_rad(-56.0)), Vector3(0.0, -fall_h + 0.28, arc_out + 0.16)))
 					# Rising billowing spray veil catching clerestory god-rays on tall multi-floor waterfalls!
-					var sp_up := MeshInstance3D.new()
 					var sp_uq := QuadMesh.new()
 					sp_uq.size = Vector2(1.92 * tall_boost, 1.18 * tall_boost)
-					sp_up.mesh = sp_uq
-					sp_up.position = Vector3(0.0, -fall_h + 0.56 * tall_boost, arc_out + 0.26)
-					sp_up.rotation_degrees = Vector3(-18.0, 0.0, 0.0)
-					sp_up.material_override = mist_mat
-					sp_up.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-					wf_root.add_child(sp_up)
+					st_sp.append_from(sp_uq, 0, Transform3D(Basis(Vector3.RIGHT, deg_to_rad(-18.0)), Vector3(0.0, -fall_h + 0.56 * tall_boost, arc_out + 0.26)))
+				var spray_mi := MeshInstance3D.new()
+				spray_mi.name = "WaterfallSprayMesh"
+				spray_mi.mesh = st_sp.commit()
+				spray_mi.material_override = mist_mat
+				spray_mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+				wf_root.add_child(spray_mi)
 
 		surfaces_root.add_child(wf_root)
 		_waterfall_3d_nodes[k] = wf_root
@@ -10527,15 +10518,18 @@ func _update_motes_3d(delta: float) -> void:
 # ==============================================================================
 
 func _update_reticles_3d(delta: float) -> void:
+	var hide_ret_xf := Transform3D(Basis(Vector3.ZERO, Vector3.ZERO, Vector3.ZERO), Vector3(0.0, -999.0, 0.0))
 	if m == null or m.realtime == null or m.intro_pan_active or (m.modal_overlay != null and m.modal_overlay.visible) or (m.is_map_maker_mode and m.map_maker != null and m.map_maker.is_editing):
 		if _aim_ring_3d != null: _aim_ring_3d.visible = false
 		if _aim_dot_3d != null: _aim_dot_3d.visible = false
 		if _kick_beam_3d != null: _kick_beam_3d.visible = false
 		if _kick_bounce_beam_3d != null: _kick_bounce_beam_3d.visible = false
-		if _kick_tip_3d != null: _kick_tip_3d.visible = false
-		for cr_h in _kick_chain_rings_3d:
-			if is_instance_valid(cr_h): cr_h.visible = false
-		if _spell_ring_3d != null: _spell_ring_3d.visible = false
+		_kick_tip_visible = false
+		if is_instance_valid(_aux_reticles_mmi) and _aux_reticles_mmi.multimesh != null:
+			_aux_reticles_mmi.visible = false
+			var mm_clr: MultiMesh = _aux_reticles_mmi.multimesh
+			for ci_clr in range(5):
+				mm_clr.set_instance_transform(ci_clr, hide_ret_xf)
 		return
 
 	var rt = m.realtime
@@ -10595,7 +10589,10 @@ func _update_reticles_3d(delta: float) -> void:
 	var raw_pts_3d: Array = pv_info.get("points", [])
 	if raw_pts_3d.size() < 2 and k_vis:
 		raw_pts_3d = [rt.kick_preview_line.points[0], rt.kick_preview_line.points[1]]
-	if k_vis and raw_pts_3d.size() >= 2 and _kick_beam_3d != null and _kick_tip_3d != null:
+	var aux_mm: MultiMesh = _aux_reticles_mmi.multimesh if (is_instance_valid(_aux_reticles_mmi) and _aux_reticles_mmi.multimesh != null) else null
+	var any_aux_vis: bool = false
+	var flat_rot := Basis(Vector3.RIGHT, -PI * 0.5)
+	if k_vis and raw_pts_3d.size() >= 2 and _kick_beam_3d != null and aux_mm != null:
 		var p0_2d: Vector2 = raw_pts_3d[0]
 		var p1_2d: Vector2 = raw_pts_3d[1]
 		var kcol: Color = pv_info.get("col", rt.kick_preview_line.default_color)
@@ -10638,7 +10635,6 @@ func _update_reticles_3d(delta: float) -> void:
 		elif _kick_bounce_beam_3d != null:
 			_kick_bounce_beam_3d.visible = false
 
-		_kick_tip_3d.visible = true
 		var tip_plat: Dictionary = _sample_rideable_platform_3d(tip_2d)
 		var tip_gx: int = clampi(int(floor(tip_2d.x / TILE_SIZE)), 0, maxi(0, m.map_w - 1))
 		var tip_gy: int = clampi(int(floor(tip_2d.y / TILE_SIZE)), 0, maxi(0, m.map_h - 1))
@@ -10648,40 +10644,50 @@ func _update_reticles_3d(delta: float) -> void:
 			tip_y = float(tip_plat["y"]) + 0.06
 		elif m.chasms.has(tip_gp) or (m.obstacles_sys != null and m.obstacles_sys.is_tile_dynamic_chasm(tip_gp)):
 			tip_y = ky - 0.05
-		_kick_tip_3d.position = Vector3(tip_2d.x * SCALE_2D_TO_3D, tip_y, tip_2d.y * SCALE_2D_TO_3D)
+		_kick_tip_visible = true
+		_kick_tip_pos = Vector3(tip_2d.x * SCALE_2D_TO_3D, tip_y, tip_2d.y * SCALE_2D_TO_3D)
+		aux_mm.set_instance_transform(3, Transform3D(flat_rot.scaled_local(Vector3(1.42, 1.42, 1.0)), _kick_tip_pos))
+		aux_mm.set_instance_color(3, Color(kcol.r, kcol.g, kcol.b, 0.88))
+		aux_mm.set_instance_custom_data(3, Color(2.4, 0.10, 0.0, 0.0))
+		any_aux_vis = true
 
-		# Glowing Chain Target Highlight Rings along downstream hits!
+		# Glowing Chain Target Highlight Rings along downstream hits! (slots 0..2)
 		var ch_hits: Array = pv_info.get("chain_hits", [])
-		for ci_h in range(_kick_chain_rings_3d.size()):
-			var cr_n: MeshInstance3D = _kick_chain_rings_3d[ci_h]
+		for ci_h in range(3):
 			if ci_h < ch_hits.size():
 				var ch_d: Dictionary = ch_hits[ci_h]
 				var cw_h: Vector2 = ch_d["wpos"]
 				var cc_h: Color = ch_d.get("col", Color("#fde047"))
-				cr_n.visible = true
-				cr_n.position = Vector3(cw_h.x * SCALE_2D_TO_3D, sample_height_3d(cw_h) + 0.08, cw_h.y * SCALE_2D_TO_3D)
-				if ci_h < _kick_chain_mats.size() and _kick_chain_mats[ci_h] != null:
-					_kick_chain_mats[ci_h].set_shader_parameter("reticle_color", Vector3(cc_h.r, cc_h.g, cc_h.b))
+				var cpos_h := Vector3(cw_h.x * SCALE_2D_TO_3D, sample_height_3d(cw_h) + 0.08, cw_h.y * SCALE_2D_TO_3D)
+				aux_mm.set_instance_transform(ci_h, Transform3D(flat_rot.scaled_local(Vector3(1.56, 1.56, 1.0)), cpos_h))
+				aux_mm.set_instance_color(ci_h, Color(cc_h.r, cc_h.g, cc_h.b, 0.90))
+				aux_mm.set_instance_custom_data(ci_h, Color(3.0, 0.10, 0.0, 0.0))
 			else:
-				cr_n.visible = false
+				aux_mm.set_instance_transform(ci_h, hide_ret_xf)
 	else:
 		if _kick_beam_3d != null: _kick_beam_3d.visible = false
 		if _kick_bounce_beam_3d != null: _kick_bounce_beam_3d.visible = false
-		if _kick_tip_3d != null: _kick_tip_3d.visible = false
-		for cr_h2 in _kick_chain_rings_3d:
-			if is_instance_valid(cr_h2): cr_h2.visible = false
+		_kick_tip_visible = false
+		if aux_mm != null:
+			for ci_h2 in range(4):
+				aux_mm.set_instance_transform(ci_h2, hide_ret_xf)
 
-	# Armed / Active-Preview RMB Spell Engraved Arcane Target Ring in True 3D!
-	if _spell_ring_3d != null:
+	# Armed / Active-Preview RMB Spell Engraved Arcane Target Ring in True 3D! (slot 4)
+	if aux_mm != null:
 		var pv_rmb: bool = (not rt.rmb_ability.is_empty()) and (rt.rmb_preview_timer > 0.0 or rt.focus_active)
 		var has_armed: bool = (not rt.armed_ability.is_empty()) or pv_rmb
-		_spell_ring_3d.visible = has_armed
 		if has_armed:
-			_spell_ring_3d.position = aim_3d + Vector3(0.0, 0.05, 0.0)
 			var pv_ab3: Dictionary = rt.armed_ability if not rt.armed_ability.is_empty() else rt.rmb_ability
 			var scol: Color = pv_ab3.get("color", Color("#38bdf8"))
 			if _spell_ring_mat != null:
 				_spell_ring_mat.set_shader_parameter("reticle_color", Vector3(scol.r, scol.g, scol.b))
+			aux_mm.set_instance_transform(4, Transform3D(flat_rot.scaled_local(Vector3(3.65, 3.65, 1.0)), aim_3d + Vector3(0.0, 0.05, 0.0)))
+			aux_mm.set_instance_color(4, Color(scol.r, scol.g, scol.b, 0.74))
+			aux_mm.set_instance_custom_data(4, Color(-1.4, 0.10, 0.0, 0.0))
+			any_aux_vis = true
+		else:
+			aux_mm.set_instance_transform(4, hide_ret_xf)
+		_aux_reticles_mmi.visible = any_aux_vis
 
 func _update_popups_3d(delta: float) -> void:
 	for i in range(_popups_3d.size() - 1, -1, -1):
@@ -10990,9 +10996,9 @@ func _draw_micro_hud() -> void:
 			_overlay_ctrl.draw_string(font, Vector2(sp_e.x - tw_e * 0.5, sp_e.y), ip_txt, HORIZONTAL_ALIGNMENT_LEFT, -1, 13, Color(1.0, 0.93, 0.68))
 
 	# 3. Forged Kick Preview Callout Pill (DOMINO SLAM! / CHASM KILL! / WALL SHATTER!)
-	if m.realtime != null and is_instance_valid(m.realtime.kick_preview_lbl) and m.realtime.kick_preview_lbl.visible and _kick_tip_3d != null and _kick_tip_3d.visible:
+	if m.realtime != null and is_instance_valid(m.realtime.kick_preview_lbl) and m.realtime.kick_preview_lbl.visible and _kick_tip_visible:
 		var ktxt: String = m.realtime.kick_preview_lbl.text
-		var kp3: Vector3 = _kick_tip_3d.position + Vector3(0.0, 0.95, 0.0)
+		var kp3: Vector3 = _kick_tip_pos + Vector3(0.0, 0.95, 0.0)
 		if not cam3d.is_position_behind(kp3):
 			var sp_k: Vector2 = cam3d.unproject_position(kp3)
 			var ktw: float = font.get_string_size(ktxt, HORIZONTAL_ALIGNMENT_LEFT, -1, 13).x
@@ -12216,13 +12222,11 @@ func _build_foundry_flume_atmosphere() -> void:
 	if _flume_cliff_mist_mat != null:
 		_flume_cliff_mist_mat.set_shader_parameter("smoke_vol_tex", null)
 	_flume_cliff_mist_mat = null
-	for cm_o in _flume_cliff_mists:
-		var mn_o: Variant = cm_o.get("node")
-		if is_instance_valid(mn_o) and mn_o is Node:
-			var mn_n := mn_o as Node
-			if mn_n.get_parent() != null:
-				mn_n.get_parent().remove_child(mn_n)
-			mn_n.queue_free()
+	if is_instance_valid(_flume_cliff_mist_mmi):
+		if _flume_cliff_mist_mmi.get_parent() != null:
+			_flume_cliff_mist_mmi.get_parent().remove_child(_flume_cliff_mist_mmi)
+		_flume_cliff_mist_mmi.queue_free()
+	_flume_cliff_mist_mmi = null
 	_flume_cliff_mists.clear()
 	for gb_o in _flume_glint_beacons:
 		var gbm_o: Variant = gb_o.get("mat")
@@ -12286,21 +12290,30 @@ func _build_foundry_flume_atmosphere() -> void:
 					_flume_cliff_mist_mat = dup_m
 				mist_mat_c = _flume_cliff_mist_mat
 			if se_tp.x >= 0 and mist_mat_c != null:
+				if _flume_cliff_mist_mat == null and mist_mat_c is ShaderMaterial:
+					_flume_cliff_mist_mat = mist_mat_c as ShaderMaterial
 				var se_y: float = Builder.elev_to_y(int(m.elevation.get(se_tp, 1)))
 				var m_base := Vector3((float(se_tp.x) + 0.5) * TILE_3D - 0.35, se_y + 1.05, (float(se_tp.y) + 0.5) * TILE_3D + 0.25)
-				var m_mi := MeshInstance3D.new()
-				m_mi.name = "FoundryGrottoMist_%d" % _flume_cliff_mists.size()
-				m_mi.mesh = _vfx_unit_quad
-				m_mi.material_override = mist_mat_c
-				m_mi.position = m_base
-				m_mi.scale = Vector3(3.35, 2.05, 1.0)
-				m_mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-				m_mi.layers = 2
-				var mist_name: String = "FoundryGrottoMist_%d" % _flume_cliff_mists.size()
-				_claim_child_name(vfx_root, mist_name)
-				vfx_root.add_child(m_mi)
-				m_mi.name = mist_name
-				_flume_cliff_mists.append({"node": m_mi, "base_pos": m_base, "phase": float(fl_idx) * 1.4, "tile_pos": se_tp})
+				if _flume_cliff_mist_mmi == null and _vfx_unit_quad != null:
+					var mm_cm := MultiMesh.new()
+					mm_cm.transform_format = MultiMesh.TRANSFORM_3D
+					mm_cm.mesh = _vfx_unit_quad
+					mm_cm.instance_count = 2
+					var hide_xf := Transform3D(Basis(Vector3.ZERO, Vector3.ZERO, Vector3.ZERO), Vector3(0.0, -999.0, 0.0))
+					mm_cm.set_instance_transform(0, hide_xf)
+					mm_cm.set_instance_transform(1, hide_xf)
+					_flume_cliff_mist_mmi = MultiMeshInstance3D.new()
+					_flume_cliff_mist_mmi.name = "FoundryGrottoMistMM3D"
+					_flume_cliff_mist_mmi.multimesh = mm_cm
+					_flume_cliff_mist_mmi.material_override = mist_mat_c
+					_flume_cliff_mist_mmi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+					_flume_cliff_mist_mmi.layers = 2
+					_flume_cliff_mist_mmi.visibility_range_end = 0.0
+					_flume_cliff_mist_mmi.extra_cull_margin = 8.0
+					_claim_child_name(vfx_root, "FoundryGrottoMistMM3D")
+					vfx_root.add_child(_flume_cliff_mist_mmi)
+					_flume_cliff_mist_mmi.name = "FoundryGrottoMistMM3D"
+				_flume_cliff_mists.append({"base_pos": m_base, "phase": float(fl_idx) * 1.4, "tile_pos": se_tp})
 
 		# Crisp vertical warm-gold [E] glint beacon ribbon (flares brightly ONLY while riding inside secret_window_u; 1-instance MultiMesh -> 0 extra MIs!)
 		var sec_land: Vector2i = _to_vec2i_safe(fl.get("secret_landing_tile", null))
@@ -12429,17 +12442,27 @@ func _step_foundry_flume_atmosphere_3d(_delta: float) -> void:
 					pv_n += 1
 			mm_p.visible_instance_count = pv_n
 			_flume_plunge_mmi.visible = (pv_n > 0)
-	for cm_e in _flume_cliff_mists:
-		var mn: Variant = cm_e.get("node")
-		if is_instance_valid(mn) and mn is Node3D:
-			var m_tp: Vector2i = cm_e.get("tile_pos", Vector2i(-1, -1))
-			var vis_m: bool = (m == null or m.intro_pan_active or m_tp.x < 0 or m.is_tile_known(m_tp))
-			var mn3 := mn as Node3D
-			mn3.visible = vis_m
-			if vis_m:
-				var bp: Vector3 = cm_e.get("base_pos", Vector3.ZERO)
-				var ph: float = float(cm_e.get("phase", 0.0))
-				mn3.position = bp + Vector3(sin(_time * 0.65 + ph) * 0.28, cos(_time * 0.48 + ph) * 0.14, 0.0)
+	if is_instance_valid(_flume_cliff_mist_mmi) and _flume_cliff_mist_mmi.multimesh != null:
+		var mm_gm: MultiMesh = _flume_cliff_mist_mmi.multimesh
+		var any_gm_vis: bool = false
+		var hide_gm := Transform3D(Basis(Vector3.ZERO, Vector3.ZERO, Vector3.ZERO), Vector3(0.0, -999.0, 0.0))
+		var gm_basis := Basis.IDENTITY.scaled(Vector3(3.35, 2.05, 1.0))
+		for cm_i in range(mm_gm.instance_count):
+			if cm_i < _flume_cliff_mists.size():
+				var cm_e: Dictionary = _flume_cliff_mists[cm_i]
+				var m_tp: Vector2i = cm_e.get("tile_pos", Vector2i(-1, -1))
+				var vis_m: bool = (m == null or m.intro_pan_active or m_tp.x < 0 or m.is_tile_known(m_tp))
+				if vis_m:
+					var bp: Vector3 = cm_e.get("base_pos", Vector3.ZERO)
+					var ph: float = float(cm_e.get("phase", 0.0))
+					var anim_p: Vector3 = bp + Vector3(sin(_time * 0.65 + ph) * 0.28, cos(_time * 0.48 + ph) * 0.14, 0.0)
+					mm_gm.set_instance_transform(cm_i, Transform3D(gm_basis, anim_p))
+					any_gm_vis = true
+				else:
+					mm_gm.set_instance_transform(cm_i, hide_gm)
+			else:
+				mm_gm.set_instance_transform(cm_i, hide_gm)
+		_flume_cliff_mist_mmi.visible = any_gm_vis
 	if not _flume_glint_beacons.is_empty():
 		var rt = m.realtime if m != null else null
 		var riding: bool = (rt != null and bool(rt.get("flume_ride_active")) and not bool(rt.get("flume_diverted_secret")))
@@ -17021,8 +17044,10 @@ func _sync_vignette_static_uniforms() -> void:
 		return
 	var streak_v: float = 0.44 if atmosphere_preset == "CINEMATIC" else (0.24 if atmosphere_preset == "CRISP" else 0.0)
 	var cas_v: float = (0.48 if _cinematic_use_taa else 0.42) if atmosphere_preset == "CINEMATIC" else (0.36 if atmosphere_preset == "CRISP" else 0.0)
+	var cp_v: float = 0.145 if atmosphere_preset == "CINEMATIC" else (0.125 if atmosphere_preset == "CRISP" else 0.10)
 	m.vig_mat.set_shader_parameter("anamorphic_streak", streak_v)
 	m.vig_mat.set_shader_parameter("cas_sharpness", cas_v)
+	m.vig_mat.set_shader_parameter("contrast_punch", cp_v)
 
 func _step_cinematic_fx(delta: float) -> void:
 	var dt: float = maxf(0.0, delta)

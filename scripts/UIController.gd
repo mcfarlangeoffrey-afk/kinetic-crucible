@@ -67,6 +67,18 @@ var _intro_pan_tween: Tween = null
 var _hero_portrait_rect: TextureRect = null
 var live_portrait: LivePortrait3D = null
 var _hero_portrait_hid: String = ""
+var _painted_portrait_mat: ShaderMaterial = null
+var _live_portrait_mounted: bool = false
+var _pp_time: float = 0.0
+var _pp_vitality: float = 1.0
+var _pp_fire_glow: float = 0.0
+var _pp_slow_mo: float = 0.0
+var _pp_stealth: float = 0.0
+var _pp_hit_flash: float = 0.0
+var _pp_cur_vitality: float = 1.0
+var _pp_cur_fire_glow: float = 0.0
+var _pp_cur_slow_mo: float = 0.0
+var _pp_cur_stealth: float = 0.0
 var _portrait_frame_panel: PanelContainer = null
 var _portrait_frame_sb: StyleBoxFlat = null
 var _portrait_combo_lbl: Label = null
@@ -90,6 +102,8 @@ const _DASH_BAR_INNER_W: float = 90.0
 var _boss_vp_connected: bool = false
 var _pause_muffle_active: bool = false
 var _title_open: bool = false
+var _title_scrim: ColorRect = null
+var _title_hud_hidden: bool = false
 
 func _init(host: Node2D) -> void:
 	m = host
@@ -202,25 +216,25 @@ func make_aaa_theme() -> Theme:
 	if m.fantasy_font != null:
 		th.default_font = m.fantasy_font
 	var tip_sb := StyleBoxFlat.new()
-	tip_sb.bg_color = Color(0.05, 0.07, 0.12, 0.96)
-	tip_sb.border_color = Color("#d97706")
-	tip_sb.border_width_left = 2
-	tip_sb.border_width_right = 2
-	tip_sb.border_width_top = 2
-	tip_sb.border_width_bottom = 2
-	tip_sb.corner_radius_top_left = 6
-	tip_sb.corner_radius_top_right = 6
-	tip_sb.corner_radius_bottom_left = 6
-	tip_sb.corner_radius_bottom_right = 6
-	tip_sb.content_margin_left = 10
-	tip_sb.content_margin_right = 10
+	tip_sb.bg_color = Color(0.048, 0.042, 0.052, 0.97)
+	tip_sb.border_color = Color("#b88a3c")
+	tip_sb.border_width_left = 1
+	tip_sb.border_width_right = 1
+	tip_sb.border_width_top = 1
+	tip_sb.border_width_bottom = 1
+	tip_sb.corner_radius_top_left = 4
+	tip_sb.corner_radius_top_right = 4
+	tip_sb.corner_radius_bottom_left = 4
+	tip_sb.corner_radius_bottom_right = 4
+	tip_sb.content_margin_left = 12
+	tip_sb.content_margin_right = 12
 	tip_sb.content_margin_top = 8
 	tip_sb.content_margin_bottom = 8
-	tip_sb.shadow_color = Color(0, 0, 0, 0.7)
-	tip_sb.shadow_size = 8
+	tip_sb.shadow_color = Color(0, 0, 0, 0.78)
+	tip_sb.shadow_size = 10
 	th.set_stylebox("panel", "TooltipPanel", tip_sb)
 	th.set_font_size("font_size", "TooltipLabel", 12)
-	th.set_color("font_color", "TooltipLabel", Color("#f1f5f9"))
+	th.set_color("font_color", "TooltipLabel", Color("#f3ead8"))
 
 	var btn_n: StyleBox = GothicFrame.make_forged_button_style("normal", Color.WHITE, 12, 5)
 	var btn_h: StyleBox = GothicFrame.make_forged_button_style("hover", Color.WHITE, 12, 5)
@@ -469,7 +483,7 @@ func build_hud() -> void:
 	hp_wrap.tooltip_text = "Vitality (HP) & Arcane Ward Shield"
 	var hp_bevel := ColorRect.new()
 	hp_bevel.size = Vector2(284, 21)
-	hp_bevel.color = Color("#7c5323")
+	hp_bevel.color = Color("#5c3f1d")
 	hp_bevel.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	hp_wrap.add_child(hp_bevel)
 	var hp_bg := ColorRect.new()
@@ -488,17 +502,17 @@ func build_hud() -> void:
 	m.hp_bar_fill.position = Vector2(2, 2)
 	m.hp_bar_fill.size = Vector2(_HP_BAR_INNER_W, 17)
 	m.hp_bar_fill.color = Color.WHITE
-	_hp_gauge_mat = _make_gauge_mat(Color("#c81d25"), Color("#ff7b54"), 2.2, 0.24)
+	_hp_gauge_mat = _make_gauge_mat(Color("#7e181d"), Color("#c44530"), 2.0, 0.15)
 	if _hp_gauge_mat != null:
 		m.hp_bar_fill.material = _hp_gauge_mat
 	else:
-		m.hp_bar_fill.color = Color("#dc2626")
+		m.hp_bar_fill.color = Color("#8c1d22")
 	m.hp_bar_fill.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	hp_wrap.add_child(m.hp_bar_fill)
 	_hp_ward_fill = ColorRect.new()
 	_hp_ward_fill.position = Vector2(2, 15)
 	_hp_ward_fill.size = Vector2(0, 4)
-	_hp_ward_fill.color = Color("#38bdf8")
+	_hp_ward_fill.color = Color("#5698c4")
 	_hp_ward_fill.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	hp_wrap.add_child(_hp_ward_fill)
 	m.hp_bar_lbl = Label.new()
@@ -506,11 +520,11 @@ func build_hud() -> void:
 	m.hp_bar_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	m.hp_bar_lbl.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
 	m.hp_bar_lbl.add_theme_font_size_override("font_size", 11)
-	m.hp_bar_lbl.add_theme_color_override("font_color", Color.WHITE)
+	m.hp_bar_lbl.add_theme_color_override("font_color", Color("#f5ead6"))
 	m._style_outlined_label(m.hp_bar_lbl, 3)
 	m.hp_bar_lbl.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	hp_wrap.add_child(m.hp_bar_lbl)
-	GothicFrame.attach_gauge_bezel(hp_wrap, Color(1.0, 0.92, 0.80), 3.0)
+	GothicFrame.attach_gauge_bezel(hp_wrap, Color(0.88, 0.78, 0.64), 3.0)
 	vit_vb.add_child(hp_wrap)
 
 	# Row 3: Crucible Focus [Shift] (Animated Flowing Sapphire) + Dash [Space]
@@ -522,24 +536,24 @@ func build_hud() -> void:
 	foc_wrap.tooltip_text = "Crucible Focus (Hold Shift): 0.2× Bullet-Time Slow-Mo & Hitman Room Links!\nRefills over time and instantly on kills & physics combos."
 	var foc_rim := ColorRect.new()
 	foc_rim.size = Vector2(184, 18)
-	foc_rim.color = Color("#284b68")
+	foc_rim.color = Color("#26384a")
 	foc_rim.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	foc_wrap.add_child(foc_rim)
 	var foc_bg := ColorRect.new()
 	foc_bg.position = Vector2(1, 1)
 	foc_bg.size = Vector2(182, 16)
-	foc_bg.color = Color("#07111e")
+	foc_bg.color = Color("#090e16")
 	foc_bg.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	foc_wrap.add_child(foc_bg)
 	m.focus_bar_fill = ColorRect.new()
 	m.focus_bar_fill.position = Vector2(2, 2)
 	m.focus_bar_fill.size = Vector2(_FOCUS_BAR_INNER_W, 14)
 	m.focus_bar_fill.color = Color.WHITE
-	_focus_gauge_mat = _make_gauge_mat(Color("#0369a1"), Color("#67e8f9"), 3.2, 0.30)
+	_focus_gauge_mat = _make_gauge_mat(Color("#1a3a58"), Color("#5686b0"), 2.8, 0.15)
 	if _focus_gauge_mat != null:
 		m.focus_bar_fill.material = _focus_gauge_mat
 	else:
-		m.focus_bar_fill.color = Color("#0284c7")
+		m.focus_bar_fill.color = Color("#1e4466")
 	m.focus_bar_fill.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	foc_wrap.add_child(m.focus_bar_fill)
 	m.focus_bar_lbl = Label.new()
@@ -547,12 +561,12 @@ func build_hud() -> void:
 	m.focus_bar_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	m.focus_bar_lbl.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
 	m.focus_bar_lbl.add_theme_font_size_override("font_size", 10)
-	m.focus_bar_lbl.add_theme_color_override("font_color", Color("#e0f2fe"))
+	m.focus_bar_lbl.add_theme_color_override("font_color", Color("#dce6f0"))
 	m._style_outlined_label(m.focus_bar_lbl, 2)
 	m.focus_bar_lbl.text = "FOCUS [Shift]"
 	m.focus_bar_lbl.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	foc_wrap.add_child(m.focus_bar_lbl)
-	GothicFrame.attach_gauge_bezel(foc_wrap, Color(0.84, 0.93, 1.0), 2.5)
+	GothicFrame.attach_gauge_bezel(foc_wrap, Color(0.76, 0.80, 0.86), 2.5)
 	res_row.add_child(foc_wrap)
 
 	var dash_wrap := Control.new()
@@ -560,24 +574,24 @@ func build_hud() -> void:
 	dash_wrap.tooltip_text = "Momentum Jump (Space): Stand still to jump straight up; move with momentum to leap over floor hazards, traps & 1-tile chasms.\nBalanced: zero free i-frames, minimal air steering, brief landing settle & cooldown (no bunnyhop spam)."
 	var dash_rim := ColorRect.new()
 	dash_rim.size = Vector2(94, 18)
-	dash_rim.color = Color("#244c54")
+	dash_rim.color = Color("#2b3f44")
 	dash_rim.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	dash_wrap.add_child(dash_rim)
 	var dash_bg := ColorRect.new()
 	dash_bg.position = Vector2(1, 1)
 	dash_bg.size = Vector2(92, 16)
-	dash_bg.color = Color("#0b1322")
+	dash_bg.color = Color("#090f15")
 	dash_bg.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	dash_wrap.add_child(dash_bg)
 	_dash_bar_fill = ColorRect.new()
 	_dash_bar_fill.position = Vector2(2, 2)
 	_dash_bar_fill.size = Vector2(_DASH_BAR_INNER_W, 14)
 	_dash_bar_fill.color = Color.WHITE
-	_dash_gauge_mat = _make_gauge_mat(Color("#0e7490"), Color("#5eead4"), 2.4, 0.24)
+	_dash_gauge_mat = _make_gauge_mat(Color("#22464f"), Color("#68989f"), 2.2, 0.14)
 	if _dash_gauge_mat != null:
 		_dash_bar_fill.material = _dash_gauge_mat
 	else:
-		_dash_bar_fill.color = Color("#0e7490")
+		_dash_bar_fill.color = Color("#264f59")
 	_dash_bar_fill.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	dash_wrap.add_child(_dash_bar_fill)
 	m.dash_pip_lbl = Label.new()
@@ -585,12 +599,12 @@ func build_hud() -> void:
 	m.dash_pip_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	m.dash_pip_lbl.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
 	m.dash_pip_lbl.add_theme_font_size_override("font_size", 10)
-	m.dash_pip_lbl.add_theme_color_override("font_color", Color("#cffafe"))
+	m.dash_pip_lbl.add_theme_color_override("font_color", Color("#d8e6e8"))
 	m._style_outlined_label(m.dash_pip_lbl, 2)
 	m.dash_pip_lbl.text = "JUMP [Spc]"
 	m.dash_pip_lbl.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	dash_wrap.add_child(m.dash_pip_lbl)
-	GothicFrame.attach_gauge_bezel(dash_wrap, Color(0.84, 0.95, 0.96), 2.5)
+	GothicFrame.attach_gauge_bezel(dash_wrap, Color(0.76, 0.82, 0.82), 2.5)
 	res_row.add_child(dash_wrap)
 	vit_vb.add_child(res_row)
 
@@ -691,17 +705,31 @@ func build_hud() -> void:
 	_hero_portrait_rect.set_anchors_preset(Control.PRESET_FULL_RECT)
 	_hero_portrait_rect.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
 	_hero_portrait_rect.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_COVERED
+	_hero_portrait_rect.texture_filter = CanvasItem.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS
 	var init_hid: String = str(m.hero_data.get("id", "crag_forge"))
 	_hero_portrait_rect.texture = IconBank.get_hero_portrait(init_hid)
 	_hero_portrait_hid = init_hid
+	if ResourceLoader.exists("res://shaders/hud_painted_portrait.gdshader"):
+		var pp_sh: Shader = ResourceLoader.load("res://shaders/hud_painted_portrait.gdshader") as Shader
+		if pp_sh != null:
+			_painted_portrait_mat = ShaderMaterial.new()
+			_painted_portrait_mat.shader = pp_sh
+			_painted_portrait_mat.set_shader_parameter("u_time", 0.0)
+			_painted_portrait_mat.set_shader_parameter("u_vitality", 1.0)
+			_painted_portrait_mat.set_shader_parameter("u_fire_glow", 0.0)
+			_painted_portrait_mat.set_shader_parameter("u_slow_mo", 0.0)
+			_painted_portrait_mat.set_shader_parameter("u_stealth", 0.0)
+			_painted_portrait_mat.set_shader_parameter("u_hit_flash", 0.0)
+			_painted_portrait_mat.set_shader_parameter("u_reduced_motion", 1.0 if (m != null and bool(m.get("reduced_motion_enabled"))) else 0.0)
+			_hero_portrait_rect.material = _painted_portrait_mat
 	port_stack.add_child(_hero_portrait_rect)
 
 	live_portrait = LivePortraitScript.new(320)
 	live_portrait.set_anchors_preset(Control.PRESET_FULL_RECT)
 	port_stack.add_child(live_portrait)
 	var mounted_live: bool = live_portrait.set_hero(init_hid)
-	live_portrait.visible = mounted_live
-	_hero_portrait_rect.visible = not mounted_live
+	_live_portrait_mounted = mounted_live
+	sync_portrait_display_mode()
 
 	_portrait_combo_lbl = Label.new()
 	_portrait_combo_lbl.set_anchors_preset(Control.PRESET_BOTTOM_WIDE)
@@ -1119,12 +1147,13 @@ func build_hud() -> void:
 	m.lbl_subtitle = Label.new()
 	m.lbl_subtitle.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	m.lbl_subtitle.set_anchors_preset(Control.PRESET_CENTER_BOTTOM)
-	m.lbl_subtitle.offset_top = -152
-	m.lbl_subtitle.offset_bottom = -126
+	m.lbl_subtitle.offset_top = -238
+	m.lbl_subtitle.offset_bottom = -210
 	m.lbl_subtitle.offset_left = -300
 	m.lbl_subtitle.offset_right = 300
 	m.lbl_subtitle.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	m.lbl_subtitle.add_theme_color_override("font_color", Color("#fef08a"))
+	m._style_outlined_label(m.lbl_subtitle, 3)
 	m.lbl_subtitle.visible = false
 	m.hud.add_child(m.lbl_subtitle)
 
@@ -1190,7 +1219,7 @@ func build_hud() -> void:
 	m.ctx_menu = PanelContainer.new()
 	m.ctx_menu.theme = aaa_theme
 	m.ctx_menu.custom_minimum_size = Vector2(215, 40)
-	m.ctx_menu.add_theme_stylebox_override("panel", make_card_style(Color("#fbbf24"), Color(0.05, 0.07, 0.12, 0.97), 2))
+	m.ctx_menu.add_theme_stylebox_override("panel", make_card_style(Color("#fbbf24"), Color(0.050, 0.044, 0.054, 0.97), 2))
 	m.ctx_menu.visible = false
 	m.ctx_menu_box = VBoxContainer.new()
 	m.ctx_menu_box.add_theme_constant_override("separation", 4)
@@ -1198,6 +1227,14 @@ func build_hud() -> void:
 	m.hud.add_child(m.ctx_menu)
 
 	_build_intro_pan_overlay(aaa_theme)
+
+	_title_scrim = ColorRect.new()
+	_title_scrim.name = "TitleFullscreenScrim"
+	_title_scrim.set_anchors_preset(Control.PRESET_FULL_RECT)
+	_title_scrim.color = Color(0.014, 0.012, 0.018, 0.88)
+	_title_scrim.mouse_filter = Control.MOUSE_FILTER_STOP
+	_title_scrim.visible = false
+	m.hud.add_child(_title_scrim)
 
 	m.modal_overlay = PanelContainer.new()
 	m.modal_overlay.theme = aaa_theme
@@ -1210,6 +1247,7 @@ func build_hud() -> void:
 	_attach_filigree(m.modal_overlay, Color("#e2b454"), true, 16.0)
 	m.modal_overlay.visible = false
 	m.hud.add_child(m.modal_overlay)
+	m.modal_overlay.visibility_changed.connect(_on_modal_overlay_visibility_changed)
 
 func layout_boss_bar(vp_w_override: float = -1.0) -> void:
 	if m == null or m.boss_bar_panel == null or not is_instance_valid(m.boss_bar_panel):
@@ -1515,35 +1553,35 @@ func sync_realtime_hud() -> void:
 		var fpct: float = clampf(m.realtime.focus_energy / maxf(1.0, m.realtime.focus_max), 0.0, 1.0)
 		m.focus_bar_fill.size.x = _FOCUS_BAR_INNER_W * fpct
 		if _focus_gauge_mat != null:
-			_focus_gauge_mat.set_shader_parameter("fill_color", Color("#0ea5e9") if m.realtime.focus_active else Color("#0369a1"))
+			_focus_gauge_mat.set_shader_parameter("fill_color", Color("#275680") if m.realtime.focus_active else Color("#1a3a58"))
 			_focus_gauge_mat.set_shader_parameter("flow_speed", 6.0 if m.realtime.focus_active else 2.8)
-			_focus_gauge_mat.set_shader_parameter("shimmer_amp", 0.42 if m.realtime.focus_active else 0.24)
+			_focus_gauge_mat.set_shader_parameter("shimmer_amp", 0.30 if m.realtime.focus_active else 0.15)
 		else:
-			m.focus_bar_fill.color = Color("#38bdf8") if m.realtime.focus_active else Color("#0284c7")
+			m.focus_bar_fill.color = Color("#2e6291") if m.realtime.focus_active else Color("#1e4466")
 	if m.focus_bar_lbl != null:
 		m.focus_bar_lbl.text = "✦ BULLET-TIME ✦" if m.realtime.focus_active else "FOCUS  [Shift]"
 	if m.dash_pip_lbl != null:
 		var j_rem: float = m.realtime.jump_cd
 		var max_jcd: float = maxf(0.20, float(m.hero_profile.get("jump_cd", 0.35)))
 		var is_air_hud: bool = m.realtime.is_player_airborne()
-		var bar_col: Color = Color("#38bdf8") if is_air_hud else (Color("#0891b2") if j_rem <= 0.04 else Color("#334155"))
+		var bar_col: Color = Color("#366c74") if is_air_hud else (Color("#22464f") if j_rem <= 0.04 else Color("#263038"))
 		if _dash_bar_fill != null:
 			var dpct: float = 1.0 if is_air_hud else clampf(1.0 - (j_rem / max_jcd), 0.0, 1.0)
 			_dash_bar_fill.size.x = _DASH_BAR_INNER_W * dpct
 			if _dash_gauge_mat != null:
 				_dash_gauge_mat.set_shader_parameter("fill_color", bar_col)
-				_dash_gauge_mat.set_shader_parameter("shimmer_amp", 0.36 if is_air_hud else (0.24 if j_rem <= 0.04 else 0.06))
+				_dash_gauge_mat.set_shader_parameter("shimmer_amp", 0.24 if is_air_hud else (0.14 if j_rem <= 0.04 else 0.05))
 			else:
 				_dash_bar_fill.color = bar_col
 		if is_air_hud:
 			m.dash_pip_lbl.text = "AIRBORNE"
-			m.dash_pip_lbl.add_theme_color_override("font_color", Color("#bae6fd"))
+			m.dash_pip_lbl.add_theme_color_override("font_color", Color("#d8e6e8"))
 		elif j_rem > 0.04:
 			m.dash_pip_lbl.text = "JUMP %.1fs" % j_rem
 			m.dash_pip_lbl.add_theme_color_override("font_color", Color("#94a3b8"))
 		else:
 			m.dash_pip_lbl.text = "JUMP [Spc]"
-			m.dash_pip_lbl.add_theme_color_override("font_color", Color("#cffafe"))
+			m.dash_pip_lbl.add_theme_color_override("font_color", Color("#d8e6e8"))
 	# Adaptive Hero-Specific Signature Resource Readout on Vitality Plate!
 	var in_raw_hud: float = _get_current_inertia_val()
 	var in_cap_hud: float = _get_inertia_cap_val()
@@ -1695,20 +1733,78 @@ func sync_realtime_hud() -> void:
 							nsb.shadow_size = 9
 	_sync_level_up_pill()
 
+func _is_painted_portrait_active() -> bool:
+	return true if m == null else (bool(m.get("painted_portraits_enabled")) or not _live_portrait_mounted)
+
+func sync_portrait_display_mode() -> void:
+	var use_painted: bool = true if m == null else bool(m.get("painted_portraits_enabled"))
+	if use_painted or live_portrait == null or not is_instance_valid(live_portrait) or not _live_portrait_mounted:
+		if _hero_portrait_rect != null and is_instance_valid(_hero_portrait_rect):
+			_hero_portrait_rect.visible = true
+		if live_portrait != null and is_instance_valid(live_portrait):
+			live_portrait.visible = false
+			live_portrait.set_process(false)
+			var lp_vp: SubViewport = live_portrait.get_subviewport()
+			if lp_vp != null:
+				lp_vp.render_target_update_mode = SubViewport.UPDATE_DISABLED
+	else:
+		live_portrait.visible = true
+		if _hero_portrait_rect != null and is_instance_valid(_hero_portrait_rect):
+			_hero_portrait_rect.visible = false
+		live_portrait.set_process(true)
+		live_portrait.set_vitality(_pp_vitality)
+		live_portrait.set_arena_state(_pp_fire_glow, 0.0, 0.0, _pp_slow_mo)
+		var lp_vp: SubViewport = live_portrait.get_subviewport()
+		if lp_vp != null:
+			lp_vp.render_target_update_mode = SubViewport.UPDATE_ALWAYS
+
+func step_hud_fx(delta: float) -> void:
+	var dt: float = clampf(delta, 0.0, 0.10)
+	var rm_on: bool = m != null and bool(m.get("reduced_motion_enabled"))
+	if not rm_on:
+		_pp_time += dt
+	_pp_hit_flash = maxf(0.0, _pp_hit_flash - dt * 4.2)
+	var smooth_a: float = clampf(dt * 10.0, 0.0, 1.0)
+	_pp_cur_vitality = lerpf(_pp_cur_vitality, _pp_vitality, smooth_a)
+	_pp_cur_fire_glow = lerpf(_pp_cur_fire_glow, _pp_fire_glow, smooth_a)
+	_pp_cur_slow_mo = lerpf(_pp_cur_slow_mo, _pp_slow_mo, smooth_a)
+	_pp_cur_stealth = lerpf(_pp_cur_stealth, _pp_stealth, smooth_a)
+	if _painted_portrait_mat != null:
+		_painted_portrait_mat.set_shader_parameter("u_time", _pp_time)
+		_painted_portrait_mat.set_shader_parameter("u_vitality", _pp_cur_vitality)
+		_painted_portrait_mat.set_shader_parameter("u_fire_glow", _pp_cur_fire_glow)
+		_painted_portrait_mat.set_shader_parameter("u_slow_mo", _pp_cur_slow_mo)
+		_painted_portrait_mat.set_shader_parameter("u_stealth", _pp_cur_stealth)
+		_painted_portrait_mat.set_shader_parameter("u_hit_flash", _pp_hit_flash)
+		_painted_portrait_mat.set_shader_parameter("u_reduced_motion", 1.0 if rm_on else 0.0)
+
 func trigger_portrait_expression(kind: String, intensity: float = 1.0, dir_x: float = 0.0) -> void:
-	if live_portrait != null and is_instance_valid(live_portrait):
+	if kind in ["HIT", "HEAVY_HIT", "FLINCH"]:
+		_pp_hit_flash = maxf(_pp_hit_flash, clampf(intensity, 0.35, 1.0))
+	elif kind in ["PARRY", "APEX", "CRIT"]:
+		_pp_hit_flash = maxf(_pp_hit_flash, clampf(0.45 * intensity, 0.0, 1.0))
+	if live_portrait != null and is_instance_valid(live_portrait) and not _is_painted_portrait_active():
 		live_portrait.trigger_expression(kind, intensity, dir_x)
 
 func trigger_portrait_hair_gust(strength: float = 1.0, dir_x: float = 0.0) -> void:
-	if live_portrait != null and is_instance_valid(live_portrait):
+	if live_portrait != null and is_instance_valid(live_portrait) and not _is_painted_portrait_active():
 		live_portrait.trigger_hair_gust(strength, dir_x)
 
 func glance_portrait_toward(dir_x: float, dir_y: float = 0.0, duration: float = 0.42) -> void:
-	if live_portrait != null and is_instance_valid(live_portrait):
+	if live_portrait != null and is_instance_valid(live_portrait) and not _is_painted_portrait_active():
 		live_portrait.glance_toward(dir_x, dir_y, duration)
 
+func set_portrait_arena_state(fire_glow: float, wet_level: float, soot_level: float, slow_mo: float) -> void:
+	_pp_fire_glow = clampf(fire_glow, 0.0, 1.0)
+	_pp_slow_mo = clampf(slow_mo, 0.0, 1.0)
+	if live_portrait != null and is_instance_valid(live_portrait) and not _is_painted_portrait_active():
+		live_portrait.set_arena_state(fire_glow, wet_level, soot_level, slow_mo)
+
 func sync_portrait_state(vitality: float, fire_glow: float, wet_level: float, soot_level: float, slow_mo: float, aim_yaw: float, aim_pitch: float, cold_breath: float = 0.0, combat_intensity: float = 0.0) -> void:
-	if live_portrait != null and is_instance_valid(live_portrait):
+	_pp_vitality = clampf(vitality, 0.0, 1.0)
+	_pp_fire_glow = clampf(fire_glow, 0.0, 1.0)
+	_pp_slow_mo = clampf(slow_mo, 0.0, 1.0)
+	if live_portrait != null and is_instance_valid(live_portrait) and not _is_painted_portrait_active():
 		live_portrait.set_vitality(vitality)
 		live_portrait.set_arena_state(fire_glow, wet_level, soot_level, slow_mo)
 		live_portrait.set_aim_look(aim_yaw, aim_pitch)
@@ -1716,15 +1812,16 @@ func sync_portrait_state(vitality: float, fire_glow: float, wet_level: float, so
 		live_portrait.set_combat_intensity(combat_intensity)
 
 func set_portrait_world_backdrop(tex: Texture2D, blend: float = 1.0) -> void:
-	if live_portrait != null and is_instance_valid(live_portrait):
+	if live_portrait != null and is_instance_valid(live_portrait) and not _is_painted_portrait_active():
 		live_portrait.set_live_world_backdrop(tex, blend)
 
 func set_portrait_world_backdrop_sync(updated_this_frame: bool, active_60hz: bool) -> void:
-	if live_portrait != null and is_instance_valid(live_portrait) and live_portrait.has_method("set_live_world_backdrop_sync"):
+	if live_portrait != null and is_instance_valid(live_portrait) and not _is_painted_portrait_active() and live_portrait.has_method("set_live_world_backdrop_sync"):
 		live_portrait.set_live_world_backdrop_sync(updated_this_frame, active_60hz)
 
 func sync_portrait_world_lighting(data: Dictionary) -> void:
-	if live_portrait != null and is_instance_valid(live_portrait) and live_portrait.has_method("set_world_lighting"):
+	_pp_stealth = clampf(float(data.get("stealth_conceal", 0.0)), 0.0, 1.0)
+	if live_portrait != null and is_instance_valid(live_portrait) and not _is_painted_portrait_active() and live_portrait.has_method("set_world_lighting"):
 		live_portrait.set_world_lighting(data)
 	if _combo_border_timer <= 0.0 and _combo_border_phase.is_empty():
 		var want_stealth_border: bool = float(data.get("stealth_conceal", 0.0)) > 0.45
@@ -1736,11 +1833,11 @@ func sync_portrait_world_lighting(data: Dictionary) -> void:
 			_apply_portrait_border_style(Color("#d4a44a"), 2, 0.0, 0)
 
 func trigger_portrait_spell_flash(col: Color, dir_x: float = 0.0, intensity: float = 1.0) -> void:
-	if live_portrait != null and is_instance_valid(live_portrait) and live_portrait.has_method("trigger_spell_flash"):
+	if live_portrait != null and is_instance_valid(live_portrait) and not _is_painted_portrait_active() and live_portrait.has_method("trigger_spell_flash"):
 		live_portrait.trigger_spell_flash(col, dir_x, intensity)
 
 func set_portrait_anticipation(charge_ratio: float) -> void:
-	if live_portrait != null and is_instance_valid(live_portrait) and live_portrait.has_method("set_anticipation"):
+	if live_portrait != null and is_instance_valid(live_portrait) and not _is_painted_portrait_active() and live_portrait.has_method("set_anticipation"):
 		live_portrait.set_anticipation(charge_ratio)
 
 func _apply_portrait_frame_scale() -> void:
@@ -1907,27 +2004,29 @@ func _make_core_action_badge(key_txt: String, action_txt: String, accent: Color,
 	var badge := PanelContainer.new()
 	badge.custom_minimum_size = Vector2(72, 70)
 	badge.tooltip_text = tip_txt
-	var bsb := make_card_style(accent.darkened(0.34), Color(0.055, 0.048, 0.062, 0.88), 1)
+	var bsb := make_card_style(Color("#6b5535"), Color(0.042, 0.038, 0.048, 0.94), 1)
 	bsb.content_margin_left = 4
 	bsb.content_margin_right = 4
 	bsb.content_margin_top = 4
 	bsb.content_margin_bottom = 4
 	badge.add_theme_stylebox_override("panel", bsb)
+	_attach_slot_frame_9slice(badge, Color(0.76, 0.68, 0.56, 0.58))
 	var vb := VBoxContainer.new()
 	vb.alignment = BoxContainer.ALIGNMENT_CENTER
 	vb.add_theme_constant_override("separation", 3)
 	vb.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	var strip := ColorRect.new()
-	strip.custom_minimum_size = Vector2(56, 3)
+	strip.custom_minimum_size = Vector2(36, 2)
 	strip.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
-	strip.color = accent
+	strip.color = Color(accent.r, accent.g, accent.b, 0.58)
 	strip.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	vb.add_child(strip)
 	var kl := Label.new()
 	kl.text = "[%s]" % key_txt
 	kl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	kl.add_theme_font_size_override("font_size", 10)
-	kl.add_theme_color_override("font_color", accent.lightened(0.30))
+	kl.add_theme_color_override("font_color", Color("#f3e6cc"))
+	m._style_outlined_label(kl, 2)
 	_apply_display_font(kl)
 	kl.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	vb.add_child(kl)
@@ -1935,7 +2034,7 @@ func _make_core_action_badge(key_txt: String, action_txt: String, accent: Color,
 	al.text = action_txt
 	al.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	al.add_theme_font_size_override("font_size", 10)
-	al.add_theme_color_override("font_color", Color("#e2d9c8"))
+	al.add_theme_color_override("font_color", Color("#c6bba6"))
 	al.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	vb.add_child(al)
 	badge.add_child(vb)
@@ -1969,11 +2068,14 @@ func refresh_hud() -> void:
 			_hero_portrait_rect.texture = IconBank.get_hero_portrait(cur_hid_p)
 		if live_portrait != null and is_instance_valid(live_portrait):
 			var ok_lp: bool = live_portrait.set_hero(cur_hid_p)
-			live_portrait.visible = ok_lp
-			if _hero_portrait_rect != null and is_instance_valid(_hero_portrait_rect):
-				_hero_portrait_rect.visible = not ok_lp
-	if live_portrait != null and is_instance_valid(live_portrait):
-		live_portrait.set_vitality(clampf(float(cur_hp) / float(max_hp), 0.0, 1.0))
+			_live_portrait_mounted = ok_lp
+			sync_portrait_display_mode()
+	var vit_r: float = clampf(float(cur_hp) / float(max_hp), 0.0, 1.0)
+	_pp_vitality = vit_r
+	if _painted_portrait_mat != null:
+		_painted_portrait_mat.set_shader_parameter("u_reduced_motion", 1.0 if (m != null and bool(m.get("reduced_motion_enabled"))) else 0.0)
+	if live_portrait != null and is_instance_valid(live_portrait) and not _is_painted_portrait_active():
+		live_portrait.set_vitality(vit_r)
 	if m.lbl_biome != null:
 		var disp_d: int = int(m.call("get_display_depth")) if m.has_method("get_display_depth") else m.depth
 		var depth_tag: String = "D%d BOSS" % disp_d if (not m.is_puzzle_mode and disp_d % 3 == 0) else ("Trial" if m.is_puzzle_mode else "D%d" % disp_d)
@@ -2104,7 +2206,7 @@ func refresh_hud() -> void:
 		var rcol: Color = rel.get("color", Color("#fbbf24"))
 		var rb := PanelContainer.new()
 		rb.mouse_filter = Control.MOUSE_FILTER_STOP
-		rb.add_theme_stylebox_override("panel", make_card_style(rcol, Color(0.05, 0.07, 0.12, 0.92), 1))
+		rb.add_theme_stylebox_override("panel", make_card_style(rcol, Color(0.050, 0.044, 0.054, 0.92), 1))
 		rb.tooltip_text = "%s %s\n%s" % [str(rel.get("icon", "✦")), str(rel.get("name", "Relic")), str(rel.get("desc", ""))]
 		var rlbl := Label.new()
 		rlbl.text = "%s %s" % [str(rel.get("icon", "✦")), str(rel.get("name", "Relic")).left(14)]
@@ -2614,7 +2716,7 @@ func update_hover_inspector(gp: Vector2i, ent: Dictionary, surf: String) -> void
 		return
 	if title_txt == "":
 		title_txt = "Dungeon Floor"
-	m.inspect_panel.add_theme_stylebox_override("panel", make_accent_card_style(accent_col, Color(0.035, 0.048, 0.082, 0.94)))
+	m.inspect_panel.add_theme_stylebox_override("panel", make_accent_card_style(accent_col, Color(0.050, 0.044, 0.054, 0.95)))
 	m.inspect_title.text = title_txt
 	m.inspect_body.text = "\n".join(body_lines)
 	m.inspect_panel.visible = true
@@ -2884,15 +2986,52 @@ func _get_draft_card_rune(card: Dictionary) -> String:
 		"BELT": return "◇"
 		_: return "✦"
 
+func _set_title_chrome_hidden(hide_chrome: bool) -> void:
+	if hide_chrome:
+		_title_hud_hidden = true
+		if _title_scrim != null and is_instance_valid(_title_scrim):
+			_title_scrim.visible = true
+		for ctrl in m.hud_chrome_nodes:
+			if ctrl != null and is_instance_valid(ctrl):
+				ctrl.visible = false
+		if m.inspect_panel != null and is_instance_valid(m.inspect_panel):
+			m.inspect_panel.visible = false
+		if m.boss_bar_panel != null and is_instance_valid(m.boss_bar_panel):
+			m.boss_bar_panel.visible = false
+		if m.lbl_subtitle != null and is_instance_valid(m.lbl_subtitle):
+			m.lbl_subtitle.visible = false
+		if m.wow_ui != null and is_instance_valid(m.wow_ui):
+			m.wow_ui.visible = false
+	else:
+		if not _title_hud_hidden:
+			return
+		_title_hud_hidden = false
+		if _title_scrim != null and is_instance_valid(_title_scrim):
+			_title_scrim.visible = false
+		for ctrl in m.hud_chrome_nodes:
+			if ctrl != null and is_instance_valid(ctrl):
+				ctrl.visible = not bool(m.clip_mode)
+		if m.wow_ui != null and is_instance_valid(m.wow_ui):
+			m.wow_ui.visible = true
+
+func _on_modal_overlay_visibility_changed() -> void:
+	if m == null or m.modal_overlay == null or not is_instance_valid(m.modal_overlay):
+		return
+	if not m.modal_overlay.visible:
+		_set_title_chrome_hidden(false)
+
 func dismiss_modal_overlay() -> void:
 	if m == null or m.modal_overlay == null or not is_instance_valid(m.modal_overlay):
 		clear_pause_muffle(false)
 		_title_open = false
+		_set_title_chrome_hidden(false)
 		return
 	var was_vis: bool = m.modal_overlay.visible
 	var was_title: bool = _title_open
 	_title_open = false
 	m.modal_overlay.visible = false
+	if was_title:
+		_set_title_chrome_hidden(false)
 	_set_modal_overlay_bounds(450.0, -255.0, 255.0)
 	TitleScreenUI.cleanup(m.modal_overlay)
 	if _pause_muffle_active:
@@ -2949,6 +3088,7 @@ func show_title_screen() -> void:
 		bool(m.reduced_motion_enabled),
 		m.fantasy_display_font
 	)
+	_set_title_chrome_hidden(true)
 	m.modal_overlay.visible = true
 	if not was_title and m.sfx != null and bool(m.get("_boot_init_done")):
 		m.sfx.play("ui_modal_open", -8.5)
@@ -4196,13 +4336,14 @@ func show_pause_menu_modal() -> void:
 	vis_bar.add_child(cb_fframe)
 	vbox.add_child(vis_bar)
 
-	# Accessibility / Visual Neuroscience Toggle Bar (Reduced Motion, High-Vis Telegraphs & Smart Platform Zoom)
+	# Accessibility / Visual Neuroscience Toggle Bar (Reduced Motion, High-Vis Telegraphs, Smart Platform Zoom & Oil-Painted Portraits)
 	var vis_bar2 := HBoxContainer.new()
 	vis_bar2.alignment = BoxContainer.ALIGNMENT_CENTER
-	vis_bar2.add_theme_constant_override("separation", 18)
+	vis_bar2.add_theme_constant_override("separation", 12)
 	var init_rm: bool = bool(m.reduced_motion_enabled)
 	var init_hv: bool = bool(m.high_vis_telegraphs_enabled)
 	var init_sz: bool = bool(m.smart_zoom_enabled)
+	var init_pp: bool = bool(m.painted_portraits_enabled)
 	var cb_rm := CheckButton.new()
 	cb_rm.name = "ReducedMotionCheck"
 	cb_rm.text = "Reduced Motion"
@@ -4248,6 +4389,21 @@ func show_pause_menu_modal() -> void:
 	)
 	_wire_btn_audio(cb_sz, false, false, false)
 	vis_bar2.add_child(cb_sz)
+	var cb_pp := CheckButton.new()
+	cb_pp.name = "PaintedPortraitCheck"
+	cb_pp.text = "Oil-Painted Portraits"
+	cb_pp.button_pressed = init_pp
+	cb_pp.focus_mode = Control.FOCUS_NONE
+	cb_pp.add_theme_font_size_override("font_size", 11)
+	cb_pp.add_theme_color_override("font_color", Color("#e2e8f0"))
+	cb_pp.toggled.connect(func(on: bool):
+		m.set_painted_portraits(on)
+		m.save_visual_settings()
+		if m.sfx != null:
+			m.sfx.play("ui_click", -9.0)
+	)
+	_wire_btn_audio(cb_pp, false, false, false)
+	vis_bar2.add_child(cb_pp)
 	vbox.add_child(vis_bar2)
 
 	var grid := GridContainer.new()

@@ -6973,8 +6973,8 @@ static func build_dungeon(m: Node2D, root: Node3D, mats: Dictionary, build_clutt
 		var va_specs: Array = cat_placements.get("vault_arches", []) as Array
 		if not va_specs.is_empty():
 			var map_sz_3d := Vector2(float(map_w) * TILE_3D, float(map_h) * TILE_3D)
-			var va_iron: Material = _make_vault_arch_mat(mats, "_fmat_vault_arch_iron", Color(1.20, 1.18, 1.16), 1.0, 0.64, 0.34, 0.20, 0.42, 0.65, 0.20, map_sz_3d, "foundry_trim")
-			var va_stone: Material = _make_vault_arch_mat(mats, "_fmat_vault_arch_stone", Color(1.18, 1.16, 1.14), 1.0, 0.64, 0.28, 0.22, 0.46, 0.70, 0.14, map_sz_3d, "foundry_trim")
+			var va_iron: Material = _make_vault_arch_mat(mats, "_fmat_vault_arch_iron", Color(0.88, 0.88, 0.92), 1.0, 0.68, 0.42, 0.20, 0.56, 0.65, 0.20, map_sz_3d, "foundry_trim")
+			var va_stone: Material = _make_vault_arch_mat(mats, "_fmat_vault_arch_stone", Color(0.74, 0.74, 0.79), 0.94, 0.04, 0.44, 0.16, 0.66, 0.95, 0.18, map_sz_3d, "foundry_trim")
 			if va_iron is ShaderMaterial and not cat_vault_arch_mats.has(va_iron):
 				cat_vault_arch_mats.append(va_iron)
 			if va_stone is ShaderMaterial and not cat_vault_arch_mats.has(va_stone):
@@ -11273,7 +11273,7 @@ static func _make_vault_arch_mat(
 		sm.set_shader_parameter("map_size_3d", map_sz_3d)
 		sm.set_shader_parameter("foundry_mode", 1.0)
 		sm.set_shader_parameter("fade_radius", 3.4)
-		sm.set_shader_parameter("cam_near_fade", 6.5)
+		sm.set_shader_parameter("cam_near_fade", 2.8)
 		sm.set_shader_parameter("cutaway_enabled", 1.0)
 		if tex_mat_key == "foundry_trim":
 			var pset_va: Dictionary = _get_foundry_pbr_set(mats, "foundry_trim")
@@ -11285,7 +11285,7 @@ static func _make_vault_arch_mat(
 			if ntex_va != null:
 				sm.set_shader_parameter("normal_tex", ntex_va)
 				sm.set_shader_parameter("has_normal_tex", true)
-				sm.set_shader_parameter("normal_scale", 0.95)
+				sm.set_shader_parameter("normal_scale", 1.45 if metal < 0.25 else 1.05)
 			var otex_va: Texture2D = pset_va.get("orm") as Texture2D
 			if otex_va != null:
 				sm.set_shader_parameter("orm_tex", otex_va)
@@ -11300,7 +11300,7 @@ static func _make_vault_arch_mat(
 			if ntex is Texture2D:
 				sm.set_shader_parameter("normal_tex", ntex)
 				sm.set_shader_parameter("has_normal_tex", true)
-				sm.set_shader_parameter("normal_scale", 0.85)
+				sm.set_shader_parameter("normal_scale", 1.45 if metal < 0.25 else 1.05)
 		mats[cache_key] = sm
 		return sm
 	return _get_cached_mat(mats, cache_key, albedo, rough, metal)

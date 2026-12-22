@@ -1259,6 +1259,16 @@ func _process(_delta: float) -> bool:
 			for alayer in [ma.floor_layer, ma.surface_layer, ma.wall_layer, ma.entity_layer, ma.fx_layer]:
 				for ach_n in alayer.get_children():
 					ach_n.queue_free()
+			ma.active_campaign_map_slug = ""
+			ma.depth = 1
+			ma.current_biome = BiomeSystem.get_biome_for_depth(1)
+			ma.obstacles.clear()
+			if ma.obstacles_sys != null:
+				ma.obstacles_sys.clear()
+			if ma.wow != null:
+				ma.wow.reset_floor()
+			if ma.living != null:
+				ma.living.reset_floor()
 			ma.walls.clear()
 			ma.chasms.clear()
 			ma.wooden_bridges.clear()
@@ -8112,7 +8122,8 @@ func _process(_delta: float) -> bool:
 			l1_ch5_light_ok = (
 				l1_mote_m != null and l1_mote_m.albedo_color.r >= 1.5
 				and ma.diorama_3d.key_light != null and ma.diorama_3d.fill_light != null
-				and ma.diorama_3d.fill_light.light_color.r >= 0.95 and ma.diorama_3d.fill_light.light_color.b <= 0.28
+				and ma.diorama_3d.fill_light.light_color.b > ma.diorama_3d.fill_light.light_color.r
+				and ma.diorama_3d.fill_light.light_energy <= 0.20
 			)
 			# A/B verify Chapter I preserves Gothic abbey dressing, royal carpets & cathedral chandeliers!
 			ma.depth = 1
@@ -13997,7 +14008,7 @@ func _run_30ab_to_30ae(arch_scn: PackedScene, failures: int) -> void:
 		_ab_cleanup_slug(ab_schema, ab4_cc_slug)
 		ma.ui.show_custom_maps_modal()
 		var ab4_edits: Array = ma.modal_overlay.find_children("*", "Button", true, false).filter(func(b): return (b as Button).text == "Edit")
-		ab4_ui_ok = ab4_ui_ok and ab4_edits.size() >= 6
+		ab4_ui_ok = ab4_ui_ok and ab4_edits.size() >= ab_schema.ACTIVE_BUILTIN_MAP_SLUGS.size() and ab_schema.list_saved_maps(true).size() >= 6
 		ma.modal_overlay.visible = false
 		var ab4_maps_ok: bool = true
 		var ab4_map_scores: Array[String] = []
@@ -14344,6 +14355,10 @@ func _run_30ab_to_30ae(arch_scn: PackedScene, failures: int) -> void:
 			"foundry_wall_pilaster.glb", "foundry_wall_brace.glb",
 			"foundry_wall_coping.glb", "foundry_corner_guard.glb",
 		]
+		var ae1_expected_rig_glbs := {
+			"foundry_colossus_kaiju.glb": 5,
+		}
+		var ae1_total_expected: int = ae1_expected_glbs.size() + ae1_expected_rig_glbs.size()
 		var ae1_dir_cnt: int = 0
 		var ae1_png_cnt: int = 0
 		var ae1_da := DirAccess.open("res://models/foundry")
@@ -14361,7 +14376,7 @@ func _run_30ab_to_30ae(arch_scn: PackedScene, failures: int) -> void:
 			ae1_da.list_dir_end()
 		var ae1_glb_ok_cnt: int = 0
 		var ae1_bad: Array[String] = []
-		if ae1_dir_cnt != ae1_expected_glbs.size():
+		if ae1_dir_cnt != ae1_total_expected:
 			ae1_bad.append("glb_dir_cnt=%d" % ae1_dir_cnt)
 		if ae1_png_cnt != 0:
 			ae1_bad.append("extracted_pngs=%d" % ae1_png_cnt)
@@ -14421,6 +14436,67 @@ func _run_30ab_to_30ae(arch_scn: PackedScene, failures: int) -> void:
 			if ae1_c0_ok and ae1_emb_ok:
 				ae1_glb_ok_cnt += 1
 			ae1_groot.free()
+		for ae1_rfn in ae1_expected_rig_glbs.keys():
+			var ae1_rexp: int = int(ae1_expected_rig_glbs[ae1_rfn])
+			var ae1_rres_p: String = "res://models/foundry/" + ae1_rfn
+			if not FileAccess.file_exists(ae1_rres_p):
+				ae1_bad.append("missing:" + ae1_rfn)
+				continue
+			var ae1_rabs_p: String = ae1_base_dir.path_join(ae1_rfn)
+			var ae1_remb_ok: bool = false
+			var ae1_rgf := FileAccess.open(ae1_rabs_p, FileAccess.READ)
+			if ae1_rgf != null and ae1_rgf.get_length() >= 20:
+				ae1_rgf.seek(12)
+				var ae1_rclen: int = ae1_rgf.get_32()
+				var ae1_rctyp: int = ae1_rgf.get_32()
+				if ae1_rctyp == 0x4E4F534A and ae1_rclen > 0 and ae1_rgf.get_length() >= 20 + ae1_rclen:
+					var ae1_rjp: Variant = JSON.parse_string(ae1_rgf.get_buffer(ae1_rclen).get_string_from_utf8())
+					if ae1_rjp is Dictionary:
+						var ae1_rimgs: Array = (ae1_rjp as Dictionary).get("images", []) as Array
+						ae1_remb_ok = ae1_rimgs.is_empty()
+						if not ae1_remb_ok:
+							ae1_bad.append("emb_img:%s=%d" % [ae1_rfn, ae1_rimgs.size()])
+				ae1_rgf.close()
+			if not ae1_remb_ok and not ae1_bad.any(func(s: String) -> bool: return s.begins_with("emb_img:" + ae1_rfn)):
+				ae1_bad.append("glb_hdr:" + ae1_rfn)
+			var ae1_rgdoc := GLTFDocument.new()
+			var ae1_rgst := GLTFState.new()
+			var ae1_rgerr: Error = ae1_rgdoc.append_from_file(ae1_rabs_p, ae1_rgst)
+			if ae1_rgerr != OK:
+				ae1_bad.append("err:%s=%d" % [ae1_rfn, ae1_rgerr])
+				continue
+			var ae1_rgroot: Node = ae1_rgdoc.generate_scene(ae1_rgst)
+			if ae1_rgroot == null:
+				ae1_bad.append("null:%s" % ae1_rfn)
+				continue
+			var ae1_rmis: Array[MeshInstance3D] = []
+			var ae1_rgstk: Array[Node] = [ae1_rgroot]
+			while not ae1_rgstk.is_empty():
+				var ae1_rgn: Node = ae1_rgstk.pop_back()
+				if ae1_rgn is MeshInstance3D and (ae1_rgn as MeshInstance3D).mesh != null:
+					ae1_rmis.append(ae1_rgn as MeshInstance3D)
+				for ae1_rgc in ae1_rgn.get_children():
+					ae1_rgstk.append(ae1_rgc)
+			var ae1_rc0_ok: bool = (ae1_rmis.size() == ae1_rexp)
+			if ae1_rc0_ok:
+				for ae1_rmi in ae1_rmis:
+					var ae1_rgm: Mesh = ae1_rmi.mesh
+					if ae1_rgm.get_surface_count() < 1:
+						ae1_rc0_ok = false
+						ae1_bad.append("empty_surf:%s:%s" % [ae1_rfn, String(ae1_rmi.name)])
+						continue
+					for ae1_rsi in range(ae1_rgm.get_surface_count()):
+						var ae1_rarr: Array = ae1_rgm.surface_get_arrays(ae1_rsi)
+						var ae1_rva: PackedVector3Array = ae1_rarr[Mesh.ARRAY_VERTEX]
+						var ae1_rca: Variant = ae1_rarr[Mesh.ARRAY_COLOR]
+						if ae1_rva.is_empty() or not (ae1_rca is PackedColorArray) or (ae1_rca as PackedColorArray).size() != ae1_rva.size():
+							ae1_rc0_ok = false
+							ae1_bad.append("c0:%s:%s#s%d" % [ae1_rfn, String(ae1_rmi.name), ae1_rsi])
+			else:
+				ae1_bad.append("meshes:%s=%d!=%d" % [ae1_rfn, ae1_rmis.size(), ae1_rexp])
+			if ae1_rc0_ok and ae1_remb_ok:
+				ae1_glb_ok_cnt += 1
+			ae1_rgroot.free()
 		var ae1_tanim_ok: bool = FileAccess.file_exists("res://models/animations/foundry_thrall_anims.glb")
 		if not ae1_tanim_ok:
 			ae1_bad.append("missing:foundry_thrall_anims.glb")
@@ -14497,12 +14573,12 @@ func _run_30ab_to_30ae(arch_scn: PackedScene, failures: int) -> void:
 		var ae1_sh_ok: bool = (ae1_world_nodisc and ae1_pad_sh_ok and ae1_hs_sh_ok)
 		if not ae1_sh_ok:
 			ae1_bad.append("sh(nodisc=%s,pad=%s,hs=%s)" % [str(ae1_world_nodisc), str(ae1_pad_sh_ok), str(ae1_hs_sh_ok)])
-		var ae1_all_ok: bool = (ae1_dir_cnt == ae1_expected_glbs.size() and ae1_png_cnt == 0 and ae1_glb_ok_cnt == ae1_expected_glbs.size() and ae1_tanim_ok and ae1_bp_ok and ae1_anim_ok and ae1_sh_ok)
+		var ae1_all_ok: bool = (ae1_dir_cnt == ae1_total_expected and ae1_png_cnt == 0 and ae1_glb_ok_cnt == ae1_total_expected and ae1_tanim_ok and ae1_bp_ok and ae1_anim_ok and ae1_sh_ok)
 		if not ae1_all_ok:
 			print("  [30ae-1 dbg] glb=%d/%d bp=%s anim=%s(%d->%d) sh=%s bad=%s" % [
 				ae1_glb_ok_cnt, ae1_dir_cnt, str(ae1_bp_ok), str(ae1_anim_ok), ae1_ref_cnt, ae1_aaa_cnt, str(ae1_sh_ok), str(ae1_bad),
 			])
-		failures += _assert_eq(ae1_all_ok, true, "Foundry A/B/C 30ae-1: 52/52 GLBs (17 A/B/C + 2 Wow-Factor + 10 Cathedral + 3 Living Crucible + 10 Obsidian Monument + 4 Forge of the Titan + 6 Foundry 1P Wall Trim, 1 mesh + COLOR_0 + 0 embedded PNGs), foundry_thrall_anims.glb, saboteur_blueprint.png (BC7+mips), foundry_aaa_anims.glb merged (%d+8=%d, all 49 intact), world shader 0 discard & piston_pad/heat_shimmer shaders verified!" % [ae1_ref_cnt, ae1_aaa_cnt])
+		failures += _assert_eq(ae1_all_ok, true, "Foundry A/B/C 30ae-1: 53/53 GLBs (52 single-mesh + 1 multi-part Kaiju Colossus rig, COLOR_0 + 0 embedded PNGs), foundry_thrall_anims.glb, saboteur_blueprint.png (BC7+mips), foundry_aaa_anims.glb merged (%d+8=%d, all 49 intact), world shader 0 discard & piston_pad/heat_shimmer shaders verified!" % [ae1_ref_cnt, ae1_aaa_cnt])
 
 		# 30ae-2: Live Foundry A/B/C 3D integration & budgets + Ch. I Abbey zero bleed
 		ma.start_map_maker_mode("crucible_foundry_grand_01", true)

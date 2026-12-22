@@ -412,25 +412,9 @@ static func build_title_overlay(
 	var dossier_row := HBoxContainer.new()
 	dossier_row.alignment = BoxContainer.ALIGNMENT_CENTER
 	dossier_row.add_theme_constant_override("separation", 12)
-	var p_tex: Texture2D = IconBank.get_hero_portrait(hid_t)
-	if p_tex != null:
-		var p_card := PanelContainer.new()
-		p_card.custom_minimum_size = Vector2(80, 80)
-		p_card.size_flags_vertical = Control.SIZE_SHRINK_CENTER
-		var p_sb := _make_btn_style(Color("#d97706"), Color("#090b12"), 2)
-		p_sb.content_margin_left = 2
-		p_sb.content_margin_right = 2
-		p_sb.content_margin_top = 2
-		p_sb.content_margin_bottom = 2
-		p_card.add_theme_stylebox_override("panel", p_sb)
-		var p_rect := TextureRect.new()
-		p_rect.custom_minimum_size = Vector2(72, 72)
-		p_rect.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
-		p_rect.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_COVERED
-		p_rect.texture = p_tex
-		p_card.add_child(p_rect)
-		dossier_row.add_child(p_card)
-
+	var lore_card := PanelContainer.new()
+	lore_card.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	lore_card.add_theme_stylebox_override("panel", _make_btn_style(Color(0.58, 0.44, 0.22, 0.55), Color(0.025, 0.022, 0.032, 0.68), 1))
 	var lore_lbl := Label.new()
 	lore_lbl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	var passive_icon_s: String = _strip_ui_emoji(str(passive.get("icon", "✦")))
@@ -442,10 +426,11 @@ static func build_title_overlay(
 		str(prof_t.get("quirk_desc", passive.get("desc", "Master momentum, elevation, and elemental chain reactions."))),
 	]
 	lore_lbl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	lore_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_LEFT if p_tex != null else HORIZONTAL_ALIGNMENT_CENTER
+	lore_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_LEFT
 	lore_lbl.add_theme_font_size_override("font_size", 12)
-	lore_lbl.add_theme_color_override("font_color", Color("#e2e8f0"))
-	dossier_row.add_child(lore_lbl)
+	lore_lbl.add_theme_color_override("font_color", Color("#ece3d2"))
+	lore_card.add_child(lore_lbl)
+	dossier_row.add_child(lore_card)
 	right_vb.add_child(dossier_row)
 
 	if has_save:

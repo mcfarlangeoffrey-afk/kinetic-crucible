@@ -4310,7 +4310,7 @@ func _step_kinetic_bodies(sim_dt: float) -> void:
 				if m.living != null and m.living.is_active_foundry() and str(ent.get("kind", "")) != "PROP" and str(ent.get("platform_id", "")) == "":
 					m.living.on_entity_step_tile(ent, cur_tile, next_tile)
 				if m.wooden_bridges.has(next_tile) and ((is_boulder and spd >= 95.0) or ((bool(ent.get("heavy_mass", false)) or is_charging_brute) and spd >= 180.0)):
-					if m.living != null and m.living.is_active_foundry():
+					if m.living != null and m.living.has_managed_bridge_tile(next_tile):
 						m.living.on_boulder_or_heavy_hit_tile(next_tile)
 					else:
 						m.arch.damage_or_collapse_bridge(next_tile, "HEAVY_ROLL", true)

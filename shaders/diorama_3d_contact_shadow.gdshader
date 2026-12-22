@@ -5,11 +5,11 @@ render_mode blend_mix, depth_draw_never, cull_disabled, unshaded, fog_disabled;
 // Tight crisp dark contact core bolted under boots/props + velvety wider ambient halo
 // so characters and props ground firmly onto wet flagstones and glossy oil slicks.
 uniform vec3 shadow_color : source_color = vec3(0.004, 0.006, 0.014);
-uniform float shadow_opacity : hint_range(0.0, 1.0) = 0.88;
+uniform float shadow_opacity : hint_range(0.0, 1.0) = 0.92;
 uniform float softness : hint_range(1.5, 8.0) = 2.65;
-uniform float core_strength : hint_range(0.0, 1.0) = 0.58;
+uniform float core_strength : hint_range(0.0, 1.0) = 0.70;
 uniform float core_sharpness : hint_range(4.0, 16.0) = 9.2;
-uniform float halo_strength : hint_range(0.0, 0.8) = 0.34;
+uniform float halo_strength : hint_range(0.0, 0.8) = 0.38;
 
 void fragment() {
 	vec2 p = (UV - 0.5) * 2.0;

@@ -310,6 +310,7 @@ var shake_strength: float = 0.0
 var reduced_motion_enabled: bool = false
 var high_vis_telegraphs_enabled: bool = false
 var smart_zoom_enabled: bool = true
+var painted_portraits_enabled: bool = true
 var _cam_spring_pos: Vector2 = Vector2.ZERO
 var _cam_spring_vel: Vector2 = Vector2.ZERO
 var hitstop_timer: float = 0.0
@@ -644,6 +645,9 @@ func _process(delta: float) -> void:
 					auto_walk_path.clear()
 
 		_update_hover_reticle()
+
+	if ui != null and ui.has_method("step_hud_fx"):
+		ui.step_hud_fx(delta)
 
 	if diorama_3d != null and diorama_3d.active:
 		diorama_3d.step(delta)
@@ -2492,6 +2496,11 @@ func get_zoom_precision_factor() -> float:
 func set_smart_zoom(on: bool) -> void:
 	smart_zoom_enabled = on
 
+func set_painted_portraits(enabled: bool) -> void:
+	painted_portraits_enabled = enabled
+	if ui != null and ui.has_method("sync_portrait_display_mode"):
+		ui.sync_portrait_display_mode()
+
 func get_gameplay_zoom_level_index() -> int:
 	if target_zoom < 2.20:
 		return 0
@@ -2552,6 +2561,7 @@ func save_visual_settings() -> bool:
 		"reduced_motion_enabled": reduced_motion_enabled,
 		"high_vis_telegraphs_enabled": high_vis_telegraphs_enabled,
 		"smart_zoom_enabled": smart_zoom_enabled,
+		"painted_portraits_enabled": painted_portraits_enabled,
 	})
 
 func load_visual_settings() -> bool:
@@ -2563,6 +2573,7 @@ func load_visual_settings() -> bool:
 	if data.has("high_vis_telegraphs_enabled"):
 		set_high_vis_telegraphs(bool(data["high_vis_telegraphs_enabled"]))
 	set_smart_zoom(bool(data.get("smart_zoom_enabled", true)))
+	set_painted_portraits(bool(data.get("painted_portraits_enabled", true)))
 	return true
 
 func trigger_visual_warp(duration: float = 0.55) -> void:
@@ -7061,7 +7072,7 @@ func _run_kinetic_kind(kkind: String, gp: Vector2i) -> void:
 					combo.register_link("CARPET FUSE")
 					_spawn_popup(ig_gp, "🔥 CARPET LIT!", Color("#fb923c"))
 				elif wooden_bridges.has(ig_gp):
-					if not (living != null and living.is_active_foundry()):
+					if not (living != null and living.has_managed_bridge_tile(ig_gp)):
 						arch.damage_or_collapse_bridge(ig_gp, "FIRE", false)
 				if not ig_ent.is_empty() and ig_ent["kind"] == "MONSTER":
 					_damage_entity(ig_ent, 5, Color("#fb923c"), "🔥 -5")
@@ -7393,7 +7404,7 @@ func _run_kinetic_kind(kkind: String, gp: Vector2i) -> void:
 			for tp in painted_ac:
 				_refresh_surface_neighbors(tp)
 				if wooden_bridges.has(tp):
-					if living != null and living.is_active_foundry():
+					if living != null and living.has_managed_bridge_tile(tp):
 						living.on_boulder_or_heavy_hit_tile(tp)
 					else:
 						arch.damage_or_collapse_bridge(tp, "ACID", true)

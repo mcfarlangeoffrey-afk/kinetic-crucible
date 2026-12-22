@@ -203,6 +203,19 @@ void fragment() {
 	} else if (mat_class == 2) {
 		// CLOTH / VELVET / EMBROIDERED BROCADE / WOLF FUR: Matte heavy wool/velvet (0.05 spec) + gleaming metallic gold thread!
 		float is_gold_thread = smoothstep(0.35, 0.70, metal);
+		if (!has_normal_tex) {
+			vec2 tw = UV * 64.0;
+			float twill = sin(tw.x * 6.2831853 + tw.y * 6.2831853) * 0.5 + 0.5;
+			float rib = sin(tw.y * 12.5663706 - abs(sin(tw.x * 0.7853982)) * 2.2) * 0.5 + 0.5;
+			float weave = mix(twill, rib, 0.45);
+			alb *= mix(1.0, 0.86 + 0.24 * weave, 1.0 - is_gold_thread);
+			rough = clamp(rough + (0.5 - weave) * 0.10 * (1.0 - is_gold_thread), 0.04, 0.98);
+		}
+		if (cloak_uv_flex) {
+			float hem_grime = smoothstep(0.68, 0.98, UV.y) * (1.0 - is_gold_thread);
+			alb = mix(alb, alb * 0.38 + vec3(0.022, 0.020, 0.018), hem_grime * 0.62);
+			rough = mix(rough, 0.96, hem_grime * 0.55);
+		}
 		alb *= mix(0.38, 1.0, ao);
 		rough = mix(clamp(max(rough, 0.76), 0.74, 0.96), clamp(rough, 0.18, 0.38), is_gold_thread);
 		spec = mix(0.05, 0.88, is_gold_thread);
@@ -231,25 +244,35 @@ void fragment() {
 		// Subtle natural wet ocular scatter keeps sclera & heterochromia irises alive inside brow-ridge PCF13 shadows!
 		emit = alb * 0.11;
 	} else if (mat_class == 7) {
-		// Unified Diablo IV Enemy PBR Atlas & Gear: hammered iron + matte cloth/leather + cool upper-hemisphere rim separation!
+		// Unified Diablo IV Enemy PBR Atlas & Gear: 3-regime separation (matte wool / satin leather / hammered iron)!
 		ao = mix(1.0, tex_ao, ao_strength);
-		float is_metal = smoothstep(0.32, 0.68, metal);
+		float is_metal = smoothstep(0.42, 0.72, metal);
+		float is_leather = smoothstep(0.14, 0.34, metal) * (1.0 - is_metal);
+		float is_cloth = clamp(1.0 - is_metal - is_leather, 0.0, 1.0);
+		float cloth_w = 0.5 + 0.5 * sin(UV.x * 168.0 + UV.y * 132.0) * cos(UV.y * 156.0 - UV.x * 108.0);
+		float iron_g = 0.5 + 0.5 * sin(v_world_pos.x * 38.0 + sin(v_world_pos.y * 29.0 + v_world_pos.z * 34.0) * 1.4);
 		alb *= mix(0.46, 1.0, ao);
-		// Bounded metal roughness floor (>= 0.28) prevents white-orange specular shield blowout while keeping crisp steel glints!
-		rough = mix(clamp(rough * 1.04, 0.42, 0.95), clamp(rough * 0.90, 0.28, 0.72), is_metal);
-		metal = mix(metal * 0.35, clamp(metal * 1.05, 0.50, 0.90), is_metal);
-		spec = mix(0.28, 0.84, is_metal);
+		alb *= mix(1.0, 0.90 + 0.16 * cloth_w, is_cloth);
+		alb = mix(alb, alb * 1.12 + vec3(0.016, 0.011, 0.008), is_leather * curv_pos * 0.45);
+		alb *= mix(1.0, 0.92 + 0.16 * iron_g, is_metal);
+		float r_cloth = clamp(max(rough, 0.78) + (0.5 - cloth_w) * 0.08, 0.78, 0.96);
+		float r_leather = clamp(rough * 1.04 - curv_pos * 0.06, 0.52, 0.84);
+		float r_iron = clamp(rough * 0.92 + (0.5 - iron_g) * 0.10, 0.30, 0.68);
+		rough = r_cloth * is_cloth + r_leather * is_leather + r_iron * is_metal;
+		metal = mix(0.0, clamp(metal * 1.05, 0.56, 0.92), is_metal);
+		spec = 0.05 * is_cloth + 0.22 * is_leather + 0.80 * is_metal;
 		if (has_emit_tex) {
 			vec3 et = texture(emit_tex, UV).rgb;
 			emit = et * emission_color * min(emission_energy, 4.5);
 		} else if (emission_energy > 0.01) {
 			emit = emission_color * min(emission_energy, 2.2);
 		}
-		// Cool steel-slate upper-hemisphere silhouette rim so enemies separate cleanly from dark wet stone in shadow!
+		// Material-aware cool steel-slate upper-hemisphere silhouette rim so iron gleams while wool stays matte!
 		float f_e = 1.0 - clamp(dot(normalize(NORMAL), normalize(VIEW)), 0.0, 1.0);
 		float f_e2 = f_e * f_e;
 		float up_e = smoothstep(-0.10, 0.75, v_world_nrm.y);
-		emit += vec3(0.42, 0.56, 0.74) * (f_e2 * f_e) * up_e * (0.20 + 0.14 * metal) * (0.45 + 0.55 * ao);
+		float e_rim_str = 0.07 * is_cloth + 0.12 * is_leather + 0.28 * is_metal;
+		emit += vec3(0.42, 0.56, 0.74) * (f_e2 * f_e) * up_e * e_rim_str * (0.45 + 0.55 * ao);
 	} else {
 		// LUMINOUS ALCHEMICAL GLASS / GEM (restrained authentic glow, never blown-out neon!)
 		alb *= mix(0.60, 1.0, ao);
@@ -350,7 +373,7 @@ void fragment() {
 		// Subtle cool slate-steel grazing silhouette lift on dark shadowed backs where GI is near zero (squint-test readability!)
 		float dark_w = (1.0 - clamp(gi_mag * 2.6 * gi_dir_w, 0.0, 0.85)) * clamp(gi_rim_strength, 0.0, 1.0);
 		float up_side = smoothstep(-0.25, 0.60, v_world_nrm.y);
-		float back_lift = (mat_class == 7) ? 0.28 : (is_hero_doll ? 0.18 : 0.14);
+		float back_lift = (mat_class == 7) ? mix(0.14, 0.28, smoothstep(0.35, 0.65, metal)) : (is_hero_doll ? 0.18 : 0.14);
 		if (mat_class == 0) {
 			back_lift = 0.06;
 		}
@@ -538,7 +561,7 @@ void light() {
 				DIFFUSE_LIGHT += (ALBEDO * ndl * 0.31830989) * light_rad * ao_d;
 				float graz = mix(f3, f4, 0.6) * smoothstep(0.0, 0.48, ndl);
 				vec3 sheen_tint = mix(ALBEDO * 1.25 + vec3(0.02), vec3(0.48, 0.54, 0.66), 0.14);
-				SPECULAR_LIGHT += sheen_tint * graz * 0.082 * light_rad * ao_d;
+				SPECULAR_LIGHT += sheen_tint * graz * (is_hero_doll ? 0.125 : 0.082) * light_rad * ao_d;
 
 			} else if (mat_class == 5) {
 				// === CLASS 5: LIVING WET CORNEA EYE (Soft Ocular Wrap + Razor-Crisp Corneal Catchlight!) ===

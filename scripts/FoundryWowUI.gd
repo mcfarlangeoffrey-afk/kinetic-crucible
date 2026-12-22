@@ -58,7 +58,7 @@ const BOSS_BANNER_SUBTITLE_COLOR: Color = Color("#d4a662")
 const WHISPER_DURATION_SEC: float = 4.8
 const WHISPER_FADE_IN_SEC: float = 0.65
 const WHISPER_FADE_OUT_SEC: float = 1.25
-const WHISPER_BOTTOM_CLEAR_PX: float = 118.0
+const WHISPER_BOTTOM_CLEAR_PX: float = 148.0
 const WHISPER_MAX_W: float = 680.0
 const WHISPER_FONT_SIZE: int = 15
 const WHISPER_TEXT_COLOR: Color = Color(0.86, 0.80, 0.68, 0.94)
@@ -112,6 +112,7 @@ var _opening_key_e_event: InputEvent = null
 var _last_vp_size: Vector2 = Vector2.ZERO
 
 var _whisper_root: Control = null
+var _whisper_panel: Panel = null
 var _whisper_lbl: Label = null
 var _whisper_open: bool = false
 var _whisper_elapsed: float = 0.0
@@ -1229,6 +1230,28 @@ func _build_overlook_whisper() -> void:
 	_whisper_root.modulate = Color(1.0, 1.0, 1.0, 0.0)
 	add_child(_whisper_root)
 
+	_whisper_panel = Panel.new()
+	_whisper_panel.name = "OverlookWhisperPanel"
+	_whisper_panel.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	var wp_sb := StyleBoxFlat.new()
+	wp_sb.bg_color = Color(0.032, 0.028, 0.038, 0.68)
+	wp_sb.border_color = Color(0.72, 0.56, 0.28, 0.42)
+	wp_sb.border_width_top = 1
+	wp_sb.border_width_bottom = 1
+	wp_sb.border_width_left = 0
+	wp_sb.border_width_right = 0
+	wp_sb.corner_radius_top_left = 4
+	wp_sb.corner_radius_top_right = 4
+	wp_sb.corner_radius_bottom_left = 4
+	wp_sb.corner_radius_bottom_right = 4
+	wp_sb.content_margin_left = 14
+	wp_sb.content_margin_right = 14
+	wp_sb.content_margin_top = 5
+	wp_sb.content_margin_bottom = 5
+	_whisper_panel.add_theme_stylebox_override("panel", wp_sb)
+	_whisper_panel.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	_whisper_root.add_child(_whisper_panel)
+
 	_whisper_lbl = Label.new()
 	_whisper_lbl.name = "OverlookWhisperLabel"
 	_whisper_lbl.mouse_filter = Control.MOUSE_FILTER_IGNORE
@@ -1244,6 +1267,10 @@ func _build_overlook_whisper() -> void:
 	_whisper_lbl.add_theme_constant_override("shadow_offset_y", 2)
 	_whisper_lbl.add_theme_constant_override("shadow_outline_size", 2)
 	_whisper_lbl.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	_whisper_lbl.offset_left = 16
+	_whisper_lbl.offset_right = -16
+	_whisper_lbl.offset_top = 6
+	_whisper_lbl.offset_bottom = -6
 	_whisper_root.add_child(_whisper_lbl)
 	_sync_whisper_layout()
 
@@ -1253,14 +1280,20 @@ func _sync_whisper_layout() -> void:
 		return
 	var vp_sz: Vector2 = _get_viewport_size()
 	var w: float = minf(WHISPER_MAX_W, maxf(260.0, vp_sz.x - 160.0))
-	var h: float = 34.0
+	var h: float = 54.0
 	var x: float = (vp_sz.x - w) * 0.5
 	var y: float = maxf(_get_safe_top_margin() + 90.0, vp_sz.y - WHISPER_BOTTOM_CLEAR_PX - h)
 	_whisper_root.set_anchors_preset(Control.PRESET_TOP_LEFT, true)
 	_whisper_root.size = Vector2(w, h)
 	_whisper_root.position = Vector2(x, y)
+	if is_instance_valid(_whisper_panel) and _whisper_panel is Control:
+		_whisper_panel.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	if is_instance_valid(_whisper_lbl) and _whisper_lbl is Control:
 		_whisper_lbl.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+		_whisper_lbl.offset_left = 16
+		_whisper_lbl.offset_right = -16
+		_whisper_lbl.offset_top = 6
+		_whisper_lbl.offset_bottom = -6
 
 
 func _update_whisper_visuals() -> void:

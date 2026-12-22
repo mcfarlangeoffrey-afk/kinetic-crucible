@@ -74,4 +74,6 @@ static func load_visual_settings() -> Dictionary:
 		out[str(k)] = cfg.get_value("visual", k)
 	if not out.has("smart_zoom_enabled"):
 		out["smart_zoom_enabled"] = true
+	if not out.has("painted_portraits_enabled"):
+		out["painted_portraits_enabled"] = true
 	return out

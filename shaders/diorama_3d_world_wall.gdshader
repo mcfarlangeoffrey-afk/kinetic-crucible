@@ -217,7 +217,7 @@ void fragment() {
 	if (parallax_depth > 0.001) {
 		float bevel_lip = smoothstep(0.54, 0.84, h_stone) * (1.0 - smoothstep(0.84, 0.99, h_stone));
 		ao *= mix(0.78, 1.0, mortar_cav);
-		alb *= mix(0.88, 1.05, mortar_cav) + bevel_lip * 0.055;
+		alb *= mix(mix(0.88, 0.78, fm), 1.05, mortar_cav) + bevel_lip * mix(0.055, 0.088, fm);
 		spec_val = mix(0.16, 0.62, mortar_cav);
 		// 2-tap height micro-shadow along key_light_dir (0 taps when micro_shadow_strength == 0.0 in PERFORMANCE!)
 		if (micro_shadow_strength > 0.001 && !use_mesh_uv) {

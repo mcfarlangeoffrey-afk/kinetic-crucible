@@ -28,7 +28,7 @@ const HERO_PROFILES: Dictionary = {
 		"armor_metal": 0.54,
 		"armor_rough": 0.44,
 		"trim_color": Color("#b4642d"),
-		"cloak_color": Color("#54341e"),
+		"cloak_color": Color("#4a3428"),
 		"cloak_trim": Color("#a15524"),
 		"glow_color": Color("#f97316"),
 		"visor_color": Color("#fb923c"),
@@ -1054,6 +1054,7 @@ func _apply_grimdark_materials(node: Node, arch: String, profile: Dictionary = {
 							m_class = 2
 							a_clip = true
 							t_override = Color.WHITE
+							dup.normal_scale = 1.35
 						elif mat_low.contains("hairmat") or mat_low.contains("haircap") or mat_low.contains("fadecap") or mat_low.contains("lashes") or mat_low.contains("brows") or mat_low.contains("beard"):
 							m_class = 1
 							a_clip = not (mat_low.contains("haircap") or mat_low.contains("fadecap") or mat_low.contains("beardcore"))
@@ -1297,10 +1298,38 @@ func _apply_cloak_shader(node: Node, cloak_c: Color, trim_c: Color) -> void:
 						dup.albedo_color = cloak_c.lightened(0.14)
 						dup.roughness = 0.84
 						dup.metallic = 0.04
+						if hero_id == "crag_forge":
+							dup.normal_scale = 1.30
 					var csm: ShaderMaterial = _make_character_shader_mat(dup, 4 if is_trim else 2, false, not is_trim)
+					if not is_trim and hero_id == "crag_forge" and csm != null:
+						csm.set_shader_parameter("normal_scale", 1.30)
 					mi.set_surface_override_material(si, csm if csm != null else dup)
 	for ch in node.get_children():
 		_apply_cloak_shader(ch, cloak_c, trim_c)
+
+func _upgrade_cloak_to_woven_pbr(node: Node, cloak_c: Color, trim_c: Color) -> void:
+	if node is MeshInstance3D:
+		var mi := node as MeshInstance3D
+		if mi.mesh != null:
+			for si in range(mi.mesh.get_surface_count()):
+				var sm := mi.get_active_material(si)
+				if sm is StandardMaterial3D:
+					var dup := (sm as StandardMaterial3D).duplicate() as StandardMaterial3D
+					var mname: String = dup.resource_name.to_lower()
+					var is_trim: bool = mname.contains("trim") or mname.contains("gold") or si == 1
+					if is_trim:
+						dup.albedo_color = trim_c
+						dup.roughness = 0.36
+						dup.metallic = 0.86
+					else:
+						dup.albedo_color = cloak_c
+						dup.roughness = 0.88
+						dup.metallic = 0.0
+						dup.normal_scale = 1.45
+					var csm: ShaderMaterial = _make_character_shader_mat(dup, 4 if is_trim else 2, false, not is_trim)
+					mi.set_surface_override_material(si, csm if csm != null else dup)
+	for ch in node.get_children():
+		_upgrade_cloak_to_woven_pbr(ch, cloak_c, trim_c)
 
 static func _tint_cloak_glb(node: Node, cloak_c: Color, trim_c: Color) -> void:
 	if node is MeshInstance3D:
@@ -2141,7 +2170,8 @@ func set_overseer_regalia(enabled: bool = true) -> void:
 	b_chest.add_child(mantle)
 	var ov_cloak: Node3D = _load_gear_glb("gothic_cloak")
 	if ov_cloak != null:
-		_tint_cloak_glb(ov_cloak, Color("#7f1d1d"), Color("#d4a246"))
+		_tint_cloak_glb(ov_cloak, Color("#b8282c"), Color("#c9963a"))
+		_upgrade_cloak_to_woven_pbr(ov_cloak, Color("#b8282c"), Color("#c9963a"))
 		ov_cloak.scale = Vector3(1.12, 1.05, 1.08)
 		mantle.add_child(ov_cloak)
 	else:

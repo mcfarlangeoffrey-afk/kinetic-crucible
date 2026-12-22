@@ -263,13 +263,13 @@ void fragment() {
 	float seam_bury = ash_drift * mix(0.24, 0.50, fm);
 	if (foundry_mode > 0.5 && is_open_floor) {
 		// Deepen Ch. V basalt mortar groove cavities (1.0 - mortar_cav) for crisp flagstone relief
-		alb *= mix(1.0, mix(0.72, 1.04, mortar_cav), fm * 0.65);
+		alb *= mix(1.0, mix(0.56, 1.04, mortar_cav), fm * 0.65);
 	}
 	if (parallax_depth > 0.001) {
 		float eff_cav = mix(mortar_cav, 0.72, seam_bury);
 		float bevel_lip = smoothstep(0.54, 0.84, h_stone) * (1.0 - smoothstep(0.84, 0.99, h_stone)) * (1.0 - seam_bury);
 		ao *= mix(0.78, 1.0, eff_cav);
-		alb *= mix(0.88, 1.05, eff_cav) + bevel_lip * 0.055;
+		alb *= mix(0.88, 1.05, eff_cav) + bevel_lip * mix(0.055, 0.088, fm);
 		spec_val = mix(0.16, 0.62, eff_cav);
 		// 2-tap height micro-shadow along key_light_dir (0 taps when micro_shadow_strength == 0.0 in PERFORMANCE!)
 		if (micro_shadow_strength > 0.001 && !use_mesh_uv) {

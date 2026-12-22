@@ -178,17 +178,17 @@ const SKIN_V8_TUNE_BY_HERO: Dictionary = {
 	"torvald": {
 		"clean_lid": Color(0.73, 0.51, 0.41),
 		"peach_fuzz": 0.42,
-		"sss_scale": 0.94,
+		"sss_scale": 0.90,
 		"wrinkle": 0.86,
-		"pore": 0.44,
+		"pore": 0.56,
 		"micro_tile": 10.6,
 		"photo_alb": 0.28,
-		"sebum": 0.84,
+		"sebum": 0.66,
 		"color_zone": 1.04,
-		"rest_wrinkle": 0.24,
+		"rest_wrinkle": 0.30,
 		"freckle": 0.36,
-		"normal_scale": 0.55,
-		"lipid_coat": 0.06,
+		"normal_scale": 0.66,
+		"lipid_coat": 0.04,
 	},
 }
 
@@ -810,22 +810,22 @@ func _apply_backdrop_palette(bkey: String) -> void:
 			_env_node.environment.adjustment_contrast = 1.07
 	else:
 		if _key_light != null:
-			_key_light.light_color = Color(1.0, 0.920, 0.825)
-			_key_light.light_energy = 1.72
+			_key_light.light_color = Color(1.0, 0.910, 0.805)
+			_key_light.light_energy = 1.76
 			_key_light.shadow_blur = hud_sblur
-			_key_light.look_at_from_position(Vector3(0.94, 0.60, 0.52), Vector3(0.0, 0.0, 0.0), Vector3.UP)
+			_key_light.look_at_from_position(Vector3(1.06, 0.56, 0.38), Vector3(0.0, 0.0, 0.0), Vector3.UP)
 		if _fill_light != null:
-			_fill_light.light_color = Color(0.46, 0.58, 0.86)
-			_fill_light.light_energy = 0.17
+			_fill_light.light_color = Color(0.38, 0.52, 0.82)
+			_fill_light.light_energy = 0.13
 		if _hair_kicker_light != null:
 			_hair_kicker_light.light_color = Color(0.96, 0.86, 0.72)
 			_hair_kicker_light.light_energy = 1.18
 		if _rim_light != null:
-			_rim_light.light_color = Color(1.0, 0.68, 0.34)
-			_rim_light.light_energy = 1.90
+			_rim_light.light_color = Color(0.95, 0.66, 0.38)
+			_rim_light.light_energy = 1.62
 		if _env_node != null and _env_node.environment != null:
-			_env_node.environment.tonemap_exposure = 0.855
-			_env_node.environment.adjustment_contrast = 1.08
+			_env_node.environment.tonemap_exposure = 0.84
+			_env_node.environment.adjustment_contrast = 1.11
 
 
 func _clear_bust() -> void:

@@ -82,7 +82,7 @@ void fragment() {
 		float dist_cam = length(v_world_pos - seg_a);
 		float r_fade = max(fade_radius, 0.5);
 		float c_fade = max(cam_near_fade, 0.5);
-		float sight_fade = 1.0 - smoothstep(r_fade * 0.48, r_fade, dist_seg);
+		float sight_fade = 1.0 - smoothstep(r_fade * 0.22, r_fade * 0.64, dist_seg);
 		float near_fade = 1.0 - smoothstep(c_fade * 0.45, c_fade, dist_cam);
 		float cut_alpha = clamp(max(sight_fade, near_fade), 0.0, 0.96);
 		if (cut_alpha > 0.001) {
@@ -103,11 +103,13 @@ void fragment() {
 	float metal = metallic;
 	float baked_ao = 1.0;
 	float spec_val = 0.50;
+	float h_arch = 0.5;
 	if (has_orm_tex) {
-		vec3 orm_s = texture(orm_tex, UV).rgb;
+		vec4 orm_s = texture(orm_tex, UV);
 		baked_ao *= mix(1.0, clamp(orm_s.r, 0.15, 1.0), 0.85);
 		rough = clamp(rough * orm_s.g, 0.18, 0.98);
 		metal = clamp(metal * orm_s.b, 0.0, 1.0);
+		h_arch = orm_s.a;
 	}
 
 	if (has_vcol_wear) {
@@ -136,6 +138,14 @@ void fragment() {
 	rough = clamp(rough + grime_mask * 0.22, 0.08, 0.98);
 	metal *= (1.0 - grime_mask * 0.45);
 	spec_val = mix(spec_val, 0.20, grime_mask * 0.55);
+
+	if (metal < 0.25) {
+		float mortar_cav = smoothstep(0.08, 0.48, h_arch);
+		float bevel_lip = smoothstep(0.54, 0.84, h_arch) * (1.0 - smoothstep(0.84, 0.99, h_arch));
+		alb = alb * mix(0.56, 1.04, mortar_cav) + alb * bevel_lip * 0.24;
+		baked_ao *= mix(0.60, 1.0, mortar_cav);
+		spec_val = mix(0.14, spec_val, mortar_cav);
+	}
 
 	float ndv = clamp(dot(normalize(NORMAL), normalize(VIEW)), 0.0, 1.0);
 	float f1 = 1.0 - ndv;
@@ -166,6 +176,9 @@ void fragment() {
 
 	float rim_w = (0.30 + 0.70 * smoothstep(-0.45, 0.65, -nw.y * foundry_mode + nw.y * (1.0 - foundry_mode))) * rim_strength * (1.0 - grime_mask * 0.65);
 	em += rim_color * max(alb, vec3(0.08)) * f3 * rim_w;
+	if (metal < 0.25) {
+		em += vec3(0.42, 0.58, 0.84) * f3 * smoothstep(0.10, 0.75, nw.y) * (1.0 - grime_mask * 0.55) * 0.22;
+	}
 
 	ALBEDO = alb;
 	ROUGHNESS = rough;

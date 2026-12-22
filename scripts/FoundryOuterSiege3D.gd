@@ -43,6 +43,8 @@ const VISTA_Y_TOP: float = 18.0
 const VISTA_Y_BOT: float = -24.0
 
 const ARROW_POOL_SIZE: int = 40
+const ARROW_ROYAL_COUNT: int = 20
+const ARROW_SEV_COUNT: int = 20
 const BOULDER_POOL_SIZE: int = 3
 const GLINT_POOL_SIZE: int = 20
 const IMPACT_SPARK_POOL: int = 16
@@ -51,7 +53,10 @@ const WELD_SPARK_POOL: int = 20
 const BLADE_SPARK_POOL: int = 6
 const VENT_PUFF_POOL: int = 12
 const WAIST_MIST_POOL: int = 8
+const GLOW_BATCH_COUNT: int = 14
+const SMOKE_BATCH_COUNT: int = 20
 const COLOSSUS_CYCLE_SEC: float = 11.5
+const HIDDEN_XF := Transform3D(Basis(Vector3.ZERO, Vector3.ZERO, Vector3.ZERO), Vector3(0.0, -999.0, 0.0))
 
 var _m: Node2D = null
 var _d3: Node3D = null
@@ -74,9 +79,21 @@ var _rng: RandomNumberGenerator = RandomNumberGenerator.new()
 
 var _glow_shader: Shader = null
 var _arcane_shader: Shader = null
+var _glow_batch_mat: ShaderMaterial = null
+var _colossus_smoke_mat: ShaderMaterial = null
+var _glow_mmi: MultiMeshInstance3D = null
+var _smoke_mmi: MultiMeshInstance3D = null
+var _arrows_royal_mmi: MultiMeshInstance3D = null
+var _arrows_sev_mmi: MultiMeshInstance3D = null
+var _fireballs_mmi: MultiMeshInstance3D = null
+var _glints_mmi: MultiMeshInstance3D = null
+var _impact_sparks_mmi: MultiMeshInstance3D = null
+var _embers_mmi: MultiMeshInstance3D = null
+var _blade_sparks_mmi: MultiMeshInstance3D = null
+var _weld_sparks_mmi: MultiMeshInstance3D = null
 var _glow_nodes: Array[Dictionary] = []
-var _blast_node: MeshInstance3D = null
-var _blast_mat: ShaderMaterial = null
+var _blast_mm_idx: int = 5
+var _blast_base_pos: Vector3 = Vector3.ZERO
 var _arrows: Array[Dictionary] = []
 var _boulders: Array[Dictionary] = []
 var _glints: Array[Dictionary] = []
@@ -116,10 +133,6 @@ var _smoke_shader: Shader = null
 
 var _kaiju_look_tgt: Vector3 = Vector3(26.0, 4.0, 14.0)
 var _kaiju_fwd: Vector3 = Vector3(0.28, 0.0, 0.96).normalized()
-var _colossus_core_bloom: MeshInstance3D = null
-var _colossus_core_mat: ShaderMaterial = null
-var _colossus_hotspot: MeshInstance3D = null
-var _colossus_hotspot_mat: ShaderMaterial = null
 var _colossus_core_light: OmniLight3D = null
 var _colossus_weld_light: OmniLight3D = null
 var _colossus_visor_flares: Array[Dictionary] = []
@@ -157,6 +170,14 @@ func setup(host_main: Node2D, host_d3: Node3D, map_w: int, map_h: int, perf_mode
 	if ResourceLoader.exists(ARCANE_SHADER_PATH):
 		_arcane_shader = ResourceLoader.load(ARCANE_SHADER_PATH) as Shader
 
+	if _glow_shader != null:
+		var uq_glow := QuadMesh.new()
+		uq_glow.size = Vector2(1.0, 1.0)
+		_glow_batch_mat = ShaderMaterial.new()
+		_glow_batch_mat.shader = _glow_shader
+		_glow_batch_mat.set_shader_parameter("use_instance_data", true)
+		_glow_mmi = _create_batch_mmi("FoundrySiegeGlowsMM3D", uq_glow, _glow_batch_mat, GLOW_BATCH_COUNT, true, true)
+
 	_build_bridge_atmosphere_glows()
 	_build_coordinated_arrow_volleys()
 	_build_catapult_fireballs()
@@ -166,6 +187,71 @@ func setup(host_main: Node2D, host_d3: Node3D, map_w: int, map_h: int, perf_mode
 	_build_colossus_operational_fx()
 	_setup_distant_battle_bed()
 	_sync_visibility()
+
+
+func _create_batch_mmi(node_name: String, mesh_res: Mesh, mat_res: Material, count: int, use_colors: bool = false, use_custom: bool = false) -> MultiMeshInstance3D:
+	var mm := MultiMesh.new()
+	mm.transform_format = MultiMesh.TRANSFORM_3D
+	mm.use_colors = use_colors
+	mm.use_custom_data = use_custom
+	mm.mesh = mesh_res
+	mm.instance_count = count
+	for i in range(count):
+		mm.set_instance_transform(i, HIDDEN_XF)
+		if use_colors:
+			mm.set_instance_color(i, Color(0.0, 0.0, 0.0, 0.0))
+		if use_custom:
+			mm.set_instance_custom_data(i, Color(0.0, 0.0, 0.0, 0.0))
+	var mmi := MultiMeshInstance3D.new()
+	mmi.name = node_name
+	mmi.multimesh = mm
+	mmi.material_override = mat_res
+	mmi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	mmi.layers = 2
+	mmi.visibility_range_end = 0.0
+	mmi.extra_cull_margin = 64.0
+	add_child(mmi)
+	return mmi
+
+
+static func _make_oriented_quad_xf(pos: Vector3, target: Vector3, size_xy: Vector2) -> Transform3D:
+	var diff: Vector3 = target - pos
+	if diff.length_squared() < 0.0001:
+		return Transform3D(Basis.IDENTITY.scaled(Vector3(size_xy.x, size_xy.y, 1.0)), pos)
+	var b: Basis = Basis.looking_at(diff.normalized(), Vector3.UP)
+	b = b.rotated(b.y, PI)
+	b = b.scaled_local(Vector3(size_xy.x, size_xy.y, 1.0))
+	return Transform3D(b, pos)
+
+
+static func _make_arrow_xf(pos: Vector3, pos_next: Vector3) -> Transform3D:
+	var diff: Vector3 = pos_next - pos
+	if diff.length_squared() < 0.0001:
+		return Transform3D(Basis.IDENTITY, pos)
+	return Transform3D(Basis.looking_at(diff.normalized(), Vector3.UP), pos)
+
+
+func _set_glow_instance(idx: int, pos: Vector3, target: Vector3, size_xy: Vector2, col: Color, intensity_v: float, phase_seed: float, flick_spd: float) -> void:
+	if _glow_mmi == null or _glow_mmi.multimesh == null or idx < 0 or idx >= GLOW_BATCH_COUNT:
+		return
+	var mm: MultiMesh = _glow_mmi.multimesh
+	mm.set_instance_transform(idx, _make_oriented_quad_xf(pos, target, size_xy))
+	mm.set_instance_color(idx, Color(col.r, col.g, col.b, 1.0))
+	mm.set_instance_custom_data(idx, Color(intensity_v, phase_seed, flick_spd, 0.0))
+
+
+func _hide_glow_instance(idx: int) -> void:
+	if _glow_mmi == null or _glow_mmi.multimesh == null or idx < 0 or idx >= GLOW_BATCH_COUNT:
+		return
+	_glow_mmi.multimesh.set_instance_transform(idx, HIDDEN_XF)
+
+
+func _hide_all_mmi_instances(mmi: MultiMeshInstance3D) -> void:
+	if mmi == null or mmi.multimesh == null:
+		return
+	var mm: MultiMesh = mmi.multimesh
+	for i in range(mm.instance_count):
+		mm.set_instance_transform(i, HIDDEN_XF)
 
 
 func cleanup() -> void:
@@ -181,14 +267,10 @@ func cleanup() -> void:
 			km.set_shader_parameter("orm_tex", null)
 			km.set_shader_parameter("emit_tex", null)
 			km.set_shader_parameter("noise_lut", null)
-	for vp in _vent_puffs:
-		var sm_v: ShaderMaterial = vp.get("mat") as ShaderMaterial
-		if sm_v != null:
-			sm_v.set_shader_parameter("noise_lut", null)
-	for wm in _waist_mist_puffs:
-		var sm_w: ShaderMaterial = wm.get("mat") as ShaderMaterial
-		if sm_w != null:
-			sm_w.set_shader_parameter("noise_lut", null)
+	if _colossus_smoke_mat != null:
+		_colossus_smoke_mat.set_shader_parameter("noise_lut", null)
+	_colossus_smoke_mat = null
+	_glow_batch_mat = null
 	_kaiju_arcane_mat = null
 	_kaiju_iron_mat = null
 	_kaiju_brass_mat = null
@@ -261,24 +343,41 @@ func step(dt: float, player_elev: int = 4, acoustic_zone: String = "OPEN_CALDERA
 	var show_fx: bool = (not _perf_mode) and (not _reduced_motion)
 
 	# 1. Soft atmospheric bridge battle glows & Great Door furnace pulse
-	for g in _glow_nodes:
-		var gm: ShaderMaterial = g["mat"] as ShaderMaterial
-		var gn: MeshInstance3D = g["node"] as MeshInstance3D
-		if gn != null and is_instance_valid(gn):
-			gn.visible = not _perf_mode
-		if gm != null:
-			var base_i: float = float(g["base_int"])
-			var act_add: float = float(g["act_boost"]) * _act_stage_cur
-			var pulse: float = 0.84 + 0.16 * sin(_sim_t * float(g["pulse_spd"]) + float(g["phase"]))
-			gm.set_shader_parameter("intensity", (base_i + act_add) * pulse)
+	if _glow_mmi != null and _glow_mmi.multimesh != null:
+		_glow_mmi.visible = not _perf_mode
+		if not _perf_mode:
+			for g in _glow_nodes:
+				var base_i: float = float(g["base_int"])
+				var act_add: float = float(g["act_boost"]) * _act_stage_cur
+				var pulse: float = 0.84 + 0.16 * sin(_sim_t * float(g["pulse_spd"]) + float(g["phase"]))
+				var gpos: Vector3 = g["pos"] as Vector3
+				_set_glow_instance(
+					int(g["mm_idx"]),
+					gpos,
+					Vector3(_arc_cx, gpos.y, _arc_cz),
+					g["size"] as Vector2,
+					g["color"] as Color,
+					(base_i + act_add) * pulse,
+					float(g["phase_seed"]),
+					float(g["pulse_spd"])
+				)
 
 	# 2. Transient siege impact blast bloom right ON the painted bridgehead
-	if _blast_node != null and is_instance_valid(_blast_node) and _blast_mat != null:
-		_blast_node.visible = show_fx and _blast_intensity > 0.03
-		if _blast_node.visible:
-			_blast_mat.set_shader_parameter("intensity", _blast_intensity * 1.55)
-			var sc: float = lerpf(1.42, 0.78, clampf(_blast_intensity, 0.0, 1.0))
-			_blast_node.scale = Vector3(sc, sc * 0.85, 1.0)
+	if _glow_mmi != null and _glow_mmi.multimesh != null:
+		if show_fx and _blast_intensity > 0.03:
+			var sc_b: float = lerpf(1.42, 0.78, clampf(_blast_intensity, 0.0, 1.0))
+			_set_glow_instance(
+				_blast_mm_idx,
+				_blast_base_pos,
+				Vector3(_arc_cx, _blast_base_pos.y, _arc_cz),
+				Vector2(15.0 * sc_b, 11.0 * sc_b * 0.85),
+				Color(1.0, 0.66, 0.24),
+				_blast_intensity * 1.55,
+				9.1,
+				9.5
+			)
+		else:
+			_hide_glow_instance(_blast_mm_idx)
 
 	var sf_val: float = clampf(_blast_intensity * 0.72, 0.0, 1.0) if show_fx else 0.0
 	if absf(sf_val - _last_siege_flash) > 0.005 and _d3 != null and is_instance_valid(_d3):
@@ -294,114 +393,103 @@ func step(dt: float, player_elev: int = 4, acoustic_zone: String = "OPEN_CALDERA
 	# 3. Tight bridge-hugging fire-arrow salvos with STONE-PILLAR OCCLUSION!
 	#    Arrows vanish behind the painted stone piers (u in [0.408..0.448] & [0.622..0.658])
 	#    and emerge cleanly into the open archways right over the painted soldiers!
-	for ar in _arrows:
-		var nd: MeshInstance3D = ar["node"] as MeshInstance3D
-		if nd == null or not is_instance_valid(nd):
-			continue
-		if not show_fx:
-			nd.visible = false
-			continue
-		var spd: float = float(ar["speed"]) * (1.0 + 0.22 * _act_stage_cur)
-		var t: float = fposmod(_sim_t * spd + float(ar["phase"]), 1.0)
-		var win: float = float(ar["window"])
-		if t > win:
-			nd.visible = false
-			continue
-		var k: float = t / win
-		var u_cur: float = lerpf(float(ar["u0"]), float(ar["u1"]), k)
-		if _is_behind_vista_pillar(u_cur):
-			nd.visible = false
-			continue
-		var v_base: float = _bridge_deck_v(u_cur) - 0.005
-		var pos: Vector3 = _vista_uv_to_world(u_cur, v_base, 0.0)
-		pos.y += float(ar["peak_y"]) * 4.0 * k * (1.0 - k)
+	if _arrows_royal_mmi != null and _arrows_sev_mmi != null:
+		_arrows_royal_mmi.visible = show_fx
+		_arrows_sev_mmi.visible = show_fx
+		if show_fx:
+			var mm_ar_r: MultiMesh = _arrows_royal_mmi.multimesh
+			var mm_ar_s: MultiMesh = _arrows_sev_mmi.multimesh
+			for ar in _arrows:
+				var target_mm: MultiMesh = mm_ar_r if bool(ar["is_royal"]) else mm_ar_s
+				var a_idx: int = int(ar["mm_idx"])
+				var spd: float = float(ar["speed"]) * (1.0 + 0.22 * _act_stage_cur)
+				var t: float = fposmod(_sim_t * spd + float(ar["phase"]), 1.0)
+				var win: float = float(ar["window"])
+				if t > win:
+					target_mm.set_instance_transform(a_idx, HIDDEN_XF)
+					continue
+				var k: float = t / win
+				var u_cur: float = lerpf(float(ar["u0"]), float(ar["u1"]), k)
+				if _is_behind_vista_pillar(u_cur):
+					target_mm.set_instance_transform(a_idx, HIDDEN_XF)
+					continue
+				var v_base: float = _bridge_deck_v(u_cur) - 0.005
+				var pos: Vector3 = _vista_uv_to_world(u_cur, v_base, 0.0)
+				pos.y += float(ar["peak_y"]) * 4.0 * k * (1.0 - k)
 
-		var k_next: float = minf(1.0, k + 0.025)
-		var u_next: float = lerpf(float(ar["u0"]), float(ar["u1"]), k_next)
-		var pos_next: Vector3 = _vista_uv_to_world(u_next, _bridge_deck_v(u_next) - 0.005, 0.0)
-		pos_next.y += float(ar["peak_y"]) * 4.0 * k_next * (1.0 - k_next)
-		nd.visible = true
-		if pos.distance_squared_to(pos_next) > 0.0001:
-			nd.look_at_from_position(pos, pos_next, Vector3.UP)
-		else:
-			nd.position = pos
+				var k_next: float = minf(1.0, k + 0.025)
+				var u_next: float = lerpf(float(ar["u0"]), float(ar["u1"]), k_next)
+				var pos_next: Vector3 = _vista_uv_to_world(u_next, _bridge_deck_v(u_next) - 0.005, 0.0)
+				pos_next.y += float(ar["peak_y"]) * 4.0 * k_next * (1.0 - k_next)
+				target_mm.set_instance_transform(a_idx, _make_arrow_xf(pos, pos_next))
 
 	# 4. Catapult fireballs arcing tightly onto the painted bridge deck & Great Doors
-	for bd in _boulders:
-		var bnd: MeshInstance3D = bd["node"] as MeshInstance3D
-		if bnd == null or not is_instance_valid(bnd):
-			continue
-		if not show_fx:
-			bnd.visible = false
-			continue
-		var spd_b: float = float(bd["speed"]) * (1.0 + 0.35 * _act_stage_cur)
-		var prev_t: float = float(bd["prev_t"])
-		var cur_t: float = fposmod(_sim_t * spd_b + float(bd["phase"]), 1.0)
-		bd["prev_t"] = cur_t
-		var win_b: float = float(bd["window"])
-		if prev_t <= win_b and cur_t > win_b and (cur_t - prev_t) < 0.25:
-			_trigger_siege_impact_at(float(bd["u1"]), _bridge_deck_v(float(bd["u1"])) - 0.008, false)
-		if cur_t > win_b:
-			bnd.visible = false
-			continue
-		var kb: float = cur_t / win_b
-		var ub: float = lerpf(float(bd["u0"]), float(bd["u1"]), kb)
-		if _is_behind_vista_pillar(ub):
-			bnd.visible = false
-			continue
-		var bpos: Vector3 = _vista_uv_to_world(ub, _bridge_deck_v(ub) - 0.008, -0.10)
-		bpos.y += float(bd["peak_y"]) * 4.0 * kb * (1.0 - kb)
-		bnd.visible = true
-		bnd.position = bpos
-		var bsc: float = 0.88 + 0.24 * sin(_sim_t * 18.0 + float(bd["phase"]) * 10.0)
-		bnd.scale = Vector3(bsc, bsc, bsc)
+	if _fireballs_mmi != null and _fireballs_mmi.multimesh != null:
+		_fireballs_mmi.visible = show_fx
+		if show_fx:
+			var mm_fb: MultiMesh = _fireballs_mmi.multimesh
+			for bd in _boulders:
+				var b_idx: int = int(bd["mm_idx"])
+				var spd_b: float = float(bd["speed"]) * (1.0 + 0.35 * _act_stage_cur)
+				var prev_t: float = float(bd["prev_t"])
+				var cur_t: float = fposmod(_sim_t * spd_b + float(bd["phase"]), 1.0)
+				bd["prev_t"] = cur_t
+				var win_b: float = float(bd["window"])
+				if prev_t <= win_b and cur_t > win_b and (cur_t - prev_t) < 0.25:
+					_trigger_siege_impact_at(float(bd["u1"]), _bridge_deck_v(float(bd["u1"])) - 0.008, false)
+				if cur_t > win_b:
+					mm_fb.set_instance_transform(b_idx, HIDDEN_XF)
+					continue
+				var kb: float = cur_t / win_b
+				var ub: float = lerpf(float(bd["u0"]), float(bd["u1"]), kb)
+				if _is_behind_vista_pillar(ub):
+					mm_fb.set_instance_transform(b_idx, HIDDEN_XF)
+					continue
+				var bpos: Vector3 = _vista_uv_to_world(ub, _bridge_deck_v(ub) - 0.008, -0.10)
+				bpos.y += float(bd["peak_y"]) * 4.0 * kb * (1.0 - kb)
+				var bsc: float = 0.88 + 0.24 * sin(_sim_t * 18.0 + float(bd["phase"]) * 10.0)
+				mm_fb.set_instance_transform(b_idx, Transform3D(Basis.IDENTITY.scaled(Vector3(bsc, bsc, bsc)), bpos))
 
 	# 5. Rising impact spark shower directly off the painted bridge stones
-	for sp in _impact_sparks:
-		var snd: MeshInstance3D = sp["node"] as MeshInstance3D
-		if snd == null or not is_instance_valid(snd):
-			continue
-		if not show_fx or _blast_spark_t > 1.15:
-			snd.visible = false
-			continue
-		var ks: float = _blast_spark_t / 1.15
-		var vel: Vector3 = sp["vel"] as Vector3
-		var spos: Vector3 = _blast_pos + vel * _blast_spark_t + Vector3(0.0, -8.4 * _blast_spark_t * _blast_spark_t, 0.0)
-		snd.visible = true
-		snd.position = spos
-		var sc_s: float = maxf(0.05, 1.0 - ks)
-		snd.scale = Vector3(sc_s, sc_s * 1.4, sc_s)
+	if _impact_sparks_mmi != null and _impact_sparks_mmi.multimesh != null:
+		var sp_vis: bool = show_fx and _blast_spark_t <= 1.15
+		_impact_sparks_mmi.visible = sp_vis
+		if sp_vis:
+			var mm_isp: MultiMesh = _impact_sparks_mmi.multimesh
+			var ks: float = _blast_spark_t / 1.15
+			var sc_s: float = maxf(0.05, 1.0 - ks)
+			var sp_b: Basis = Basis.IDENTITY.scaled(Vector3(sc_s, sc_s * 1.4, sc_s))
+			for sp in _impact_sparks:
+				var vel: Vector3 = sp["vel"] as Vector3
+				var spos: Vector3 = _blast_pos + vel * _blast_spark_t + Vector3(0.0, -8.4 * _blast_spark_t * _blast_spark_t, 0.0)
+				mm_isp.set_instance_transform(int(sp["mm_idx"]), Transform3D(sp_b, spos))
 
 	# 6. Pinpoint steel-on-steel clash glints twinkling right on the painted soldier ranks
-	for gl in _glints:
-		var gnd: MeshInstance3D = gl["node"] as MeshInstance3D
-		if gnd == null or not is_instance_valid(gnd):
-			continue
-		if not show_fx:
-			gnd.visible = false
-			continue
-		var gt: float = fposmod(_sim_t * float(gl["speed"]) + float(gl["phase"]), 1.0)
-		if gt < 0.10:
-			var gk: float = sin((gt / 0.10) * PI)
-			gnd.visible = true
-			var gs: float = (0.45 + 0.90 * gk) * (1.0 + 0.25 * _act_stage_cur)
-			gnd.scale = Vector3(gs, gs, gs)
-		else:
-			gnd.visible = false
+	if _glints_mmi != null and _glints_mmi.multimesh != null:
+		_glints_mmi.visible = show_fx
+		if show_fx:
+			var mm_gl: MultiMesh = _glints_mmi.multimesh
+			for gl in _glints:
+				var gl_idx: int = int(gl["mm_idx"])
+				var gt: float = fposmod(_sim_t * float(gl["speed"]) + float(gl["phase"]), 1.0)
+				if gt < 0.10:
+					var gk: float = sin((gt / 0.10) * PI)
+					var gs: float = (0.45 + 0.90 * gk) * (1.0 + 0.25 * _act_stage_cur)
+					var gb: Basis = (gl["rot_basis"] as Basis).scaled_local(Vector3(gs, gs, gs))
+					mm_gl.set_instance_transform(gl_idx, Transform3D(gb, gl["pos"] as Vector3))
+				else:
+					mm_gl.set_instance_transform(gl_idx, HIDDEN_XF)
 
 	# 7. Glowing embers dripping directly off the painted bridge arches
-	for em in _embers:
-		var end_n: MeshInstance3D = em["node"] as MeshInstance3D
-		if end_n == null or not is_instance_valid(end_n):
-			continue
-		if not show_fx:
-			end_n.visible = false
-			continue
-		var t_e: float = fposmod(_sim_t * float(em["speed"]) + float(em["phase"]), 1.0)
-		var p_base: Vector3 = em["origin"] as Vector3
-		var drift_x: float = sin(_sim_t * 0.9 + float(em["phase"]) * 6.0) * 0.85
-		end_n.visible = true
-		end_n.position = Vector3(p_base.x + drift_x, p_base.y - t_e * float(em["drop_y"]), p_base.z)
+	if _embers_mmi != null and _embers_mmi.multimesh != null:
+		_embers_mmi.visible = show_fx
+		if show_fx:
+			var mm_em: MultiMesh = _embers_mmi.multimesh
+			for em in _embers:
+				var t_e: float = fposmod(_sim_t * float(em["speed"]) + float(em["phase"]), 1.0)
+				var p_base: Vector3 = em["origin"] as Vector3
+				var drift_x: float = sin(_sim_t * 0.9 + float(em["phase"]) * 6.0) * 0.85
+				mm_em.set_instance_transform(int(em["mm_idx"]), Transform3D(Basis.IDENTITY, Vector3(p_base.x + drift_x, p_base.y - t_e * float(em["drop_y"]), p_base.z)))
 
 	# 8. Step Nearly-Operational Colossus reactor core, arc-welding sparks, shoulder vents & actuator sway!
 	_step_colossus_operational_fx(dt, show_fx, player_elev, acoustic_zone)
@@ -419,44 +507,25 @@ func _sync_visibility() -> void:
 		_ribcage_node.visible = false
 	if _titan_node != null and is_instance_valid(_titan_node):
 		_titan_node.visible = false
-	for g in _glow_nodes:
-		var gn: MeshInstance3D = g["node"] as MeshInstance3D
-		if gn != null and is_instance_valid(gn):
-			gn.visible = not _perf_mode
-	if _colossus_core_bloom != null and is_instance_valid(_colossus_core_bloom):
-		_colossus_core_bloom.visible = not _perf_mode
-	if _colossus_hotspot != null and is_instance_valid(_colossus_hotspot):
-		_colossus_hotspot.visible = not _perf_mode
-	for vf in _colossus_visor_flares:
-		var vnd: MeshInstance3D = vf["node"] as MeshInstance3D
-		if vnd != null and is_instance_valid(vnd):
-			vnd.visible = not _perf_mode
-	if _colossus_core_light != null and is_instance_valid(_colossus_core_light):
-		_colossus_core_light.visible = not _perf_mode
+	var show_glow: bool = not _perf_mode
 	var show_fx: bool = (not _perf_mode) and (not _reduced_motion)
-	if _colossus_weld_light != null and is_instance_valid(_colossus_weld_light):
-		_colossus_weld_light.visible = show_fx
-	if not show_fx:
-		for bs in _blade_sparks:
-			var bsn: MeshInstance3D = bs["node"] as MeshInstance3D
-			if bsn != null and is_instance_valid(bsn):
-				bsn.visible = false
-		for wa in _weld_arcs:
-			var wan: MeshInstance3D = wa["node"] as MeshInstance3D
-			if wan != null and is_instance_valid(wan):
-				wan.visible = false
-		for ws in _weld_sparks:
-			var wsn: MeshInstance3D = ws["node"] as MeshInstance3D
-			if wsn != null and is_instance_valid(wsn):
-				wsn.visible = false
-		for vp in _vent_puffs:
-			var vpn: MeshInstance3D = vp["node"] as MeshInstance3D
-			if vpn != null and is_instance_valid(vpn):
-				vpn.visible = false
-		for wm in _waist_mist_puffs:
-			var wmn: MeshInstance3D = wm["node"] as MeshInstance3D
-			if wmn != null and is_instance_valid(wmn):
-				wmn.visible = false
+	if _glow_mmi != null and is_instance_valid(_glow_mmi):
+		_glow_mmi.visible = show_glow
+		if not show_glow:
+			_hide_all_mmi_instances(_glow_mmi)
+		elif not show_fx:
+			_hide_glow_instance(_blast_mm_idx)
+			for wa in _weld_arcs:
+				_hide_glow_instance(int(wa["mm_idx"]))
+	if _smoke_mmi != null and is_instance_valid(_smoke_mmi):
+		_smoke_mmi.visible = show_fx
+		if not show_fx:
+			_hide_all_mmi_instances(_smoke_mmi)
+	for mmi in [_arrows_royal_mmi, _arrows_sev_mmi, _fireballs_mmi, _glints_mmi, _impact_sparks_mmi, _embers_mmi, _blade_sparks_mmi, _weld_sparks_mmi]:
+		if mmi != null and is_instance_valid(mmi):
+			mmi.visible = show_fx
+			if not show_fx:
+				_hide_all_mmi_instances(mmi)
 
 
 # Occlusion mask matching the two massive foreground stone bridge piers in art/pbr3d/foundry_abyss_vista.png!
@@ -487,7 +556,7 @@ func _vista_uv_to_world(u: float, v: float, r_offset: float = 0.0) -> Vector3:
 
 
 func _build_bridge_atmosphere_glows() -> void:
-	if _glow_shader == null:
+	if _glow_mmi == null:
 		return
 	# Compact quads (width <= 14.5m so tangent corners stay strictly in front of r=104.0m banner!)
 	# Placed strictly inside the three open bridge spans (never washing over the dark foreground piers!)
@@ -502,54 +571,28 @@ func _build_bridge_atmosphere_glows() -> void:
 		var sp: Array = specs[idx] as Array
 		var u: float = float(sp[0])
 		var v: float = float(sp[1])
-		var qm := QuadMesh.new()
-		qm.size = Vector2(float(sp[2]), float(sp[3]))
-		var sm := ShaderMaterial.new()
-		sm.shader = _glow_shader
-		sm.set_shader_parameter("glow_color", sp[4] as Color)
-		sm.set_shader_parameter("intensity", float(sp[5]))
-		sm.set_shader_parameter("phase_seed", float(idx) * 2.17)
-		sm.set_shader_parameter("flicker_speed", float(sp[7]))
-
-		var mi := MeshInstance3D.new()
-		mi.name = "VistaSiegeGlow_%d" % idx
-		mi.mesh = qm
-		mi.material_override = sm
+		var sz := Vector2(float(sp[2]), float(sp[3]))
+		var col: Color = sp[4] as Color
+		var base_i: float = float(sp[5])
+		var p_seed: float = float(idx) * 2.17
+		var f_spd: float = float(sp[7])
 		var pos: Vector3 = _vista_uv_to_world(u, v, -0.05)
-		mi.look_at_from_position(pos, Vector3(_arc_cx, pos.y, _arc_cz), Vector3.UP)
-		mi.rotate_object_local(Vector3.UP, PI)
-		mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-		mi.layers = 2
-		mi.extra_cull_margin = 8.0
-		add_child(mi)
+		_set_glow_instance(idx, pos, Vector3(_arc_cx, pos.y, _arc_cz), sz, col, base_i, p_seed, f_spd)
 		_glow_nodes.append({
-			"node": mi,
-			"mat": sm,
-			"base_int": float(sp[5]),
+			"mm_idx": idx,
+			"pos": pos,
+			"size": sz,
+			"color": col,
+			"base_int": base_i,
 			"act_boost": float(sp[6]),
-			"pulse_spd": float(sp[7]),
+			"pulse_spd": f_spd,
+			"phase_seed": p_seed,
 			"phase": float(idx) * 1.9,
 		})
 
-	var bqm := QuadMesh.new()
-	bqm.size = Vector2(15.0, 11.0)
-	_blast_mat = ShaderMaterial.new()
-	_blast_mat.shader = _glow_shader
-	_blast_mat.set_shader_parameter("glow_color", Color(1.0, 0.66, 0.24))
-	_blast_mat.set_shader_parameter("intensity", 0.0)
-	_blast_mat.set_shader_parameter("phase_seed", 9.1)
-	_blast_mat.set_shader_parameter("flicker_speed", 9.5)
-	_blast_node = MeshInstance3D.new()
-	_blast_node.name = "VistaSiegeBlastBloom"
-	_blast_node.mesh = bqm
-	_blast_node.material_override = _blast_mat
-	var bpos: Vector3 = _vista_uv_to_world(0.545, _bridge_deck_v(0.545) - 0.010, -0.12)
-	_blast_node.look_at_from_position(bpos, Vector3(_arc_cx, bpos.y, _arc_cz), Vector3.UP)
-	_blast_node.rotate_object_local(Vector3.UP, PI)
-	_blast_node.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	_blast_node.layers = 2
-	_blast_node.visible = false
-	add_child(_blast_node)
+	_blast_mm_idx = 5
+	_blast_base_pos = _vista_uv_to_world(0.545, _bridge_deck_v(0.545) - 0.010, -0.12)
+	_hide_glow_instance(_blast_mm_idx)
 
 
 func _build_coordinated_arrow_volleys() -> void:
@@ -572,18 +615,19 @@ func _build_coordinated_arrow_volleys() -> void:
 
 	var amesh := BoxMesh.new()
 	amesh.size = Vector3(0.145, 0.145, 2.45)
+	_arrows_royal_mmi = _create_batch_mmi("FoundrySiegeArrowsRoyalMM3D", amesh, royal_mat, ARROW_ROYAL_COUNT)
+	_arrows_sev_mmi = _create_batch_mmi("FoundrySiegeArrowsSeveredMM3D", amesh, sev_mat, ARROW_SEV_COUNT)
+	var royal_idx: int = 0
+	var sev_idx: int = 0
 
 	for i in range(ARROW_POOL_SIZE):
 		var wave_idx: int = i / 8  # 5 distinct volleys of 8 arrows
 		var is_royal: bool = (wave_idx == 0 or wave_idx == 1 or (wave_idx == 4 and (i % 2 == 0)))
-		var mi := MeshInstance3D.new()
-		mi.name = "VistaFireArrow_%d" % i
-		mi.mesh = amesh
-		mi.material_override = royal_mat if is_royal else sev_mat
-		mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-		mi.layers = 2
-		mi.visible = false
-		add_child(mi)
+		var mm_idx: int = royal_idx if is_royal else sev_idx
+		if is_royal:
+			royal_idx += 1
+		else:
+			sev_idx += 1
 
 		var u0: float
 		var u1: float
@@ -620,7 +664,8 @@ func _build_coordinated_arrow_volleys() -> void:
 
 		var wave_phase: float = float(wave_idx) * 0.20 + _rng.randf_range(-0.035, 0.035)
 		_arrows.append({
-			"node": mi,
+			"is_royal": is_royal,
+			"mm_idx": mm_idx,
 			"u0": u0,
 			"u1": u1,
 			"peak_y": pk_y,
@@ -642,6 +687,7 @@ func _build_catapult_fireballs() -> void:
 	var sph := SphereMesh.new()
 	sph.radius = 0.34
 	sph.height = 0.68
+	_fireballs_mmi = _create_batch_mmi("FoundrySiegeFireballsMM3D", sph, bmat, BOULDER_POOL_SIZE)
 
 	var specs: Array = [
 		[0.29, 0.560, 6.2, 0.145, 0.18],
@@ -650,16 +696,8 @@ func _build_catapult_fireballs() -> void:
 	]
 	for i in range(mini(BOULDER_POOL_SIZE, specs.size())):
 		var sp: Array = specs[i] as Array
-		var mi := MeshInstance3D.new()
-		mi.name = "VistaSiegeFireball_%d" % i
-		mi.mesh = sph
-		mi.material_override = bmat
-		mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-		mi.layers = 2
-		mi.visible = false
-		add_child(mi)
 		_boulders.append({
-			"node": mi,
+			"mm_idx": i,
 			"u0": float(sp[0]),
 			"u1": float(sp[1]),
 			"peak_y": float(sp[2]),
@@ -681,6 +719,8 @@ func _build_steel_clash_glints() -> void:
 
 	var gmesh := BoxMesh.new()
 	gmesh.size = Vector3(0.30, 0.30, 0.30)
+	_glints_mmi = _create_batch_mmi("FoundrySiegeClashGlintsMM3D", gmesh, gmat, GLINT_POOL_SIZE)
+	var rot_basis: Basis = Basis.from_euler(Vector3(0.7, 0.7, 0.7))
 
 	# Place steel-clash sparks strictly in open bridge spans right on the torchlit soldier ranks!
 	for i in range(GLINT_POOL_SIZE):
@@ -693,18 +733,10 @@ func _build_steel_clash_glints() -> void:
 		else:
 			u_g = _rng.randf_range(0.455, 0.615)
 		var v_g: float = _bridge_deck_v(u_g) - 0.006 + _rng.randf_range(-0.006, 0.005)
-		var mi := MeshInstance3D.new()
-		mi.name = "VistaClashGlint_%d" % i
-		mi.mesh = gmesh
-		mi.material_override = gmat
-		mi.position = _vista_uv_to_world(u_g, v_g, -0.08)
-		mi.rotation = Vector3(0.7, 0.7, 0.7)
-		mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-		mi.layers = 2
-		mi.visible = false
-		add_child(mi)
 		_glints.append({
-			"node": mi,
+			"mm_idx": i,
+			"pos": _vista_uv_to_world(u_g, v_g, -0.08),
+			"rot_basis": rot_basis,
 			"speed": _rng.randf_range(0.32, 0.68),
 			"phase": _rng.randf(),
 		})
@@ -721,19 +753,12 @@ func _build_impact_sparks() -> void:
 
 	var smesh := BoxMesh.new()
 	smesh.size = Vector3(0.18, 0.30, 0.18)
+	_impact_sparks_mmi = _create_batch_mmi("FoundrySiegeImpactSparksMM3D", smesh, smat, IMPACT_SPARK_POOL)
 	for i in range(IMPACT_SPARK_POOL):
-		var mi := MeshInstance3D.new()
-		mi.name = "VistaImpactSpark_%d" % i
-		mi.mesh = smesh
-		mi.material_override = smat
-		mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-		mi.layers = 2
-		mi.visible = false
-		add_child(mi)
 		var ang: float = (float(i) / float(IMPACT_SPARK_POOL)) * TAU + _rng.randf_range(-0.2, 0.2)
 		var spd: float = _rng.randf_range(2.8, 7.2)
 		_impact_sparks.append({
-			"node": mi,
+			"mm_idx": i,
 			"vel": Vector3(cos(ang) * spd, _rng.randf_range(4.2, 9.2), sin(ang) * spd * 0.20),
 		})
 
@@ -749,21 +774,13 @@ func _build_distant_drifting_embers() -> void:
 
 	var emesh := BoxMesh.new()
 	emesh.size = Vector3(0.16, 0.30, 0.16)
+	_embers_mmi = _create_batch_mmi("FoundrySiegeEmbersMM3D", emesh, em_mat, EMBER_POOL_SIZE)
 
 	for i in range(EMBER_POOL_SIZE):
 		var u_e: float = _rng.randf_range(0.455, 0.615) if (i % 3 != 0) else (_rng.randf_range(0.29, 0.40) if (i % 2 == 0) else _rng.randf_range(0.665, 0.745))
 		var origin: Vector3 = _vista_uv_to_world(u_e, _bridge_deck_v(u_e) + 0.008, -0.06)
-		var mi := MeshInstance3D.new()
-		mi.name = "VistaBridgeEmber_%d" % i
-		mi.mesh = emesh
-		mi.material_override = em_mat
-		mi.position = origin
-		mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-		mi.layers = 2
-		mi.visible = false
-		add_child(mi)
 		_embers.append({
-			"node": mi,
+			"mm_idx": i,
 			"origin": origin,
 			"drop_y": _rng.randf_range(6.5, 11.5),
 			"speed": _rng.randf_range(0.13, 0.24),
@@ -795,6 +812,7 @@ render_mode blend_mix, depth_draw_never, cull_disabled, unshaded, fog_disabled;
 
 uniform sampler2D noise_lut : hint_default_white, filter_linear_mipmap, repeat_enable;
 uniform bool use_noise_lut = false;
+uniform bool use_instance_data = false;
 uniform vec3 smoke_dark : source_color = vec3(0.042, 0.040, 0.046);
 uniform vec3 smoke_ember : source_color = vec3(0.68, 0.18, 0.03);
 uniform float ember_weight : hint_range(0.0, 1.0) = 0.25;
@@ -802,19 +820,31 @@ uniform float opacity : hint_range(0.0, 0.85) = 0.48;
 uniform float phase_seed = 0.0;
 uniform float scroll_speed = 0.16;
 
+varying vec4 v_smoke_col_op;
+varying vec4 v_smoke_params;
+
+void vertex() {
+	v_smoke_col_op = use_instance_data ? COLOR : vec4(smoke_dark, opacity);
+	v_smoke_params = use_instance_data ? INSTANCE_CUSTOM : vec4(ember_weight, phase_seed, scroll_speed, 0.0);
+}
+
 void fragment() {
 	vec2 p = UV * 2.0 - vec2(1.0);
 	float r = length(p);
 	float radial = smoothstep(1.0, 0.20, r);
-	vec2 uv_a = UV * 1.15 + vec2(phase_seed * 0.37, TIME * scroll_speed);
-	vec2 uv_b = UV * 2.10 + vec2(-TIME * scroll_speed * 0.45 + phase_seed * 0.61, TIME * scroll_speed * 1.35);
-	float n1 = use_noise_lut ? texture(noise_lut, uv_a).r : (0.55 + 0.35 * sin(p.x * 3.1 + TIME + phase_seed));
-	float n2 = use_noise_lut ? texture(noise_lut, uv_b).g : (0.55 + 0.35 * cos(p.y * 3.4 - TIME * 1.2 + phase_seed));
+	float e_w = v_smoke_params.x;
+	float p_seed = v_smoke_params.y;
+	float s_spd = v_smoke_params.z;
+	vec3 s_ember = use_instance_data ? ((v_smoke_params.w < 0.5) ? vec3(0.62, 0.17, 0.03) : vec3(0.95, 0.28, 0.04)) : smoke_ember;
+	vec2 uv_a = UV * 1.15 + vec2(p_seed * 0.37, TIME * s_spd);
+	vec2 uv_b = UV * 2.10 + vec2(-TIME * s_spd * 0.45 + p_seed * 0.61, TIME * s_spd * 1.35);
+	float n1 = use_noise_lut ? texture(noise_lut, uv_a).r : (0.55 + 0.35 * sin(p.x * 3.1 + TIME + p_seed));
+	float n2 = use_noise_lut ? texture(noise_lut, uv_b).g : (0.55 + 0.35 * cos(p.y * 3.4 - TIME * 1.2 + p_seed));
 	float billow = smoothstep(0.22, 0.88, n1 * 0.62 + n2 * 0.38);
-	float a = clamp(radial * radial * billow * opacity, 0.0, 0.78);
+	float a = clamp(radial * radial * billow * v_smoke_col_op.a, 0.0, 0.78);
 	// Warm magma/chimney rim glow kisses the lower belly; thick upper core stays brooding charcoal soot!
 	float belly = smoothstep(0.18, 0.92, UV.y) * (1.0 - billow * 0.35);
-	vec3 col = mix(smoke_dark, smoke_ember, clamp(belly * ember_weight, 0.0, 0.68));
+	vec3 col = mix(v_smoke_col_op.rgb, s_ember, clamp(belly * e_w, 0.0, 0.68));
 	ALBEDO = col;
 	ALPHA = a;
 }
@@ -1150,96 +1180,37 @@ func _build_colossus_operational_fx() -> void:
 		weld_defaults.append(Vector3(5.6, 15.6, 0.7))
 		weld_count = 4
 
-	if _glow_shader != null:
-		# 3. Brooding molten-crimson inner furnace glow tucked BEHIND the vertical cast-iron chest bars!
-		var cqm := QuadMesh.new()
-		cqm.size = Vector2(3.6, 4.0)
-		_colossus_core_mat = ShaderMaterial.new()
-		_colossus_core_mat.shader = _glow_shader
-		_colossus_core_mat.set_shader_parameter("glow_color", Color(0.95, 0.20, 0.02))
-		_colossus_core_mat.set_shader_parameter("intensity", 0.30)
-		_colossus_core_mat.set_shader_parameter("phase_seed", 3.7)
-		_colossus_core_mat.set_shader_parameter("flicker_speed", 3.8)
-		_colossus_core_bloom = MeshInstance3D.new()
-		_colossus_core_bloom.name = "ColossusLiveCoreBloom"
-		_colossus_core_bloom.mesh = cqm
-		_colossus_core_bloom.material_override = _colossus_core_mat
-		_orient_quad(_colossus_core_bloom, core_pos)
-		_colossus_core_bloom.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-		_colossus_core_bloom.layers = 2
-		add_child(_colossus_core_bloom)
+	if _glow_mmi != null:
+		# 3. Brooding molten-crimson inner furnace glow tucked BEHIND the vertical cast-iron chest bars (idx 6 & 7)
+		_set_glow_instance(6, core_pos, _kaiju_look_tgt, Vector2(3.6, 4.0), Color(0.95, 0.20, 0.02), 0.38, 3.7, 3.8)
+		_set_glow_instance(7, core_pos + _kaiju_fwd * 0.06, _kaiju_look_tgt, Vector2(1.8, 2.0), Color(1.0, 0.42, 0.05), 0.32, 1.2, 6.2)
 
-		# Inner smoldering forge-gold furnace core tucked behind the iron bars
-		var hqm := QuadMesh.new()
-		hqm.size = Vector2(1.8, 2.0)
-		_colossus_hotspot_mat = ShaderMaterial.new()
-		_colossus_hotspot_mat.shader = _glow_shader
-		_colossus_hotspot_mat.set_shader_parameter("glow_color", Color(1.0, 0.42, 0.05))
-		_colossus_hotspot_mat.set_shader_parameter("intensity", 0.26)
-		_colossus_hotspot_mat.set_shader_parameter("phase_seed", 1.2)
-		_colossus_hotspot_mat.set_shader_parameter("flicker_speed", 6.2)
-		_colossus_hotspot = MeshInstance3D.new()
-		_colossus_hotspot.name = "ColossusCoreHotspot"
-		_colossus_hotspot.mesh = hqm
-		_colossus_hotspot.material_override = _colossus_hotspot_mat
-		_orient_quad(_colossus_hotspot, core_pos + _kaiju_fwd * 0.06)
-		_colossus_hotspot.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-		_colossus_hotspot.layers = 2
-		add_child(_colossus_hotspot)
-
-		# 4. Razor-narrow recessed crimson-ember visor eye glints at FX_EyeL & FX_EyeR
+		# 4. Razor-narrow recessed crimson-ember visor eye glints at FX_EyeL & FX_EyeR (idx 8 & 9)
 		var eye_specs: Array = [
-			["FX_EyeL", "L", eye_l_pos, Vector3(0.46, 17.5, 3.3)],
-			["FX_EyeR", "R", eye_r_pos, Vector3(-0.46, 17.5, 3.3)],
+			["FX_EyeL", eye_l_pos, Vector3(0.46, 17.5, 3.3), 8],
+			["FX_EyeR", eye_r_pos, Vector3(-0.46, 17.5, 3.3), 9],
 		]
 		for ei in range(eye_specs.size()):
 			var esp: Array = eye_specs[ei] as Array
-			var eqm := QuadMesh.new()
-			eqm.size = Vector2(0.72, 0.28)
-			var emat := ShaderMaterial.new()
-			emat.shader = _glow_shader
-			emat.set_shader_parameter("glow_color", Color(1.0, 0.22, 0.03))
-			emat.set_shader_parameter("intensity", 0.32)
-			emat.set_shader_parameter("phase_seed", 1.5 + float(ei) * 1.8)
-			emat.set_shader_parameter("flicker_speed", 4.6)
-			var emi := MeshInstance3D.new()
-			emi.name = "ColossusVisorFlare_%s" % str(esp[1])
-			emi.mesh = eqm
-			emi.material_override = emat
-			_orient_quad(emi, esp[2] as Vector3)
-			emi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-			emi.layers = 2
-			add_child(emi)
+			var e_idx: int = int(esp[3])
+			var p_seed_e: float = 1.5 + float(ei) * 1.8
+			_set_glow_instance(e_idx, esp[1] as Vector3, _kaiju_look_tgt, Vector2(0.72, 0.28), Color(1.0, 0.22, 0.03), 0.32, p_seed_e, 4.6)
 			_colossus_visor_flares.append({
-				"node": emi,
-				"mat": emat,
+				"mm_idx": e_idx,
+				"phase_seed": p_seed_e,
 				"marker": str(esp[0]),
-				"fallback": esp[3] as Vector3,
+				"fallback": esp[2] as Vector3,
 			})
 
-		# 5. Subtle warm amber blacksmith forge-ember glints on the hoisted unfinished pauldron (FX_Weld_0..2, ZERO cyan laser!)
+		# 5. Subtle warm amber blacksmith forge-ember glints on the hoisted unfinished pauldron (FX_Weld_0..3, idx 10..13)
 		for wi in range(weld_count):
 			var w_key: String = "FX_Weld_%d" % wi
 			var w_pos: Vector3 = _marker_local_pos(w_key, weld_defaults[wi]) + _kaiju_fwd * 0.16
-			var wqm := QuadMesh.new()
-			wqm.size = Vector2(1.45, 1.45)
-			var wmat := ShaderMaterial.new()
-			wmat.shader = _glow_shader
-			wmat.set_shader_parameter("glow_color", Color(1.0, 0.56, 0.14))
-			wmat.set_shader_parameter("intensity", 0.0)
-			wmat.set_shader_parameter("phase_seed", 5.2 + float(wi) * 3.1)
-			wmat.set_shader_parameter("flicker_speed", 11.5)
-			var wmi := MeshInstance3D.new()
-			wmi.name = "ColossusWeldArc_%d" % wi
-			wmi.mesh = wqm
-			wmi.material_override = wmat
-			_orient_quad(wmi, w_pos)
-			wmi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-			wmi.layers = 2
-			add_child(wmi)
+			var w_mm_idx: int = 10 + wi
+			_hide_glow_instance(w_mm_idx)
 			_weld_arcs.append({
-				"node": wmi,
-				"mat": wmat,
+				"mm_idx": w_mm_idx,
+				"phase_seed": 5.2 + float(wi) * 3.1,
 				"marker": w_key,
 				"fallback": weld_defaults[wi],
 				"pos": w_pos,
@@ -1247,104 +1218,50 @@ func _build_colossus_operational_fx() -> void:
 				"phase": float(wi) * 0.31,
 			})
 
-	# 6. Billowing dark volcanic ash-smoke rising from dorsal chimney flues (FX_StackL & FX_StackR — charcoal smoke, NOT orange balloons!)
+	# 6-7. Shared MultiMesh for dorsal chimney ash-smoke (idx 0..11) + low caldera heat-smoke (idx 12..19)
 	var smoke_sh: Shader = _get_dark_smoke_shader()
+	var uq_smoke := QuadMesh.new()
+	uq_smoke.size = Vector2(1.0, 1.0)
+	_colossus_smoke_mat = ShaderMaterial.new()
+	_colossus_smoke_mat.shader = smoke_sh
+	_colossus_smoke_mat.set_shader_parameter("use_instance_data", true)
+	if noise_lut != null:
+		_colossus_smoke_mat.set_shader_parameter("noise_lut", noise_lut)
+		_colossus_smoke_mat.set_shader_parameter("use_noise_lut", true)
+	_smoke_mmi = _create_batch_mmi("FoundryColossusSmokeMM3D", uq_smoke, _colossus_smoke_mat, SMOKE_BATCH_COUNT, true, true)
+
 	for vi in range(VENT_PUFF_POOL):
 		var is_left: bool = (vi % 2 == 0)
 		var s_key: String = "FX_StackL" if is_left else "FX_StackR"
 		var s_fb: Vector3 = Vector3(3.2, 19.6, -2.8) if is_left else Vector3(-3.2, 19.6, -2.8)
-		var orig_v: Vector3 = stack_l_pos if is_left else stack_r_pos
-		var vqm := QuadMesh.new()
-		vqm.size = Vector2(3.6, 3.8)
-		var vmat := ShaderMaterial.new()
-		vmat.shader = smoke_sh
-		vmat.set_shader_parameter("smoke_dark", Color(0.082, 0.078, 0.086))
-		vmat.set_shader_parameter("smoke_ember", Color(0.62, 0.17, 0.03))
-		vmat.set_shader_parameter("ember_weight", 0.36)
-		vmat.set_shader_parameter("opacity", 0.0)
-		vmat.set_shader_parameter("phase_seed", float(vi) * 1.73)
-		vmat.set_shader_parameter("scroll_speed", 0.18)
-		if noise_lut != null:
-			vmat.set_shader_parameter("noise_lut", noise_lut)
-			vmat.set_shader_parameter("use_noise_lut", true)
-		var vmi := MeshInstance3D.new()
-		vmi.name = "ColossusVentPlume_%d" % vi
-		vmi.mesh = vqm
-		vmi.material_override = vmat
-		_orient_quad(vmi, orig_v)
-		vmi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-		vmi.layers = 2
-		add_child(vmi)
 		_vent_puffs.append({
-			"node": vmi,
-			"mat": vmat,
+			"mm_idx": vi,
 			"marker": s_key,
 			"fallback": s_fb,
+			"phase_seed": float(vi) * 1.73,
 			"drift_x": _rng.randf_range(2.2, 4.8),
 			"drift_z": _rng.randf_range(-2.6, -0.8),
 			"rise_h": _rng.randf_range(10.5, 14.5),
 			"phase": float(vi) / float(VENT_PUFF_POOL),
 		})
 
-	# 7. Low caldera heat-smoke curling right at the Y = -18.5 lava waterline around his thighs, sword & rock!
 	for mi_i in range(WAIST_MIST_POOL):
-		var mqm := QuadMesh.new()
-		mqm.size = Vector2(7.2, 3.8)
-		var mmat := ShaderMaterial.new()
-		mmat.shader = smoke_sh
-		mmat.set_shader_parameter("smoke_dark", Color(0.092, 0.076, 0.072))
-		mmat.set_shader_parameter("smoke_ember", Color(0.95, 0.28, 0.04))
-		mmat.set_shader_parameter("ember_weight", 0.64)
-		mmat.set_shader_parameter("opacity", 0.0)
-		mmat.set_shader_parameter("phase_seed", 12.4 + float(mi_i) * 2.13)
-		mmat.set_shader_parameter("scroll_speed", 0.12)
-		if noise_lut != null:
-			mmat.set_shader_parameter("noise_lut", noise_lut)
-			mmat.set_shader_parameter("use_noise_lut", true)
-		var mmi := MeshInstance3D.new()
-		mmi.name = "ColossusWaistHeatSmoke_%d" % mi_i
-		mmi.mesh = mqm
-		mmi.material_override = mmat
 		var ang_m: float = (float(mi_i) / float(WAIST_MIST_POOL)) * TAU
 		var rad_m: float = _rng.randf_range(3.8, 12.5)
 		var base_m := Vector3(anchor_pos.x + cos(ang_m) * rad_m, LAVA_SURFACE_Y + _rng.randf_range(0.15, 1.15), anchor_pos.z + sin(ang_m) * rad_m * 0.55 + 2.8)
-		_orient_quad(mmi, base_m)
-		mmi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-		mmi.layers = 2
-		add_child(mmi)
 		_waist_mist_puffs.append({
-			"node": mmi,
-			"mat": mmat,
+			"mm_idx": VENT_PUFF_POOL + mi_i,
 			"origin": base_m,
+			"phase_seed": 12.4 + float(mi_i) * 2.13,
 			"drift_x": _rng.randf_range(-1.8, 2.6),
 			"rise_h": _rng.randf_range(2.4, 4.4),
 			"speed": _rng.randf_range(0.18, 0.30),
 			"phase": float(mi_i) / float(WAIST_MIST_POOL),
 		})
 
-	# 8. 2 Layer-2-ONLY Unshadowed Dark-Fantasy OmniLight3Ds (nestled tightly in chest furnace & suspended pauldron!)
-	_colossus_core_light = OmniLight3D.new()
-	_colossus_core_light.name = "ColossusArcaneOmni"
-	_colossus_core_light.position = core_pos + _kaiju_fwd * 1.4
-	_colossus_core_light.light_color = Color(1.0, 0.26, 0.03)
-	_colossus_core_light.light_energy = 2.8
-	_colossus_core_light.omni_range = 18.0
-	_colossus_core_light.omni_attenuation = 1.65
-	_colossus_core_light.shadow_enabled = false
-	_colossus_core_light.light_cull_mask = 2
-	add_child(_colossus_core_light)
-
-	var weld_light_pos: Vector3 = (_weld_arcs[1]["pos"] as Vector3) if _weld_arcs.size() >= 2 else (_marker_local_pos("FX_Weld_0", weld_defaults[0]))
-	_colossus_weld_light = OmniLight3D.new()
-	_colossus_weld_light.name = "ColossusWeldOmni"
-	_colossus_weld_light.position = weld_light_pos + _kaiju_fwd * 1.8
-	_colossus_weld_light.light_color = Color(1.0, 0.52, 0.14)
-	_colossus_weld_light.light_energy = 0.0
-	_colossus_weld_light.omni_range = 14.0
-	_colossus_weld_light.omni_attenuation = 1.55
-	_colossus_weld_light.shadow_enabled = false
-	_colossus_weld_light.light_cull_mask = 2
-	add_child(_colossus_weld_light)
+	# 8. Both Layer-2 Colossus OmniLight3Ds retired to preserve world_OmniLight3D <= 10 budget!
+	_colossus_core_light = null
+	_colossus_weld_light = null
 
 	# 9. 6 Subtle Volcanic Lava Cinders curling off the lava-dipped sword tip (FX_BladeTip — ZERO neon magic!)
 	_blade_spark_mat = StandardMaterial3D.new()
@@ -1356,17 +1273,10 @@ func _build_colossus_operational_fx() -> void:
 	_blade_spark_mat.disable_fog = true
 	var bsp_mesh := BoxMesh.new()
 	bsp_mesh.size = Vector3(0.11, 0.24, 0.11)
+	_blade_sparks_mmi = _create_batch_mmi("FoundryColossusBladeSparksMM3D", bsp_mesh, _blade_spark_mat, BLADE_SPARK_POOL)
 	for bsi in range(BLADE_SPARK_POOL):
-		var bsmi := MeshInstance3D.new()
-		bsmi.name = "ColossusBladeSpark_%d" % bsi
-		bsmi.mesh = bsp_mesh
-		bsmi.material_override = _blade_spark_mat
-		bsmi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-		bsmi.layers = 2
-		bsmi.visible = false
-		add_child(bsmi)
 		_blade_sparks.append({
-			"node": bsmi,
+			"mm_idx": bsi,
 			"lerp_t": _rng.randf_range(0.55, 1.05),
 			"rise_h": _rng.randf_range(2.6, 4.8),
 			"sway": _rng.randf_range(0.35, 0.90),
@@ -1384,18 +1294,11 @@ func _build_colossus_operational_fx() -> void:
 	wsp_mat.disable_fog = true
 	var wsp_mesh := BoxMesh.new()
 	wsp_mesh.size = Vector3(0.10, 0.28, 0.10)
+	_weld_sparks_mmi = _create_batch_mmi("FoundryColossusWeldSparksMM3D", wsp_mesh, wsp_mat, WELD_SPARK_POOL)
 	for si in range(WELD_SPARK_POOL):
-		var smi := MeshInstance3D.new()
-		smi.name = "ColossusWeldSpark_%d" % si
-		smi.mesh = wsp_mesh
-		smi.material_override = wsp_mat
-		smi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-		smi.layers = 2
-		smi.visible = false
-		add_child(smi)
 		var arc_idx: int = si % maxi(1, _weld_arcs.size())
 		_weld_sparks.append({
-			"node": smi,
+			"mm_idx": si,
 			"arc_idx": arc_idx,
 			"vx": _rng.randf_range(-1.3, 1.6),
 			"vz": _rng.randf_range(-0.4, 1.2),
@@ -1442,156 +1345,105 @@ func _step_colossus_operational_fx(dt: float, show_fx: bool, player_elev: int, a
 		if _kaiju_gyro_inner != null and is_instance_valid(_kaiju_gyro_inner):
 			_kaiju_gyro_inner.basis = Basis(_kaiju_gyro_inner_axis, _gyro_inner_ang) * _kaiju_gyro_inner_base_basis
 
-	# 3. Track recessed molten-crimson furnace glow BEHIND the vertical iron bars + tightly nestled chest OmniLight
+	# 3. Track recessed molten-crimson furnace glow BEHIND the vertical iron bars + visor eyes + weld glints
 	var core_pos: Vector3 = _marker_local_pos("FX_Core", Vector3(0.0, 11.45, 1.55)) + _kaiju_fwd * 0.25
-	if _colossus_core_bloom != null and is_instance_valid(_colossus_core_bloom):
-		_colossus_core_bloom.visible = not _perf_mode
-		if _colossus_core_bloom.visible:
-			_orient_quad(_colossus_core_bloom, core_pos)
+	if _glow_mmi != null and _glow_mmi.multimesh != null:
+		if not _perf_mode:
 			var cs: float = lerpf(0.92, 1.12, charge)
-			_colossus_core_bloom.scale = Vector3(cs, cs, 1.0)
-	if _colossus_core_mat != null:
-		_colossus_core_mat.set_shader_parameter("glow_color", furnace_col)
-		_colossus_core_mat.set_shader_parameter("intensity", lerpf(0.24, 0.44, eff_charge))
-
-	if _colossus_hotspot != null and is_instance_valid(_colossus_hotspot):
-		_colossus_hotspot.visible = not _perf_mode
-		if _colossus_hotspot.visible:
-			_orient_quad(_colossus_hotspot, core_pos + _kaiju_fwd * 0.06)
+			_set_glow_instance(6, core_pos, _kaiju_look_tgt, Vector2(3.6 * cs, 4.0 * cs), furnace_col, lerpf(0.32, 0.54, eff_charge), 3.7, 3.8)
 			var hs: float = lerpf(0.88, 1.10, charge)
-			_colossus_hotspot.scale = Vector3(hs, hs, 1.0)
-	if _colossus_hotspot_mat != null:
-		var hot_col: Color = furnace_col.lerp(Color(1.0, 0.44, 0.06), 0.35 + 0.25 * charge)
-		_colossus_hotspot_mat.set_shader_parameter("glow_color", hot_col)
-		_colossus_hotspot_mat.set_shader_parameter("intensity", lerpf(0.20, 0.36, charge))
-
-	if _colossus_core_light != null and is_instance_valid(_colossus_core_light):
-		_colossus_core_light.visible = not _perf_mode
-		_colossus_core_light.position = core_pos + _kaiju_fwd * 1.4
-		_colossus_core_light.light_color = Color(1.0, 0.26, 0.03).lerp(Color(1.0, 0.38, 0.06), charge)
-		_colossus_core_light.light_energy = lerpf(2.2, 4.2, eff_charge)
+			var hot_col: Color = furnace_col.lerp(Color(1.0, 0.44, 0.06), 0.35 + 0.25 * charge)
+			_set_glow_instance(7, core_pos + _kaiju_fwd * 0.06, _kaiju_look_tgt, Vector2(1.8 * hs, 2.0 * hs), hot_col, lerpf(0.26, 0.44, charge), 1.2, 6.2)
+		else:
+			_hide_glow_instance(6)
+			_hide_glow_instance(7)
 
 	# 4. Track razor-narrow crimson-ember visor eye glints on FX_EyeL & FX_EyeR
 	var eye_col: Color = Color(1.0, 0.18, 0.02).lerp(Color(1.0, 0.36, 0.06), charge)
 	for vf in _colossus_visor_flares:
-		var vmat: ShaderMaterial = vf["mat"] as ShaderMaterial
-		var vnd: MeshInstance3D = vf["node"] as MeshInstance3D
-		if vnd != null and is_instance_valid(vnd):
-			vnd.visible = not _perf_mode
-			if vnd.visible:
-				var epos: Vector3 = _marker_local_pos(str(vf["marker"]), vf["fallback"] as Vector3) + _kaiju_fwd * 0.18
-				_orient_quad(vnd, epos)
-		if vmat != null:
-			vmat.set_shader_parameter("glow_color", eye_col)
-			vmat.set_shader_parameter("intensity", lerpf(0.24, 0.48, charge))
+		var vf_idx: int = int(vf["mm_idx"])
+		if not _perf_mode:
+			var epos: Vector3 = _marker_local_pos(str(vf["marker"]), vf["fallback"] as Vector3) + _kaiju_fwd * 0.18
+			_set_glow_instance(vf_idx, epos, _kaiju_look_tgt, Vector2(0.72, 0.28), eye_col, lerpf(0.24, 0.48, charge), float(vf["phase_seed"]), 4.6)
+		else:
+			_hide_glow_instance(vf_idx)
 
 	# 5. Subtle volcanic cinders drifting up off the lava-dipped sword tip (FX_BladeTip)
-	var blade_mid_p: Vector3 = _marker_local_pos("FX_BladeMid", Vector3(-11.2, 4.9, 6.4))
-	var blade_tip_p: Vector3 = _marker_local_pos("FX_BladeTip", Vector3(-13.8, 0.0, 8.5))
-	for bs in _blade_sparks:
-		var bsnd: MeshInstance3D = bs["node"] as MeshInstance3D
-		if bsnd == null or not is_instance_valid(bsnd):
-			continue
-		if not show_fx:
-			bsnd.visible = false
-			continue
-		var bt: float = fposmod(_sim_t * float(bs["speed"]) + float(bs["phase"]), 1.0)
-		var base_b: Vector3 = blade_mid_p.lerp(blade_tip_p, float(bs["lerp_t"]))
-		var sw: float = float(bs["sway"])
-		var ph: float = float(bs["phase"]) * TAU
-		var rise: float = bt * float(bs["rise_h"])
-		bsnd.visible = true
-		bsnd.position = base_b + Vector3(sin(_sim_t * 1.8 + ph) * sw, rise, cos(_sim_t * 1.5 + ph) * sw * 0.6)
-		var bsc: float = sin(bt * PI) * 0.90
-		bsnd.scale = Vector3(bsc, bsc * 1.3, bsc)
+	if _blade_sparks_mmi != null and _blade_sparks_mmi.multimesh != null:
+		_blade_sparks_mmi.visible = show_fx
+		if show_fx:
+			var mm_bs: MultiMesh = _blade_sparks_mmi.multimesh
+			var blade_mid_p: Vector3 = _marker_local_pos("FX_BladeMid", Vector3(-11.2, 4.9, 6.4))
+			var blade_tip_p: Vector3 = _marker_local_pos("FX_BladeTip", Vector3(-13.8, 0.0, 8.5))
+			for bs in _blade_sparks:
+				var bt: float = fposmod(_sim_t * float(bs["speed"]) + float(bs["phase"]), 1.0)
+				var base_b: Vector3 = blade_mid_p.lerp(blade_tip_p, float(bs["lerp_t"]))
+				var sw: float = float(bs["sway"])
+				var ph: float = float(bs["phase"]) * TAU
+				var rise: float = bt * float(bs["rise_h"])
+				var bpos: Vector3 = base_b + Vector3(sin(_sim_t * 1.8 + ph) * sw, rise, cos(_sim_t * 1.5 + ph) * sw * 0.6)
+				var bsc: float = sin(bt * PI) * 0.90
+				mm_bs.set_instance_transform(int(bs["mm_idx"]), Transform3D(Basis.IDENTITY.scaled(Vector3(bsc, bsc * 1.3, bsc)), bpos))
 
-	# 6. Warm amber blacksmith forge-sparks & hot-iron glow on the suspended unfinished pauldron (FX_Weld_0..2)
+	# 6. Warm amber blacksmith forge-sparks & hot-iron glow on the suspended unfinished pauldron (FX_Weld_0..3)
 	var arc_active: Array[bool] = []
-	var weld_light_e: float = 0.0
-	var weld_light_pos: Vector3 = Vector3.ZERO
-	var has_weld_light_pos: bool = false
 	for wi in range(_weld_arcs.size()):
 		var wa: Dictionary = _weld_arcs[wi]
-		var wnd: MeshInstance3D = wa["node"] as MeshInstance3D
-		var wmat: ShaderMaterial = wa["mat"] as ShaderMaterial
+		var w_mm_idx: int = int(wa["mm_idx"])
 		var wpos: Vector3 = _marker_local_pos(str(wa["marker"]), wa["fallback"] as Vector3) + _kaiju_fwd * 0.16
 		wa["pos"] = wpos
 		var wt: float = fposmod(_sim_t * float(wa["speed"]) + float(wa["phase"]), 1.0)
 		var is_on: bool = show_fx and wt < 0.48
 		arc_active.append(is_on)
-		if wnd != null and is_instance_valid(wnd):
-			wnd.visible = is_on
-			if is_on:
-				_orient_quad(wnd, wpos)
-		if is_on and wmat != null:
+		if is_on:
 			var pulse_w: float = 0.55 + 0.45 * absf(sin(_sim_t * 14.0 + float(wa["phase"]) * 12.0))
-			wmat.set_shader_parameter("intensity", 0.48 * pulse_w)
-			var cand_e: float = 2.8 * pulse_w
-			if cand_e > weld_light_e:
-				weld_light_e = cand_e
-				weld_light_pos = wpos + _kaiju_fwd * 1.8
-				has_weld_light_pos = true
-
-	if _colossus_weld_light != null and is_instance_valid(_colossus_weld_light):
-		_colossus_weld_light.visible = show_fx and weld_light_e > 0.1
-		_colossus_weld_light.light_energy = weld_light_e
-		if has_weld_light_pos:
-			_colossus_weld_light.position = weld_light_pos
+			_set_glow_instance(w_mm_idx, wpos, _kaiju_look_tgt, Vector2(1.45, 1.45), Color(1.0, 0.56, 0.14), 0.56 * pulse_w, float(wa["phase_seed"]), 11.5)
+		else:
+			_hide_glow_instance(w_mm_idx)
 
 	# 7. 20 Warm golden-amber blacksmith sparks trickling down off the hoisted pauldron into the lava
-	for ws in _weld_sparks:
-		var snd: MeshInstance3D = ws["node"] as MeshInstance3D
-		if snd == null or not is_instance_valid(snd):
-			continue
-		var a_i: int = int(ws["arc_idx"])
-		var on_a: bool = a_i >= 0 and a_i < arc_active.size() and arc_active[a_i]
-		if not on_a:
-			snd.visible = false
-			continue
-		var st_k: float = fposmod(_sim_t * float(ws["speed"]) + float(ws["phase"]), 1.0)
-		var orig: Vector3 = (_weld_arcs[a_i]["pos"] as Vector3)
-		snd.visible = true
-		snd.position = orig + Vector3(float(ws["vx"]) * st_k, -8.5 * st_k * st_k + 0.25 * st_k, float(ws["vz"]) * st_k)
+	if _weld_sparks_mmi != null and _weld_sparks_mmi.multimesh != null:
+		_weld_sparks_mmi.visible = show_fx
+		if show_fx:
+			var mm_ws: MultiMesh = _weld_sparks_mmi.multimesh
+			for ws in _weld_sparks:
+				var w_idx: int = int(ws["mm_idx"])
+				var a_i: int = int(ws["arc_idx"])
+				var on_a: bool = a_i >= 0 and a_i < arc_active.size() and arc_active[a_i]
+				if not on_a:
+					mm_ws.set_instance_transform(w_idx, HIDDEN_XF)
+					continue
+				var st_k: float = fposmod(_sim_t * float(ws["speed"]) + float(ws["phase"]), 1.0)
+				var orig: Vector3 = (_weld_arcs[a_i]["pos"] as Vector3)
+				var w_sp_pos: Vector3 = orig + Vector3(float(ws["vx"]) * st_k, -8.5 * st_k * st_k + 0.25 * st_k, float(ws["vz"]) * st_k)
+				mm_ws.set_instance_transform(w_idx, Transform3D(Basis.IDENTITY, w_sp_pos))
 
-	# 8. Billowing dark volcanic ash-smoke rising continuously from dorsal chimney flues (FX_StackL & FX_StackR)
-	for vp in _vent_puffs:
-		var pnd: MeshInstance3D = vp["node"] as MeshInstance3D
-		var pmat: ShaderMaterial = vp["mat"] as ShaderMaterial
-		if pnd == null or not is_instance_valid(pnd):
-			continue
-		if not show_fx:
-			pnd.visible = false
-			continue
-		var pt: float = fposmod(_sim_t * 0.28 + float(vp["phase"]), 1.0)
-		var orig_p: Vector3 = _marker_local_pos(str(vp["marker"]), vp["fallback"] as Vector3)
-		var pos_p: Vector3 = orig_p + Vector3(float(vp["drift_x"]) * pt, pt * float(vp["rise_h"]), float(vp["drift_z"]) * pt)
-		pnd.visible = true
-		_orient_quad(pnd, pos_p)
-		var psc: float = lerpf(0.62, 2.35, pt)
-		pnd.scale = Vector3(psc, psc, 1.0)
-		if pmat != null:
-			var fade: float = sin(pt * PI) * lerpf(0.56, 0.76, charge)
-			pmat.set_shader_parameter("opacity", fade)
-			pmat.set_shader_parameter("ember_weight", lerpf(0.36, 0.04, clampf(pt * 1.6, 0.0, 1.0)))
+	# 8-9. Shared MultiMesh for dorsal chimney ash-smoke + low caldera heat-smoke
+	if _smoke_mmi != null and _smoke_mmi.multimesh != null:
+		_smoke_mmi.visible = show_fx
+		if show_fx:
+			var mm_smk: MultiMesh = _smoke_mmi.multimesh
+			for vp in _vent_puffs:
+				var v_idx: int = int(vp["mm_idx"])
+				var pt: float = fposmod(_sim_t * 0.28 + float(vp["phase"]), 1.0)
+				var orig_p: Vector3 = _marker_local_pos(str(vp["marker"]), vp["fallback"] as Vector3)
+				var pos_p: Vector3 = orig_p + Vector3(float(vp["drift_x"]) * pt, pt * float(vp["rise_h"]), float(vp["drift_z"]) * pt)
+				var psc: float = lerpf(0.62, 2.35, pt)
+				var fade: float = sin(pt * PI) * lerpf(0.56, 0.76, charge)
+				var ew: float = lerpf(0.36, 0.04, clampf(pt * 1.6, 0.0, 1.0))
+				mm_smk.set_instance_transform(v_idx, _make_oriented_quad_xf(pos_p, _kaiju_look_tgt, Vector2(3.6 * psc, 3.8 * psc)))
+				mm_smk.set_instance_color(v_idx, Color(0.082, 0.078, 0.086, fade))
+				mm_smk.set_instance_custom_data(v_idx, Color(ew, float(vp["phase_seed"]), 0.18, 0.0))
 
-	# 9. Low curling caldera heat-smoke hugging his lava-submerged waist & basalt ledge at Y = -18.5
-	for wm in _waist_mist_puffs:
-		var wnd_m: MeshInstance3D = wm["node"] as MeshInstance3D
-		var wmat_m: ShaderMaterial = wm["mat"] as ShaderMaterial
-		if wnd_m == null or not is_instance_valid(wnd_m):
-			continue
-		if not show_fx:
-			wnd_m.visible = false
-			continue
-		var mt: float = fposmod(_sim_t * float(wm["speed"]) + float(wm["phase"]), 1.0)
-		var orig_m: Vector3 = wm["origin"] as Vector3
-		var pos_m: Vector3 = orig_m + Vector3(float(wm["drift_x"]) * mt, mt * float(wm["rise_h"]), 0.0)
-		wnd_m.visible = true
-		_orient_quad(wnd_m, pos_m)
-		var msc: float = lerpf(0.85, 1.65, mt)
-		wnd_m.scale = Vector3(msc, msc * 0.80, 1.0)
-		if wmat_m != null:
-			wmat_m.set_shader_parameter("opacity", sin(mt * PI) * 0.44)
+			for wm in _waist_mist_puffs:
+				var m_idx: int = int(wm["mm_idx"])
+				var mt: float = fposmod(_sim_t * float(wm["speed"]) + float(wm["phase"]), 1.0)
+				var orig_m: Vector3 = wm["origin"] as Vector3
+				var pos_m: Vector3 = orig_m + Vector3(float(wm["drift_x"]) * mt, mt * float(wm["rise_h"]), 0.0)
+				var msc: float = lerpf(0.85, 1.65, mt)
+				mm_smk.set_instance_transform(m_idx, _make_oriented_quad_xf(pos_m, _kaiju_look_tgt, Vector2(7.2 * msc, 3.8 * msc * 0.80)))
+				mm_smk.set_instance_color(m_idx, Color(0.092, 0.076, 0.072, sin(mt * PI) * 0.44))
+				mm_smk.set_instance_custom_data(m_idx, Color(0.64, float(wm["phase_seed"]), 0.12, 1.0))
 
 	# 10. Ominous low mechanical furnace-bellows thrum on crest
 	_colossus_sfx_cd -= dt
@@ -1606,12 +1458,9 @@ func _setup_distant_battle_bed() -> void:
 	if _m == null or not is_instance_valid(_m):
 		return
 	var sfx: Variant = _m.get("sfx")
-	if sfx == null or not is_instance_valid(sfx):
+	if sfx == null or not is_instance_valid(sfx) or not sfx.has_method("get_stream"):
 		return
-	var streams_v: Variant = sfx.get("_streams")
-	if not (streams_v is Dictionary):
-		return
-	var bed_stream: Variant = (streams_v as Dictionary).get("siege_battle_bed")
+	var bed_stream: Variant = sfx.call("get_stream", "siege_battle_bed")
 	if not (bed_stream is AudioStream):
 		return
 	_bed_player = AudioStreamPlayer.new()
@@ -1643,10 +1492,8 @@ func _step_distant_battle_bed(dt: float, player_elev: int, acoustic_zone: String
 func _trigger_siege_impact_at(u: float, v: float, is_act_transition: bool) -> void:
 	_blast_intensity = 1.55 if is_act_transition else _rng.randf_range(0.95, 1.35)
 	_blast_pos = _vista_uv_to_world(u, v, -0.14)
+	_blast_base_pos = _blast_pos
 	_blast_spark_t = 0.0
-	if _blast_node != null and is_instance_valid(_blast_node):
-		_blast_node.look_at_from_position(_blast_pos, Vector3(_arc_cx, _blast_pos.y, _arc_cz), Vector3.UP)
-		_blast_node.rotate_object_local(Vector3.UP, PI)
 	if _can_play_siege_sfx():
 		var sfx: Variant = _m.get("sfx")
 		var atten: float = _elevation_db_atten(_get_player_elev(), "")

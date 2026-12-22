@@ -462,6 +462,7 @@ var _sched: Array[Dictionary] = []
 # Asset caches & shuffle bags
 var _cues: Dictionary = {}
 var _streams: Dictionary = {}
+var _aux_synth_streams: Dictionary = {}
 var _loop_streams: Dictionary = {}
 var _stinger_streams: Dictionary = {}
 var _biome_bed_cache: Dictionary = {}
@@ -1138,6 +1139,20 @@ func _reg_sfx(key: String, fallback: Callable = Callable()) -> void:
 	if w != null:
 		_streams[key] = w
 
+func _reg_aux_synth(key: String, gen: Callable) -> void:
+	if _aux_synth_streams.has(key) or not gen.is_valid():
+		return
+	var w := gen.call() as AudioStreamWAV
+	if w != null:
+		_aux_synth_streams[key] = w
+
+func _resolve_stream(key: String) -> AudioStream:
+	if _streams.has(key):
+		return _streams[key] as AudioStream
+	if _aux_synth_streams.has(key):
+		return _aux_synth_streams[key] as AudioStream
+	return null
+
 func _reg_opt_seq(prefix: String, count: int, start_idx: int = 0) -> void:
 	for i in range(start_idx, start_idx + count):
 		_reg_sfx("%s_%d" % [prefix, i])
@@ -1223,13 +1238,13 @@ func _build_streams() -> void:
 	_reg_sfx("cask_shatter_0", Callable(AudioSynth, "gen_flask_shatter"))
 	_reg_sfx("cask_shatter_1", Callable(AudioSynth, "gen_flask_shatter"))
 	_reg_sfx("brute_horn", func(): return AudioSynth.gen_hurt_thud(0.28, 0.44, 1307))
-	_reg_sfx("siege_horn_distant", Callable(AudioSynth, "gen_siege_horn_distant"))
-	_reg_sfx("siege_clash_distant", Callable(AudioSynth, "gen_siege_clash_distant"))
-	_reg_sfx("siege_trebuchet_thud", Callable(AudioSynth, "gen_siege_trebuchet_thud"))
-	_reg_sfx("siege_arrow_volley", Callable(AudioSynth, "gen_siege_arrow_volley"))
-	_reg_sfx("siege_battle_bed", Callable(AudioSynth, "gen_siege_battle_bed"))
-	_reg_sfx("colossus_core_pulse", Callable(AudioSynth, "gen_colossus_core_pulse"))
-	_reg_sfx("deep_shaft_scrape", Callable(AudioSynth, "gen_deep_shaft_scrape"))
+	_reg_aux_synth("siege_horn_distant", Callable(AudioSynth, "gen_siege_horn_distant"))
+	_reg_aux_synth("siege_clash_distant", Callable(AudioSynth, "gen_siege_clash_distant"))
+	_reg_aux_synth("siege_trebuchet_thud", Callable(AudioSynth, "gen_siege_trebuchet_thud"))
+	_reg_aux_synth("siege_arrow_volley", Callable(AudioSynth, "gen_siege_arrow_volley"))
+	_reg_aux_synth("siege_battle_bed", Callable(AudioSynth, "gen_siege_battle_bed"))
+	_reg_aux_synth("colossus_core_pulse", Callable(AudioSynth, "gen_colossus_core_pulse"))
+	_reg_aux_synth("deep_shaft_scrape", Callable(AudioSynth, "gen_deep_shaft_scrape"))
 
 	_reg_sfx("stasis_lock", Callable(AudioSynth, "gen_stasis_lock"))
 	_reg_sfx("stasis_tick", Callable(AudioSynth, "gen_stasis_tick"))
@@ -3543,7 +3558,8 @@ func play(sfx_name: String, vol_db: float = -6.5, pitch_mult: float = 1.0, force
 		return false
 	var rv: Dictionary = _resolve_variant(sfx_name)
 	var actual_name: String = str(rv["key"])
-	if not _streams.has(actual_name):
+	var st_play: AudioStream = _resolve_stream(actual_name)
+	if st_play == null:
 		return false
 	var now_ms: int = Time.get_ticks_msec()
 	if force:
@@ -3556,7 +3572,7 @@ func play(sfx_name: String, vol_db: float = -6.5, pitch_mult: float = 1.0, force
 	var jitter_db: float = randf_range(-0.6, 0.5) if not sfx_name.begins_with("ui_") else 0.0
 	var final_db: float = clampf(minf(vol_db + jitter_db, max_db), -38.0, max_db)
 	var final_pitch: float = _compute_pitch(sfx_name, float(rv["lo"]), float(rv["hi"]), pitch_mult, bool(rv["focus_exempt"]))
-	var ok: bool = _play_stream_non_spatial(_streams[actual_name] as AudioStream, sfx_name, final_db, final_pitch, prio, _safe_bus(base_bus), true)
+	var ok: bool = _play_stream_non_spatial(st_play, sfx_name, final_db, final_pitch, prio, _safe_bus(base_bus), true)
 	if ok:
 		last_played_key = sfx_name
 		_trigger_bus_pulses(base_bus, sfx_name, 0.65)
@@ -3573,10 +3589,11 @@ func _play_spatial_direct(
 	bus_name: StringName = &"World_SFX",
 	cue_id: String = ""
 ) -> bool:
-	if _players_2d.is_empty() or not _streams.has(actual_name):
+	var st_dir: AudioStream = _resolve_stream(actual_name)
+	if _players_2d.is_empty() or st_dir == null:
 		return false
 	var logical: String = actual_name if cue_id.is_empty() else cue_id
-	return _play_stream_spatial(_streams[actual_name] as AudioStream, logical, world_pos, final_db, final_pitch, priority, bus_name, is_machinery, true)
+	return _play_stream_spatial(st_dir, logical, world_pos, final_db, final_pitch, priority, bus_name, is_machinery, true)
 
 func play_at(sfx_name: String, world_pos: Vector2, vol_db: float = -6.5, pitch_mult: float = 1.0, force: bool = false, opts: Dictionary = {}) -> bool:
 	if not enabled or _players_2d.is_empty():
@@ -3586,7 +3603,8 @@ func play_at(sfx_name: String, world_pos: Vector2, vol_db: float = -6.5, pitch_m
 			return false
 	var rv: Dictionary = _resolve_variant(sfx_name)
 	var actual_name: String = str(rv["key"])
-	if not _streams.has(actual_name):
+	var st_at: AudioStream = _resolve_stream(actual_name)
+	if st_at == null:
 		return false
 	var now_ms: int = Time.get_ticks_msec()
 	if force:
@@ -3602,7 +3620,7 @@ func play_at(sfx_name: String, world_pos: Vector2, vol_db: float = -6.5, pitch_m
 	# Unified spatialization: AudioStreamPlayer2D handles distance rolloff (no manual -8*d^2!)
 	var final_db: float = clampf(minf(vol_db + jitter_db, max_db), -38.0, max_db)
 	var final_pitch: float = _compute_pitch(sfx_name, float(rv["lo"]), float(rv["hi"]), pitch_mult * _elev_pitch_mult(elev_delta), bool(rv["focus_exempt"]))
-	var ok: bool = _play_stream_spatial(_streams[actual_name] as AudioStream, sfx_name, world_pos, final_db, final_pitch, prio, routed_bus, base_bus == &"Machinery", true)
+	var ok: bool = _play_stream_spatial(st_at, sfx_name, world_pos, final_db, final_pitch, prio, routed_bus, base_bus == &"Machinery", true)
 	if ok:
 		last_played_key = sfx_name
 		_trigger_bus_pulses(base_bus, sfx_name, 0.65)
@@ -3768,7 +3786,7 @@ func play_steam(tile_count: int, world_pos: Vector2 = Vector2.ZERO) -> bool:
 # Inspection & Telemetry Helpers
 # ------------------------------------------------------------------
 func has_stream(sfx_name: String) -> bool:
-	if _streams.has(sfx_name) or _streams.has(sfx_name + "_0"):
+	if _streams.has(sfx_name) or _streams.has(sfx_name + "_0") or _aux_synth_streams.has(sfx_name):
 		return true
 	if sfx_name == "steam":
 		return _streams.has("steam_s")
@@ -3783,7 +3801,7 @@ func has_stream(sfx_name: String) -> bool:
 	return false
 
 func get_stream(sfx_name: String) -> AudioStreamWAV:
-	return _streams.get(sfx_name, null) as AudioStreamWAV
+	return _streams.get(sfx_name, _aux_synth_streams.get(sfx_name, null)) as AudioStreamWAV
 
 func get_all_stream_keys() -> Array:
 	return _streams.keys()

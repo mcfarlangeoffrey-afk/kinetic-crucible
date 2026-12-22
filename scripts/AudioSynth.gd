@@ -1808,12 +1808,18 @@ static func gen_siege_battle_bed() -> AudioStreamWAV:
 
 	var buf := PackedByteArray()
 	buf.resize(n * 2)
+	var edge_fade: int = mini(64, n / 4)
 	for i in range(n):
 		var sig: float = raw[i]
 		if i < xfade:
 			var ang: float = (float(i) / float(xfade)) * PI * 0.5
 			sig = raw[n + i] * cos(ang) + raw[i] * sin(ang)
-		_push_sample(buf, i, clampf(sig * 0.65, -0.58, 0.58))
+		var env_edge: float = 1.0
+		if i < edge_fade:
+			env_edge = 0.5 - 0.5 * cos(PI * float(i) / float(edge_fade))
+		elif i >= n - edge_fade:
+			env_edge = 0.5 - 0.5 * cos(PI * float(n - 1 - i) / float(edge_fade))
+		_push_sample(buf, i, clampf(sig * 0.65 * env_edge, -0.58, 0.58))
 	var wav: AudioStreamWAV = _make_wav(buf, AMBIENCE_RATE)
 	wav.loop_mode = AudioStreamWAV.LOOP_FORWARD
 	wav.loop_begin = 0

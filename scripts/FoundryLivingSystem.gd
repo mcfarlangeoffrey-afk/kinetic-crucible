@@ -293,6 +293,10 @@ func is_active_foundry() -> bool:
 	return _is_active or _host_is_foundry_chapter()
 
 
+func has_managed_bridge_tile(tile: Vector2i) -> bool:
+	return is_active_foundry() and _bridge_tile_to_idx.has(tile)
+
+
 func _compute_foundry_active() -> bool:
 	if m == null or not is_instance_valid(m):
 		return false
