@@ -472,7 +472,9 @@ func set_surface(p: Vector2i, kind: String) -> void:
 		sn_fov.modulate = Color.WHITE if m.visible_tiles.has(p) else Color(0.28, 0.32, 0.44, 1.0)
 	if m.has_method("is_tile_hot_casting_bed") and m.is_tile_hot_casting_bed(p):
 		if kind == "WET":
-			m.quench_casting_bed(p)
+			if m.quench_casting_bed(p) and m.has_method("record_chain_event"):
+				m.record_chain_event("CASTING_BED_QUENCH", {"pos": p})
+				m.record_chain_event("STEAM_ERUPTION", {"pos": p, "source": "CASTING_BED"})
 		elif kind == "OIL" and not _casting_bed_igniting.has(p):
 			_casting_bed_igniting[p] = true
 			m._spawn_popup(p, "MOLTEN FLASH!", Color("#fb923c"))
@@ -583,12 +585,16 @@ func rupture_oil_cask_at(ent: Dictionary, cp: Vector2i, end_turn: bool = false) 
 			sync_cask_buoyancy(sp_ent)
 	if not defer_visual:
 		m.sfx.play_at("cask_shatter", m._grid_to_world(cp), -7.5)
+	if m.has_method("record_chain_event"):
+		m.record_chain_event("OIL_CASK_RUPTURE", {"pos": cp, "entity": ent, "burning": was_burning_fuse or ignite_pt != Vector2i(-1, -1)})
 	if was_burning_fuse or ignite_pt != Vector2i(-1, -1):
 		m.combo.register_link("RUPTURE IGNITION")
 		ignite_connected_oil(cp if ignite_pt == Vector2i(-1, -1) else ignite_pt, 14)
 	else:
 		m._spawn_popup(cp, "🛢 OIL SPILLED!", Color("#a855f7"))
 		m._log("🛢 Ruptured the Oil Cask into a volatile Oil slick — it drains downhill & ignites on Fire!")
+	if m.realtime_mode and m.realtime != null and m.realtime.has_method("trigger_fluid_micro_wake"):
+		m.realtime.trigger_fluid_micro_wake(cp)
 	if end_turn:
 		m._end_player_turn()
 
@@ -793,6 +799,8 @@ func apply_thermal_to_tile(p: Vector2i, delta_temp: int, render_now: bool = true
 					m.sfx.play_steam(2, m._grid_to_world(p))
 				m.combo.register_link("SCALDING STEAM")
 				m._spawn_popup(p, "♨ SCALDING STEAM!", Color("#fb923c"))
+				if m.has_method("record_chain_event"):
+					m.record_chain_event("STEAM_ERUPTION", {"pos": p, "source": "SCALDING_STEAM"})
 				if not ent.is_empty() and ent["kind"] == "MONSTER":
 					ent["alert"] = "HOSTILE"
 					m._update_alert_badge(ent)
@@ -809,6 +817,8 @@ func apply_thermal_to_tile(p: Vector2i, delta_temp: int, render_now: bool = true
 				elif ev == "QUENCH_STEAM":
 					m.combo.register_link("FIRE QUENCHED")
 					m._spawn_popup(p, "☁ QUENCHED!", Color("#e2e8f0"))
+				if m.has_method("record_chain_event"):
+					m.record_chain_event("STEAM_ERUPTION", {"pos": p, "source": ev})
 				if bool(out["steam_scald"]) or m._has_relic("RELIC_SCALDING_STEAM"):
 					if not ent.is_empty() and ent["kind"] == "MONSTER":
 						m._damage_entity(ent, 4, Color("#e2e8f0"), "☁ SCALD -4")
@@ -835,6 +845,8 @@ func ignite_connected_oil(start: Vector2i, dmg: int, chain_ctx: Dictionary = {})
 	var is_on_water: bool = (str(m.surfaces.get(start, "")) == "WET")
 	var pop_txt: String = "🔥 OIL BURNING ON WATER!" if is_on_water else ("🔥 OIL FIRE FRONT!" if more_oil else "🔥 OIL IGNITED!")
 	m._spawn_popup(start, pop_txt, Color("#fde047"))
+	if m.has_method("record_chain_event"):
+		m.record_chain_event("IGNITE_OIL", {"pos": start, "count": entries.size()})
 	apply_fire_wave_entries(entries, res["sizzle_wet"], true, ctx)
 	CombatSilQ.alert_monsters_by_noise(start, 10, m.entities)
 
@@ -894,7 +906,7 @@ func apply_fire_wave_entries(entries: Array, sizzle_wet: Array, is_initial_ignit
 					ctx["player_hit"] = true
 					m._play_fire_engulf_fx(m.player_ent, 1)
 					var p_oil_dmg: int = maxi(3, int(round(float(dmg) * 0.40))) if m.depth == 1 else maxi(4, int(round(float(dmg) * 0.50)))
-					m._damage_player_hazard(p_oil_dmg, Color("#fb923c"), "🔥 OIL SCORCH -%d!", true)
+					m._damage_player_hazard(p_oil_dmg, Color("#fb923c"), "🔥 OIL SCORCH -%d!", true, bool(m.realtime_mode))
 			elif str(v.get("prop_kind", "")) == "OIL_CASK":
 				if is_initial_ignition and hop == 0:
 					m.combo.register_link("CASK CHAIN")
@@ -956,8 +968,12 @@ func detonate_oil_cask(cask: Dictionary, radius: int, dmg: int, blast_depth: int
 	m.entities.erase(cask)
 	if m.is_sandbox_mode and m.sandbox != null:
 		m.sandbox.on_entity_destroyed(cask)
+	if m.has_method("record_chain_event"):
+		m.record_chain_event("OIL_CASK_RUPTURE", {"pos": cp, "entity": cask, "burning": true, "detonated": true})
 	# Consistent, readable 3x3 blast radius for standard Oil Casks (no surprise 5x5 corner clips!)
 	trigger_fire_explosion(cp, mini(radius, 1), dmg, blast_depth, {}, chain_ctx)
+	if m.realtime_mode and m.realtime != null and m.realtime.has_method("trigger_fluid_micro_wake"):
+		m.realtime.trigger_fluid_micro_wake(cp)
 
 func _tile_blocks_blast(center: Vector2i, p: Vector2i) -> bool:
 	if m.walls.has(p) and str(m.walls.get(p, "")) != "CRACKED_WALL":
@@ -1228,7 +1244,7 @@ func trigger_fire_explosion(center: Vector2i, radius: int, dmg: int, blast_depth
 					m._play_fire_engulf_fx(m.player_ent, 1)
 					var p_mult: float = 0.45 if is_d1 else 0.58
 					var p_min: int = 3 if is_d1 else 4
-					m._damage_player_hazard(maxi(p_min, int(round(float(dmg) * p_mult))), Color("#ef4444"), "💥 BLASTED -%d!", false)
+					m._damage_player_hazard(maxi(p_min, int(round(float(dmg) * p_mult))), Color("#ef4444"), "💥 BLASTED -%d!", false, bool(m.realtime_mode))
 			else:
 				m._play_fire_engulf_fx(victim, 1)
 				var extra_scald: int = 4 if (str(m.surfaces.get(tp, "")) == "STEAM" and m._has_relic("RELIC_SCALDING_STEAM")) else 0
@@ -1250,6 +1266,42 @@ func trigger_fire_explosion(center: Vector2i, radius: int, dmg: int, blast_depth
 	for cp in chain_casks:
 		m.combo.register_link("CASK CHAIN BLAST")
 		m.complete_accident_challenge("friendly_fire")
+		if blast_depth >= 4:
+			var max_spilled: Array[Vector2i] = []
+			for d_sp in [Vector2i.ZERO, Vector2i(1, 0), Vector2i(-1, 0), Vector2i(0, 1), Vector2i(0, -1)]:
+				var stp: Vector2i = cp + d_sp
+				if stp.x < 0 or stp.y < 0 or stp.x >= m.map_w or stp.y >= m.map_h:
+					continue
+				if m.walls.has(stp) or m.chasms.has(stp) or (m.doors.has(stp) and not bool(m.doors[stp].get("open", false))):
+					continue
+				var cur_ss: String = str(m.surfaces.get(stp, ""))
+				var add_vol: int = 3 if d_sp == Vector2i.ZERO else 2
+				if cur_ss == "WET":
+					m.oil_slick[stp] = int(m.oil_slick.get(stp, 0)) + add_vol
+					m.oil_film.erase(stp)
+					if d_sp == Vector2i.ZERO:
+						m.burning_oil_water[stp] = 2
+				elif d_sp == Vector2i.ZERO:
+					m.surfaces[stp] = "BURNING"
+					_stamp_burn_turn(stp)
+					m.liquid_volume.erase(stp)
+				elif cur_ss == "OIL":
+					m.liquid_volume[stp] = int(m.liquid_volume.get(stp, 1)) + add_vol
+				elif cur_ss != "BURNING":
+					m.surfaces[stp] = "OIL"
+					m.liquid_volume[stp] = add_vol
+				max_spilled.append(stp)
+			for stp in max_spilled:
+				if m.surfaces.has(stp):
+					set_surface(stp, str(m.surfaces[stp]))
+			for stp in max_spilled:
+				if m.surfaces.has(stp):
+					refresh_surface_neighbors(stp)
+			if m.has_method("record_chain_event"):
+				m.record_chain_event("OIL_CASK_RUPTURE", {"pos": cp, "burning": true, "depth_capped": true})
+			if m.realtime_mode and m.realtime != null and m.realtime.has_method("trigger_fluid_micro_wake"):
+				m.realtime.trigger_fluid_micro_wake(cp)
+			continue
 		if m.director != null:
 			m.director.enqueue_delay(0.16, m._grid_to_world(cp) + Vector2(0.0, m._elev_y_offset(m._get_elev(cp))))
 		trigger_fire_explosion(cp, 1, dmg, blast_depth + 1, {}, ctx)
@@ -1319,8 +1371,12 @@ func _can_warplate_arc_bridge(a: Vector2i, b: Vector2i) -> bool:
 func _emit_warplate_arc_fx(wp: Vector2i, from_env: bool) -> void:
 	if from_env and not _is_tile_near_player_env(wp, 520.0):
 		return
-	var now_ms: int = Time.get_ticks_msec()
-	if now_ms < int(_warplate_arc_fx_ms.get(wp, 0)):
+	var now_ms: int = int(round(m.realtime.sim_time * 1000.0)) if (m != null and m.realtime_mode and m.realtime != null) else Time.get_ticks_msec()
+	var prev_ms: int = int(_warplate_arc_fx_ms.get(wp, 0))
+	if prev_ms > now_ms and (prev_ms - now_ms) > 1000:
+		_warplate_arc_fx_ms.clear()
+		prev_ms = 0
+	if now_ms < prev_ms:
 		return
 	_warplate_arc_fx_ms[wp] = now_ms + 450
 	m._spawn_hit_sparks(wp, Color("#7dd3fc"), 10)
@@ -1377,6 +1433,8 @@ func trigger_anvil_discharge(anvil: Dictionary, shock_dmg: int = 8, conducted_we
 		var pw_a: Vector2 = m.player_ent.get("wpos", m._grid_to_world(m.player_ent.get("pos", apos))) as Vector2
 		dist_to_player = apos_w.distance_to(pw_a)
 	m.combo.register_link("IRON ANVIL ARC")
+	if m.has_method("record_chain_event"):
+		m.record_chain_event("ANVIL_DISCHARGE", {"pos": apos, "from_env": from_env})
 	if m.sfx != null:
 		if from_env:
 			m.sfx.play_machinery_at("elec_arc", apos_w, -17.0, 1.0)
@@ -1414,7 +1472,7 @@ func trigger_anvil_discharge(anvil: Dictionary, shock_dmg: int = 8, conducted_we
 			hit_ids[av["id"]] = true
 			if av["kind"] == "PLAYER":
 				m._play_electrocute_fx(m.player_ent, 1)
-				m._damage_player_hazard(4 if m.depth == 1 else 6, Color("#38bdf8"), "⚡ ANVIL ARC -%d!")
+				m._damage_player_hazard(4 if m.depth == 1 else 6, Color("#38bdf8"), "⚡ ANVIL ARC -%d!", false, bool(m.realtime_mode))
 			elif av["kind"] == "MONSTER":
 				m._play_electrocute_fx(av, 1)
 				var tot_a: int = shock_dmg + (4 if m._has_relic("RELIC_TESLA_COIL") else 0)
@@ -1624,6 +1682,8 @@ func trigger_wet_conduction(origin: Vector2i, shock_dmg: int, already_conducted:
 		else:
 			m.combo.register_link("WET CONDUCTION")
 			m._spawn_popup(origin, "⚡ METAL-WATER ARC!" if has_metal_plate else "⚡ WET CONDUCTION!", Color("#38bdf8"))
+	if m.has_method("record_chain_event"):
+		m.record_chain_event("WET_CONDUCTION", {"pos": origin, "tiles": wet_tiles, "has_conductor": has_conductor, "from_env": from_env})
 	if from_env and m.sfx != null:
 		m.sfx.play_machinery_at("elec_arc", m._grid_to_world(origin), -17.0, 1.0)
 	elif m.sfx != null:
@@ -1754,7 +1814,7 @@ func trigger_wet_conduction(origin: Vector2i, shock_dmg: int, already_conducted:
 				p_lbl = "⚡ ELECTRIFIED METAL -%d!" if from_env else "⚡ METAL CONDUCTION -%d!"
 			else:
 				p_lbl = "⚡ ELECTRIFIED WATER -%d!" if from_env else "⚡ SELF-SHOCK -%d!"
-			m._damage_player_hazard(4 if m.depth == 1 else 5, Color("#38bdf8"), p_lbl)
+			m._damage_player_hazard(4 if m.depth == 1 else 5, Color("#38bdf8"), p_lbl, false, bool(m.realtime_mode))
 			if from_env:
 				m._log("⚡ You were shocked by electrified iron decking!" if on_dry_metal else "⚡ You were shocked by electrified water!")
 			else:
@@ -2310,6 +2370,12 @@ func simulate_gravity_liquids() -> void:
 	if active_wfs.size() > 0 and m.sfx != null:
 		var wf0: Dictionary = active_wfs[0]
 		m.sfx.play_at("splash", m._grid_to_world(wf0.get("low_p", Vector2i.ZERO)), -8.5)
+	if m.has_method("record_chain_event"):
+		if not (sim["changed_tiles"] as Array).is_empty() or not active_wfs.is_empty():
+			m.record_chain_event("FLUID_SPREAD", {"changed_count": (sim["changed_tiles"] as Array).size(), "waterfalls": active_wfs.size()})
+		var oil_wf_rides: Array = sim.get("oil_waterfall_rides", []) as Array
+		if not oil_wf_rides.is_empty():
+			m.record_chain_event("CARRIER_TRANSPORT", {"kind": "OIL_WATERFALL", "tiles": oil_wf_rides})
 
 	for wf_k in m.waterfall_nodes.keys().duplicate():
 		if live_wf_keys.has(wf_k):
@@ -2356,6 +2422,9 @@ func simulate_gravity_liquids() -> void:
 			m.sfx.play_at("steam_xl", m._grid_to_world(q_pos), -4.0, 1.0, true)
 		else:
 			m.sfx.play_steam(total_steam_q, m._grid_to_world(q_pos))
+	if total_steam_q > 0 and m.has_method("record_chain_event"):
+		var q_ev_pos: Vector2i = q_fires[0] if not q_fires.is_empty() else q_braz[0]
+		m.record_chain_event("STEAM_ERUPTION", {"pos": q_ev_pos, "count": total_steam_q, "source": "FLUID_QUENCH"})
 
 	for qf_p in sim["quenched_fuse_tiles"]:
 		var fe: Dictionary = m._get_entity_at(qf_p)
@@ -2396,6 +2465,8 @@ func simulate_gravity_liquids() -> void:
 					drift_drop = is_dr
 			if drift_to != Vector2i(-1, -1):
 				drifted = true
+				if m.has_method("record_chain_event"):
+					m.record_chain_event("CARRIER_TRANSPORT", {"kind": "FLOATING_CASK", "entity": e, "pos": drift_to, "to_chasm": drift_chasm})
 				if drift_chasm:
 					e["pos"] = drift_to
 					m._tween_entity_pos(e, m._get_elev(ep), 0)
@@ -2871,7 +2942,7 @@ func detonate_explosive_gas(start_p: Vector2i, dmg: int = 12, chain_ctx: Diction
 				if not bool(ctx.get("player_hit", false)):
 					ctx["player_hit"] = true
 					var g_pdmg: int = maxi(4, int(round(float(dmg) * 0.45))) if m.depth == 1 else maxi(5, int(round(float(dmg) * 0.58)))
-					m._damage_player_hazard(g_pdmg, Color("#ef4444"), "💥 GAS BLAST -%d!")
+					m._damage_player_hazard(g_pdmg, Color("#ef4444"), "💥 GAS BLAST -%d!", false, bool(m.realtime_mode))
 			elif v["kind"] == "MONSTER":
 				m._damage_entity(v, dmg, Color("#fde047"), "💥 GAS -%d" % dmg)
 			elif str(v.get("prop_kind", "")) == "OIL_CASK":

@@ -7,7 +7,7 @@ class_name FoundrySliceDirector
 ## and clean Phase 3 (Title Fly-In) & Phase 4 (3-Act Encounter Pacing) extension seams.
 
 const FOUNDRY_SLICE_SLUG: String = "crucible_foundry_grand_01"
-const TITLE_FLY_IN_DEFAULT_SEC: float = 1.6
+const TITLE_FLY_IN_DEFAULT_SEC: float = 1.45
 
 var m: Node2D = null
 
@@ -15,20 +15,28 @@ var m: Node2D = null
 var _title_fly_in_active: bool = false
 var _title_fly_in_elapsed: float = 0.0
 var _title_fly_in_duration: float = TITLE_FLY_IN_DEFAULT_SEC
+var _title_fly_in_raw_t: float = 0.0
+var _title_fly_in_progress: float = 0.0
+var _title_fly_in_snap_pending: bool = false
 
 # Phase 4 3-Act Encounter Pacing Seams
 var _foundry_act: int = 1
 var _act_elapsed: float = 0.0
 var _triggered_ids: Dictionary = {}
+var _syncing_act: bool = false
 
 
 func setup(main_ref: Node2D) -> void:
 	m = main_ref
 	_title_fly_in_active = false
 	_title_fly_in_elapsed = 0.0
+	_title_fly_in_raw_t = 0.0
+	_title_fly_in_progress = 0.0
+	_title_fly_in_snap_pending = false
 	_foundry_act = 1
 	_act_elapsed = 0.0
 	_triggered_ids.clear()
+	_syncing_act = false
 
 
 func start_foundry_slice(hero_id: String = "") -> void:
@@ -70,6 +78,63 @@ func is_foundry_slice_active() -> bool:
 	if bool(m.get("is_puzzle_mode")) or bool(m.get("is_sandbox_mode")) or bool(m.get("is_map_maker_mode")):
 		return false
 	return str(m.get("active_campaign_map_slug")) == FOUNDRY_SLICE_SLUG
+
+
+static func ease_quintic_in_out(t: float) -> float:
+	var u: float = clampf(t, 0.0, 1.0)
+	return u * u * u * (u * (6.0 * u - 15.0) + 10.0)
+
+
+func is_title_vista_active() -> bool:
+	if m == null:
+		return false
+	var ui_ref: Variant = m.get("ui")
+	if ui_ref == null or not bool(ui_ref.get("_title_open")):
+		return false
+	if not is_foundry_slice_active():
+		return false
+	var d3: Node3D = m.get("diorama_3d") as Node3D
+	return bool(m.get("diorama_3d_enabled")) and d3 != null and bool(d3.get("active"))
+
+
+func can_reuse_loaded_foundry_slice(hero_id: String = "") -> bool:
+	if m == null:
+		return false
+	if not is_foundry_slice_active():
+		return false
+	if int(m.get("floor_turns")) != 0:
+		return false
+	if bool(m.get("is_puzzle_mode")) or bool(m.get("is_sandbox_mode")) or bool(m.get("is_map_maker_mode")):
+		return false
+	var p_ent_v: Variant = m.get("player_ent")
+	if not (p_ent_v is Dictionary):
+		return false
+	var p_ent: Dictionary = p_ent_v as Dictionary
+	if p_ent.is_empty() or int(p_ent.get("hp", 0)) <= 0:
+		return false
+	var f_nodes_v: Variant = m.get("floor_nodes")
+	if not (f_nodes_v is Dictionary or f_nodes_v is Array):
+		return false
+	if (f_nodes_v is Dictionary and (f_nodes_v as Dictionary).is_empty()) or (f_nodes_v is Array and (f_nodes_v as Array).is_empty()):
+		return false
+	var sel_hid: String = ""
+	var hd_v: Variant = m.get("hero_data")
+	var hd_name: String = ""
+	if hd_v is Dictionary:
+		sel_hid = str((hd_v as Dictionary).get("id", "")).strip_edges().to_lower()
+		hd_name = str((hd_v as Dictionary).get("heroName", "")).strip_edges().to_lower()
+	var req_hid: String = hero_id.strip_edges().to_lower()
+	if req_hid == "torvald":
+		req_hid = "crag_forge"
+	if not req_hid.is_empty() and req_hid != sel_hid and req_hid != hd_name:
+		return false
+	var ent_hid: String = str(p_ent.get("hero_id", "")).strip_edges().to_lower()
+	var ent_name: String = str(p_ent.get("name", "")).strip_edges().to_lower()
+	if not ent_hid.is_empty() and not sel_hid.is_empty():
+		return ent_hid == sel_hid
+	if not hd_name.is_empty():
+		return ent_name == hd_name
+	return false
 
 
 func sync_2d_bypass_state(is_3d_active: bool) -> void:
@@ -129,9 +194,13 @@ func sync_2d_bypass_state(is_3d_active: bool) -> void:
 func on_before_floor_build() -> void:
 	_title_fly_in_active = false
 	_title_fly_in_elapsed = 0.0
+	_title_fly_in_raw_t = 0.0
+	_title_fly_in_progress = 0.0
+	_title_fly_in_snap_pending = false
 	_foundry_act = 1
 	_act_elapsed = 0.0
 	_triggered_ids.clear()
+	_syncing_act = false
 	enforce_play_mode_chrome()
 
 
@@ -299,16 +368,49 @@ func step_slice(delta: float) -> void:
 # Phase 3 Extension Seams: Title Fly-In
 # ==============================================================================
 
-func begin_title_fly_in() -> void:
-	_title_fly_in_active = true
+func begin_title_fly_in(duration_sec: float = TITLE_FLY_IN_DEFAULT_SEC) -> void:
+	if m == null:
+		return
+	_title_fly_in_duration = maxf(0.05, duration_sec)
 	_title_fly_in_elapsed = 0.0
+	_title_fly_in_raw_t = 0.0
+	_title_fly_in_progress = 0.0
+	_title_fly_in_snap_pending = false
+	var rm_on: bool = bool(m.get("reduced_motion_enabled"))
+	var d3: Node3D = m.get("diorama_3d") as Node3D
+	var is_3d: bool = bool(m.get("diorama_3d_enabled")) and d3 != null and bool(d3.get("active"))
+	if rm_on or not is_3d:
+		finish_title_fly_in()
+		return
+	_title_fly_in_active = true
+	m.set("_pending_intro_pan", false)
+	m.set("intro_pan_active", false)
+	var sub_lbl_v: Variant = m.get("lbl_subtitle")
+	if is_instance_valid(sub_lbl_v) and sub_lbl_v is CanvasItem:
+		(sub_lbl_v as CanvasItem).visible = false
+	var wui_v: Variant = m.get("wow_ui")
+	if is_instance_valid(wui_v) and (wui_v as Object).has_method("hide_overlook_whisper"):
+		(wui_v as Object).call("hide_overlook_whisper")
+	var liv_v: Variant = m.get("living")
+	if liv_v != null and is_instance_valid(liv_v) and not bool((liv_v as Object).get("_arrival_whisper_played")):
+		(liv_v as Object).set("_arrival_whisper_timer", 1.20)
+	var rig: Variant = d3.get("camera_rig")
+	if rig != null and rig.has_method("begin_title_fly_in_transition"):
+		rig.call("begin_title_fly_in_transition")
+	if m.has_method("_recompute_fov_and_minimap"):
+		m.call("_recompute_fov_and_minimap")
 
 
 func step_title_fly_in(delta: float) -> bool:
 	if not _title_fly_in_active:
 		return false
+	if m != null and bool(m.get("reduced_motion_enabled")):
+		finish_title_fly_in()
+		return false
 	_title_fly_in_elapsed += maxf(0.0, delta)
-	if _title_fly_in_elapsed >= _title_fly_in_duration:
+	_title_fly_in_raw_t = clampf(_title_fly_in_elapsed / maxf(0.05, _title_fly_in_duration), 0.0, 1.0)
+	_title_fly_in_progress = ease_quintic_in_out(_title_fly_in_raw_t)
+	if _title_fly_in_raw_t >= 1.0 or _title_fly_in_elapsed >= _title_fly_in_duration:
 		finish_title_fly_in()
 		return false
 	return true
@@ -317,10 +419,46 @@ func step_title_fly_in(delta: float) -> bool:
 func finish_title_fly_in() -> void:
 	_title_fly_in_active = false
 	_title_fly_in_elapsed = 0.0
+	_title_fly_in_raw_t = 1.0
+	_title_fly_in_progress = 1.0
+	_title_fly_in_snap_pending = true
+	if m == null:
+		return
+	m.set("_pending_intro_pan", false)
+	m.set("intro_pan_active", false)
+	var d3: Node3D = m.get("diorama_3d") as Node3D
+	if d3 != null and is_instance_valid(d3):
+		var rig: Variant = d3.get("camera_rig")
+		if rig != null and rig.has_method("snap_to_gameplay_camera"):
+			rig.call("snap_to_gameplay_camera")
+			_title_fly_in_snap_pending = false
+	var p_ent_v: Variant = m.get("player_ent")
+	if p_ent_v is Dictionary and not (p_ent_v as Dictionary).is_empty() and m.has_method("_get_hero_camera_home") and m.get("cam") != null:
+		var cam2d: Camera2D = m.get("cam") as Camera2D
+		cam2d.position = m.call("_get_hero_camera_home") as Vector2
+		cam2d.offset = Vector2.ZERO
+		var tz: float = float(m.get("target_zoom"))
+		cam2d.zoom = Vector2(tz, tz)
+	if m.has_method("_recompute_fov_and_minimap"):
+		m.call("_recompute_fov_and_minimap")
+	if m.has_method("_refresh_hud"):
+		m.call("_refresh_hud")
+	var liv_fin: Variant = m.get("living")
+	if liv_fin != null and is_instance_valid(liv_fin) and not bool((liv_fin as Object).get("_arrival_whisper_played")):
+		(liv_fin as Object).set("_arrival_whisper_timer", 0.55)
+	enforce_play_mode_chrome()
 
 
 func is_title_fly_in_active() -> bool:
 	return _title_fly_in_active
+
+
+func get_title_fly_in_t() -> float:
+	return _title_fly_in_raw_t
+
+
+func get_title_fly_in_progress() -> float:
+	return _title_fly_in_progress
 
 
 # ==============================================================================
@@ -331,17 +469,114 @@ func get_foundry_act() -> int:
 	return _foundry_act
 
 
+func set_foundry_act(act_idx: int, reason: String = "manual", payload: Dictionary = {}) -> void:
+	var clamped: int = clampi(act_idx, 1, 3)
+	var merged: Dictionary = payload.duplicate()
+	merged["act"] = clamped
+	var tid: String = reason.strip_edges()
+	if tid.is_empty():
+		tid = "act_%d" % clamped
+	on_foundry_trigger(tid, merged)
+
+
+func _is_foundry_act_context() -> bool:
+	if is_foundry_slice_active():
+		return true
+	if m == null or not is_instance_valid(m):
+		return true
+	if bool(m.get("is_puzzle_mode")) or bool(m.get("is_sandbox_mode")):
+		return false
+	var slug_ok: bool = str(m.get("active_campaign_map_slug")) == FOUNDRY_SLICE_SLUG
+	if slug_ok:
+		return true
+	if m.has_method("is_foundry_floor") and bool(m.call("is_foundry_floor")):
+		return true
+	var cb_v: Variant = m.get("current_biome")
+	if cb_v is String:
+		var cb_s: String = str(cb_v).strip_edges().to_upper()
+		if cb_s == "FOUNDRY":
+			return true
+		if not cb_s.is_empty():
+			return false
+	elif cb_v is Dictionary:
+		var cb_d: Dictionary = cb_v as Dictionary
+		var cb_chap: int = int(cb_d.get("chapter", 0))
+		var cb_id: String = str(cb_d.get("id", "")).strip_edges().to_upper()
+		if cb_chap >= 5 or cb_id == "FOUNDRY":
+			return true
+		if cb_chap in [1, 2, 3, 4] and cb_id != "FOUNDRY":
+			return false
+	if m.has_method("is_foundry_chapter"):
+		return bool(m.call("is_foundry_chapter"))
+	var liv: Variant = m.get("living")
+	if liv != null and is_instance_valid(liv):
+		var liv_obj: Object = liv as Object
+		if liv_obj.has_method("is_active_foundry") and bool(liv_obj.call("is_active_foundry")):
+			return true
+		if liv_obj.has_method("is_active") and bool(liv_obj.call("is_active")):
+			return true
+	return false
+
+
 func on_foundry_trigger(trigger_id: String, payload: Dictionary = {}) -> void:
 	var tid: String = trigger_id.strip_edges()
 	if tid.is_empty():
 		return
-	_triggered_ids[tid] = payload.duplicate()
+	if not _is_foundry_act_context():
+		_foundry_act = 1
+		return
+	var target_act: int = _foundry_act
 	if payload.has("act"):
-		_foundry_act = clampi(int(payload.get("act", _foundry_act)), 1, 3)
-	elif tid == "act_2" or tid == "overseer_engaged":
-		_foundry_act = maxi(_foundry_act, 2)
-	elif tid == "act_3" or tid == "thermal_shock":
-		_foundry_act = 3
+		target_act = clampi(int(payload.get("act", _foundry_act)), 1, 3)
+	elif tid == "act_2" or tid == "overseer_engaged" or tid == "overstoke":
+		target_act = maxi(_foundry_act, 2)
+	elif tid == "act_3" or tid == "thermal_shock" or tid == "unsealed":
+		target_act = 3
+	elif tid == "act_1" or tid == "reset":
+		target_act = 1
+
+	_triggered_ids[tid] = payload.duplicate()
+
+	if _syncing_act:
+		return
+	_syncing_act = true
+
+	var prev_act: int = _foundry_act
+	_foundry_act = target_act
+	if _foundry_act != prev_act:
+		_act_elapsed = 0.0
+
+	if m != null and is_instance_valid(m):
+		var liv: Variant = m.get("living")
+		if liv != null and is_instance_valid(liv) and not bool((liv as Object).get("_syncing_act")):
+			var liv_obj: Object = liv as Object
+			if liv_obj.has_method("sync_foundry_act_from_director"):
+				liv_obj.call("sync_foundry_act_from_director", _foundry_act, tid)
+			elif _foundry_act == 2 and liv_obj.has_method("on_overstoke"):
+				liv_obj.call("on_overstoke")
+			elif _foundry_act == 3 and liv_obj.has_method("_enter_act3_unsealed"):
+				liv_obj.call("_enter_act3_unsealed")
+
+		var d3: Node3D = m.get("diorama_3d") as Node3D
+		if d3 != null and is_instance_valid(d3):
+			if d3.has_method("set_foundry_act"):
+				d3.call("set_foundry_act", _foundry_act)
+			var lr: Variant = d3.get("lighting_rig")
+			var want_immediate: bool = (
+				bool(payload.get("immediate", false))
+				or bool(m.get("reduced_motion_enabled"))
+				or (DisplayServer.get_name() == "headless" and not bool(payload.get("smooth", false)))
+			)
+			if lr != null and want_immediate and (lr as Object).has_method("apply_living_env_mood"):
+				(lr as Object).call("apply_living_env_mood", 0.0, true)
+
+		var ui_ref: Variant = m.get("ui")
+		if ui_ref != null and is_instance_valid(ui_ref):
+			var fhud: Variant = (ui_ref as Object).get("foundry_hud")
+			if fhud != null and (fhud as Object).has_method("sync_phase4_chain_panel"):
+				(fhud as Object).call("sync_phase4_chain_panel")
+
+	_syncing_act = false
 
 
 func step_act_pacing(delta: float) -> void:
@@ -351,6 +586,10 @@ func step_act_pacing(delta: float) -> void:
 func dispose() -> void:
 	m = null
 	_triggered_ids.clear()
+	_syncing_act = false
 	_title_fly_in_active = false
 	_title_fly_in_elapsed = 0.0
+	_title_fly_in_raw_t = 0.0
+	_title_fly_in_progress = 0.0
+	_title_fly_in_snap_pending = false
 	_act_elapsed = 0.0

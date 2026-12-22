@@ -307,6 +307,7 @@ static func step_simulation(state: Dictionary) -> Dictionary:
 			"quenched_fuse_tiles": empty_v2i.duplicate(),
 			"ignited_oil_tiles": empty_v2i.duplicate(),
 			"flow_vectors": {},
+			"oil_waterfall_rides": empty_v2i.duplicate(),
 			"chasm_lost_wet": 0,
 			"chasm_lost_oil": 0,
 			"total_wet_vol": fast_wet_v,
@@ -367,6 +368,8 @@ static func step_simulation(state: Dictionary) -> Dictionary:
 	var quenched_brazier_set: Dictionary = {}
 	var quenched_fuse_set: Dictionary = {}
 	var ignited_oil_set: Dictionary = {}
+	var water_drop_targets: Dictionary = {}
+	var oil_wf_ride_tiles: Array[Vector2i] = []
 	var chasm_lost_wet: int = 0
 	var chasm_lost_oil: int = 0
 
@@ -436,7 +439,7 @@ static func step_simulation(state: Dictionary) -> Dictionary:
 			if not to_chasm and str(surfaces.get(np, "")) == "ICE":
 				continue
 			var prio: int = (20 + (cur_e - ne)) if is_floor_drop else (10 if is_ramp_down else 5)
-			drop_list.append({"np": np, "d": d, "prio": prio, "to_chasm": to_chasm, "is_floor_drop": is_floor_drop})
+			drop_list.append({"np": np, "d": d, "prio": prio, "to_chasm": to_chasm, "is_floor_drop": is_floor_drop, "is_ramp_down": is_ramp_down})
 
 		if not drop_list.is_empty() and avail > 0:
 			drop_list.sort_custom(func(a: Dictionary, b: Dictionary) -> bool:
@@ -464,6 +467,7 @@ static func step_simulation(state: Dictionary) -> Dictionary:
 				var drop_d: Vector2i = item["d"]
 				var to_chasm: bool = bool(item["to_chasm"])
 				var is_floor_drop: bool = bool(item["is_floor_drop"])
+				var is_ramp_down: bool = bool(item.get("is_ramp_down", false))
 				var is_cliff_wf: bool = is_floor_drop and not (ramps.has(np) and ramps[np] == drop_d)
 
 				if to_chasm:
@@ -495,6 +499,10 @@ static func step_simulation(state: Dictionary) -> Dictionary:
 					quenched_fuse_set[np] = true
 				if is_cliff_wf:
 					record_wf.call(p, np, "WET", amt, false)
+				if is_floor_drop or is_ramp_down:
+					if not water_drop_targets.has(p):
+						water_drop_targets[p] = []
+					(water_drop_targets[p] as Array).append(np)
 				record_flow.call(p, np, "WET", amt, is_floor_drop, false)
 				avail -= amt
 
@@ -621,7 +629,8 @@ static func step_simulation(state: Dictionary) -> Dictionary:
 		# Oil ALWAYS ignites immediately on Lit Braziers or Burning Barrels (even on off-flow ticks!)
 		if brazier_pos.has(p) or burning_casks.has(p):
 			ignited_oil_set[p] = true
-		if avail_o <= 0 or not oil_can_flow:
+		var riding_water_drop: bool = water_drop_targets.has(p)
+		if avail_o <= 0 or (not oil_can_flow and not riding_water_drop):
 			continue
 
 		if not dormant_fluids.is_empty():
@@ -645,7 +654,9 @@ static func step_simulation(state: Dictionary) -> Dictionary:
 			if not to_chasm and str(surfaces.get(np, "")) == "ICE":
 				continue
 			var prio: int = (20 + (cur_e - ne)) if is_floor_drop else (10 if is_ramp_down else 5)
-			o_drops.append({"np": np, "d": d, "prio": prio, "to_chasm": to_chasm, "is_floor_drop": is_floor_drop})
+			if riding_water_drop and (water_drop_targets[p] as Array).has(np):
+				prio += 15
+			o_drops.append({"np": np, "d": d, "prio": prio, "to_chasm": to_chasm, "is_floor_drop": is_floor_drop, "is_ramp_down": is_ramp_down})
 
 		if not o_drops.is_empty() and avail_o > 0:
 			o_drops.sort_custom(func(a: Dictionary, b: Dictionary) -> bool:
@@ -673,6 +684,7 @@ static func step_simulation(state: Dictionary) -> Dictionary:
 				var drop_d: Vector2i = item["d"]
 				var to_chasm: bool = bool(item["to_chasm"])
 				var is_floor_drop: bool = bool(item["is_floor_drop"])
+				var is_ramp_down: bool = bool(item.get("is_ramp_down", false))
 				var is_cliff_wf: bool = is_floor_drop and not (ramps.has(np) and ramps[np] == drop_d)
 				if to_chasm:
 					oil_delta[p] = int(oil_delta.get(p, 0)) - amt
@@ -692,8 +704,13 @@ static func step_simulation(state: Dictionary) -> Dictionary:
 						ignited_oil_set[p] = true
 				if is_cliff_wf:
 					record_wf.call(p, np, "OIL", amt, false)
+				if riding_water_drop and (water_drop_targets[p] as Array).has(np) and not oil_wf_ride_tiles.has(np):
+					oil_wf_ride_tiles.append(np)
 				record_flow.call(p, np, "OIL", amt, is_floor_drop, false)
 				avail_o -= amt
+
+		if riding_water_drop and not oil_can_flow:
+			continue
 
 		# PRIORITY 2: Oil elevated drainage pull (crawls steadily downhill, including across Water!)
 		if avail_o > 0 and drain_dist.has(p) and int(drain_dist[p]) > 0:
@@ -900,6 +917,7 @@ static func step_simulation(state: Dictionary) -> Dictionary:
 		"quenched_fuse_tiles": q_fuse_arr,
 		"ignited_oil_tiles": ig_oil_arr,
 		"flow_vectors": flow_vectors,
+		"oil_waterfall_rides": oil_wf_ride_tiles,
 		"chasm_lost_wet": chasm_lost_wet,
 		"chasm_lost_oil": chasm_lost_oil,
 		"total_wet_vol": total_wet_vol,

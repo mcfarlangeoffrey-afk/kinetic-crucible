@@ -49,6 +49,8 @@ const FoundryWowSystemScript = preload("res://scripts/FoundryWowSystem.gd")
 const FoundryWowUIScript = preload("res://scripts/FoundryWowUI.gd")
 const FoundryLivingSystemScript = preload("res://scripts/FoundryLivingSystem.gd")
 const FoundrySliceDirectorScript = preload("res://scripts/vertical_slice/FoundrySliceDirector.gd")
+const CombatMathScript = preload("res://scripts/CombatMath.gd")
+const EmergentChainTrackerScript = preload("res://scripts/vertical_slice/EmergentChainTracker.gd")
 
 @onready var floor_layer: Node2D = $WorldLayer/FloorLayer
 @onready var surface_layer: Node2D = $WorldLayer/SurfaceLayer
@@ -82,6 +84,7 @@ var realtime_mode: bool = true
 var diorama_3d_enabled: bool = true
 var diorama_3d: Node3D = null
 var slice_director: FoundrySliceDirector = null
+var emergent_chains: EmergentChainTracker = null
 var _fov_2d_needs_resync: bool = false
 var _exit_unsealed_stinger_timer: float = -1.0
 var _unwind_stack_timer: float = -1.0
@@ -410,6 +413,8 @@ func _ready() -> void:
 	add_child(director)
 	slice_director = FoundrySliceDirectorScript.new()
 	slice_director.setup(self)
+	emergent_chains = EmergentChainTrackerScript.new()
+	emergent_chains.setup(self)
 	light_tex = _make_radial_light_texture(256)
 	surface_shader = load("res://shaders/surface_element.gdshader") as Shader
 	surface_opaque_shader = load("res://shaders/surface_element_no_refract.gdshader") as Shader
@@ -538,7 +543,9 @@ func _process(delta: float) -> void:
 	_sync_map_maker_music_state()
 	if ui != null and ui._pause_muffle_active and (modal_overlay == null or not modal_overlay.visible):
 		ui.clear_pause_muffle()
-	if _pending_intro_pan and intro_pan_enabled and not modal_overlay.visible and not intro_pan_active:
+	var title_live_vista: bool = (slice_director != null and slice_director.is_title_vista_active())
+	var title_fly_active: bool = (slice_director != null and slice_director.is_title_fly_in_active())
+	if _pending_intro_pan and intro_pan_enabled and not modal_overlay.visible and not intro_pan_active and not title_fly_active and not title_live_vista:
 		start_floor_intro_pan()
 	# Subtle AAA mouse camera look-ahead (10px tactile parallax) + screen shake + impact chromatic pulse!
 	var vp_sz := get_viewport_rect().size
@@ -573,6 +580,9 @@ func _process(delta: float) -> void:
 	shake_off += _cam_spring_pos
 	if intro_pan_active:
 		_step_intro_pan(delta)
+	elif title_fly_active:
+		cam_look_offset = cam_look_offset.lerp(Vector2.ZERO, minf(1.0, delta * 12.0))
+		cam.offset = cam_look_offset
 	elif is_map_maker_mode and map_maker != null and map_maker.is_editing:
 		map_maker.step(delta)
 	elif realtime_mode and realtime != null:
@@ -612,15 +622,27 @@ func _process(delta: float) -> void:
 			if cam.position.distance_to(p_home) < 2.5:
 				cam.position = p_home
 				cam_return_to_player = false
-	var can_step_foundry: bool = not intro_pan_active and not (is_map_maker_mode and map_maker != null and map_maker.is_editing) and not (is_instance_valid(modal_overlay) and modal_overlay.visible) and not (is_inside_tree() and get_tree().paused)
-	if (wow != null or living != null) and can_step_foundry:
+	if title_live_vista:
+		if lbl_subtitle != null and is_instance_valid(lbl_subtitle) and lbl_subtitle.visible:
+			lbl_subtitle.visible = false
+		if wow_ui != null and is_instance_valid(wow_ui):
+			if wow_ui.has_method("is_overlook_whisper_open") and bool(wow_ui.call("is_overlook_whisper_open")):
+				wow_ui.call("hide_overlook_whisper")
+			if wow_ui.visible:
+				wow_ui.visible = false
+	var can_step_foundry: bool = not intro_pan_active and not (is_map_maker_mode and map_maker != null and map_maker.is_editing) and (title_live_vista or not (is_instance_valid(modal_overlay) and modal_overlay.visible)) and not (is_inside_tree() and get_tree().paused)
+	if (wow != null or living != null or emergent_chains != null) and can_step_foundry:
 		var wow_ts: float = clampf(realtime.time_scale, 0.0, 2.0) if (realtime_mode and realtime != null) else 1.0
 		var wow_dt: float = clampf(delta * wow_ts, 0.0, 0.1)
 		if wow_dt > 0.0:
 			if wow != null:
 				wow.step(wow_dt)
 			if living != null:
+				if (title_live_vista or title_fly_active) and not bool(living.get("_arrival_whisper_played")):
+					living.set("_arrival_whisper_timer", maxf(float(living.get("_arrival_whisper_timer")), 1.20))
 				living.step(wow_dt)
+			if emergent_chains != null and not title_live_vista:
+				emergent_chains.step(wow_dt)
 		elif living != null and Engine.time_scale != 1.0:
 			living.step(0.0)
 	elif living != null and Engine.time_scale != 1.0:
@@ -827,6 +849,11 @@ func _input(event: InputEvent) -> void:
 		skip_floor_intro_pan()
 		get_viewport().set_input_as_handled()
 		return
+	if slice_director != null and slice_director.is_title_fly_in_active():
+		if key_ev.keycode in [KEY_SPACE, KEY_ESCAPE, KEY_ENTER, KEY_KP_ENTER]:
+			slice_director.finish_title_fly_in()
+			get_viewport().set_input_as_handled()
+			return
 	if ctx_menu != null and ctx_menu.visible:
 		ctx_menu.visible = false
 		if key_ev.keycode == KEY_ESCAPE:
@@ -1030,6 +1057,11 @@ func _unhandled_input(event: InputEvent) -> void:
 	if intro_pan_active:
 		if mb.button_index in [MOUSE_BUTTON_LEFT, MOUSE_BUTTON_RIGHT, MOUSE_BUTTON_MIDDLE]:
 			skip_floor_intro_pan()
+			get_viewport().set_input_as_handled()
+		return
+	if slice_director != null and slice_director.is_title_fly_in_active():
+		if mb.button_index == MOUSE_BUTTON_LEFT:
+			slice_director.finish_title_fly_in()
 			get_viewport().set_input_as_handled()
 		return
 	# Mouse Wheel Smooth 3-Level Camera Zoom (Isometric 1.48 <-> 3rd-Person OTS 2.65 <-> First-Person 3.20)
@@ -1807,7 +1839,35 @@ func _update_combo_preview(gp: Vector2i, ent: Dictionary) -> void:
 func _update_hover_inspector(gp: Vector2i, ent: Dictionary, surf: String) -> void: ui.update_hover_inspector(gp, ent, surf)
 func _get_all_heroes() -> Array: return DataDB.all_heroes
 
-func start_crucible_descent(hero_id: String = "") -> void:
+func start_crucible_descent(hero_id: String = "", from_title: bool = false) -> void:
+	if from_title and slice_director != null:
+		_pending_intro_pan = false
+		intro_pan_active = false
+		if slice_director.can_reuse_loaded_foundry_slice(hero_id):
+			for hc_t in hud_chrome_nodes:
+				if hc_t != null and is_instance_valid(hc_t):
+					hc_t.visible = not clip_mode
+			if wow_ui != null and is_instance_valid(wow_ui):
+				wow_ui.visible = true
+			if sfx != null:
+				if sfx.has_method("set_boss_music"):
+					sfx.set_boss_music("")
+				sfx.stop_all_loops(0.1)
+				sfx.set_low_hp_blend(0.0)
+				if _boot_init_done:
+					sfx.set_music_state("EXPLORE", 0.0)
+			var is_3d_t: bool = diorama_3d_enabled and diorama_3d != null and diorama_3d.active
+			slice_director.sync_2d_bypass_state(is_3d_t)
+			slice_director.enforce_play_mode_chrome()
+			slice_director.begin_title_fly_in()
+			return
+		slice_director.enforce_play_mode_chrome()
+		slice_director.start_foundry_slice(hero_id)
+		_pending_intro_pan = false
+		intro_pan_active = false
+		slice_director.begin_title_fly_in()
+		slice_director.enforce_play_mode_chrome()
+		return
 	if slice_director != null:
 		slice_director.enforce_play_mode_chrome()
 		slice_director.start_foundry_slice(hero_id)
@@ -1886,6 +1946,8 @@ func _start_new_run(campaign_map_slug: String = "") -> void:
 	ability_morphs.clear()
 	braced = false
 	shove_mode = false
+	if emergent_chains != null:
+		emergent_chains.reset_run()
 
 	var stats: Dictionary = hero_data.get("stats", {})
 	var st_str: int = int(stats.get("str", 3))
@@ -1896,6 +1958,7 @@ func _start_new_run(campaign_map_slug: String = "") -> void:
 	var base_arm: int = int(hero_profile.get("armor", 2))
 	player_ent = {
 		"id": "player",
+		"hero_id": hid_run,
 		"kind": "PLAYER",
 		"name": str(hero_data.get("heroName", "Hero")),
 		"pos": Vector2i(2, 2),
@@ -1997,6 +2060,8 @@ func _start_puzzle_trial(trial_num: int = 1) -> void:
 	ability_morphs.clear()
 	braced = false
 	shove_mode = false
+	if emergent_chains != null:
+		emergent_chains.reset_run()
 	combat_log_history.clear()
 
 	var stats: Dictionary = hero_data.get("stats", {})
@@ -2093,6 +2158,8 @@ func start_sandbox_mode(hero_idx: int = -1) -> void:
 	ability_morphs.clear()
 	braced = false
 	shove_mode = false
+	if emergent_chains != null:
+		emergent_chains.reset_run()
 	combat_log_history.clear()
 
 	var stats: Dictionary = hero_data.get("stats", {})
@@ -2166,6 +2233,8 @@ func start_map_maker_mode(load_slug: String = "", start_in_playtest: bool = fals
 	hero_passive = AbilitySystem.get_hero_passive(hid_mm)
 	active_spell_bar = AbilitySystem.get_starting_spell_bar(hid_mm)
 	unlocked_spell_ids.clear()
+	if emergent_chains != null:
+		emergent_chains.reset_run()
 	for sp_m in active_spell_bar:
 		unlocked_spell_ids[str(sp_m.get("id", ""))] = true
 	active_relics.clear()
@@ -2947,6 +3016,8 @@ func _generate_and_build_floor() -> void:
 		wow.reset_floor()
 	if living != null:
 		living.reset_floor()
+	if emergent_chains != null:
+		emergent_chains.reset_floor()
 	Engine.time_scale = 1.0
 	if is_instance_valid(wow_ui) and wow_ui is Node:
 		wow_ui.reset_floor()
@@ -3590,6 +3661,8 @@ func _generate_and_build_floor() -> void:
 		wow.reset_floor()
 	if living != null:
 		living.reset_floor()
+	if emergent_chains != null:
+		emergent_chains.reset_floor()
 	Engine.time_scale = 1.0
 	if diorama_3d != null:
 		diorama_3d.rebuild_for_current_floor()
@@ -5543,6 +5616,7 @@ func check_thermal_shock_cataclysm(origin_tile: Vector2i = Vector2i(-1, -1)) -> 
 	if not request_brief_camera_peek_tile(epicenter, 0.65, 7.0) and melted_ts_cnt > 0 and melted_gate_ts != Vector2i(-1, -1):
 		request_brief_camera_peek_tile(melted_gate_ts, 0.65, 7.0)
 	complete_accident_challenge("thermal_shock")
+	record_chain_event("THERMAL_SHOCK", {"pos": epicenter, "melted_gates": melted_ts_cnt, "cracked_foes": cracked_cnt})
 	if combo != null:
 		combo.register_link("THERMAL SHOCK CATACLYSM!")
 	shake_strength = maxf(shake_strength, 9.5)
@@ -5600,6 +5674,7 @@ func quench_casting_bed(p: Vector2i) -> bool:
 	if combo != null:
 		combo.register_link("QUENCH STEAM")
 	complete_accident_challenge("thermal_shock")
+	record_chain_event("CASTING_BED_QUENCH", {"pos": p, "steam_tiles": steam_spawned})
 	_spawn_popup(p, "QUENCH STEAM!", Color("#e2e8f0"))
 	_log("☁ Water quenched the molten Casting Bed in a billowing 3×3 cloud of scalding steam!")
 	for e in entities.duplicate():
@@ -5739,7 +5814,7 @@ func _apply_slam_consequences(ent: Dictionary, cur_dir: Vector2i, slid_ice: bool
 			shake_strength = maxf(shake_strength, 6.0)
 			sfx.play("boom", -9.5)
 			_play_boulder_slam_fx(player_ent, reb_dir, 1)
-			_damage_player_hazard(4 if depth == 1 else 5, Color("#fb923c"), "🪨 BOULDER REBOUND -%d!")
+			_damage_player_hazard(4 if depth == 1 else 5, Color("#fb923c"), "🪨 BOULDER REBOUND -%d!", false, bool(realtime_mode))
 			_log("🪨 Ouch! The Boulder bounced straight back and slammed into you!")
 		elif not reb_hit.is_empty() and reb_hit["kind"] == "MONSTER":
 			_play_boulder_slam_fx(reb_hit, reb_dir, 2)
@@ -7216,7 +7291,7 @@ func _run_kinetic_kind(kkind: String, gp: Vector2i) -> void:
 				for bi in range(1, bpath.size()):
 					if bpath[bi] == pp:
 						_play_electrocute_fx(player_ent, 2)
-						_damage_player_hazard(6, Color("#38bdf8"), "⚡ SELF-ZAP -%d!")
+						_damage_player_hazard(6, Color("#38bdf8"), "⚡ SELF-ZAP -%d!", false, bool(realtime_mode))
 						_log("⚡ Oops! Your Prism bounced Lightning straight back into you!")
 						break
 			var hit_door_p: Vector2i = trace.get("hit_door", Vector2i(-1, -1))
@@ -8514,7 +8589,89 @@ func _update_alert_badge(ent: Dictionary) -> void:
 	if ui != null and bool(ent.get("is_overseer", false)) and str(ent.get("alert", "UNWARY")) == "HOSTILE" and (boss_bar_panel == null or not boss_bar_panel.visible):
 		ui.refresh_boss_bar()
 
-func _damage_player_hazard(raw_dmg: int, col: Color, label_fmt: String, is_fire: bool = false) -> void:
+func record_chain_event(event_kind: String, payload: Dictionary = {}) -> void:
+	if emergent_chains != null:
+		emergent_chains.record_event(event_kind, payload)
+
+
+func _infer_chain_kill_context(ent: Dictionary, label_txt: String, is_kinetic: bool) -> Dictionary:
+	var explicit_src: String = str(ent.get("_last_chain_source", "")).strip_edges()
+	var up_lbl: String = label_txt.to_upper()
+	var env_markers: Array[String] = [
+		"PISTON", "FORGE CRUSH", "CRUSH", "CHANDELIER", "PENDULUM", "LADLE",
+		"DOMINO", "PILLAR", "ROCKFALL", "CHASM", "ABYSS", "PLUNGE", "BRIDGE",
+		"SLICED", "THERMAL", "QUENCH", "STEAM", "ANVIL", "ARC", "ZAP",
+		"SCORCH", "BURN", "OIL", "BLAST", "KEG", "CASK", "DETONAT", "SLAG",
+		"TRAP", "FLAME JET", "SPIKE", "SAW", "SHUTTLE", "CARRIAGE", "WALL",
+		"SMASH", "BOUNCE", "HARD LANDING", "FALL", "SHOCK", "ELECTR", "ACID",
+		"CORROS", "FROST", "SHATTER", "DEFLECT", "REFLECT", "RICOCHET",
+		"CALTROPS", "GAS", "ELECTROCUT", "IGNIT",
+	]
+	var is_env: bool = not explicit_src.is_empty()
+	if not is_env:
+		for mkr in env_markers:
+			if up_lbl.find(mkr) != -1:
+				is_env = true
+				break
+	if not is_env and is_kinetic:
+		is_env = true
+	var is_direct_wpn: bool = false
+	if not is_env:
+		var direct_markers: Array[String] = [
+			"SWEET-SPOT", "PARRY RIPOSTE", "PUNISH CRIT", "AIR EXECUTION",
+			"BACKSTAB", "FLANK CRIT", "LUCKY CRIT", "SPARK -", "SLASH", "CLEAVE",
+		]
+		for dm in direct_markers:
+			if up_lbl.find(dm) != -1:
+				is_direct_wpn = true
+				break
+		if not is_direct_wpn and up_lbl.begins_with("-"):
+			is_direct_wpn = true
+	var src_tag: String = explicit_src
+	if src_tag.is_empty():
+		if up_lbl.find("ANVIL") != -1 or up_lbl.find("ARC") != -1 or up_lbl.find("ZAP") != -1 or up_lbl.find("SHOCK") != -1 or up_lbl.find("ELECTR") != -1:
+			src_tag = "ANVIL_DISCHARGE"
+		elif up_lbl.find("THERMAL") != -1 or up_lbl.find("QUENCH") != -1 or up_lbl.find("STEAM") != -1 or up_lbl.find("SLAG") != -1:
+			src_tag = "THERMAL_SHOCK"
+		elif up_lbl.find("CHANDELIER") != -1 or up_lbl.find("PENDULUM") != -1:
+			src_tag = "CHANDELIER"
+		elif up_lbl.find("PILLAR") != -1 or up_lbl.find("DOMINO") != -1:
+			src_tag = "PILLAR_COLLAPSE"
+		elif up_lbl.find("PISTON") != -1 or up_lbl.find("CRUSH") != -1:
+			src_tag = "PISTON_CRUSH"
+		elif up_lbl.find("CHASM") != -1 or up_lbl.find("ABYSS") != -1 or up_lbl.find("PLUNGE") != -1 or up_lbl.find("BULL-DROP") != -1:
+			src_tag = "CHASM_DROP"
+		elif up_lbl.find("DEFLECT") != -1 or up_lbl.find("REFLECT") != -1 or up_lbl.find("RICOCHET") != -1:
+			src_tag = "DEFLECT"
+		elif up_lbl.find("CASK") != -1 or up_lbl.find("KEG") != -1 or up_lbl.find("BLAST") != -1 or up_lbl.find("DETONAT") != -1:
+			src_tag = "EXPLOSION"
+		elif up_lbl.find("BURN") != -1 or up_lbl.find("FIRE") != -1 or up_lbl.find("SCORCH") != -1 or up_lbl.find("FLAME") != -1 or up_lbl.find("IGNIT") != -1:
+			src_tag = "FIRE"
+		elif up_lbl.find("ACID") != -1 or up_lbl.find("CORROS") != -1:
+			src_tag = "ACID"
+		elif up_lbl.find("ROCKFALL") != -1:
+			src_tag = "ROCKFALL"
+		elif up_lbl.find("SPIKE") != -1 or up_lbl.find("CALTROPS") != -1:
+			src_tag = "SPIKE"
+		elif up_lbl.find("GAS") != -1:
+			src_tag = "GAS"
+		elif up_lbl.find("SHATTER") != -1 or up_lbl.find("FROST") != -1:
+			src_tag = "SHATTER"
+		elif up_lbl.find("BRIDGE") != -1 or up_lbl.find("LEDGE") != -1:
+			src_tag = "COLLAPSE"
+		elif up_lbl.find("SAW") != -1 or up_lbl.find("SHUTTLE") != -1 or up_lbl.find("CARRIAGE") != -1:
+			src_tag = "SAW_CARRIAGE"
+		elif up_lbl.find("WALL") != -1 or up_lbl.find("SMASH") != -1 or up_lbl.find("BOUNCE") != -1 or up_lbl.find("HARD LANDING") != -1 or up_lbl.find("FALL") != -1:
+			src_tag = "IMPACT"
+		elif not is_direct_wpn and is_kinetic:
+			src_tag = "KINETIC_IMPACT"
+		elif is_env:
+			src_tag = "HAZARD"
+	src_tag = EmergentChainTracker.sanitize_gothic_text(src_tag)
+	return {"source": src_tag, "is_direct_weapon": is_direct_wpn}
+
+
+func _damage_player_hazard(raw_dmg: int, col: Color, label_fmt: String, is_fire: bool = false, is_collateral: bool = false) -> void:
 	if int(player_ent.get("hp", 0)) <= 0:
 		return
 	if is_sandbox_mode and sandbox != null and (sandbox.health_mode == "INVINCIBLE" or sandbox.is_demo_active()):
@@ -8531,6 +8688,13 @@ func _damage_player_hazard(raw_dmg: int, col: Color, label_fmt: String, is_fire:
 	var dmg: int = raw_dmg
 	if int(player_ent.get("con", 3)) >= 4 and dmg > 1:
 		dmg -= 1
+	if is_collateral:
+		var cm_ref = CombatMathScript.new()
+		if cm_ref != null and cm_ref.has_method("apply_collateral_plate_mitigation"):
+			dmg = int(cm_ref.call("apply_collateral_plate_mitigation", hero_data, player_ent, dmg, is_collateral))
+		if dmg <= 0:
+			_spawn_popup(player_ent["pos"], "PLATE DEFLECTED!", Color("#94a3b8"))
+			return
 	var ward: int = int(player_ent.get("ward", 0))
 	if ward > 0:
 		var absorbed: int = mini(ward, dmg)
@@ -8591,6 +8755,9 @@ func _detonate_powder_bearer(ent: Dictionary) -> void:
 			monsters_slain += 1
 			floor_kills += 1
 			_log("☠ Slain %s!" % ent["name"])
+			record_chain_event("EXPLOSION", {"pos": kp, "source": "POWDER_BEARER"})
+			if emergent_chains != null:
+				emergent_chains.on_entity_killed(ent, "KEG_DETONATION", "KEG DETONATED!", false)
 		var raw_sarr: Variant = ent.get("stasis_arrow")
 		if is_instance_valid(raw_sarr):
 			(raw_sarr as Node).queue_free()
@@ -8717,6 +8884,9 @@ func _damage_entity(ent: Dictionary, dmg: int, color: Color, label_txt: String, 
 		_play_death_dissolve(ent)
 		if was_monster:
 			_log("☠ Slain %s!" % ent["name"])
+			if emergent_chains != null:
+				var kc: Dictionary = _infer_chain_kill_context(ent, final_lbl, is_kinetic)
+				emergent_chains.on_entity_killed(ent, str(kc.get("source", "")), final_lbl, bool(kc.get("is_direct_weapon", false)))
 			if bool(ent.get("is_overseer", false)):
 				_on_overseer_slain(ent)
 				refill_random_depleted_belt_charge(pos_dead)
@@ -8987,11 +9157,15 @@ func _play_hero_voice(line_id_or_suffix: String, subtitle: String) -> void:
 	elif not path.begins_with("res://"):
 		path = ("res://" + path) if path.begins_with("audio/") else ("res://audio/voices/" + path)
 	var shown_sub: String = subtitle if subtitle != "" else str(entry.get("subtitle", ""))
-	if lbl_subtitle != null and shown_sub != "":
+	var suppress_sub_for_title: bool = (slice_director != null and (slice_director.is_title_vista_active() or slice_director.is_title_fly_in_active()))
+	if lbl_subtitle != null and shown_sub != "" and not suppress_sub_for_title:
 		lbl_subtitle.text = "“%s”" % shown_sub
 		lbl_subtitle.visible = true
 		if is_inside_tree():
 			_subtitle_hide_timer = 3.2
+	elif suppress_sub_for_title and lbl_subtitle != null:
+		lbl_subtitle.visible = false
+		_subtitle_hide_timer = -1.0
 	_voice_last_ms[line_id_or_suffix] = now_ms
 	if voice_player != null and ResourceLoader.exists(path) and (sfx == null or sfx.enabled):
 		voice_player.stream = load(path)
@@ -9082,6 +9256,8 @@ func _load_saved_run() -> void:
 	xp_total = int(data.get("xp_total", 0))
 	hero_level = maxi(1, int(data.get("hero_level", 1)))
 	pending_level_ups = maxi(0, int(data.get("pending_level_ups", 0)))
+	if emergent_chains != null:
+		emergent_chains.reset_run()
 	unlocked_combos.clear()
 	var saved_uc: Variant = data.get("unlocked_combos", {})
 	if saved_uc is Dictionary:

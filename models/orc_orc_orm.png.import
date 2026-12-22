@@ -3,24 +3,24 @@
 importer="texture"
 type="CompressedTexture2D"
 uid="uid://chbn66pak7e48"
-path.s3tc="res://.godot/imported/orc_orc_orm.png-ed8eb88b4eab8f70de881bcf18c38b00.s3tc.ctex"
+path.bptc="res://.godot/imported/orc_orc_orm.png-ed8eb88b4eab8f70de881bcf18c38b00.bptc.ctex"
 metadata={
 "imported_formats": ["s3tc_bptc"],
 "vram_texture": true
 }
 generator_parameters={
-"md5": "e58925c01a2ed0f4d0fb49bf2999fc72"
+"md5": "da9c2c4dc832429da15dd79d58b3ac2f"
 }
 
 [deps]
 
 source_file="res://models/orc_orc_orm.png"
-dest_files=["res://.godot/imported/orc_orc_orm.png-ed8eb88b4eab8f70de881bcf18c38b00.s3tc.ctex"]
+dest_files=["res://.godot/imported/orc_orc_orm.png-ed8eb88b4eab8f70de881bcf18c38b00.bptc.ctex"]
 
 [params]
 
 compress/mode=2
-compress/high_quality=false
+compress/high_quality=true
 compress/lossy_quality=0.7
 compress/uastc_level=0
 compress/rdo_quality_loss=0.0
@@ -35,10 +35,10 @@ process/channel_remap/red=0
 process/channel_remap/green=1
 process/channel_remap/blue=2
 process/channel_remap/alpha=3
-process/fix_alpha_border=true
+process/fix_alpha_border=false
 process/premult_alpha=false
 process/normal_map_invert_y=false
 process/hdr_as_srgb=false
 process/hdr_clamp_exposure=false
-process/size_limit=512
+process/size_limit=0
 detect_3d/compress_to=0

@@ -3,24 +3,24 @@
 importer="texture"
 type="CompressedTexture2D"
 uid="uid://b2be7wmfooew3"
-path.s3tc="res://.godot/imported/hero_barbarian_torvald_copper_albedo.png-855b9cdf410e5e82af4bdb2fe1f3d669.s3tc.ctex"
+path.bptc="res://.godot/imported/hero_barbarian_torvald_copper_albedo.png-855b9cdf410e5e82af4bdb2fe1f3d669.bptc.ctex"
 metadata={
 "imported_formats": ["s3tc_bptc"],
 "vram_texture": true
 }
 generator_parameters={
-"md5": "a0f44f7e7ddd72964ab8ce11b182fc7f"
+"md5": "17617d9be84e1fa65f19fc6ae18099d6"
 }
 
 [deps]
 
 source_file="res://models/hero_barbarian_torvald_copper_albedo.png"
-dest_files=["res://.godot/imported/hero_barbarian_torvald_copper_albedo.png-855b9cdf410e5e82af4bdb2fe1f3d669.s3tc.ctex"]
+dest_files=["res://.godot/imported/hero_barbarian_torvald_copper_albedo.png-855b9cdf410e5e82af4bdb2fe1f3d669.bptc.ctex"]
 
 [params]
 
 compress/mode=2
-compress/high_quality=false
+compress/high_quality=true
 compress/lossy_quality=0.7
 compress/uastc_level=0
 compress/rdo_quality_loss=0.0
@@ -35,7 +35,7 @@ process/channel_remap/red=0
 process/channel_remap/green=1
 process/channel_remap/blue=2
 process/channel_remap/alpha=3
-process/fix_alpha_border=true
+process/fix_alpha_border=false
 process/premult_alpha=false
 process/normal_map_invert_y=false
 process/hdr_as_srgb=false

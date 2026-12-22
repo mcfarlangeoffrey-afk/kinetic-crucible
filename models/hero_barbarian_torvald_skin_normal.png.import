@@ -3,24 +3,24 @@
 importer="texture"
 type="CompressedTexture2D"
 uid="uid://c7i6nef7l37ay"
-path.s3tc="res://.godot/imported/hero_barbarian_torvald_skin_normal.png-258063e1a9d4a00cc34b111619d49b83.s3tc.ctex"
+path.bptc="res://.godot/imported/hero_barbarian_torvald_skin_normal.png-258063e1a9d4a00cc34b111619d49b83.bptc.ctex"
 metadata={
 "imported_formats": ["s3tc_bptc"],
 "vram_texture": true
 }
 generator_parameters={
-"md5": "b332a8fded56e85798df90b1fd42da75"
+"md5": "3de7964bdf61fcad6ac31966d3f0147a"
 }
 
 [deps]
 
 source_file="res://models/hero_barbarian_torvald_skin_normal.png"
-dest_files=["res://.godot/imported/hero_barbarian_torvald_skin_normal.png-258063e1a9d4a00cc34b111619d49b83.s3tc.ctex"]
+dest_files=["res://.godot/imported/hero_barbarian_torvald_skin_normal.png-258063e1a9d4a00cc34b111619d49b83.bptc.ctex"]
 
 [params]
 
 compress/mode=2
-compress/high_quality=false
+compress/high_quality=true
 compress/lossy_quality=0.7
 compress/uastc_level=0
 compress/rdo_quality_loss=0.0
@@ -35,10 +35,10 @@ process/channel_remap/red=0
 process/channel_remap/green=1
 process/channel_remap/blue=2
 process/channel_remap/alpha=3
-process/fix_alpha_border=true
+process/fix_alpha_border=false
 process/premult_alpha=false
 process/normal_map_invert_y=false
 process/hdr_as_srgb=false
 process/hdr_clamp_exposure=false
-process/size_limit=1024
+process/size_limit=0
 detect_3d/compress_to=0

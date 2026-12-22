@@ -3,24 +3,24 @@
 importer="texture"
 type="CompressedTexture2D"
 uid="uid://c2gjsfanky7df"
-path.s3tc="res://.godot/imported/hero_barbarian_torvald_wolf_fur_card_albedo.png-9172bc8be369a67abcd73a9b0795a4a1.s3tc.ctex"
+path.bptc="res://.godot/imported/hero_barbarian_torvald_wolf_fur_card_albedo.png-9172bc8be369a67abcd73a9b0795a4a1.bptc.ctex"
 metadata={
 "imported_formats": ["s3tc_bptc"],
 "vram_texture": true
 }
 generator_parameters={
-"md5": "ce65e482eb0a7fa40e4ce0d1af0a3c29"
+"md5": "96d2ed6641e1317e6c58c354efdca887"
 }
 
 [deps]
 
 source_file="res://models/hero_barbarian_torvald_wolf_fur_card_albedo.png"
-dest_files=["res://.godot/imported/hero_barbarian_torvald_wolf_fur_card_albedo.png-9172bc8be369a67abcd73a9b0795a4a1.s3tc.ctex"]
+dest_files=["res://.godot/imported/hero_barbarian_torvald_wolf_fur_card_albedo.png-9172bc8be369a67abcd73a9b0795a4a1.bptc.ctex"]
 
 [params]
 
 compress/mode=2
-compress/high_quality=false
+compress/high_quality=true
 compress/lossy_quality=0.7
 compress/uastc_level=0
 compress/rdo_quality_loss=0.0

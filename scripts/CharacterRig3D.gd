@@ -793,8 +793,13 @@ func _make_character_shader_mat(src: StandardMaterial3D, mat_class: int, has_v_a
 		sm.set_shader_parameter("rough_tex", src.roughness_texture)
 		sm.set_shader_parameter("has_rough_tex", true)
 		sm.set_shader_parameter("rough_channel", _channel_vec4(src.roughness_texture_channel))
-		if mat_class == 7:
+		if src.ao_enabled and src.ao_texture != null:
 			sm.set_shader_parameter("has_ao_tex", true)
+	elif src.ao_enabled and src.ao_texture != null:
+		sm.set_shader_parameter("rough_tex", src.ao_texture)
+		sm.set_shader_parameter("has_rough_tex", true)
+		sm.set_shader_parameter("rough_channel", Vector4(0.0, 0.0, 0.0, 0.0))
+		sm.set_shader_parameter("has_ao_tex", true)
 	sm.set_shader_parameter("metallic_val", clampf(src.metallic, 0.0, 1.0))
 	if src.metallic_texture != null:
 		sm.set_shader_parameter("metal_tex", src.metallic_texture)
@@ -1288,16 +1293,16 @@ func _apply_cloak_shader(node: Node, cloak_c: Color, trim_c: Color) -> void:
 				if sm is StandardMaterial3D:
 					var src := sm as StandardMaterial3D
 					var mname: String = src.resource_name.to_lower()
-					var is_trim: bool = mname.contains("trim") or mname.contains("gold") or si == 1
+					var is_trim: bool = (si == 1) or mname.contains("trim") or mname.contains("gold")
 					var dup := src.duplicate() as StandardMaterial3D
 					if is_trim:
 						dup.albedo_color = trim_c.darkened(0.24)
-						dup.metallic = 0.72
-						dup.roughness = 0.44
+						dup.metallic = 1.0 if dup.metallic_texture != null else 0.72
+						dup.roughness = 1.0 if dup.roughness_texture != null else 0.44
 					else:
 						dup.albedo_color = cloak_c.lightened(0.14)
-						dup.roughness = 0.84
-						dup.metallic = 0.04
+						dup.roughness = 1.0 if dup.roughness_texture != null else 0.84
+						dup.metallic = 1.0 if dup.metallic_texture != null else 0.04
 						if hero_id == "crag_forge":
 							dup.normal_scale = 1.30
 					var csm: ShaderMaterial = _make_character_shader_mat(dup, 4 if is_trim else 2, false, not is_trim)
@@ -1316,15 +1321,15 @@ func _upgrade_cloak_to_woven_pbr(node: Node, cloak_c: Color, trim_c: Color) -> v
 				if sm is StandardMaterial3D:
 					var dup := (sm as StandardMaterial3D).duplicate() as StandardMaterial3D
 					var mname: String = dup.resource_name.to_lower()
-					var is_trim: bool = mname.contains("trim") or mname.contains("gold") or si == 1
+					var is_trim: bool = (si == 1) or mname.contains("trim") or mname.contains("gold")
 					if is_trim:
 						dup.albedo_color = trim_c
-						dup.roughness = 0.36
-						dup.metallic = 0.86
+						dup.roughness = 1.0 if dup.roughness_texture != null else 0.36
+						dup.metallic = 1.0 if dup.metallic_texture != null else 0.86
 					else:
 						dup.albedo_color = cloak_c
-						dup.roughness = 0.88
-						dup.metallic = 0.0
+						dup.roughness = 1.0 if dup.roughness_texture != null else 0.88
+						dup.metallic = 1.0 if dup.metallic_texture != null else 0.0
 						dup.normal_scale = 1.45
 					var csm: ShaderMaterial = _make_character_shader_mat(dup, 4 if is_trim else 2, false, not is_trim)
 					mi.set_surface_override_material(si, csm if csm != null else dup)
@@ -2204,6 +2209,27 @@ func _load_dais_tex(rel_path: String) -> Texture2D:
 		return ImageTexture.create_from_image(img)
 	return null
 
+func _apply_dais_pbr_shader(node: Node) -> void:
+	if node is MeshInstance3D:
+		var mi := node as MeshInstance3D
+		if mi.mesh != null:
+			for si in range(mi.mesh.get_surface_count()):
+				var base_mat := mi.get_active_material(si)
+				if base_mat is StandardMaterial3D:
+					var dup := (base_mat as StandardMaterial3D).duplicate() as StandardMaterial3D
+					if dup.roughness_texture != null:
+						dup.roughness = 1.0
+					if dup.metallic_texture != null:
+						dup.metallic = 1.0
+					var d_sm: ShaderMaterial = _make_character_shader_mat(dup, 7, false, false, Color.WHITE, false)
+					if d_sm != null:
+						_hero_shader_mats.erase(d_sm)
+						mi.set_surface_override_material(si, d_sm)
+					else:
+						mi.set_surface_override_material(si, dup)
+	for ch in node.get_children():
+		_apply_dais_pbr_shader(ch)
+
 func enable_showcase_dais() -> void:
 	# Carved Textured Gothic Cathedral Stone Dais + Tarnished Brass Bezel + Grounded Contact Shadow + 3-Point Rembrandt Studio Lighting!
 	if showcase_dais_built:
@@ -2253,77 +2279,84 @@ func enable_showcase_dais() -> void:
 	dais.position = Vector3(0.0, -0.02, 0.0)
 	add_child(dais)
 
-	var m_basalt := _make_pbr_mat(Color("#545b68"), 0.08, 0.84)
-	var t_bas_a := _load_dais_tex("res://art/pbr3d/cliff_basalt_albedo.png")
-	var t_bas_n := _load_dais_tex("res://art/pbr3d/cliff_basalt_normal.png")
-	if t_bas_a != null:
-		m_basalt.albedo_texture = t_bas_a
-		m_basalt.uv1_scale = Vector3(2.2, 2.2, 2.2)
-	if t_bas_n != null:
-		m_basalt.normal_enabled = true
-		m_basalt.normal_texture = t_bas_n
-		m_basalt.normal_scale = 1.15
-
-	var m_slate := _make_pbr_mat(Color("#6b7482"), 0.10, 0.76)
-	var t_flr_a := _load_dais_tex("res://art/pbr3d/floor_high_albedo.png")
-	var t_flr_n := _load_dais_tex("res://art/pbr3d/floor_high_normal.png")
-	if t_flr_a != null:
-		m_slate.albedo_texture = t_flr_a
-		m_slate.uv1_scale = Vector3(1.8, 1.8, 1.8)
-	if t_flr_n != null:
-		m_slate.normal_enabled = true
-		m_slate.normal_texture = t_flr_n
-		m_slate.normal_scale = 1.05
-
-	var m_brass := _make_pbr_mat(Color("#b68634"), 0.88, 0.30)
 	var glow_c: Color = active_profile.get("glow_color", Color("#f59e0b"))
-	var m_rune := _make_pbr_mat(glow_c.darkened(0.20), 0.25, 0.28, glow_c, 1.15)
+	var dais_glb: Node3D = _load_gear_glb("title_showcase_dais")
+	if dais_glb != null:
+		dais_glb.name = "TitleShowcaseDais"
+		dais_glb.position = Vector3.ZERO
+		_apply_dais_pbr_shader(dais_glb)
+		dais.add_child(dais_glb)
+	else:
+		var m_basalt := _make_pbr_mat(Color("#545b68"), 0.08, 0.84)
+		var t_bas_a := _load_dais_tex("res://art/pbr3d/cliff_basalt_albedo.png")
+		var t_bas_n := _load_dais_tex("res://art/pbr3d/cliff_basalt_normal.png")
+		if t_bas_a != null:
+			m_basalt.albedo_texture = t_bas_a
+			m_basalt.uv1_scale = Vector3(2.2, 2.2, 2.2)
+		if t_bas_n != null:
+			m_basalt.normal_enabled = true
+			m_basalt.normal_texture = t_bas_n
+			m_basalt.normal_scale = 1.15
 
-	# Stepped carved Gothic octagonal stone plinth slabs
-	var lower_slab := MeshInstance3D.new()
-	var cm1 := CylinderMesh.new()
-	cm1.top_radius = 1.02
-	cm1.bottom_radius = 1.14
-	cm1.height = 0.18
-	cm1.radial_segments = 8
-	lower_slab.mesh = cm1
-	lower_slab.material_override = m_basalt
-	lower_slab.position = Vector3(0.0, -0.19, 0.0)
-	dais.add_child(lower_slab)
+		var m_slate := _make_pbr_mat(Color("#6b7482"), 0.10, 0.76)
+		var t_flr_a := _load_dais_tex("res://art/pbr3d/floor_high_albedo.png")
+		var t_flr_n := _load_dais_tex("res://art/pbr3d/floor_high_normal.png")
+		if t_flr_a != null:
+			m_slate.albedo_texture = t_flr_a
+			m_slate.uv1_scale = Vector3(1.8, 1.8, 1.8)
+		if t_flr_n != null:
+			m_slate.normal_enabled = true
+			m_slate.normal_texture = t_flr_n
+			m_slate.normal_scale = 1.05
 
-	var upper_slab := MeshInstance3D.new()
-	var cm2 := CylinderMesh.new()
-	cm2.top_radius = 0.84
-	cm2.bottom_radius = 0.90
-	cm2.height = 0.12
-	cm2.radial_segments = 8
-	upper_slab.mesh = cm2
-	upper_slab.material_override = m_slate
-	upper_slab.position = Vector3(0.0, -0.06, 0.0)
-	dais.add_child(upper_slab)
+		var m_brass := _make_pbr_mat(Color("#b68634"), 0.88, 0.30)
+		var m_rune := _make_pbr_mat(glow_c.darkened(0.20), 0.25, 0.28, glow_c, 1.15)
 
-	# Tarnished forged-brass outer bezel + restrained inlaid ember rune ring!
-	var rim := MeshInstance3D.new()
-	var tm := TorusMesh.new()
-	tm.inner_radius = 0.79
-	tm.outer_radius = 0.86
-	tm.rings = 20
-	tm.ring_segments = 8
-	rim.mesh = tm
-	rim.material_override = m_brass
-	rim.position = Vector3(0.0, 0.0, 0.0)
-	dais.add_child(rim)
+		# Stepped carved Gothic octagonal stone plinth slabs
+		var lower_slab := MeshInstance3D.new()
+		var cm1 := CylinderMesh.new()
+		cm1.top_radius = 1.02
+		cm1.bottom_radius = 1.14
+		cm1.height = 0.18
+		cm1.radial_segments = 8
+		lower_slab.mesh = cm1
+		lower_slab.material_override = m_basalt
+		lower_slab.position = Vector3(0.0, -0.19, 0.0)
+		dais.add_child(lower_slab)
 
-	var rune_ring := MeshInstance3D.new()
-	var tm2 := TorusMesh.new()
-	tm2.inner_radius = 0.63
-	tm2.outer_radius = 0.655
-	tm2.rings = 28
-	tm2.ring_segments = 6
-	rune_ring.mesh = tm2
-	rune_ring.material_override = m_rune
-	rune_ring.position = Vector3(0.0, 0.004, 0.0)
-	dais.add_child(rune_ring)
+		var upper_slab := MeshInstance3D.new()
+		var cm2 := CylinderMesh.new()
+		cm2.top_radius = 0.84
+		cm2.bottom_radius = 0.90
+		cm2.height = 0.12
+		cm2.radial_segments = 8
+		upper_slab.mesh = cm2
+		upper_slab.material_override = m_slate
+		upper_slab.position = Vector3(0.0, -0.06, 0.0)
+		dais.add_child(upper_slab)
+
+		# Tarnished forged-brass outer bezel + restrained inlaid ember rune ring!
+		var rim := MeshInstance3D.new()
+		var tm := TorusMesh.new()
+		tm.inner_radius = 0.79
+		tm.outer_radius = 0.86
+		tm.rings = 20
+		tm.ring_segments = 8
+		rim.mesh = tm
+		rim.material_override = m_brass
+		rim.position = Vector3(0.0, 0.0, 0.0)
+		dais.add_child(rim)
+
+		var rune_ring := MeshInstance3D.new()
+		var tm2 := TorusMesh.new()
+		tm2.inner_radius = 0.63
+		tm2.outer_radius = 0.655
+		tm2.rings = 28
+		tm2.ring_segments = 6
+		rune_ring.mesh = tm2
+		rune_ring.material_override = m_rune
+		rune_ring.position = Vector3(0.0, 0.004, 0.0)
+		dais.add_child(rune_ring)
 
 	# Soft grounded Gaussian contact shadow right beneath hero boots on the stone dais!
 	if ResourceLoader.exists("res://shaders/diorama_3d_contact_shadow.gdshader"):

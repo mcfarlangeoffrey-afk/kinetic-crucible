@@ -189,6 +189,7 @@ var _arrival_whisper_timer: float = 1.20
 # Re-entrancy guards
 var _in_blast_hook: bool = false
 var _in_fire_hook: bool = false
+var _syncing_act: bool = false
 
 
 # ==============================================================================
@@ -244,6 +245,7 @@ func reset_floor(living_data: Dictionary = {}) -> void:
 	_arrival_whisper_timer = 1.20
 	_in_blast_hook = false
 	_in_fire_hook = false
+	_syncing_act = false
 
 	var depth_seed: int = maxi(1, _get_int("depth", 1))
 	_rng.seed = 0x4C495631 ^ (depth_seed * 2654435761)
@@ -264,6 +266,15 @@ func reset_floor(living_data: Dictionary = {}) -> void:
 	if not living_data.is_empty():
 		_diorama_merged = true
 	_sync_living_vfx()
+	_sync_act_to_director_and_hud(ActState.ACT_1_SMELTING, "reset")
+
+
+func cleanup() -> void:
+	_restore_slowmo_if_active()
+	_stop_all_pour_loops(0.05)
+	_clear_presentation_state()
+	_syncing_act = false
+	Engine.time_scale = 1.0
 
 
 func on_diorama_built(living_data: Dictionary) -> void:
@@ -285,6 +296,21 @@ func on_diorama_built(living_data: Dictionary) -> void:
 func is_active_foundry() -> bool:
 	if m == null or not is_instance_valid(m):
 		return false
+	var slug_ok: bool = (str(m.get("active_campaign_map_slug")) == "crucible_foundry_grand_01")
+	if not slug_ok and not _living_data_is_foundry:
+		var cb_v: Variant = m.get("current_biome")
+		if cb_v is Dictionary:
+			var cb_d: Dictionary = cb_v as Dictionary
+			var cb_chap: int = int(cb_d.get("chapter", 0))
+			var cb_id: String = str(cb_d.get("id", "")).strip_edges().to_upper()
+			if cb_chap in [1, 2, 3, 4] and cb_id != "FOUNDRY":
+				return false
+		elif cb_v is String:
+			var cb_s: String = str(cb_v).strip_edges().to_upper()
+			if not cb_s.is_empty() and cb_s != "FOUNDRY":
+				return false
+		if m.has_method("is_foundry_chapter") and not bool(m.call("is_foundry_chapter")):
+			return false
 	var wow_v: Variant = m.get("wow")
 	if wow_v != null and (wow_v is Object) and is_instance_valid(wow_v):
 		var wow_obj: Object = wow_v as Object
@@ -300,6 +326,19 @@ func has_managed_bridge_tile(tile: Vector2i) -> bool:
 func _compute_foundry_active() -> bool:
 	if m == null or not is_instance_valid(m):
 		return false
+	var slug_ok: bool = (str(m.get("active_campaign_map_slug")) == "crucible_foundry_grand_01")
+	if not slug_ok and not _living_data_is_foundry:
+		var cb_v: Variant = m.get("current_biome")
+		if cb_v is Dictionary:
+			var cb_d: Dictionary = cb_v as Dictionary
+			var cb_chap: int = int(cb_d.get("chapter", 0))
+			var cb_id: String = str(cb_d.get("id", "")).strip_edges().to_upper()
+			if cb_chap in [1, 2, 3, 4] and cb_id != "FOUNDRY":
+				return false
+		elif cb_v is String:
+			var cb_s: String = str(cb_v).strip_edges().to_upper()
+			if not cb_s.is_empty() and cb_s != "FOUNDRY":
+				return false
 	var wow_v: Variant = m.get("wow")
 	if wow_v != null and (wow_v is Object) and is_instance_valid(wow_v):
 		var wow_obj: Object = wow_v as Object
@@ -323,7 +362,10 @@ func _host_is_foundry_chapter() -> bool:
 func step(dt: float) -> void:
 	# Always safeguard Act III micro slow-mo restoration using unscaled dt / wall time
 	if _slowmo_active:
-		_step_slowmo(dt)
+		if _get_bool("reduced_motion_enabled", false) or _act != ActState.ACT_3_UNSEALED or not is_active_foundry():
+			_restore_slowmo_if_active()
+		else:
+			_step_slowmo(dt)
 
 	if dt <= 0.0 or is_nan(dt) or is_inf(dt):
 		return
@@ -783,6 +825,10 @@ func on_thermal_shock(_tile: Vector2i) -> void:
 	_advance_to_act2()
 
 
+func get_foundry_act() -> int:
+	return _act
+
+
 func get_foundry_act_heat() -> float:
 	if not is_active_foundry():
 		return 0.0
@@ -791,6 +837,29 @@ func get_foundry_act_heat() -> float:
 	if _act == ActState.ACT_2_OVERSTOKE:
 		return 0.55
 	return 0.0
+
+
+func sync_foundry_act_from_director(act_idx: int, _trigger_id: String = "") -> void:
+	if _syncing_act:
+		return
+	if not is_active_foundry() and not _living_data_is_foundry:
+		return
+	_syncing_act = true
+	var clamped: int = clampi(act_idx, ActState.ACT_1_SMELTING, ActState.ACT_3_UNSEALED)
+	if clamped == ActState.ACT_2_OVERSTOKE:
+		if _act < ActState.ACT_2_OVERSTOKE:
+			_advance_to_act2()
+	elif clamped == ActState.ACT_3_UNSEALED:
+		if _act < ActState.ACT_2_OVERSTOKE:
+			_advance_to_act2()
+		_enter_act3_unsealed()
+	elif clamped == ActState.ACT_1_SMELTING and _act != ActState.ACT_1_SMELTING:
+		_restore_slowmo_if_active()
+		_act = ActState.ACT_1_SMELTING
+		var d3: Node3D = _get_diorama()
+		if d3 != null and d3.has_method("set_foundry_act"):
+			d3.call("set_foundry_act", ActState.ACT_1_SMELTING)
+	_syncing_act = false
 
 
 func on_overlook_vista_enter(hero_id: String, world_pos: Vector3) -> bool:
@@ -2815,6 +2884,23 @@ func _find_nearest_thrall(origin: Vector2i, max_tiles: float) -> Dictionary:
 # Feature 5 & 6: 3-Act Escalation, Guard Choreography & Kael Boss Drama
 # ==============================================================================
 
+func _sync_act_to_director_and_hud(act_idx: int, trigger_id: String) -> void:
+	if m == null or not is_instance_valid(m):
+		return
+	var ui_ref: Variant = m.get("ui")
+	if ui_ref != null and is_instance_valid(ui_ref):
+		var fhud: Variant = (ui_ref as Object).get("foundry_hud")
+		if fhud != null and (fhud as Object).has_method("sync_phase4_chain_panel"):
+			(fhud as Object).call("sync_phase4_chain_panel")
+	if _syncing_act:
+		return
+	var sd: Variant = m.get("slice_director")
+	if sd != null and (sd as Object).has_method("on_foundry_trigger") and not bool((sd as Object).get("_syncing_act")):
+		_syncing_act = true
+		(sd as Object).call("on_foundry_trigger", trigger_id, {"act": act_idx, "source": "living"})
+		_syncing_act = false
+
+
 func _advance_to_act2() -> void:
 	var entering: bool = (_act == ActState.ACT_1_SMELTING)
 	if entering:
@@ -2824,6 +2910,9 @@ func _advance_to_act2() -> void:
 		_play_cue_at("act2_overstoke_surge", Vector2.ZERO, {"spatial": false, "force": true})
 		if d3 != null and d3.has_method("set_foundry_act"):
 			d3.call("set_foundry_act", ActState.ACT_2_OVERSTOKE)
+			var lr2: Variant = d3.get("lighting_rig")
+			if lr2 != null and (DisplayServer.get_name() == "headless" or _get_bool("reduced_motion_enabled", false)) and (lr2 as Object).has_method("apply_living_env_mood"):
+				(lr2 as Object).call("apply_living_env_mood", 0.0)
 	var vfx_n: Node3D = _get_wow_vfx()
 	if vfx_n != null:
 		if vfx_n.has_method("set_act2_ash_boost"):
@@ -2832,6 +2921,8 @@ func _advance_to_act2() -> void:
 		if not _steam_jet_origins.is_empty() and vfx_n.has_method("set_overstoke_steam_jets"):
 			_steam_jets_active = true
 			vfx_n.call("set_overstoke_steam_jets", _steam_jet_origins, _steam_jet_dirs)
+	if entering:
+		_sync_act_to_director_and_hud(ActState.ACT_2_OVERSTOKE, "act_2")
 
 
 func _check_act3_unsealed(force_no_locks: bool = false) -> void:
@@ -2846,7 +2937,12 @@ func _check_act3_unsealed(force_no_locks: bool = false) -> void:
 	var rem_locks: int = 0 if force_no_locks else _count_locked_seal_locks()
 	if rem_locks > 0:
 		return
+	_enter_act3_unsealed()
 
+
+func _enter_act3_unsealed() -> void:
+	if _act >= ActState.ACT_3_UNSEALED:
+		return
 	_act = ActState.ACT_3_UNSEALED
 	var d3: Node3D = _get_diorama()
 	if d3 != null:
@@ -2854,9 +2950,12 @@ func _check_act3_unsealed(force_no_locks: bool = false) -> void:
 			d3.call("set_foundry_act", ActState.ACT_3_UNSEALED)
 		if d3.has_method("trigger_act3_breath"):
 			d3.call("trigger_act3_breath")
+		var lr3: Variant = d3.get("lighting_rig")
+		if lr3 != null and (DisplayServer.get_name() == "headless" or _get_bool("reduced_motion_enabled", false)) and (lr3 as Object).has_method("apply_living_env_mood"):
+			(lr3 as Object).call("apply_living_env_mood", 0.0)
 	_play_cue_at("act3_crucible_breath", Vector2.ZERO, {"spatial": false, "force": true, "gain_db": 1.0})
 
-	if DisplayServer.get_name() != "headless":
+	if DisplayServer.get_name() != "headless" and not _get_bool("reduced_motion_enabled", false):
 		_slowmo_active = true
 		_slowmo_timer = ACT3_SLOWMO_SEC
 		_slowmo_start_usec = Time.get_ticks_usec()
@@ -2864,6 +2963,7 @@ func _check_act3_unsealed(force_no_locks: bool = false) -> void:
 
 	_shift_thralls_to_cheer()
 	_trigger_act3_exit_hatch_dread_beat()
+	_sync_act_to_director_and_hud(ActState.ACT_3_UNSEALED, "act_3")
 
 
 func _trigger_depth1_arrival_whisper() -> void:

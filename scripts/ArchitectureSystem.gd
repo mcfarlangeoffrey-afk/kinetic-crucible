@@ -253,6 +253,7 @@ func toggle_door(p: Vector2i, force_open: bool = false, quiet: bool = true) -> v
 	m._spawn_popup(p, ("🚪 OPENED" if quiet else "🚪 BASHED OPEN!") if now_open else "🚪 CLOSED", Color("#fbbf24"))
 	if now_open:
 		m._wake_adjacent_dormant_fluids(p)
+		_emit_chain_event("OBSTACLE_ACTUATED", {"kind": "DOOR", "pos": p, "open": true, "iron": is_iron_d})
 	m.mark_fluid_geom_dirty()
 	m.mark_nav_dirty()
 	m.mark_fov_dirty()
@@ -1070,6 +1071,8 @@ func collapse_pillar(pillar: Dictionary, collapse_dir: Vector2i = Vector2i(0, 1)
 		topple_dir = Vector2i(signi(topple_dir.x), 0) if absi(topple_dir.x) >= absi(topple_dir.y) else Vector2i(0, signi(topple_dir.y))
 
 	m.combo.register_link("PILLAR COLLAPSE")
+	_emit_chain_event("CHANDELIER_OR_PILLAR_COLLAPSE", {"source": "CRUMBLING_PILLAR", "pos": cp, "dir": topple_dir})
+	_emit_chain_event("OBSTACLE_ACTUATED", {"kind": "CRUMBLING_PILLAR", "pos": cp})
 	m.sfx.play_at("pillar_crumble", m._grid_to_world(cp), -6.5)
 	m.shake_strength = maxf(m.shake_strength, 6.2 if m.depth == 1 else 7.6)
 	m.trigger_hitstop(0.042)
@@ -1312,6 +1315,8 @@ func collapse_wooden_bridge(p: Vector2i, _reason: String = "COLLAPSE") -> void:
 				q.append(np)
 
 	m.combo.register_link("BRIDGE COLLAPSE")
+	_emit_chain_event("ROPE_SNAPPED", {"kind": "WOODEN_BRIDGE", "pos": p})
+	_emit_chain_event("OBSTACLE_ACTUATED", {"kind": "WOODEN_BRIDGE", "pos": p, "span_count": span.size()})
 	m.sfx.play_at("wood_collapse", m._grid_to_world(p), -6.0)
 	m.shake_strength = maxf(m.shake_strength, 6.2)
 	m._spawn_shockwave(p, 150.0, Color(0.86, 0.62, 0.34, 0.48), 0.018)
@@ -1649,6 +1654,9 @@ func drop_chandelier(ch: Dictionary, _source: String = "WINCH") -> void:
 	m._spawn_hit_sparks(wp, Color("#fde047"), 12)
 	m._spawn_popup(wp, "⛓ ROPE SNAPPED!", Color("#fde047"))
 	m.sfx.play_at("rope_snap", m._grid_to_world(wp), -7.0)
+	_emit_chain_event("ROPE_SNAPPED", {"kind": "CHANDELIER_WINCH", "pos": wp, "source": _source})
+	_emit_chain_event("CHANDELIER_OR_PILLAR_COLLAPSE", {"source": "CHANDELIER", "pos": cp, "orig_pos": orig_cp, "id": str(ch.get("id", ""))})
+	_emit_chain_event("OBSTACLE_ACTUATED", {"kind": "CHANDELIER", "pos": cp})
 
 	m.combo.register_link("PENDULUM CRASH!" if is_pendulum_crash else "CHANDELIER DROP")
 	if is_pendulum_crash and m.is_sandbox_mode and m.sandbox != null:
@@ -1785,6 +1793,7 @@ func collapse_weak_ledge(p: Vector2i) -> void:
 	rebuild_local_cliffs(p, old_el, new_el)
 
 	m.combo.register_link("LEDGE COLLAPSE")
+	_emit_chain_event("OBSTACLE_ACTUATED", {"kind": "WEAK_LEDGE", "pos": p, "new_elev": new_el})
 	m.sfx.play_at("pillar_crumble", m._grid_to_world(p), -8.0, 1.12)
 	m.shake_strength = maxf(m.shake_strength, 5.5)
 	m._spawn_rubble_debris(p, 4)
@@ -2206,6 +2215,10 @@ func rupture_wall_hazard(wp: Vector2i, via_valve: bool = false) -> void:
 	if out_p.x > 0 and out_p.y > 0 and out_p.x < m.map_w - 1 and out_p.y < m.map_h - 1 and not m.walls.has(out_p) and not m.chasms.has(out_p):
 		if m.realtime != null:
 			m.realtime.register_flood_current(out_p, flow_dir, 6 if was_continuous else 4, 3.6 if was_continuous else 3.0, liq_kind)
+		_emit_chain_event("OBSTACLE_ACTUATED", {"kind": hkind, "pos": wp, "via_valve": via_valve, "continuous": was_continuous})
+		_emit_chain_event("FLUID_SPREAD", {"kind": liq_kind, "fluid_kind": liq_kind, "pos": out_p, "source": hkind, "via_valve": via_valve, "continuous": was_continuous})
+		if was_continuous and not is_oil:
+			_emit_chain_event("AQUEDUCT_FLOW", {"pos": out_p, "source": hkind, "continuous": true})
 		var cur_s: String = str(m.surfaces.get(out_p, ""))
 		var ignite_now: bool = false
 		if is_oil and cur_s == "WET":
@@ -2219,6 +2232,8 @@ func rupture_wall_hazard(wp: Vector2i, via_valve: bool = false) -> void:
 			m._refresh_surface_neighbors(out_p)
 			if not oil_spray_plan.is_empty():
 				_apply_oil_pipe_spray_plan(oil_spray_plan)
+			if bool(m.realtime_mode) and m.realtime != null and m.realtime.has_method("trigger_fluid_micro_wake"):
+				m.realtime.call("trigger_fluid_micro_wake", out_p)
 			if ignite_now:
 				m._ignite_connected_oil(out_p, 13)
 			return
@@ -2246,6 +2261,8 @@ func rupture_wall_hazard(wp: Vector2i, via_valve: bool = false) -> void:
 		m._refresh_surface_neighbors(out_p)
 		if is_oil and not oil_spray_plan.is_empty():
 			_apply_oil_pipe_spray_plan(oil_spray_plan)
+		if bool(m.realtime_mode) and m.realtime != null and m.realtime.has_method("trigger_fluid_micro_wake"):
+			m.realtime.call("trigger_fluid_micro_wake", out_p)
 		var out_e: Dictionary = m._get_entity_at(out_p)
 		if not out_e.is_empty():
 			var opk: String = str(out_e.get("prop_kind", ""))
@@ -2410,6 +2427,8 @@ func activate_arc_pylon(pylon: Dictionary) -> void:
 	pylon["powered"] = true
 	var ppos: Vector2i = pylon["pos"]
 	m.combo.register_link("PYLON POWERED")
+	_emit_chain_event("ARC_PYLON", {"pos": ppos})
+	_emit_chain_event("OBSTACLE_ACTUATED", {"kind": "ARC_PYLON", "pos": ppos})
 	m.shake_strength = maxf(m.shake_strength, 5.8)
 	m.sfx.play("prism", -9.0)
 	m._spawn_hit_sparks(ppos, Color("#fde047"), 16)
@@ -2468,3 +2487,41 @@ func activate_arc_pylon(pylon: Dictionary) -> void:
 	m.mark_fluid_geom_dirty()
 	m.mark_fov_dirty()
 	m._log("⚡ Arcane Pylon powered! A solid Stone Bridge rises across the Abyssal Chasm!")
+
+
+func _emit_chain_event(event_kind: String, payload: Dictionary = {}) -> void:
+	if m != null and m.has_method("record_chain_event"):
+		m.call("record_chain_event", event_kind, payload)
+
+
+func snap_winch_or_cable(p: Vector2i, source: String = "KINETIC") -> bool:
+	for ch_v in m.chandeliers:
+		var ch: Dictionary = ch_v as Dictionary
+		if bool(ch.get("dropped", false)):
+			continue
+		if ch.get("winch_pos", Vector2i(-1, -1)) == p or ch.get("pos", Vector2i(-1, -1)) == p:
+			drop_chandelier(ch, source)
+			return true
+	if m.wooden_bridges.has(p) and not bool(m.wooden_bridges[p].get("collapsed", false)):
+		collapse_wooden_bridge(p, source)
+		return true
+	return false
+
+
+func jam_arch_mechanism(p: Vector2i, weight_kg: float = 100.0) -> bool:
+	if m.doors.has(p):
+		var d: Dictionary = m.doors[p]
+		d["jammed"] = true
+		d["jam_weight"] = weight_kg
+		_emit_chain_event("OBSTACLE_ACTUATED", {"kind": "DOOR_JAMMED", "pos": p, "weight": weight_kg})
+		return true
+	for ch_v in m.chandeliers:
+		var ch: Dictionary = ch_v as Dictionary
+		if not bool(ch.get("dropped", false)) and (ch.get("winch_pos", Vector2i(-1, -1)) == p or ch.get("pos", Vector2i(-1, -1)) == p):
+			if weight_kg >= 180.0:
+				drop_chandelier(ch, "OVERWEIGHT_SNAP")
+			else:
+				ch["winch_jammed"] = true
+				_emit_chain_event("OBSTACLE_ACTUATED", {"kind": "WINCH_JAMMED", "pos": p, "weight": weight_kg})
+			return true
+	return false

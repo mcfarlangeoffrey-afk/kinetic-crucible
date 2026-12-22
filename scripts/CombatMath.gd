@@ -213,3 +213,18 @@ static func roll_player_damage_mitigation(
 		"guarded": false,
 		"guard_broken": false,
 	}
+
+
+static func apply_collateral_plate_mitigation(
+	hero_data: Dictionary,
+	player_ent: Dictionary,
+	raw_dmg: int,
+	is_collateral: bool = true
+) -> int:
+	if not is_collateral or raw_dmg <= 0:
+		return raw_dmg
+	var hid: String = str(hero_data.get("id", player_ent.get("hero_id", ""))).strip_edges().to_lower()
+	var armor_val: int = int(player_ent.get("armor", 0))
+	if hid == "crag_forge" or armor_val >= 4:
+		return maxi(1, int(round(float(raw_dmg) * 0.5)))
+	return raw_dmg

@@ -25,9 +25,11 @@ const APEX_LINE_POOL_CAP := 8
 const SKID_DUST_CAP := 28
 const SCORCH_DECAL_CAP := 36
 const FOUNDRY_FX_CAP := 64
+const CALLOUT_TRANSIENT_NODE_CAP := 18
 
 var d3: Node3D = null
 var m: Node2D = null
+var _active_callout_nodes: Array[Node] = []
 
 func setup(d3_ref: Node3D, main_ref: Node2D) -> void:
 	d3 = d3_ref
@@ -358,12 +360,37 @@ func clear_floor_vfx() -> void:
 		if is_instance_valid(sa_r):
 			(sa_r as Node).queue_free()
 	d3._stasis_arrows_3d.clear()
+	for k_dr in d3._danger_ring_nodes.keys():
+		var dr_n: Variant = d3._danger_ring_nodes[k_dr]
+		if is_instance_valid(dr_n):
+			if (dr_n as Node).get_parent() != null:
+				(dr_n as Node).get_parent().remove_child(dr_n as Node)
+			(dr_n as Node).queue_free()
 	d3._danger_ring_nodes.clear()
+	for cn in _active_callout_nodes:
+		if is_instance_valid(cn):
+			if cn.get_parent() != null:
+				cn.get_parent().remove_child(cn)
+			cn.queue_free()
+	_active_callout_nodes.clear()
+	if d3.vfx_root != null and is_instance_valid(d3.vfx_root):
+		for vc in d3.vfx_root.get_children():
+			if is_instance_valid(vc):
+				d3.vfx_root.remove_child(vc)
+				vc.queue_free()
 	d3._active_sparks.clear()
 	d3._active_fire_embers.clear()
 	d3._active_scorch_decals.clear()
+	for ng_c in d3._active_napalm_globs:
+		var ng_n: Variant = ng_c.get("node")
+		if is_instance_valid(ng_n):
+			(ng_n as Node).queue_free()
 	d3._active_napalm_globs.clear()
 	d3._active_debris.clear()
+	for sd_c in d3._active_skid_dust:
+		var sd_n: Variant = sd_c.get("node")
+		if is_instance_valid(sd_n):
+			(sd_n as Node).queue_free()
 	d3._active_skid_dust.clear()
 	if d3._vfx_sparks_mmi != null and is_instance_valid(d3._vfx_sparks_mmi) and d3._vfx_sparks_mmi.multimesh != null:
 		d3._vfx_sparks_mmi.multimesh.visible_instance_count = 0
@@ -425,13 +452,38 @@ func dispose() -> void:
 	d3._flipbook_tex_cache.clear()
 	d3._flipbook_is_6x6.clear()
 	d3._flipbook_6way_cache.clear()
+	for k_dr in d3._danger_ring_nodes.keys():
+		var dr_n: Variant = d3._danger_ring_nodes[k_dr]
+		if is_instance_valid(dr_n):
+			if (dr_n as Node).get_parent() != null:
+				(dr_n as Node).get_parent().remove_child(dr_n as Node)
+			(dr_n as Node).queue_free()
 	d3._danger_ring_nodes.clear()
+	for cn in _active_callout_nodes:
+		if is_instance_valid(cn):
+			if cn.get_parent() != null:
+				cn.get_parent().remove_child(cn)
+			cn.queue_free()
+	_active_callout_nodes.clear()
+	if d3.vfx_root != null and is_instance_valid(d3.vfx_root):
+		for vc in d3.vfx_root.get_children():
+			if is_instance_valid(vc):
+				d3.vfx_root.remove_child(vc)
+				vc.queue_free()
 	d3._stasis_arrows_3d.clear()
 	d3._active_sparks.clear()
 	d3._active_fire_embers.clear()
 	d3._active_scorch_decals.clear()
+	for ng_c in d3._active_napalm_globs:
+		var ng_n: Variant = ng_c.get("node")
+		if is_instance_valid(ng_n):
+			(ng_n as Node).queue_free()
 	d3._active_napalm_globs.clear()
 	d3._active_debris.clear()
+	for sd_c in d3._active_skid_dust:
+		var sd_n: Variant = sd_c.get("node")
+		if is_instance_valid(sd_n):
+			(sd_n as Node).queue_free()
 	d3._active_skid_dust.clear()
 	d3._popups_3d.clear()
 	d3._flash_lights.clear()
@@ -3130,6 +3182,22 @@ func _update_skid_dust_3d(delta: float) -> void:
 		if dmat != null:
 			dmat.albedo_color.a = float(sd.get("a0", 0.44)) * (1.0 - frac)
 
+func _register_callout_transient_node(nd: Node) -> void:
+	if nd == null or not is_instance_valid(nd):
+		return
+	for i in range(_active_callout_nodes.size() - 1, -1, -1):
+		var cur: Node = _active_callout_nodes[i]
+		if not is_instance_valid(cur) or cur.is_queued_for_deletion():
+			_active_callout_nodes.remove_at(i)
+	while _active_callout_nodes.size() >= CALLOUT_TRANSIENT_NODE_CAP:
+		var old_n: Node = _active_callout_nodes.pop_front()
+		if is_instance_valid(old_n) and not old_n.is_queued_for_deletion():
+			if old_n.get_parent() != null:
+				old_n.get_parent().remove_child(old_n)
+			old_n.queue_free()
+	_active_callout_nodes.append(nd)
+
+
 func _spawn_callout_ring_3d(pos3: Vector3, max_d: float, col: Color, dur: float, hdr_boost: float = 2.0, dust_wave: bool = false, delay: float = 0.0) -> void:
 	if d3 == null or not d3.active or d3.vfx_root == null or not is_instance_valid(d3.vfx_root) or not d3.vfx_root.is_inside_tree():
 		return
@@ -3152,6 +3220,7 @@ func _spawn_callout_ring_3d(pos3: Vector3, max_d: float, col: Color, dur: float,
 		smat.set_shader_parameter("dust_wave_mode", 1.0 if dust_wave else 0.0)
 		ring.material_override = smat
 		d3.vfx_root.add_child(ring)
+		_register_callout_transient_node(ring)
 		var tw := ring.create_tween()
 		if delay > 0.001:
 			tw.tween_interval(delay)
@@ -3173,6 +3242,7 @@ func _spawn_callout_ring_3d(pos3: Vector3, max_d: float, col: Color, dur: float,
 		rmat.albedo_color = Color(col.r, col.g, col.b, 0.90)
 		ring.material_override = rmat
 		d3.vfx_root.add_child(ring)
+		_register_callout_transient_node(ring)
 		var tw2 := ring.create_tween()
 		if delay > 0.001:
 			tw2.tween_interval(delay)
@@ -3197,6 +3267,7 @@ func _spawn_callout_ribbon_3d(pos3: Vector3, dir_2d: Vector2, width_m: float, le
 	mi.rotation = Vector3(-PI * 0.5 + tilt_rad, yaw, 0.0)
 	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	d3.vfx_root.add_child(mi)
+	_register_callout_transient_node(mi)
 	var tw := mi.create_tween()
 	tw.set_parallel(true)
 	tw.tween_property(mi, "position", pos3 + fwd3 * travel_m, dur).set_ease(Tween.EASE_OUT)
@@ -3266,15 +3337,62 @@ func spawn_combat_callout_fx_3d(world_pos_2d: Vector2, kind: String, dir_2d: Vec
 
 	match k:
 		"PERFECT_PARRY":
-			_spawn_callout_ring_3d(base3 + Vector3(0.0, 0.34, 0.0), 4.5, Color(1.0, 0.86, 0.34), 0.24, 2.35, false, 0.0)
-			_spawn_callout_ring_3d(base3 + Vector3(0.0, 0.96, 0.0), 2.55, Color(1.0, 0.97, 0.80), 0.14, 2.85, false, 0.0)
-			_spawn_callout_sparks_3d(
-				base3 + Vector3(0.0, 1.05, 0.0), floor_y, 14,
-				Color(1.0, 0.92, 0.56), Color(1.0, 0.99, 0.88),
-				true, d2, PI, 6.2, 11.4, 1.2, 4.6, 0.18, 0.28,
-				0.48, 1.05, 1.50, 2.85
+			_spawn_callout_ring_3d(base3 + Vector3(0.0, 0.34, 0.0), 4.65, Color(1.0, 0.88, 0.36), 0.24, 2.45, false, 0.0)
+			_spawn_callout_ring_3d(base3 + Vector3(0.0, 0.96, 0.0), 2.70, Color(1.0, 0.98, 0.82), 0.14, 2.95, false, 0.0)
+			_spawn_callout_ribbon_3d(
+				base3 + Vector3(0.0, 0.96, 0.0) + fwd3 * 0.42, d2,
+				0.52, 2.25, 1.45, Color(1.0, 0.94, 0.58), 1.05, 0.16, 8.4, 0.0
 			)
-			spawn_flash_light_3d(base3 + Vector3(0.0, 1.05, 0.0), Color(1.0, 0.90, 0.48), 5.4, 0.18, 12.0)
+			_spawn_callout_sparks_3d(
+				base3 + Vector3(0.0, 1.05, 0.0), floor_y, 16,
+				Color(1.0, 0.92, 0.56), Color(1.0, 0.99, 0.88),
+				true, d2, PI, 6.4, 11.8, 1.4, 4.8, 0.18, 0.28,
+				0.48, 1.08, 1.55, 2.90
+			)
+			spawn_flash_light_3d(base3 + Vector3(0.0, 1.05, 0.0), Color(1.0, 0.90, 0.48), 5.6, 0.18, 12.0)
+
+		"CLANG", "SHIELD_CLANG", "ARMOR_CLANG":
+			_spawn_callout_ring_3d(base3 + Vector3(0.0, 0.92, 0.0), 2.85, Color(0.92, 0.96, 1.0), 0.16, 2.75, false, 0.0)
+			_spawn_callout_ring_3d(base3 + Vector3(0.0, 0.34, 0.0), 3.60, Color(1.0, 0.78, 0.32), 0.22, 2.25, false, 0.03)
+			_spawn_callout_ribbon_3d(
+				base3 + Vector3(0.0, 0.94, 0.0) + fwd3 * 0.28, d2,
+				0.42, 1.85, 1.10, Color(1.0, 0.90, 0.52), 0.95, 0.14, 8.5, 0.0
+			)
+			_spawn_callout_sparks_3d(
+				base3 + Vector3(0.0, 1.02, 0.0), floor_y, 14,
+				Color(1.0, 0.88, 0.46), Color(0.90, 0.96, 1.0),
+				false, d2, 0.78, 6.8, 12.6, 1.8, 5.4, 0.18, 0.32,
+				0.85, 1.00, 1.45, 2.90
+			)
+			spawn_flash_light_3d(base3 + Vector3(0.0, 1.02, 0.0), Color(1.0, 0.88, 0.56), 4.6, 0.14, 10.5)
+
+		"WALL_SLAM":
+			_spawn_callout_ring_3d(base3 + Vector3(0.0, 0.22, 0.0), 4.80, Color(0.88, 0.78, 0.64), 0.28, 1.65, true, 0.0)
+			_spawn_callout_ring_3d(base3 + Vector3(0.0, 0.56, 0.0), 3.30, Color(1.0, 0.56, 0.18), 0.22, 2.40, false, 0.02)
+			_spawn_callout_ribbon_3d(
+				base3 + Vector3(0.0, 0.84, 0.0) - fwd3 * 0.25, -d2,
+				0.64, 2.15, 1.35, Color(1.0, 0.64, 0.24), 0.92, 0.18, 7.0, 0.0
+			)
+			_spawn_callout_sparks_3d(
+				base3 + Vector3(0.0, 0.95, 0.0), floor_y, 14,
+				Color(1.0, 0.62, 0.20), Color(1.0, 0.90, 0.55),
+				false, -d2, 0.92, 5.2, 10.8, 2.0, 5.8, 0.22, 0.38,
+				1.10, 1.15, 1.35, 2.70
+			)
+			spawn_skid_dust_3d(world_pos_2d, 4, 0.92)
+			spawn_flash_light_3d(base3 + Vector3(0.0, 0.95, 0.0), Color(1.0, 0.60, 0.22), 4.8, 0.20, 11.5)
+			_add_camera_punch_3d(d2, 0.22)
+
+		"CHAIN_LINK":
+			_spawn_callout_ring_3d(base3 + Vector3(0.0, 0.28, 0.0), 4.60, Color(1.0, 0.80, 0.24), 0.26, 2.55, false, 0.0)
+			_spawn_callout_ring_3d(base3 + Vector3(0.0, 0.62, 0.0), 3.10, Color(0.36, 0.92, 1.0), 0.22, 2.45, false, 0.04)
+			_spawn_callout_sparks_3d(
+				base3 + Vector3(0.0, 0.90, 0.0), floor_y, 14,
+				Color(1.0, 0.84, 0.32), Color(0.42, 0.94, 1.0),
+				true, d2, PI, 5.4, 10.2, 2.4, 6.2, 0.22, 0.38,
+				0.55, 1.05, 1.50, 2.85
+			)
+			spawn_flash_light_3d(base3 + Vector3(0.0, 1.0, 0.0), Color(1.0, 0.80, 0.30), 5.2, 0.22, 12.5)
 
 		"COUNTER":
 			_spawn_callout_ring_3d(base3 + Vector3(0.0, 0.24, 0.0), 3.15, Color(1.0, 0.54, 0.12), 0.20, 2.05, false, 0.0)
@@ -3288,6 +3406,7 @@ func spawn_combat_callout_fx_3d(world_pos_2d: Vector2, kind: String, dir_2d: Vec
 				false, d2, 0.48, 6.4, 11.8, 1.8, 5.2, 0.20, 0.34,
 				0.95, 0.95, 1.40, 2.65
 			)
+			spawn_skid_dust_3d(world_pos_2d, 2, 0.62)
 			spawn_flash_light_3d(base3 + Vector3(0.0, 1.0, 0.0), Color(1.0, 0.56, 0.14), 4.2, 0.16, 10.5)
 
 		"PUNISH":
@@ -3303,6 +3422,7 @@ func spawn_combat_callout_fx_3d(world_pos_2d: Vector2, kind: String, dir_2d: Vec
 				false, d2, 0.66, 5.8, 12.2, 2.2, 6.2, 0.26, 0.44,
 				1.05, 1.20, 1.35, 2.75
 			)
+			spawn_skid_dust_3d(world_pos_2d, 2, 0.72)
 			spawn_flash_light_3d(base3 + Vector3(0.0, 1.05, 0.0), Color(1.0, 0.34, 0.16), 5.2, 0.24, 13.0)
 
 		"VOLLEY_SPIKE":

@@ -105,6 +105,8 @@ var _boss_vp_connected: bool = false
 var _pause_muffle_active: bool = false
 var _title_open: bool = false
 var _title_scrim: ColorRect = null
+var _title_vista_grad_scrim: TextureRect = null
+var _modal_using_title_dock_style: bool = false
 var _title_hud_hidden: bool = false
 
 func _init(host: Node2D) -> void:
@@ -156,6 +158,8 @@ func cleanup() -> void:
 	_intro_title_lbl = null
 	_intro_sub_lbl = null
 	_title_scrim = null
+	_title_vista_grad_scrim = null
+	_modal_using_title_dock_style = false
 	_pause_muffle_active = false
 	m = null
 
@@ -1290,6 +1294,30 @@ func build_hud() -> void:
 	_title_scrim.mouse_filter = Control.MOUSE_FILTER_STOP
 	_title_scrim.visible = false
 	m.hud.add_child(_title_scrim)
+
+	var grad := Gradient.new()
+	grad.offsets = PackedFloat32Array([0.0, 0.34, 0.56, 1.0])
+	grad.colors = PackedColorArray([
+		Color(0.014, 0.011, 0.018, 0.82),
+		Color(0.014, 0.011, 0.018, 0.44),
+		Color(0.014, 0.011, 0.018, 0.0),
+		Color(0.014, 0.011, 0.018, 0.0),
+	])
+	var grad_tex := GradientTexture2D.new()
+	grad_tex.width = 256
+	grad_tex.height = 4
+	grad_tex.gradient = grad
+	grad_tex.fill_from = Vector2(0.0, 0.5)
+	grad_tex.fill_to = Vector2(1.0, 0.5)
+	_title_vista_grad_scrim = TextureRect.new()
+	_title_vista_grad_scrim.name = "TitleVistaLeftGradientScrim"
+	_title_vista_grad_scrim.texture = grad_tex
+	_title_vista_grad_scrim.set_anchors_preset(Control.PRESET_FULL_RECT)
+	_title_vista_grad_scrim.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	_title_vista_grad_scrim.stretch_mode = TextureRect.STRETCH_SCALE
+	_title_vista_grad_scrim.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_title_vista_grad_scrim.visible = false
+	m.hud.add_child(_title_vista_grad_scrim)
 
 	m.modal_overlay = PanelContainer.new()
 	m.modal_overlay.theme = aaa_theme
@@ -2446,6 +2474,26 @@ func _set_modal_overlay_bounds(half_w: float, top_off: float, bot_off: float) ->
 	m.modal_overlay.offset_right = half_w
 	m.modal_overlay.offset_top = top_off
 	m.modal_overlay.offset_bottom = bot_off
+	if _modal_using_title_dock_style:
+		_modal_using_title_dock_style = false
+		m.modal_overlay.add_theme_stylebox_override("panel", make_card_style(Color("#c89336"), Color(0.055, 0.048, 0.060, 0.97), 2))
+
+func _set_modal_overlay_left_dock_bounds(width_px: float = 444.0, pad_x: float = 16.0, pad_y: float = 14.0) -> void:
+	if m == null or m.modal_overlay == null or not is_instance_valid(m.modal_overlay):
+		return
+	m.modal_overlay.set_anchors_preset(Control.PRESET_LEFT_WIDE)
+	m.modal_overlay.offset_left = pad_x
+	m.modal_overlay.offset_right = pad_x + width_px
+	m.modal_overlay.offset_top = pad_y
+	m.modal_overlay.offset_bottom = -pad_y
+	if not _modal_using_title_dock_style:
+		_modal_using_title_dock_style = true
+		var dock_sb := make_card_style(Color("#c89336"), Color(0.028, 0.024, 0.034, 0.80), 2)
+		dock_sb.content_margin_left = 10
+		dock_sb.content_margin_right = 10
+		dock_sb.content_margin_top = 8
+		dock_sb.content_margin_bottom = 8
+		m.modal_overlay.add_theme_stylebox_override("panel", dock_sb)
 
 func _get_draft_card_icon_id(card: Dictionary) -> String:
 	var cid: String = str(card.get("id", ""))
@@ -2484,8 +2532,11 @@ func _get_draft_card_rune(card: Dictionary) -> String:
 func _set_title_chrome_hidden(hide_chrome: bool) -> void:
 	if hide_chrome:
 		_title_hud_hidden = true
+		var use_live_vista: bool = (m != null and m.get("slice_director") != null and m.slice_director.has_method("is_title_vista_active") and bool(m.slice_director.call("is_title_vista_active")))
 		if _title_scrim != null and is_instance_valid(_title_scrim):
-			_title_scrim.visible = true
+			_title_scrim.visible = not use_live_vista
+		if _title_vista_grad_scrim != null and is_instance_valid(_title_vista_grad_scrim):
+			_title_vista_grad_scrim.visible = use_live_vista
 		for ctrl in m.hud_chrome_nodes:
 			if ctrl != null and is_instance_valid(ctrl):
 				ctrl.visible = false
@@ -2496,6 +2547,8 @@ func _set_title_chrome_hidden(hide_chrome: bool) -> void:
 		if m.lbl_subtitle != null and is_instance_valid(m.lbl_subtitle):
 			m.lbl_subtitle.visible = false
 		if m.wow_ui != null and is_instance_valid(m.wow_ui):
+			if m.wow_ui.has_method("hide_overlook_whisper"):
+				m.wow_ui.call("hide_overlook_whisper")
 			m.wow_ui.visible = false
 	else:
 		if not _title_hud_hidden:
@@ -2503,6 +2556,8 @@ func _set_title_chrome_hidden(hide_chrome: bool) -> void:
 		_title_hud_hidden = false
 		if _title_scrim != null and is_instance_valid(_title_scrim):
 			_title_scrim.visible = false
+		if _title_vista_grad_scrim != null and is_instance_valid(_title_vista_grad_scrim):
+			_title_vista_grad_scrim.visible = false
 		for ctrl in m.hud_chrome_nodes:
 			if ctrl != null and is_instance_valid(ctrl):
 				ctrl.visible = not bool(m.clip_mode)
@@ -2513,6 +2568,7 @@ func _on_modal_overlay_visibility_changed() -> void:
 	if m == null or m.modal_overlay == null or not is_instance_valid(m.modal_overlay):
 		return
 	if not m.modal_overlay.visible:
+		_title_open = false
 		_set_title_chrome_hidden(false)
 
 func dismiss_modal_overlay() -> void:
@@ -2538,10 +2594,14 @@ func dismiss_title_screen() -> void:
 	dismiss_modal_overlay()
 
 func show_title_screen() -> void:
-	_set_modal_overlay_bounds(450.0, -255.0, 255.0)
 	clear_pause_muffle(false)
 	var was_title: bool = _title_open
 	_title_open = true
+	var live_vista: bool = (m != null and m.get("slice_director") != null and m.slice_director.has_method("is_title_vista_active") and bool(m.slice_director.call("is_title_vista_active")))
+	if live_vista:
+		_set_modal_overlay_left_dock_bounds(444.0, 16.0, 14.0)
+	else:
+		_set_modal_overlay_bounds(450.0, -255.0, 255.0)
 	if m.sfx != null:
 		m.sfx.stop_all_loops(0.15)
 		m.sfx.set_low_hp_blend(0.0)
@@ -2555,7 +2615,7 @@ func show_title_screen() -> void:
 			m._load_saved_run(),
 		func():
 			dismiss_title_screen()
-			m.start_crucible_descent(),
+			m.start_crucible_descent("", true),
 		func():
 			_title_open = false
 			show_hero_picker(),
@@ -2581,7 +2641,8 @@ func show_title_screen() -> void:
 			dismiss_title_screen()
 			show_custom_maps_modal(),
 		bool(m.reduced_motion_enabled),
-		m.fantasy_display_font
+		m.fantasy_display_font,
+		live_vista
 	)
 	_set_title_chrome_hidden(true)
 	m.modal_overlay.visible = true
@@ -2883,7 +2944,7 @@ func show_chronicle_modal(victory: bool) -> void:
 	_title_open = false
 	TitleScreenUI.cleanup(m.modal_overlay)
 	var wrap := Control.new()
-	wrap.custom_minimum_size = Vector2(760, 360)
+	wrap.custom_minimum_size = Vector2(760, 420)
 	wrap.clip_contents = true
 	var bg_tint: Color = Color(1.0, 0.86, 0.58, 0.52) if victory else Color(0.95, 0.36, 0.36, 0.48)
 	var bg_tex: Texture2D = TitleScreenUI._get_title_backdrop_tex()
@@ -2942,14 +3003,29 @@ func show_chronicle_modal(victory: bool) -> void:
 
 	var body := Label.new()
 	body.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	body.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	body.custom_minimum_size = Vector2(680, 0)
 	body.add_theme_font_size_override("font_size", 14)
 	body.add_theme_color_override("font_color", Color("#f1f5f9"))
 	body.add_theme_color_override("font_outline_color", Color("#090b10"))
 	body.add_theme_constant_override("outline_size", 4)
 	var disp_d_chr: int = int(m.call("get_display_depth")) if m.has_method("get_display_depth") else m.depth
-	body.text = "Hero: %s\nDepth Reached: %d\nTurns Survived: %d\nMonsters Slain: %d\nAbilities Cast: %d\nTotal XP: %d\nRelics Collected: %d" % [
+	var chronicle_txt: String = "Hero: %s\nDepth Reached: %d\nTurns Survived: %d\nMonsters Slain: %d\nAbilities Cast: %d\nTotal XP: %d\nRelics Collected: %d" % [
 		m.player_ent.get("name", "Hero"), disp_d_chr, m.turn_num, m.monsters_slain, m.spells_cast, m.xp_total, m.active_relics.size()
 	]
+	var ec_ref: Variant = m.get("emergent_chains")
+	if ec_ref != null and ec_ref.has_method("get_foundry_epitaph"):
+		var raw_epi: String = str(ec_ref.call("get_foundry_epitaph")).strip_edges()
+		var ec_epi: String = ""
+		var allowed_gothic: Array[int] = [0x2726, 0x25C7, 0x25C6, 0x00B7, 0x2014, 0x2039, 0x203A]
+		for ei in range(raw_epi.length()):
+			var cp_e: int = raw_epi.unicode_at(ei)
+			if cp_e < 0x2600 or cp_e in allowed_gothic:
+				ec_epi += raw_epi.substr(ei, 1)
+		ec_epi = ec_epi.strip_edges()
+		if not ec_epi.is_empty():
+			chronicle_txt += "\n\n" + ec_epi
+	body.text = chronicle_txt
 	vbox.add_child(body)
 
 	var btn_row := HBoxContainer.new()

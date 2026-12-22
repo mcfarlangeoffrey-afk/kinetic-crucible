@@ -32,8 +32,29 @@ const OVERLOOK_PITCH_DEG: float = 15.5
 const OVERLOOK_MAX_YAW_DEG: float = 16.0
 const OVERLOOK_MIN_CAM_HEIGHT_ABOVE_PLAYER_M: float = 2.6
 
+const TITLE_VISTA_DIST_M: float = 18.5
+const TITLE_VISTA_PITCH_DEG: float = 23.5
+const TITLE_VISTA_YAW_DEG: float = -20.0
+const TITLE_VISTA_FOV_DEG: float = 46.0
+const TITLE_VISTA_RIGHT_SHIFT_M: float = 5.0
+const TITLE_VISTA_MID_OFFSET := Vector3(2.8, 0.65, -1.6)
+const TITLE_FLY_IN_ARC_DIST_M: float = 1.6
+
 var d3: Node3D = null
 var m: Node2D = null
+var _title_vista_t: float = 0.0
+var _title_vista_last_valid: bool = false
+var _title_vista_last_focus: Vector3 = Vector3.ZERO
+var _title_vista_last_dist: float = TITLE_VISTA_DIST_M
+var _title_vista_last_pitch: float = TITLE_VISTA_PITCH_DEG
+var _title_vista_last_yaw: float = TITLE_VISTA_YAW_DEG
+var _title_vista_last_fov: float = TITLE_VISTA_FOV_DEG
+var _fly_in_pose_captured: bool = false
+var _fly_in_start_focus: Vector3 = Vector3.ZERO
+var _fly_in_start_dist: float = TITLE_VISTA_DIST_M
+var _fly_in_start_pitch: float = TITLE_VISTA_PITCH_DEG
+var _fly_in_start_yaw: float = TITLE_VISTA_YAW_DEG
+var _fly_in_start_fov: float = TITLE_VISTA_FOV_DEG
 
 func setup(d3_ref: Node3D, main_ref: Node2D) -> void:
 	d3 = d3_ref
@@ -215,6 +236,215 @@ func snap_camera_to_hero_home() -> void:
 	d3._cam_focus_3d = Vector3(hx, hy, hz)
 	d3._cam_dist = zoom_to_cam_dist(m.cam.zoom.x if m.cam != null else 1.48)
 
+func _compute_title_vista_pose(drift_on: bool) -> Dictionary:
+	var hero_2d: Vector2 = Vector2(13.5 * TILE_SIZE, 5.5 * TILE_SIZE)
+	if m != null and not m.player_ent.is_empty():
+		hero_2d = m.player_ent.get("wpos", m._grid_to_world(m.player_ent.get("pos", Vector2i(13, 5))))
+	var hero_y: float = float(d3.sample_height_3d(hero_2d)) if d3 != null else 1.15
+	var hero_3d := Vector3(hero_2d.x * SCALE_2D_TO_3D, hero_y, hero_2d.y * SCALE_2D_TO_3D)
+	var yaw_deg: float = TITLE_VISTA_YAW_DEG + (sin(_title_vista_t * 0.22) * 3.2 if drift_on else 0.0)
+	var pitch_deg: float = TITLE_VISTA_PITCH_DEG + (cos(_title_vista_t * 0.17) * 1.1 if drift_on else 0.0)
+	var dist_m: float = TITLE_VISTA_DIST_M + (sin(_title_vista_t * 0.15) * 0.65 if drift_on else 0.0)
+	var yr: float = deg_to_rad(yaw_deg)
+	var cam_right := Vector3(cos(yr), 0.0, -sin(yr))
+	var vista_focus: Vector3 = hero_3d + TITLE_VISTA_MID_OFFSET - cam_right * TITLE_VISTA_RIGHT_SHIFT_M
+	return {
+		"focus": vista_focus,
+		"dist": dist_m,
+		"pitch": pitch_deg,
+		"yaw": yaw_deg,
+		"fov": TITLE_VISTA_FOV_DEG,
+	}
+
+func _compute_goal_overlook() -> float:
+	if m == null or m.player_ent.is_empty():
+		return 0.0
+	var hp_ov: Vector2i = m.player_ent.get("pos", Vector2i(-1, -1))
+	if hp_ov.x < 0 or hp_ov.y < 0 or m.chasms.has(hp_ov):
+		return 0.0
+	var h_ev: int = int(m.elevation.get(hp_ov, 1))
+	if h_ev < 2:
+		return 0.0
+	var blocked_s: bool = false
+	const OVERLOOK_W := [0.0, 1.0, 0.80, 0.56, 0.38]
+	for sy_off in [1, 2, 3, 4]:
+		var sp_ov := Vector2i(hp_ov.x, hp_ov.y + sy_off)
+		if sp_ov.y >= m.map_h or m.walls.has(sp_ov):
+			blocked_s = true
+			break
+		if m.chasms.has(sp_ov):
+			return OVERLOOK_W[sy_off]
+		var s_ev: int = int(m.elevation.get(sp_ov, h_ev))
+		if h_ev - s_ev >= 2:
+			return OVERLOOK_W[sy_off]
+	if not blocked_s:
+		for dx_ov in [-1, 1]:
+			var dp_ov := Vector2i(hp_ov.x + dx_ov, hp_ov.y + 1)
+			if dp_ov.x >= 0 and dp_ov.x < m.map_w and dp_ov.y < m.map_h and not m.walls.has(dp_ov):
+				if m.chasms.has(dp_ov) or (h_ev - int(m.elevation.get(dp_ov, h_ev))) >= 2:
+					return 0.65
+	return 0.0
+
+func _compute_goal_smart_zoom(goal_overlook: float, target_2d: Vector2, rm_on: bool) -> Vector2:
+	if rm_on or m == null or m.player_ent.is_empty():
+		return Vector2.ZERO
+	var smart_zoom_v: Variant = m.get("smart_zoom_enabled")
+	if smart_zoom_v == null or not bool(smart_zoom_v):
+		return Vector2.ZERO
+	var near_plat_or_chasm: bool = (str(m.player_ent.get("platform_id", "")) != "")
+	if not near_plat_or_chasm and m.realtime != null and m.realtime.has_method("is_near_moving_platform_or_chasm"):
+		near_plat_or_chasm = bool(m.realtime.call("is_near_moving_platform_or_chasm"))
+	if near_plat_or_chasm:
+		return Vector2(-1.8, -1.5)
+	if goal_overlook <= 0.1:
+		var pw_sz: Vector2 = m.player_ent.get("wpos", target_2d)
+		const ENGAGE_R2: float = (4.5 * TILE_SIZE) * (4.5 * TILE_SIZE)
+		var has_eng_fn: bool = m.has_method("is_monster_player_engaged")
+		for e_sz in m.entities:
+			if str(e_sz.get("kind", "")) != "MONSTER" or int(e_sz.get("hp", 0)) <= 0:
+				continue
+			var is_vip_sz: bool = (str(e_sz.get("archetype", "")) == "BOSS" or bool(e_sz.get("is_boss", false)) or bool(e_sz.get("is_overseer", false)))
+			if not is_vip_sz:
+				continue
+			var is_eng_sz: bool = (str(e_sz.get("alert", "")) == "HOSTILE")
+			if not is_eng_sz and has_eng_fn:
+				is_eng_sz = bool(m.call("is_monster_player_engaged", e_sz))
+			if not is_eng_sz:
+				continue
+			var ew_sz: Vector2 = e_sz["wpos"] if e_sz.has("wpos") else m._grid_to_world(e_sz.get("pos", Vector2i.ZERO))
+			if ew_sz.distance_squared_to(pw_sz) <= ENGAGE_R2:
+				return Vector2(-0.8, -0.8)
+	return Vector2.ZERO
+
+func _compute_goal_lookahead(overlook_val: float, ots_t: float, rm_on: bool) -> Vector3:
+	if m == null or m.player_ent.is_empty() or m.realtime == null:
+		return Vector3(0.0, 0.0, overlook_val * 0.8)
+	var z_prec: float = clampf(float(m.call("get_zoom_precision_factor")), 0.0, 1.0) if m.has_method("get_zoom_precision_factor") else 0.0
+	var ad_c: Vector2 = m.realtime.aim_dir
+	var pv_c: Vector2 = m.player_ent.get("vel", Vector2.ZERO)
+	var rm_la: float = 0.55 if rm_on else 1.0
+	var aim_reach: float = lerpf(0.65, 1.45, z_prec) * rm_la
+	var lead_cap: float = lerpf(1.10, 1.95, z_prec) * rm_la
+	var lead_2d: Vector2 = ad_c * aim_reach + (pv_c * 0.0024).limit_length(0.55)
+	if ots_t > 0.001:
+		lead_2d.x *= lerpf(1.0, 0.45, ots_t)
+		if lead_2d.y > 0.0:
+			lead_2d.y *= lerpf(1.0, 0.35, ots_t)
+	lead_2d = lead_2d.limit_length(lead_cap)
+	return Vector3(lead_2d.x, 0.0, lead_2d.y + overlook_val * 0.8)
+
+func _compute_gameplay_iso_pose() -> Dictionary:
+	var z_goal: float = float(m.get("target_zoom")) if (m != null and m.get("target_zoom") != null) else 1.48
+	var rm_on: bool = (m != null and bool(m.get("reduced_motion_enabled")))
+	var target_2d: Vector2 = Vector2(13.5 * TILE_SIZE, 5.5 * TILE_SIZE)
+	var hero_y: float = 1.15
+	if m != null and not m.player_ent.is_empty():
+		target_2d = m.player_ent.get("wpos", m._grid_to_world(m.player_ent.get("pos", Vector2i(13, 5))))
+		hero_y = float(d3.sample_height_3d(target_2d)) if d3 != null else 1.15
+	var ov_b: float = _compute_goal_overlook()
+	var plat_dp: Vector2 = _compute_goal_smart_zoom(ov_b, target_2d, rm_on)
+	var la_v: Vector3 = _compute_goal_lookahead(ov_b, 0.0, rm_on)
+	var z_norm_p: float = clampf((z_goal - 1.12) / (1.96 - 1.12), 0.0, 1.0)
+	return {
+		"focus": Vector3(target_2d.x * SCALE_2D_TO_3D, hero_y + 0.85, target_2d.y * SCALE_2D_TO_3D) + la_v,
+		"dist": maxf(4.95, zoom_to_cam_dist(z_goal) + ov_b * 2.6 + plat_dp.x),
+		"pitch": maxf(15.5, lerpf(42.5, 35.5, z_norm_p) - ov_b * 2.8 + plat_dp.y),
+		"yaw": 0.0,
+		"fov": CAM_BASE_FOV_DEG,
+		"overlook": ov_b,
+		"plat_dp": plat_dp,
+		"lookahead": la_v,
+	}
+
+func begin_title_fly_in_transition() -> void:
+	if d3 == null:
+		return
+	var start_pose: Dictionary
+	if _title_vista_last_valid:
+		start_pose = {
+			"focus": _title_vista_last_focus,
+			"dist": _title_vista_last_dist,
+			"pitch": _title_vista_last_pitch,
+			"yaw": _title_vista_last_yaw,
+			"fov": _title_vista_last_fov,
+		}
+	else:
+		start_pose = _compute_title_vista_pose(false)
+	_fly_in_start_focus = start_pose["focus"] as Vector3
+	_fly_in_start_dist = float(start_pose["dist"])
+	_fly_in_start_pitch = float(start_pose["pitch"])
+	_fly_in_start_yaw = float(start_pose["yaw"])
+	_fly_in_start_fov = float(start_pose["fov"])
+	_fly_in_pose_captured = true
+	d3._crane_glide_active = false
+	d3._crane_glide_done_for_floor = true
+	d3._cam_peek_active = false
+	d3._overlook_active = false
+	d3._overlook_lean_01 = 0.0
+	d3._cam_ots_snap_active = false
+	d3._cam_ots_glide_settled = false
+	d3._cam_fp_active = false
+	d3._cam_fp_blend = 0.0
+	d3._cam_punch_3d = Vector3.ZERO
+	d3._cam_nudge_3d = Vector3.ZERO
+	d3._cam_spring_pos_3d = Vector3.ZERO
+	d3._cam_spring_vel_3d = Vector3.ZERO
+	_set_ots_mouse_captured(false)
+	d3._cam_focus_3d = _fly_in_start_focus
+	d3._cam_dist = _fly_in_start_dist
+	d3._cam_pitch_deg = _fly_in_start_pitch
+	d3._cam_yaw_deg = _fly_in_start_yaw
+	d3._cam_base_fov_deg = _fly_in_start_fov
+	if d3.cam3d != null and is_instance_valid(d3.cam3d):
+		var pr: float = deg_to_rad(_fly_in_start_pitch)
+		var off_d := Vector3(0.0, sin(pr), cos(pr)).rotated(Vector3.UP, deg_to_rad(_fly_in_start_yaw))
+		d3.cam3d.look_at_from_position(_fly_in_start_focus + off_d * _fly_in_start_dist, _fly_in_start_focus, Vector3.UP)
+		d3.cam3d.fov = _fly_in_start_fov
+
+func snap_to_gameplay_camera() -> void:
+	if d3 == null or m == null:
+		return
+	var end_pose: Dictionary = _compute_gameplay_iso_pose()
+	var end_focus: Vector3 = end_pose["focus"] as Vector3
+	var end_dist: float = float(end_pose["dist"])
+	var end_pitch: float = float(end_pose["pitch"])
+	var end_yaw: float = float(end_pose["yaw"])
+	var end_fov: float = float(end_pose["fov"])
+	var ov_b: float = float(end_pose["overlook"])
+	var plat_dp: Vector2 = end_pose["plat_dp"] as Vector2
+	var la_v: Vector3 = end_pose["lookahead"] as Vector3
+	_fly_in_pose_captured = false
+	d3._crane_glide_active = false
+	d3._crane_glide_done_for_floor = true
+	d3._cam_peek_active = false
+	d3._overlook_active = false
+	d3._overlook_lean_01 = 0.0
+	d3._cam_overlook_blend = ov_b
+	d3._cam_overlook_dist = ov_b * 2.6
+	d3._cam_overlook_pitch = -ov_b * 2.8
+	d3._cam_overlook_look_z = ov_b * 0.8
+	d3._cam_platform_dist = plat_dp.x
+	d3._cam_platform_pitch = plat_dp.y
+	d3._cam_lookahead_3d = la_v
+	d3._cam_breath_dist = 0.0
+	d3._cam_breath_pitch = 0.0
+	d3._cam_punch_3d = Vector3.ZERO
+	d3._cam_nudge_3d = Vector3.ZERO
+	d3._cam_spring_pos_3d = Vector3.ZERO
+	d3._cam_spring_vel_3d = Vector3.ZERO
+	d3._cam_focus_3d = end_focus
+	d3._cam_dist = end_dist
+	d3._cam_pitch_deg = end_pitch
+	d3._cam_yaw_deg = end_yaw
+	d3._cam_base_fov_deg = end_fov
+	if d3.cam3d != null and is_instance_valid(d3.cam3d):
+		var pr: float = deg_to_rad(end_pitch)
+		var off_d := Vector3(0.0, sin(pr), cos(pr))
+		if absf(end_yaw) > 0.05:
+			off_d = off_d.rotated(Vector3.UP, deg_to_rad(end_yaw))
+		d3.cam3d.look_at_from_position(end_focus + off_d * end_dist, end_focus, Vector3.UP)
+		d3.cam3d.fov = end_fov
+
 func on_notification(what: int) -> void:
 	if what == Node.NOTIFICATION_APPLICATION_FOCUS_OUT or what == Node.NOTIFICATION_WM_WINDOW_FOCUS_OUT:
 		_set_ots_mouse_captured(false)
@@ -262,9 +492,17 @@ func step_camera(delta: float) -> void:
 	var is_mm_edit: bool = (m.is_map_maker_mode and m.map_maker != null and m.map_maker.is_editing)
 	var rm_on: bool = bool(m.get("reduced_motion_enabled"))
 	var dt_cam: float = clampf(delta, 0.0, 0.10)
+	var sd_cam: Variant = m.get("slice_director")
+	var title_vista_on: bool = (not is_mm_edit and sd_cam != null and sd_cam.has_method("is_title_vista_active") and bool(sd_cam.call("is_title_vista_active")))
+	var title_fly_on: bool = (not is_mm_edit and not title_vista_on and sd_cam != null and sd_cam.has_method("is_title_fly_in_active") and bool(sd_cam.call("is_title_fly_in_active")))
+	var title_cam_override: bool = title_vista_on or title_fly_on
+	if title_vista_on and not rm_on:
+		_title_vista_t += dt_cam
+	if not title_fly_on and _fly_in_pose_captured and not title_vista_on:
+		_fly_in_pose_captured = false
 	var ots_u: float = clampf((m.cam.zoom.x - 1.96) / (2.65 - 1.96), 0.0, 1.0)
-	var ots_t: float = 0.0 if (is_mm_edit or m.intro_pan_active) else (ots_u * ots_u * (3.0 - 2.0 * ots_u))
-	var want_ots_mode: bool = (m.target_zoom >= 2.25 and not is_mm_edit and not m.intro_pan_active and not bool(d3._crane_glide_active) and not m.player_ent.is_empty())
+	var ots_t: float = 0.0 if (is_mm_edit or m.intro_pan_active or title_cam_override) else (ots_u * ots_u * (3.0 - 2.0 * ots_u))
+	var want_ots_mode: bool = (m.target_zoom >= 2.25 and not is_mm_edit and not m.intro_pan_active and not title_cam_override and not bool(d3._crane_glide_active) and not m.player_ent.is_empty())
 	var want_fp_mode: bool = (want_ots_mode and m.target_zoom >= CAM_FP_ZOOM_THRESH)
 	d3._cam_fp_active = want_fp_mode
 	var fp_u: float = clampf((m.cam.zoom.x - 2.65) / (3.20 - 2.65), 0.0, 1.0)
@@ -390,88 +628,24 @@ func step_camera(delta: float) -> void:
 	var goal_overlook: float = 0.0
 	var modal_up: bool = (m.modal_overlay != null and m.modal_overlay.visible)
 	if not is_mm_edit and not m.intro_pan_active and not modal_up and not m.player_ent.is_empty():
-		var hp_ov: Vector2i = m.player_ent.get("pos", Vector2i(-1, -1))
-		if hp_ov.x >= 0 and hp_ov.y >= 0 and not m.chasms.has(hp_ov):
-			var h_ev: int = int(m.elevation.get(hp_ov, 1))
-			if h_ev >= 2:
-				var blocked_s: bool = false
-				const OVERLOOK_W := [0.0, 1.0, 0.80, 0.56, 0.38]
-				for sy_off in [1, 2, 3, 4]:
-					var sp_ov := Vector2i(hp_ov.x, hp_ov.y + sy_off)
-					if sp_ov.y >= m.map_h or m.walls.has(sp_ov):
-						blocked_s = true
-						break
-					if m.chasms.has(sp_ov):
-						goal_overlook = OVERLOOK_W[sy_off]
-						break
-					var s_ev: int = int(m.elevation.get(sp_ov, h_ev))
-					if h_ev - s_ev >= 2:
-						goal_overlook = OVERLOOK_W[sy_off]
-						break
-				if goal_overlook <= 0.0 and not blocked_s:
-					for dx_ov in [-1, 1]:
-						var dp_ov := Vector2i(hp_ov.x + dx_ov, hp_ov.y + 1)
-						if dp_ov.x >= 0 and dp_ov.x < m.map_w and dp_ov.y < m.map_h and not m.walls.has(dp_ov):
-							if m.chasms.has(dp_ov) or (h_ev - int(m.elevation.get(dp_ov, h_ev))) >= 2:
-								goal_overlook = 0.65
-								break
+		goal_overlook = _compute_goal_overlook()
 	d3._cam_overlook_blend = lerpf(float(d3._cam_overlook_blend), goal_overlook, minf(1.0, delta * 3.2))
 	d3._cam_overlook_dist = float(d3._cam_overlook_blend) * 2.6
 	d3._cam_overlook_pitch = -float(d3._cam_overlook_blend) * 2.8
 	d3._cam_overlook_look_z = float(d3._cam_overlook_blend) * 0.8
 
-	var z_prec: float = clampf(float(m.call("get_zoom_precision_factor")), 0.0, 1.0) if m.has_method("get_zoom_precision_factor") else 0.0
-	var goal_plat_dist: float = 0.0
-	var goal_plat_pitch: float = 0.0
-	var smart_zoom_v: Variant = m.get("smart_zoom_enabled")
-	var smart_zoom_on: bool = (smart_zoom_v != null and bool(smart_zoom_v))
-	if smart_zoom_on and not rm_on and not is_mm_edit and not m.intro_pan_active and not modal_up and not m.player_ent.is_empty():
-		var near_plat_or_chasm: bool = (str(m.player_ent.get("platform_id", "")) != "")
-		if not near_plat_or_chasm and m.realtime != null and m.realtime.has_method("is_near_moving_platform_or_chasm"):
-			near_plat_or_chasm = bool(m.realtime.call("is_near_moving_platform_or_chasm"))
-		if near_plat_or_chasm:
-			goal_plat_dist = -1.8
-			goal_plat_pitch = -1.5
-		elif goal_overlook <= 0.1:
-			var pw_sz: Vector2 = m.player_ent.get("wpos", target_2d)
-			const ENGAGE_R2: float = (4.5 * TILE_SIZE) * (4.5 * TILE_SIZE)
-			var has_eng_fn: bool = m.has_method("is_monster_player_engaged")
-			for e_sz in m.entities:
-				if str(e_sz.get("kind", "")) != "MONSTER" or int(e_sz.get("hp", 0)) <= 0:
-					continue
-				var is_vip_sz: bool = (str(e_sz.get("archetype", "")) == "BOSS" or bool(e_sz.get("is_boss", false)) or bool(e_sz.get("is_overseer", false)))
-				if not is_vip_sz:
-					continue
-				var is_eng_sz: bool = (str(e_sz.get("alert", "")) == "HOSTILE")
-				if not is_eng_sz and has_eng_fn:
-					is_eng_sz = bool(m.call("is_monster_player_engaged", e_sz))
-				if not is_eng_sz:
-					continue
-				var ew_sz: Vector2 = e_sz["wpos"] if e_sz.has("wpos") else m._grid_to_world(e_sz.get("pos", Vector2i.ZERO))
-				if ew_sz.distance_squared_to(pw_sz) <= ENGAGE_R2:
-					goal_plat_dist = -0.8
-					goal_plat_pitch = -0.8
-					break
-	d3._cam_platform_dist = lerpf(float(d3._cam_platform_dist), goal_plat_dist, minf(1.0, delta * 2.8))
-	d3._cam_platform_pitch = lerpf(float(d3._cam_platform_pitch), goal_plat_pitch, minf(1.0, delta * 2.8))
+	var goal_plat_dp: Vector2 = Vector2.ZERO
+	if not is_mm_edit and not m.intro_pan_active and not modal_up and not m.player_ent.is_empty():
+		goal_plat_dp = _compute_goal_smart_zoom(goal_overlook, target_2d, rm_on)
+	d3._cam_platform_dist = lerpf(float(d3._cam_platform_dist), goal_plat_dp.x, minf(1.0, delta * 2.8))
+	d3._cam_platform_pitch = lerpf(float(d3._cam_platform_pitch), goal_plat_dp.y, minf(1.0, delta * 2.8))
 
 	if not is_mm_edit and not m.intro_pan_active and not modal_up and not m.player_ent.is_empty() and m.realtime != null:
 		var rt_c = m.realtime
-		var ad_c: Vector2 = rt_c.aim_dir
-		var pv_c: Vector2 = m.player_ent.get("vel", Vector2.ZERO)
-		var rm_la: float = 0.55 if rm_on else 1.0
-		var aim_reach: float = lerpf(0.65, 1.45, z_prec) * rm_la
-		var lead_cap: float = lerpf(1.10, 1.95, z_prec) * rm_la
-		var lead_2d: Vector2 = ad_c * aim_reach + (pv_c * 0.0024).limit_length(0.55)
-		if ots_t > 0.001:
-			lead_2d.x *= lerpf(1.0, 0.45, ots_t)
-			if lead_2d.y > 0.0:
-				lead_2d.y *= lerpf(1.0, 0.35, ots_t)
-		lead_2d = lead_2d.limit_length(lead_cap)
 		if bool(d3._cam_ots_snap_active):
 			goal_lookahead = Vector3.ZERO
 		else:
-			goal_lookahead = Vector3(lead_2d.x, 0.0, lead_2d.y + float(d3._cam_overlook_look_z))
+			goal_lookahead = _compute_goal_lookahead(float(d3._cam_overlook_blend), ots_t, rm_on)
 		if rt_c.focus_active:
 			goal_breath_dist = -1.45
 			goal_breath_pitch = -2.0
@@ -498,7 +672,7 @@ func step_camera(delta: float) -> void:
 	var lerp_rate: float = minf(1.0, delta * (14.0 if not m.intro_pan_active else 9.0))
 	var crane_override: bool = false
 	var crane_eu: float = 0.0
-	var allow_crane: bool = (bool(d3.active) and not is_mm_edit and not bool(m.get("clip_mode")) and bool(m.intro_pan_active) and _is_flagship_foundry_map())
+	var allow_crane: bool = (bool(d3.active) and not is_mm_edit and not title_cam_override and not bool(m.get("clip_mode")) and bool(m.intro_pan_active) and _is_flagship_foundry_map())
 	var crane_just_started: bool = false
 	if allow_crane and not bool(d3._crane_glide_active) and not bool(d3._crane_glide_done_for_floor):
 		d3._crane_glide_active = true
@@ -561,13 +735,13 @@ func step_camera(delta: float) -> void:
 		var dir_ov := Vector3(vista_c.x - goal_3d.x, 0.0, vista_c.z - goal_3d.z)
 		dir_ov = dir_ov.normalized() if dir_ov.length_squared() > 0.01 else Vector3(0.0, 0.0, -1.0)
 		goal_3d += dir_ov * (OVERLOOK_LOOKAHEAD_M * float(d3._overlook_lean_01))
-	if bool(d3._cam_ots_snap_active) and not crane_override and not is_mm_edit:
+	if bool(d3._cam_ots_snap_active) and not crane_override and not is_mm_edit and not title_cam_override:
 		# Crisp hero tracking in OTS: tight XZ lock so hero never drifts off-shoulder, smooth Y for stairs/jumps
 		var xz_r: float = minf(1.0, delta * 34.0)
 		var y_r: float = minf(1.0, delta * 16.0)
 		var cf_cur: Vector3 = d3._cam_focus_3d
 		d3._cam_focus_3d = Vector3(lerpf(cf_cur.x, goal_3d.x, xz_r), lerpf(cf_cur.y, goal_3d.y, y_r), lerpf(cf_cur.z, goal_3d.z, xz_r))
-	else:
+	elif not title_cam_override:
 		d3._cam_focus_3d = (d3._cam_focus_3d as Vector3).lerp(goal_3d, lerp_rate)
 
 	d3._cam_punch_3d = (d3._cam_punch_3d as Vector3).lerp(Vector3.ZERO, minf(1.0, delta * 14.0))
@@ -596,7 +770,7 @@ func step_camera(delta: float) -> void:
 			nudge_cur = Vector3.ZERO
 		d3._cam_nudge_3d = nudge_cur
 
-	var ots_eff: float = 0.0 if (is_mm_edit or m.intro_pan_active or crane_override) else ots_t
+	var ots_eff: float = 0.0 if (is_mm_edit or m.intro_pan_active or crane_override or title_cam_override) else ots_t
 	var iso_mod_w: float = 1.0 - ots_eff
 	var neg_mod_scale: float = lerpf(1.0, 0.25, ots_eff)
 	var b_dist: float = float(d3._cam_breath_dist)
@@ -613,60 +787,95 @@ func step_camera(delta: float) -> void:
 		var zpu: float = clampf(float(d3._zoom_punch_t) / float(d3._zoom_punch_dur), 0.0, 1.0)
 		zoom_punch_off = float(d3._zoom_punch_amt) * sin(zpu * PI)
 	var goal_dist: float = zoom_to_cam_dist(m.cam.zoom.x + zoom_punch_off) + eff_breath_dist + float(d3._cam_overlook_dist) * iso_mod_w + (eff_plat_dist if not is_mm_edit else 0.0)
-	if float(d3._overlook_lean_01) > 0.001 and not bool(d3._cam_ots_snap_active) and not crane_override and not is_mm_edit:
+	if float(d3._overlook_lean_01) > 0.001 and not bool(d3._cam_ots_snap_active) and not crane_override and not is_mm_edit and not title_cam_override:
 		goal_dist = minf(goal_dist * lerpf(1.0, 1.0 / OVERLOOK_ZOOM_MULT, float(d3._overlook_lean_01)), 42.0)
-	if not is_mm_edit and not crane_override:
+	if not is_mm_edit and not crane_override and not title_cam_override:
 		goal_dist = maxf(goal_dist, lerpf(3.0, 0.0, float(d3._cam_fp_blend)) if bool(d3._cam_ots_snap_active) else 4.95)
 	if crane_override:
 		goal_dist = lerpf(28.5, zoom_to_cam_dist(1.48), crane_eu)
-	var dist_rate: float = 18.0 if (zoom_punch_off > 0.001 or rm_on) else (12.0 if crane_override else 9.0)
-	d3._cam_dist = lerpf(float(d3._cam_dist), goal_dist, 1.0 - exp(-dist_rate * dt_cam))
-
-	# Heroic angled 3D diorama camera pitch (zoom-coupled 42.5..35.5 deg, 39.5 at default 1.48 -> Band-3 OTS 12.0 deg)
-	var z_norm_p: float = clampf((m.cam.zoom.x - 1.12) / (1.96 - 1.12), 0.0, 1.0)
-	var base_pitch_z: float = lerpf(42.5, 35.5, z_norm_p)
-	if ots_eff > 0.0001:
-		base_pitch_z = lerpf(base_pitch_z, lerpf(CAM_OTS_PITCH_DEG, 0.0, float(d3._cam_fp_blend)), ots_eff)
-	var goal_pitch: float = (base_pitch_z + eff_breath_pitch + float(d3._cam_overlook_pitch) * iso_mod_w + eff_plat_pitch) if not m.intro_pan_active else lerpf(45.5, 34.0, clampf((m.cam.zoom.x - 0.85) / 0.75, 0.0, 1.0))
-	if bool(d3._cam_ots_snap_active) and not is_mm_edit and not crane_override:
-		goal_pitch = clampf(goal_pitch + float(d3._cam_ots_pitch_offset_deg) * ots_eff, lerpf(-16.0, -45.0, float(d3._cam_fp_blend)), lerpf(40.0, 55.0, float(d3._cam_fp_blend)))
-	elif not is_mm_edit and not crane_override:
-		goal_pitch = maxf(goal_pitch, 15.5)
-	if crane_override:
-		goal_pitch = lerpf(44.0, 39.5, crane_eu)
-	if float(d3._overlook_lean_01) > 0.001 and not bool(d3._cam_ots_snap_active) and not crane_override and not is_mm_edit:
-		goal_pitch = lerpf(goal_pitch, OVERLOOK_PITCH_DEG, float(d3._overlook_lean_01))
-	if is_mm_edit:
-		match str(d3.editor_cam_mode):
-			"GAMEPLAY":
-				goal_pitch = 39.5
-			"TOPDOWN":
-				goal_pitch = 85.0
-			_:
-				goal_pitch = lerpf(58.0, 44.0, clampf((m.cam.zoom.x - 0.45) / 1.05, 0.0, 1.0))
-
-	var goal_yaw: float = float(d3.editor_cam_yaw_deg) if is_mm_edit else (float(d3._cam_ots_snap_yaw_deg) if (bool(d3._cam_ots_snap_active) and not crane_override) else 0.0)
-	if float(d3._overlook_lean_01) > 0.001 and not bool(d3._cam_ots_snap_active) and not crane_override and not is_mm_edit and (d3._overlook_vista_center as Vector3) != Vector3.ZERO:
-		var vista_ov: Vector3 = d3._overlook_vista_center
-		var dx_ov: float = vista_ov.x - goal_3d.x
-		var dz_ov: float = vista_ov.z - goal_3d.z
-		if dz_ov < -2.0:
-			var target_ov_yaw: float = -clampf(rad_to_deg(atan2(dx_ov, maxf(2.0, -dz_ov))), -OVERLOOK_MAX_YAW_DEG, OVERLOOK_MAX_YAW_DEG)
-			goal_yaw = lerpf(goal_yaw, target_ov_yaw, float(d3._overlook_lean_01))
-	var yaw_diff_rad: float = wrapf(deg_to_rad(goal_yaw - float(d3._cam_yaw_deg)), -PI, PI)
-	if bool(d3._cam_ots_snap_active) and ots_t >= 0.96 and absf(yaw_diff_rad) < 0.035 and absf(goal_pitch - float(d3._cam_pitch_deg)) < 1.5:
-		d3._cam_ots_glide_settled = true
-	if bool(d3._cam_ots_mouse_captured) and bool(d3._cam_ots_glide_settled):
-		d3._cam_pitch_deg = goal_pitch
-		d3._cam_yaw_deg = goal_yaw
+	if title_vista_on:
+		var tv_pose: Dictionary = _compute_title_vista_pose(not rm_on)
+		_title_vista_last_valid = true
+		_title_vista_last_focus = tv_pose["focus"] as Vector3
+		_title_vista_last_dist = float(tv_pose["dist"])
+		_title_vista_last_pitch = float(tv_pose["pitch"])
+		_title_vista_last_yaw = float(tv_pose["yaw"])
+		_title_vista_last_fov = float(tv_pose["fov"])
+		d3._cam_focus_3d = _title_vista_last_focus
+		d3._cam_dist = _title_vista_last_dist
+		d3._cam_pitch_deg = _title_vista_last_pitch
+		d3._cam_yaw_deg = _title_vista_last_yaw
+		d3._cam_base_fov_deg = _title_vista_last_fov
+	elif title_fly_on:
+		if not _fly_in_pose_captured:
+			begin_title_fly_in_transition()
+		var q_fly: float = clampf(float(sd_cam.call("get_title_fly_in_progress")), 0.0, 1.0)
+		var end_fly: Dictionary = _compute_gameplay_iso_pose()
+		var end_ov_fly: float = float(end_fly["overlook"])
+		var end_plat_fly: Vector2 = end_fly["plat_dp"] as Vector2
+		var end_la_fly: Vector3 = end_fly["lookahead"] as Vector3
+		d3._crane_glide_done_for_floor = true
+		d3._cam_overlook_blend = end_ov_fly * q_fly
+		d3._cam_overlook_dist = d3._cam_overlook_blend * 2.6
+		d3._cam_overlook_pitch = -d3._cam_overlook_blend * 2.8
+		d3._cam_overlook_look_z = d3._cam_overlook_blend * 0.8
+		d3._cam_platform_dist = end_plat_fly.x * q_fly
+		d3._cam_platform_pitch = end_plat_fly.y * q_fly
+		d3._cam_lookahead_3d = end_la_fly * q_fly
+		d3._cam_focus_3d = _fly_in_start_focus.lerp(end_fly["focus"] as Vector3, q_fly)
+		d3._cam_dist = lerpf(_fly_in_start_dist, float(end_fly["dist"]), q_fly) + sin(q_fly * PI) * TITLE_FLY_IN_ARC_DIST_M
+		d3._cam_pitch_deg = lerpf(_fly_in_start_pitch, float(end_fly["pitch"]), q_fly)
+		d3._cam_yaw_deg = rad_to_deg(lerp_angle(deg_to_rad(_fly_in_start_yaw), deg_to_rad(float(end_fly["yaw"])), q_fly))
+		d3._cam_base_fov_deg = lerpf(_fly_in_start_fov, float(end_fly["fov"]), q_fly)
 	else:
-		var pitch_rate: float = 18.0 if rm_on else (8.5 if bool(d3._cam_ots_snap_active) else 6.5)
-		d3._cam_pitch_deg = lerpf(float(d3._cam_pitch_deg), goal_pitch, 1.0 - exp(-pitch_rate * dt_cam))
-		if absf(yaw_diff_rad) > 0.0009:
-			var yaw_rate: float = 18.0 if rm_on else 8.5
-			d3._cam_yaw_deg = rad_to_deg(lerp_angle(deg_to_rad(float(d3._cam_yaw_deg)), deg_to_rad(goal_yaw), 1.0 - exp(-yaw_rate * dt_cam)))
-		else:
+		var dist_rate: float = 18.0 if (zoom_punch_off > 0.001 or rm_on) else (12.0 if crane_override else 9.0)
+		d3._cam_dist = lerpf(float(d3._cam_dist), goal_dist, 1.0 - exp(-dist_rate * dt_cam))
+
+		# Heroic angled 3D diorama camera pitch (zoom-coupled 42.5..35.5 deg, 39.5 at default 1.48 -> Band-3 OTS 12.0 deg)
+		var z_norm_p: float = clampf((m.cam.zoom.x - 1.12) / (1.96 - 1.12), 0.0, 1.0)
+		var base_pitch_z: float = lerpf(42.5, 35.5, z_norm_p)
+		if ots_eff > 0.0001:
+			base_pitch_z = lerpf(base_pitch_z, lerpf(CAM_OTS_PITCH_DEG, 0.0, float(d3._cam_fp_blend)), ots_eff)
+		var goal_pitch: float = (base_pitch_z + eff_breath_pitch + float(d3._cam_overlook_pitch) * iso_mod_w + eff_plat_pitch) if not m.intro_pan_active else lerpf(45.5, 34.0, clampf((m.cam.zoom.x - 0.85) / 0.75, 0.0, 1.0))
+		if bool(d3._cam_ots_snap_active) and not is_mm_edit and not crane_override:
+			goal_pitch = clampf(goal_pitch + float(d3._cam_ots_pitch_offset_deg) * ots_eff, lerpf(-16.0, -45.0, float(d3._cam_fp_blend)), lerpf(40.0, 55.0, float(d3._cam_fp_blend)))
+		elif not is_mm_edit and not crane_override:
+			goal_pitch = maxf(goal_pitch, 15.5)
+		if crane_override:
+			goal_pitch = lerpf(44.0, 39.5, crane_eu)
+		if float(d3._overlook_lean_01) > 0.001 and not bool(d3._cam_ots_snap_active) and not crane_override and not is_mm_edit:
+			goal_pitch = lerpf(goal_pitch, OVERLOOK_PITCH_DEG, float(d3._overlook_lean_01))
+		if is_mm_edit:
+			match str(d3.editor_cam_mode):
+				"GAMEPLAY":
+					goal_pitch = 39.5
+				"TOPDOWN":
+					goal_pitch = 85.0
+				_:
+					goal_pitch = lerpf(58.0, 44.0, clampf((m.cam.zoom.x - 0.45) / 1.05, 0.0, 1.0))
+
+		var goal_yaw: float = float(d3.editor_cam_yaw_deg) if is_mm_edit else (float(d3._cam_ots_snap_yaw_deg) if (bool(d3._cam_ots_snap_active) and not crane_override) else 0.0)
+		if float(d3._overlook_lean_01) > 0.001 and not bool(d3._cam_ots_snap_active) and not crane_override and not is_mm_edit and (d3._overlook_vista_center as Vector3) != Vector3.ZERO:
+			var vista_ov: Vector3 = d3._overlook_vista_center
+			var dx_ov: float = vista_ov.x - goal_3d.x
+			var dz_ov: float = vista_ov.z - goal_3d.z
+			if dz_ov < -2.0:
+				var target_ov_yaw: float = -clampf(rad_to_deg(atan2(dx_ov, maxf(2.0, -dz_ov))), -OVERLOOK_MAX_YAW_DEG, OVERLOOK_MAX_YAW_DEG)
+				goal_yaw = lerpf(goal_yaw, target_ov_yaw, float(d3._overlook_lean_01))
+		var yaw_diff_rad: float = wrapf(deg_to_rad(goal_yaw - float(d3._cam_yaw_deg)), -PI, PI)
+		if bool(d3._cam_ots_snap_active) and ots_t >= 0.96 and absf(yaw_diff_rad) < 0.035 and absf(goal_pitch - float(d3._cam_pitch_deg)) < 1.5:
+			d3._cam_ots_glide_settled = true
+		if bool(d3._cam_ots_mouse_captured) and bool(d3._cam_ots_glide_settled):
+			d3._cam_pitch_deg = goal_pitch
 			d3._cam_yaw_deg = goal_yaw
+		else:
+			var pitch_rate: float = 18.0 if rm_on else (8.5 if bool(d3._cam_ots_snap_active) else 6.5)
+			d3._cam_pitch_deg = lerpf(float(d3._cam_pitch_deg), goal_pitch, 1.0 - exp(-pitch_rate * dt_cam))
+			if absf(yaw_diff_rad) > 0.0009:
+				var yaw_rate: float = 18.0 if rm_on else 8.5
+				d3._cam_yaw_deg = rad_to_deg(lerp_angle(deg_to_rad(float(d3._cam_yaw_deg)), deg_to_rad(goal_yaw), 1.0 - exp(-yaw_rate * dt_cam)))
+			else:
+				d3._cam_yaw_deg = goal_yaw
 
 	var pitch_rad: float = deg_to_rad(float(d3._cam_pitch_deg))
 	var cam_off_dir := Vector3(0.0, sin(pitch_rad), cos(pitch_rad))
@@ -753,7 +962,7 @@ func step_camera(delta: float) -> void:
 	else:
 		d3._cam_ots_arm_dist = cam_dist_cur
 
-	var cam_imp: Vector3 = (d3._cam_punch_3d as Vector3) + (d3._cam_nudge_3d as Vector3) + (d3._cam_spring_pos_3d as Vector3)
+	var cam_imp: Vector3 = Vector3.ZERO if title_cam_override else ((d3._cam_punch_3d as Vector3) + (d3._cam_nudge_3d as Vector3) + (d3._cam_spring_pos_3d as Vector3))
 	var cam_pos_3d: Vector3
 	if eff_arm_dist < 0.08:
 		cam_pos_3d = cam_focus_cur + cam_imp * 0.28
@@ -761,17 +970,18 @@ func step_camera(delta: float) -> void:
 	else:
 		var cam_off: Vector3 = cam_off_dir * eff_arm_dist
 		cam_pos_3d = cam_focus_cur + cam_off + cam_imp
-		if float(d3._overlook_lean_01) > 0.001 and not bool(d3._cam_ots_snap_active) and not is_mm_edit and not m.player_ent.is_empty():
+		if float(d3._overlook_lean_01) > 0.001 and not bool(d3._cam_ots_snap_active) and not is_mm_edit and not title_cam_override and not m.player_ent.is_empty():
 			var min_cam_y: float = hero_ground_y + OVERLOOK_MIN_CAM_HEIGHT_ABOVE_PLAYER_M
 			if cam_pos_3d.y < min_cam_y:
 				cam_pos_3d.y = min_cam_y
-		if not is_mm_edit and not m.intro_pan_active and not crane_override and not m.player_ent.is_empty():
+		if not is_mm_edit and not m.intro_pan_active and not crane_override and not title_cam_override and not m.player_ent.is_empty():
 			cam_pos_3d.y = maxf(cam_pos_3d.y, hero_ground_y + lerpf(2.55, 0.55, ots_eff))
 		cam3d.look_at_from_position(cam_pos_3d, cam_focus_cur + cam_imp * 0.45, Vector3.UP)
-	cam3d.near = lerpf(0.60, lerpf(0.15, 0.10, float(d3._cam_fp_blend)), ots_eff)
+	cam3d.near = lerpf(0.60, lerpf(0.15, 0.04, float(d3._cam_fp_blend)), ots_eff)
 
-	var goal_fov: float = lerpf(lerpf(CAM_BASE_FOV_DEG, CAM_OTS_FOV_DEG, ots_eff), CAM_FP_FOV_DEG, float(d3._cam_fp_blend))
-	d3._cam_base_fov_deg = lerpf(float(d3._cam_base_fov_deg), goal_fov, 1.0 - exp(-(18.0 if rm_on else 8.5) * dt_cam))
+	if not title_cam_override:
+		var goal_fov: float = lerpf(lerpf(CAM_BASE_FOV_DEG, CAM_OTS_FOV_DEG, ots_eff), CAM_FP_FOV_DEG, float(d3._cam_fp_blend))
+		d3._cam_base_fov_deg = lerpf(float(d3._cam_base_fov_deg), goal_fov, 1.0 - exp(-(18.0 if rm_on else 8.5) * dt_cam))
 	cam3d.fov = clampf(float(d3._cam_base_fov_deg) + ACT3_BREATH_FOV_DEG * get_act3_breath_weight(), 28.0, 78.0)
 
 	var want_cut_en: float = 0.0 if bool(d3._cam_ots_snap_active) else 1.0
@@ -1202,7 +1412,9 @@ func update_reticles_3d(_delta: float) -> void:
 	if d3 == null:
 		return
 	var hide_ret_xf := Transform3D(Basis(Vector3.ZERO, Vector3.ZERO, Vector3.ZERO), Vector3(0.0, -999.0, 0.0))
-	if m == null or m.realtime == null or m.intro_pan_active or (m.modal_overlay != null and m.modal_overlay.visible) or (m.is_map_maker_mode and m.map_maker != null and m.map_maker.is_editing):
+	var sd_ret: Variant = m.get("slice_director") if m != null else null
+	var title_ret_block: bool = (sd_ret != null and ((sd_ret.has_method("is_title_vista_active") and bool(sd_ret.call("is_title_vista_active"))) or (sd_ret.has_method("is_title_fly_in_active") and bool(sd_ret.call("is_title_fly_in_active")))))
+	if m == null or m.realtime == null or m.intro_pan_active or title_ret_block or (m.modal_overlay != null and m.modal_overlay.visible) or (m.is_map_maker_mode and m.map_maker != null and m.map_maker.is_editing):
 		if d3._aim_ring_3d != null:
 			d3._aim_ring_3d.visible = false
 		if d3._aim_dot_3d != null:
@@ -1407,6 +1619,9 @@ func dispose() -> void:
 		d3._aux_reticles_mmi = null
 		d3._aux_reticles_mat = null
 		d3._kick_tip_visible = false
+	_title_vista_t = 0.0
+	_title_vista_last_valid = false
+	_fly_in_pose_captured = false
 	d3 = null
 	m = null
 
@@ -1558,24 +1773,25 @@ func _rebuild_fp_weapon_mesh(hero_id: String) -> void:
 	d3._fp_weapon_hero_id = hero_id
 
 	var glb_path: String = "res://models/weapons/war_hammer.glb"
-	var sc_w: float = 0.44
-	var off_w := Vector3(0.0, -0.08, 0.0)
-	var rot_deg_w := Vector3(-18.0, 28.0, 8.0)
-	var grip_local_y: float = 0.42
+	var sc_w: float = 0.68
+	var rot_deg_w := Vector3(-14.0, -34.0, 22.0)
+	var grip_local_y: float = 0.37
+	var g_basis_w: Basis = Basis.from_euler(Vector3(deg_to_rad(rot_deg_w.x), deg_to_rad(rot_deg_w.y), deg_to_rad(rot_deg_w.z)))
+	var off_w: Vector3 = -(g_basis_w * Vector3(0.0, grip_local_y * sc_w, 0.0))
 	match hero_id:
 		"night_veil":
 			glb_path = "res://models/weapons/dagger.glb"
-			sc_w = 0.80
+			sc_w = 0.95
 			off_w = Vector3(0.0, 0.02, 0.0)
 			rot_deg_w = Vector3(-22.0, 18.0, 10.0)
 		"cinder_pact":
 			glb_path = "res://models/weapons/alchemist_bellows.glb"
-			sc_w = 0.44
+			sc_w = 0.60
 			off_w = Vector3(0.0, -0.04, 0.0)
 			rot_deg_w = Vector3(-18.0, -14.0, 6.0)
 		"rime_court":
 			glb_path = "res://models/weapons/spire_staff.glb"
-			sc_w = 0.34
+			sc_w = 0.48
 			off_w = Vector3(0.0, -0.10, 0.0)
 			rot_deg_w = Vector3(-16.0, 8.0, 6.0)
 
@@ -1583,8 +1799,9 @@ func _rebuild_fp_weapon_mesh(hero_id: String) -> void:
 	if w_mesh == null:
 		w_mesh = _build_fp_fallback_maul_mesh()
 		sc_w = 0.50
-		off_w = Vector3(0.0, -0.06, 0.0)
-		rot_deg_w = Vector3(-18.0, 28.0, 8.0)
+		rot_deg_w = Vector3(-14.0, -34.0, 22.0)
+		var fb_basis: Basis = Basis.from_euler(Vector3(deg_to_rad(rot_deg_w.x), deg_to_rad(rot_deg_w.y), deg_to_rad(rot_deg_w.z)))
+		off_w = -(fb_basis * Vector3(0.0, grip_local_y * sc_w, 0.0))
 
 	var mi_w := MeshInstance3D.new()
 	mi_w.name = "FPWeaponMesh"
@@ -1623,6 +1840,10 @@ func _rebuild_fp_weapon_mesh(hero_id: String) -> void:
 					w_smat.set_shader_parameter("metal_tex", sm_src.metallic_texture)
 					w_smat.set_shader_parameter("has_metal_tex", true)
 					w_smat.set_shader_parameter("metal_channel", _tex_channel_vec4(sm_src.metallic_texture_channel))
+				if sm_src.ao_enabled and sm_src.ao_texture != null:
+					w_smat.set_shader_parameter("ao_tex", sm_src.ao_texture)
+					w_smat.set_shader_parameter("has_ao_tex", true)
+					w_smat.set_shader_parameter("ao_channel", _tex_channel_vec4(sm_src.ao_texture_channel))
 				w_smat.set_shader_parameter("head_y_min", 0.84)
 				w_smat.set_shader_parameter("head_y_max", 0.96)
 				w_smat.set_shader_parameter("charge_01", 0.0)
@@ -1646,14 +1867,20 @@ func _rebuild_fp_weapon_mesh(hero_id: String) -> void:
 			var g_mi := MeshInstance3D.new()
 			g_mi.name = "FPGauntletArmMesh"
 			g_mi.mesh = g_mesh
-			var g_basis: Basis = Basis.from_euler(Vector3(deg_to_rad(rot_deg_w.x), deg_to_rad(rot_deg_w.y), deg_to_rad(rot_deg_w.z)))
-			g_mi.position = off_w + g_basis * Vector3(0.0, grip_local_y * sc_w, 0.0)
+			g_mi.position = Vector3.ZERO
 			g_mi.rotation_degrees = rot_deg_w
-			g_mi.scale = Vector3.ONE * 0.92
+			g_mi.scale = Vector3.ONE
 			g_mi.lod_bias = 4.0
 			g_mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 			g_mi.layers = 2
-			g_mi.material_override = Builder._make_foundry_trim_mat(d3._mats, "_fmat_foundry_trim_fp_arm", 0.35, 0.55, 0.25, 0.42, 0.14, 0.24)
+			var g_sc: int = g_mesh.get_surface_count()
+			for si in range(g_sc):
+				var g_src_mat: Material = g_mi.get_active_material(si)
+				if g_src_mat is StandardMaterial3D:
+					var dup_g: StandardMaterial3D = (g_src_mat as StandardMaterial3D).duplicate() as StandardMaterial3D
+					if dup_g.ao_enabled and dup_g.ao_texture != null:
+						dup_g.ao_light_affect = 0.78
+					g_mi.set_surface_override_material(si, dup_g)
 			pivot.add_child(g_mi)
 			d3._fp_gauntlet_mi = g_mi
 	d3._disable_shadows_recursive(d3._fp_weapon_root)
@@ -1669,11 +1896,12 @@ func _step_fp_weapon_viewmodel(delta: float) -> void:
 	if not is_instance_valid(d3._fp_weapon_root):
 		var fp_root := Node3D.new()
 		fp_root.name = "FirstPersonWeaponRoot"
+		fp_root.scale = Vector3.ONE * 0.42
 		d3.cam3d.add_child(fp_root)
 		d3._fp_weapon_root = fp_root
 		var fp_piv := Node3D.new()
 		fp_piv.name = "WeaponPivot"
-		fp_piv.position = Vector3(0.58, -0.50, -0.66)
+		fp_piv.position = Vector3(0.46, -0.35, -0.60)
 		fp_root.add_child(fp_piv)
 		d3._fp_weapon_pivot = fp_piv
 	d3._fp_weapon_root.visible = true
@@ -1729,7 +1957,7 @@ func _step_fp_weapon_viewmodel(delta: float) -> void:
 		if float(d3._fp_recoil_t) <= 0.0:
 			d3._fp_recoil_amt = 0.0
 	var sway_pos: Vector2 = d3._fp_sway_pos
-	var target_pos := Vector3(0.58 + sway_x + sway_pos.x, -0.50 + sway_y + sway_pos.y - rec_kick * 0.35, -0.66 + rec_kick)
+	var target_pos := Vector3(0.46 + sway_x + sway_pos.x, -0.35 + sway_y + sway_pos.y - rec_kick * 0.45, -0.60 - rec_kick * 0.30)
 	var target_rot := Vector3(sway_pos.y * 1.4 - rec_kick * 0.9, sway_pos.x * 1.6, 0.0)
 	var lerp_spd: float = 14.0
 	var cur_time: float = float(d3._time)
@@ -1738,24 +1966,42 @@ func _step_fp_weapon_viewmodel(delta: float) -> void:
 		var u_sw: float = clampf(1.0 - swing_t / swing_dur, 0.0, 1.0)
 		lerp_spd = 26.0
 		if not swing_heavy:
-			var sweep: float = lerpf(swing_dir * 0.36, -swing_dir * 0.52, sin(minf(1.0, u_sw * 1.15) * PI * 0.5))
-			var arc_fwd: float = -0.18 * sin(u_sw * PI)
-			target_pos = Vector3(0.44 + sweep * 0.56, -0.50 + 0.06 * sin(u_sw * PI), -0.68 + arc_fwd)
-			target_rot = Vector3(-0.32 * sin(u_sw * PI), sweep * 1.25, swing_dir * lerpf(-0.45, 0.85, u_sw))
+			var arc_u: float = sin(minf(1.0, u_sw * 1.15) * PI * 0.5)
+			var pos_from: Vector3
+			var pos_to: Vector3
+			var rot_from: Vector3
+			var rot_to: Vector3
+			if swing_dir >= 0.0:
+				pos_from = Vector3(0.62, -0.36, -0.62)
+				pos_to = Vector3(-0.22, -0.42, -0.74)
+				rot_from = Vector3(deg_to_rad(6.0), deg_to_rad(-26.0), deg_to_rad(-18.0))
+				rot_to = Vector3(deg_to_rad(-22.0), deg_to_rad(46.0), deg_to_rad(56.0))
+			else:
+				pos_from = Vector3(-0.22, -0.42, -0.74)
+				pos_to = Vector3(0.62, -0.36, -0.62)
+				rot_from = Vector3(deg_to_rad(-22.0), deg_to_rad(46.0), deg_to_rad(56.0))
+				rot_to = Vector3(deg_to_rad(6.0), deg_to_rad(-26.0), deg_to_rad(-18.0))
+			target_pos = pos_from.lerp(pos_to, arc_u) + Vector3(0.0, 0.04 * sin(u_sw * PI), -0.06 * sin(u_sw * PI))
+			target_rot = rot_from.lerp(rot_to, arc_u)
 		else:
-			var slam_u: float = clampf(u_sw / 0.45, 0.0, 1.0)
-			var slam_w: float = (slam_u * slam_u) if u_sw < 0.45 else maxf(0.0, 1.0 - (u_sw - 0.45) / 0.55)
-			target_pos = Vector3(lerpf(0.58, 0.22, slam_w), lerpf(-0.34, -0.62, slam_w), lerpf(-0.68, -0.88, slam_w))
-			target_rot = Vector3(lerpf(0.21, -0.91, slam_w), lerpf(-0.17, 0.21, slam_w), lerpf(-0.24, 0.17, slam_w))
+			if u_sw < 0.45:
+				var slam_u: float = clampf(u_sw / 0.45, 0.0, 1.0)
+				var slam_w: float = slam_u * slam_u
+				target_pos = Vector3(0.54, -0.24, -0.58).lerp(Vector3(0.24, -0.50, -0.78), slam_w)
+				target_rot = Vector3(deg_to_rad(18.0), deg_to_rad(-14.0), deg_to_rad(-14.0)).lerp(Vector3(deg_to_rad(-46.0), deg_to_rad(12.0), deg_to_rad(16.0)), slam_w)
+			else:
+				var rec_u: float = clampf((u_sw - 0.45) / 0.55, 0.0, 1.0)
+				target_pos = Vector3(0.24, -0.50, -0.78).lerp(Vector3(0.46, -0.35, -0.60), rec_u)
+				target_rot = Vector3(deg_to_rad(-46.0), deg_to_rad(12.0), deg_to_rad(16.0)).lerp(Vector3.ZERO, rec_u)
 	elif charge_01 > 0.01:
 		var jit: float = (sin(cur_time * 42.0) * 0.004) if (sweet_spot and not rm_fp) else 0.0
-		target_pos = Vector3(0.58, -0.50, -0.66).lerp(Vector3(0.62 + jit, -0.34 + jit, -0.68), charge_01)
-		target_rot = Vector3(0.21 * charge_01, -0.17 * charge_01, -0.24 * charge_01)
+		target_pos = Vector3(0.46, -0.35, -0.60).lerp(Vector3(0.54 + jit, -0.24 + jit, -0.58), charge_01)
+		target_rot = Vector3(deg_to_rad(18.0) * charge_01, deg_to_rad(-14.0) * charge_01, deg_to_rad(-14.0) * charge_01)
 	elif guard_active or parry_flash_t > 0.001:
 		var pf_u: float = clampf(parry_flash_t / 0.28, 0.0, 1.0)
 		lerp_spd = 26.0 if parry_flash_t > 0.001 else 16.0
-		target_pos = Vector3(0.14, -0.38 + 0.05 * pf_u, -0.72 - 0.14 * pf_u)
-		target_rot = Vector3(-0.17 - 0.24 * pf_u, 0.42, 0.66 - 0.20 * pf_u)
+		target_pos = Vector3(0.32 - 0.04 * pf_u, -0.38 + 0.05 * pf_u, -0.66 - 0.10 * pf_u)
+		target_rot = Vector3(deg_to_rad(-8.0 - 12.0 * pf_u), deg_to_rad(16.0), deg_to_rad(46.0 - 12.0 * pf_u))
 
 	if is_instance_valid(d3._fp_weapon_pivot):
 		var blend_w: float = minf(1.0, delta * lerp_spd)

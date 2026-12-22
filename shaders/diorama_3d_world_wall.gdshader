@@ -269,10 +269,23 @@ void fragment() {
 		spec_val = mix(spec_val, 0.88, wet_w * 0.88);
 	}
 	if (fm > 0.01) {
-		float soot_g = smoothstep(0.48, 0.86, m2 * 0.60 + (1.0 - m1) * 0.40);
-		alb = mix(alb, alb * vec3(0.64, 0.58, 0.56), soot_g * 0.34 * fm);
-		rough = mix(rough, clamp(rough + 0.14, 0.30, 0.98), soot_g * 0.45 * fm);
-		spec_val = mix(spec_val, 0.22, soot_g * 0.42 * fm);
+		float soot_g = smoothstep(0.46, 0.86, m2 * 0.58 + (1.0 - m1) * 0.42);
+		float mortar_soot = (1.0 - mortar_cav) * (0.52 + 0.48 * soot_g);
+		// Subtle vertical ash-streak runoff on masonry walls for Title Vista & FP eye-level breakup
+		float ash_streak = 0.0;
+		if (is_wall_surface && abs(v_world_norm.y) < 0.5) {
+			float sx_w = (abs(v_world_norm.x) >= abs(v_world_norm.z)) ? v_world_pos.z : v_world_pos.x;
+			vec2 st_n = texture(noise_lut, vec2(sx_w * 0.34, v_world_pos.y * 0.075)).rg;
+			float drip = smoothstep(0.44, 0.84, st_n.r * 0.68 + m2 * 0.32);
+			float band_w = 0.45 + 0.55 * (1.0 - smoothstep(0.0, 2.2, d_floor_all));
+			float ledge_drip = smoothstep(0.55, 0.92, st_n.g) * smoothstep(0.95, 2.8, d_floor_all);
+			ash_streak = clamp((drip * band_w * 0.62 + ledge_drip * 0.28) * (0.65 + 0.35 * (1.0 - mortar_cav)), 0.0, 0.72);
+		}
+		alb = mix(alb, alb * vec3(0.60, 0.55, 0.53), soot_g * 0.34 * fm);
+		alb = mix(alb, alb * vec3(0.48, 0.45, 0.44), clamp((mortar_soot * 0.46 + ash_streak * 0.40) * fm, 0.0, 0.64));
+		ao *= mix(1.0, 0.78, clamp(mortar_soot * 0.45 + ash_streak * 0.28, 0.0, 1.0) * fm);
+		rough = mix(rough, clamp(rough + 0.16, 0.30, 0.98), clamp(soot_g * 0.45 + mortar_soot * 0.38 + ash_streak * 0.30, 0.0, 1.0) * fm);
+		spec_val = mix(spec_val, 0.19, clamp(soot_g * 0.42 + mortar_soot * 0.40 + ash_streak * 0.28, 0.0, 1.0) * fm);
 	}
 
 	// 4b. Persistent Battlefield History (strictly upward-normal-masked to horizontal non-wall steps/ledges; never smears vertically up walls/pillars)
@@ -289,14 +302,21 @@ void fragment() {
 		}
 	}
 
-	// 4c. Close-up eye-level stone/brick micro-grain & basalt detail normal (0 cost in Iso!)
-	if (fp_view > 0.05) {
+	// 4c. Close-up eye-level stone/brick micro-grain, roughness variation & basalt detail normal (0 cost in Ch. I Iso!)
+	float wall_vert_f = (is_wall_surface && abs(v_world_norm.y) < 0.5) ? 1.0 : 0.0;
+	float close_w_gate = max(fp_view, fm * wall_vert_f * 0.58);
+	if (close_w_gate > 0.05) {
 		float cam_d_fp = length(CAMERA_POSITION_WORLD - v_world_pos);
-		float near_w = (1.0 - smoothstep(3.0, 11.5, cam_d_fp)) * fp_view;
+		float near_w = (1.0 - smoothstep(3.0, 13.5, cam_d_fp)) * close_w_gate;
 		if (near_w > 0.005) {
-			float micro_n = texture(noise_lut, sample_uv * 4.6).r;
-			alb *= 1.0 + (micro_n - 0.5) * 0.12 * near_w;
-			rough = clamp(rough + (0.5 - micro_n) * 0.10 * near_w, 0.16, 0.98);
+			vec2 mn_rg = texture(noise_lut, sample_uv * 4.6).rg;
+			float micro_n = mn_rg.r;
+			float mineral_g = mn_rg.g;
+			float grain_mix = micro_n * 0.64 + mineral_g * 0.36;
+			alb *= 1.0 + (grain_mix - 0.5) * 0.14 * near_w;
+			float stone_sheen = (0.5 - grain_mix) * 0.18 + (1.0 - mortar_cav) * 0.16 * fm;
+			rough = clamp(rough + stone_sheen * near_w, 0.24, 0.98);
+			spec_val = mix(spec_val, clamp(0.18 + mortar_cav * 0.36 + (grain_mix - 0.5) * 0.14, 0.14, 0.60), near_w * fm * 0.62);
 		}
 		float near_n_w = (1.0 - smoothstep(1.8, 5.2, cam_d_fp)) * fp_view;
 		if (has_detail_normal && near_n_w > 0.005) {

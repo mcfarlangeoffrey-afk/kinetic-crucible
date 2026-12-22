@@ -112,17 +112,24 @@ void fragment() {
 		h_arch = orm_s.a;
 	}
 
+	float stone_mask = 1.0 - smoothstep(0.10, 0.30, metallic);
+	float iron_w = 1.0 - stone_mask;
 	if (has_vcol_wear) {
 		baked_ao *= mix(0.42, 1.0, clamp(v_vcol.r, 0.0, 1.0));
 		float curv = (v_vcol.g - 0.5) * 2.0 * edge_wear_strength;
 		float curv_hi = max(curv, 0.0);
 		float curv_lo = max(-curv, 0.0);
-		alb = mix(alb, alb * 1.32 + vec3(0.055) * (0.45 + 0.55 * metal), clamp(curv_hi * 1.4, 0.0, 0.65));
-		alb *= (1.0 - clamp(curv_lo * 0.70, 0.0, 0.36));
-		rough = clamp(rough - curv_hi * 0.28 + curv_lo * 0.22, 0.08, 0.98);
-		spec_val = clamp(0.50 + curv_hi * 0.45 - curv_lo * 0.24, 0.16, 0.92);
+		// Sharpen forged wrought-iron collar/bolt/chain bevel highlights & recessed seam crevices
+		float wear_gain = mix(1.22, 1.55, iron_w);
+		vec3 bevel_lift = mix(vec3(0.020), vec3(0.036, 0.040, 0.052), iron_w) * (0.45 + 0.55 * metal);
+		alb = mix(alb, alb * mix(1.16, 1.24, iron_w) + bevel_lift, clamp(curv_hi * wear_gain, 0.0, mix(0.46, 0.62, iron_w)));
+		alb *= (1.0 - clamp(curv_lo * mix(0.70, 0.86, iron_w), 0.0, mix(0.36, 0.44, iron_w)));
+		float r_floor = mix(0.34, 0.36, iron_w);
+		rough = clamp(rough - curv_hi * mix(0.12, 0.24, iron_w) + curv_lo * mix(0.22, 0.28, iron_w), r_floor, 0.98);
+		spec_val = clamp(mix(0.46, 0.42, iron_w) + curv_hi * mix(0.18, 0.36, iron_w) - curv_lo * mix(0.24, 0.28, iron_w), 0.16, 0.68);
 		float dust_w = clamp(v_vcol.b * dust_strength, 0.0, 0.75);
-		alb = mix(alb, dust_tint, dust_w);
+		vec3 dust_cool = mix(dust_tint, vec3(dot(dust_tint, vec3(0.2126, 0.7152, 0.0722))) * vec3(0.84, 0.88, 0.96), 0.65);
+		alb = mix(alb, dust_cool, dust_w);
 		rough = mix(rough, 0.90, dust_w * 0.75);
 		metal *= (1.0 - dust_w * 0.55);
 		spec_val = mix(spec_val, 0.22, dust_w * 0.65);
@@ -139,12 +146,27 @@ void fragment() {
 	metal *= (1.0 - grime_mask * 0.45);
 	spec_val = mix(spec_val, 0.20, grime_mask * 0.55);
 
-	if (metal < 0.25) {
+	if (stone_mask > 0.5) {
+		// Rebalance stone masonry & soffit to dark charred basalt / iron-ash with matte roughness
+		float alb_l = dot(alb, vec3(0.2126, 0.7152, 0.0722));
+		alb = mix(alb, vec3(alb_l) * vec3(0.90, 0.93, 1.00), 0.74) * 0.78;
 		float mortar_cav = smoothstep(0.08, 0.48, h_arch);
 		float bevel_lip = smoothstep(0.54, 0.84, h_arch) * (1.0 - smoothstep(0.84, 0.99, h_arch));
-		alb = alb * mix(0.56, 1.04, mortar_cav) + alb * bevel_lip * 0.24;
-		baked_ao *= mix(0.60, 1.0, mortar_cav);
-		spec_val = mix(0.14, spec_val, mortar_cav);
+		alb = alb * mix(0.52, 1.02, mortar_cav) + alb * bevel_lip * 0.12;
+		float soffit_char = clamp(-nw.y * 0.75 + 0.25, 0.0, 1.0) * smoothstep(0.8, 3.2, v_local_y);
+		alb *= (1.0 - soffit_char * (0.55 + 0.45 * grime_n) * 0.44);
+		baked_ao *= mix(0.56, 1.0, mortar_cav);
+		rough = max(rough, mix(0.84, 0.96, soffit_char * 0.65));
+		spec_val = min(mix(0.12, spec_val * 0.34, mortar_cav), 0.18);
+	} else {
+		// Dark forged wrought iron: pull warm tan/ochre saturation into dark slate-charcoal iron
+		float alb_l = dot(alb, vec3(0.2126, 0.7152, 0.0722));
+		alb = mix(alb, vec3(alb_l) * vec3(0.76, 0.80, 0.90), 0.78) * 0.58;
+		float iron_under_soot = clamp(-nw.y * 0.65 + 0.20, 0.0, 1.0) * smoothstep(0.8, 3.0, v_local_y);
+		alb *= (1.0 - iron_under_soot * (0.45 + 0.55 * grime_n) * 0.28);
+		rough = clamp(rough, 0.38, 0.84);
+		metal = clamp(metal * 0.82, 0.18, 0.62);
+		spec_val = clamp(spec_val, 0.24, 0.58);
 	}
 
 	float ndv = clamp(dot(normalize(NORMAL), normalize(VIEW)), 0.0, 1.0);
@@ -152,33 +174,47 @@ void fragment() {
 	float f3 = f1 * f1 * f1;
 	float ao_out = clamp((1.0 - grime_mask * 0.58) * baked_ao, 0.22, 1.0);
 
-	// 3. Underside-weighted GI room-mood bounce & Foundry molten under-glow
+	// 3. Underside-weighted GI room-mood bounce & Foundry restrained crimson-ember under-glow
 	vec3 em = vec3(0.0);
 	if (gi_strength > 0.001) {
 		vec2 gi_uv = clamp(v_world_pos.xz / max(map_size_3d, vec2(1.0)), vec2(0.001), vec2(0.999));
 		vec4 gi_s = texture(gi_tex, gi_uv);
 		vec3 gi_col = gi_s.rgb * 2.0 * gi_strength;
+		float gi_l = dot(gi_col, vec3(0.2126, 0.7152, 0.0722));
 		if (foundry_mode > 0.5) {
-			float gi_l = dot(gi_col, vec3(0.2126, 0.7152, 0.0722));
-			gi_col = max(vec3(gi_l) + (gi_col - vec3(gi_l)) * 1.24, vec3(0.0));
+			gi_col = max(vec3(gi_l) + (gi_col - vec3(gi_l)) * mix(0.28, 0.24, stone_mask), vec3(0.0));
 		}
+		// Cool-damp amber room GI on both basalt stone & forged wrought-iron undersides so neither reads mustard-yellow
+		float under_damp = clamp(-nw.y * 0.70 + 0.30, 0.0, 1.0);
+		vec3 gi_cool = vec3(gi_l) * mix(vec3(0.68, 0.73, 0.86), vec3(0.64, 0.67, 0.78), stone_mask);
+		vec3 gi_eff = mix(gi_col, gi_cool, under_damp * mix(0.68, 0.78, stone_mask));
 		ao_out = clamp(ao_out * mix(0.50, 1.0, clamp((gi_s.a - 0.25) * 1.333333, 0.0, 1.0)), 0.22, 1.0);
 		float gi_hemi = 0.45 + 0.55 * clamp(-nw.y * 0.65 + 0.35, 0.0, 1.0);
-		vec3 gi_emit = gi_col * max(alb, vec3(0.065)) * gi_hemi * 0.62 * ao_out;
-		gi_emit += gi_col * f3 * (0.22 + 0.34 * metal) * 0.30 * ao_out;
+		vec3 gi_alb = max(alb, vec3(mix(0.028, 0.022, stone_mask)));
+		vec3 gi_emit = gi_eff * gi_alb * gi_hemi * mix(0.28, 0.24, stone_mask) * ao_out;
+		gi_emit += gi_eff * f3 * (0.20 + 0.26 * metal) * mix(0.18, 0.14, stone_mask) * ao_out;
 		em += gi_emit / (vec3(1.0) + gi_emit * 0.55);
 	}
 	if (foundry_mode > 0.5) {
-		float under_w = clamp(-nw.y * 0.72 + 0.28, 0.0, 1.0);
-		float arch_h_w = smoothstep(0.6, 4.2, v_local_y);
-		em += vec3(0.32, 0.11, 0.025) * under_w * arch_h_w * (0.35 + 0.65 * grime_n) * ao_out * 0.22;
+		float under_w = clamp(-nw.y * 0.76 + 0.24, 0.0, 1.0);
+		float arch_h_w = smoothstep(0.6, 4.0, v_local_y);
+		float curv_edge = has_vcol_wear ? clamp((v_vcol.g - 0.5) * 2.2, 0.0, 1.0) : 0.35;
+		float bounce_mask = under_w * arch_h_w * (0.35 + 0.65 * grime_n) * ao_out;
+		vec3 stone_ember = vec3(0.24, 0.030, 0.012) * bounce_mask * 0.18;
+		vec3 iron_ember = vec3(0.24, 0.032, 0.014) * bounce_mask * 0.16;
+		// Restrained crimson-ember under-bounce + cool slate-steel bevel catchlights on forged iron collars, rings & chains
+		vec3 iron_under_rim = vec3(0.26, 0.042, 0.018) * max(alb, vec3(0.04)) * iron_w * under_w * (0.25 + 0.75 * f3) * (0.35 + 0.65 * curv_edge) * ao_out * 0.38;
+		vec3 iron_steel_catch = vec3(0.32, 0.38, 0.50) * iron_w * f3 * (0.35 + 0.65 * curv_edge) * ao_out * 0.34;
+		em += mix(iron_ember, stone_ember, stone_mask) + iron_under_rim + iron_steel_catch;
 	}
 
-	float rim_w = (0.30 + 0.70 * smoothstep(-0.45, 0.65, -nw.y * foundry_mode + nw.y * (1.0 - foundry_mode))) * rim_strength * (1.0 - grime_mask * 0.65);
-	em += rim_color * max(alb, vec3(0.08)) * f3 * rim_w;
-	if (metal < 0.25) {
-		em += vec3(0.42, 0.58, 0.84) * f3 * smoothstep(0.10, 0.75, nw.y) * (1.0 - grime_mask * 0.55) * 0.22;
-	}
+	float curv_rim_boost = has_vcol_wear ? (1.0 + iron_w * clamp((v_vcol.g - 0.5) * 2.0, 0.0, 0.45) * 0.75) : 1.0;
+	float rim_w = (0.30 + 0.70 * smoothstep(-0.45, 0.65, -nw.y * foundry_mode + nw.y * (1.0 - foundry_mode))) * rim_strength * curv_rim_boost * (1.0 - grime_mask * 0.65) * mix(0.65, 0.50, stone_mask);
+	vec3 foundry_rim_col = mix(vec3(0.30, 0.36, 0.48), vec3(0.24, 0.036, 0.016), clamp(-nw.y * 0.75 + 0.25, 0.0, 1.0));
+	foundry_rim_col = mix(foundry_rim_col, vec3(0.24, 0.032, 0.014), stone_mask);
+	vec3 rim_tint = mix(rim_color, foundry_rim_col, foundry_mode);
+	em += rim_tint * max(alb, vec3(mix(0.04, 0.025, stone_mask))) * f3 * rim_w;
+	em += vec3(0.42, 0.58, 0.84) * f3 * smoothstep(0.08, 0.75, nw.y) * (1.0 - grime_mask * 0.55) * mix(0.22, 0.18, stone_mask);
 
 	ALBEDO = alb;
 	ROUGHNESS = rough;
@@ -192,5 +228,5 @@ void fragment() {
 		NORMAL_MAP_DEPTH = normal_scale;
 	}
 
-	EMISSION = min(em, vec3(0.65));
+	EMISSION = min(em, vec3(0.56));
 }

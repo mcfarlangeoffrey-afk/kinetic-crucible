@@ -33,6 +33,7 @@ var _step_gw_slab_trig: PackedByteArray = PackedByteArray()
 var _step_geom_sig: int = -1
 var _step_vis_sig: int = -1
 var _step_ticks_ms: float = 0.0
+var _sim_time_ms: float = 0.0
 var _step_d3_active: bool = false
 var _step_in_frame: bool = false
 var _loop_sync_accum: float = 0.10
@@ -61,11 +62,15 @@ func cleanup() -> void:
 	_press_vis_sig = -1
 	_step_vis_sig = -1
 	_step_geom_sig = -1
+	_sim_time_ms = 0.0
+	_step_ticks_ms = 0.0
 	_root_3d = null
 
 func clear() -> void:
 	_stop_foundry_loops(0.12)
 	_loop_sync_accum = 0.10
+	_sim_time_ms = 0.0
+	_step_ticks_ms = 0.0
 	_active_slag_waves.clear()
 	if m != null:
 		for ob in m.obstacles:
@@ -139,6 +144,8 @@ func setup_floor(obs_specs: Array) -> void:
 			"max_hp": 40 if kind == "SHOCK_COIL" else 999,
 			"destroyed": false,
 			"jammed": false,
+			"heavy_jammed": false,
+			"rope_snapped": false,
 			"saw_t": fposmod(phase / maxf(0.5, period), 1.0),
 			"saw_dir_sign": 1.0,
 			"saw_wpos": _tile_center(pos),
@@ -599,6 +606,9 @@ func try_parry_saw(hero_wpos: Vector2, aim_dir: Vector2, reach: float) -> bool:
 			m._spawn_popup(gp_r, "EXPRESS REVERSE!", Color("#fde047"))
 			if m.diorama_3d != null and m.diorama_3d.active:
 				m.diorama_3d.spawn_combat_callout_fx_3d(sw, "PERFECT_PARRY", aim_n)
+			if m.has_method("record_chain_event"):
+				m.record_chain_event("PARRY_OR_DEFLECT", {"kind": "SAW_REVERSE", "pos": gp_r})
+				m.record_chain_event("OBSTACLE_ACTUATED", {"id": str(ob.get("id", "")), "kind": "SAW_TRACK", "pos": gp_r})
 			return true
 		var to_saw: Vector2 = sw - hero_wpos
 		var d: float = to_saw.length()
@@ -619,6 +629,9 @@ func try_parry_saw(hero_wpos: Vector2, aim_dir: Vector2, reach: float) -> bool:
 		m._spawn_popup(gp, "SPARK PARRY!", Color("#fde047"))
 		if m.diorama_3d != null and m.diorama_3d.active:
 			m.diorama_3d.spawn_combat_callout_fx_3d(sw, "PERFECT_PARRY", aim_n)
+		if m.has_method("record_chain_event"):
+			m.record_chain_event("PARRY_OR_DEFLECT", {"kind": "SAW_PARRY", "pos": gp})
+			m.record_chain_event("OBSTACLE_ACTUATED", {"id": str(ob.get("id", "")), "kind": "SAW_TRACK", "pos": gp})
 		return true
 	return false
 
@@ -692,6 +705,8 @@ func trigger_hoist_snap(world_or_grid: Variant, direct_ob: Dictionary = {}) -> b
 	target_ob["docked_end"] = -1
 	m._spawn_popup(target_ob["pos"], "HOIST SNAP!", Color("#38bdf8"))
 	_sync_single_visual(target_ob, 0.0)
+	if m.has_method("record_chain_event"):
+		m.record_chain_event("OBSTACLE_ACTUATED", {"id": str(target_ob.get("id", "")), "kind": "FORGE_HOIST", "pos": target_ob["pos"]})
 	return true
 
 func trigger_bellows_choke(ob: Dictionary) -> bool:
@@ -915,6 +930,8 @@ func trigger_bellows_overstoke(ob: Dictionary) -> bool:
 	var lv_bo: Variant = m.get("living") if (is_instance_valid(m) and m is Node and "living" in m) else null
 	if lv_bo != null:
 		lv_bo.on_overstoke()
+	if m.has_method("record_chain_event"):
+		m.record_chain_event("OBSTACLE_ACTUATED", {"id": str(ob.get("id", "")), "kind": "BELLOWS_DAMPER", "pos": op, "melted_gates": melted_cnt, "shock_fired": shock_fired})
 	return true
 
 func melt_slag_gate(ob: Dictionary, via_cataclysm: bool = false) -> bool:
@@ -944,6 +961,8 @@ func melt_slag_gate(ob: Dictionary, via_cataclysm: bool = false) -> bool:
 	var w_mg: Variant = m.get("wow")
 	if w_mg != null:
 		w_mg.on_thermal_shock(op)
+	if m.has_method("record_chain_event"):
+		m.record_chain_event("OBSTACLE_ACTUATED", {"id": str(ob.get("id", "")), "kind": "SLAG_SEALED_GATE", "pos": op, "via_cataclysm": via_cataclysm})
 	return true
 
 func melt_all_slag_gates(via_cataclysm: bool = false) -> int:
@@ -1007,7 +1026,143 @@ func trigger_slag_sluice(ob: Dictionary) -> bool:
 		ob["sluice_temp_tiles"] = {}
 	m._spawn_popup(ob["pos"], "SLAG SLUICE OPEN!", Color("#fb923c"))
 	_sync_single_visual(ob, 0.0)
+	if m.has_method("record_chain_event"):
+		m.record_chain_event("OBSTACLE_ACTUATED", {"id": str(ob.get("id", "")), "kind": "SLAG_SLUICE", "pos": ob["pos"]})
 	return true
+
+func find_obstacle_at_or_near(tp: Vector2i, wpos: Vector2 = Vector2(-1.0, -1.0)) -> Dictionary:
+	if m == null or m.obstacles.is_empty():
+		return {}
+	for ob in m.obstacles:
+		if bool(ob.get("destroyed", false)):
+			continue
+		if (ob["pos"] as Vector2i) == tp:
+			return ob
+		if (ob.get("linked_switch_pos", Vector2i(-1, -1)) as Vector2i) == tp:
+			return ob
+		var ok: String = str(ob.get("kind", ""))
+		if ok in ["SAW_TRACK", "RAIL_SHUTTLE"]:
+			var pw: Vector2 = ob.get("plat_wpos", _tile_center(ob["pos"])) as Vector2
+			var cmp_w: Vector2 = wpos if wpos.x >= 0.0 else _tile_center(tp)
+			if cmp_w.distance_squared_to(pw) <= 32.0 * 32.0:
+				return ob
+	return {}
+
+func actuate_by_kinetic_impact(ob: Dictionary, impact_dir: Vector2, impact_speed: float, source_ent: Dictionary = {}) -> bool:
+	if m == null or ob.is_empty() or bool(ob.get("destroyed", false)):
+		return false
+	var is_boulder_src: bool = str(source_ent.get("prop_kind", "")) == "BOULDER"
+	var is_charge_src: bool = bool(source_ent.get("charge_active", false))
+	if impact_speed < 110.0 and not is_boulder_src and not is_charge_src:
+		return false
+	if _sim_time_ms < float(ob.get("_kinetic_act_cd", 0.0)):
+		return false
+	var ok: String = str(ob.get("kind", ""))
+	var op: Vector2i = ob.get("pos", Vector2i.ZERO)
+	var actuated: bool = false
+	match ok:
+		"BELLOWS_DAMPER":
+			m.furnace_overstoked = true
+			actuated = trigger_bellows_overstoke(ob)
+		"SLAG_SLUICE":
+			actuated = trigger_slag_sluice(ob)
+		"FORGE_HOIST":
+			if not bool(ob.get("jammed", false)) and not bool(ob.get("heavy_jammed", false)):
+				if impact_speed >= 420.0 or bool(source_ent.get("snap_rope", false)) or str(source_ent.get("kick_elem", "")) == "SLASH":
+					ob["rope_snapped"] = true
+					ob["hoist_snap_dur"] = 0.25
+					ob["hoist_snap_t"] = 0.25
+					ob["hoist_snap_from"] = clampf(float(ob.get("hoist_t", 0.0)), 0.0, 1.0)
+					ob["hoist_snap_to"] = 0.0
+					ob["state"] = "ACTIVE"
+					ob["docked_end"] = -1
+					m._spawn_popup(op, "ROPE SNAPPED!", Color("#fde047"))
+					if m.sfx != null:
+						m.sfx.play_at("parry", _tile_center(op), -6.0, 1.25)
+					_sync_single_visual(ob, 0.0)
+					actuated = true
+				else:
+					actuated = trigger_hoist_snap(op, ob)
+		"SAW_TRACK":
+			if float(ob.get("saw_parry_cd", 0.0)) <= 0.0:
+				ob["saw_dir_sign"] = -float(ob.get("saw_dir_sign", 1.0))
+				ob["saw_parry_cd"] = 0.42
+				var sw_s: Vector2 = ob.get("plat_wpos", ob.get("saw_wpos", _tile_center(op)))
+				if m.sfx != null:
+					m.sfx.play_at("parry", sw_s, -6.5, 1.15)
+				m._spawn_popup(op, "SAW REVERSED!", Color("#fde047"))
+				actuated = true
+		"RAIL_SHUTTLE":
+			if not bool(ob.get("jammed", false)) and not bool(ob.get("heavy_jammed", false)):
+				var period_r: float = maxf(1.0, float(ob.get("period", 4.0)))
+				var act_r: float = float(ob.get("active_dur", 1.0))
+				var d_eff_r: float = clampf(act_r, 0.15, period_r * 0.42)
+				var travel_r: float = maxf(0.16, (period_r - 2.0 * d_eff_r) * 0.5)
+				var cur_dock_r: int = int(ob.get("docked_end", -1))
+				if cur_dock_r == 0:
+					ob["clock"] = d_eff_r + 0.02
+				elif cur_dock_r == 1:
+					ob["clock"] = 2.0 * d_eff_r + travel_r + 0.02
+				else:
+					ob["clock"] = fposmod(float(ob.get("clock", 0.0)) + 0.35, period_r)
+				if m.sfx != null:
+					m.sfx.play_machinery_at("machinery_latch", ob.get("plat_wpos", _tile_center(op)), -12.0, 1.1)
+				m._spawn_popup(op, "SHUTTLE LAUNCHED!", Color("#f59e0b"))
+				actuated = true
+		"DRAWBRIDGE", "WINCH_GATE":
+			if not bool(ob.get("jammed", false)) and not bool(ob.get("heavy_jammed", false)):
+				var next_open: bool = not bool(ob.get("is_open", false))
+				ob["start_open"] = next_open
+				ob["is_open"] = next_open
+				ob["open_frac"] = 1.0 if next_open else 0.0
+				ob["state"] = "OPEN" if next_open else "CLOSED"
+				var p_tg: float = maxf(0.75, float(ob.get("period", 4.0)))
+				var a_tg: float = float(ob.get("active_dur", 1.5))
+				ob["clock"] = 0.0 if next_open else minf(p_tg * 0.9, a_tg + 0.1)
+				if m.sfx != null:
+					m.sfx.play_machinery_at("gate_slide", _tile_center(op), -14.0, 1.0)
+				if m.realtime != null:
+					m.realtime.mark_nav_dirty()
+				if ok == "DRAWBRIDGE" and not next_open:
+					_drop_grounded_actors_at(op, "saw_or_crumble")
+				m._spawn_popup(op, "BRIDGE OPEN!" if (ok == "DRAWBRIDGE" and next_open) else ("GATE OPEN!" if next_open else "LATCHED SHUT!"), Color("#4ade80") if next_open else Color("#fb923c"))
+				_sync_single_visual(ob, 0.0)
+				actuated = true
+		"SEAL_LOCK":
+			if impact_speed >= 180.0 and not bool(ob.get("is_open", false)):
+				actuated = release_seal_lock(ob)
+		"SHOCK_COIL":
+			var dmg_c: int = maxi(8, int(round(impact_speed * 0.05)))
+			var dtype_c: String = "HEAVY_KINETIC" if (impact_speed >= 240.0 or is_boulder_src) else "KINETIC"
+			actuated = damage_obstacles_in_radius(op, 0, dmg_c, dtype_c) > 0
+		"CRUMBLING_SLAB":
+			if str(ob.get("state", "INTACT")) == "INTACT" and (impact_speed >= 160.0 or is_boulder_src):
+				ob["state"] = "SHAKING"
+				ob["crumble_timer"] = minf(0.18, float(ob.get("active_dur", 0.62)))
+				_sync_single_visual(ob, 0.0)
+				actuated = true
+		"FORGE_PISTON":
+			if is_boulder_src or str(source_ent.get("prop_kind", "")) == "FORGE_ANVIL" or bool(source_ent.get("heavy_mass", false)):
+				ob["jammed"] = true
+				ob["heavy_jammed"] = true
+				ob["state"] = "JAMMED"
+				m._spawn_popup(op, "PISTON JAMMED!", Color("#fde047"))
+				_sync_single_visual(ob, 0.0)
+				actuated = true
+	if actuated:
+		ob["_kinetic_act_cd"] = _sim_time_ms + 220.0
+		if m.has_method("record_chain_event"):
+			m.record_chain_event("OBSTACLE_ACTUATED", {
+				"id": str(ob.get("id", "")),
+				"kind": ok,
+				"pos": op,
+				"impact_speed": impact_speed,
+				"impact_dir": impact_dir,
+				"source_ent": source_ent,
+				"rope_snapped": bool(ob.get("rope_snapped", false)),
+				"heavy_jammed": bool(ob.get("heavy_jammed", false)),
+			})
+	return actuated
 
 func damage_obstacles_in_radius(center: Vector2i, radius_tiles: int, dmg: int, dmg_type: String = "KINETIC") -> int:
 	if m == null or m.obstacles.is_empty():
@@ -1295,7 +1450,8 @@ func step(sim_dt: float, real_dt: float) -> void:
 				_step_gw_slab_trig.append(1 if (ek_p == "PLAYER" or ek_p == "MONSTER") else 0)
 	_step_geom_sig = m.walls.size() + (m.doors.size() << 14) + (m.chasms.size() << 22)
 	_step_vis_sig = (1 if m.intro_pan_active else 0) | (2 if m.is_map_maker_mode else 0) | (m.explored_tiles.size() << 2)
-	_step_ticks_ms = float(Time.get_ticks_msec())
+	_sim_time_ms += maxf(0.0, sim_dt) * 1000.0
+	_step_ticks_ms = _sim_time_ms
 	_step_d3_active = (m.diorama_3d != null and m.diorama_3d.active)
 	if m.sfx != null and not m.player_ent.is_empty():
 		var pw_l: Vector2 = m.player_ent.get("wpos", _tile_center(m.player_ent.get("pos", Vector2i.ZERO))) as Vector2
@@ -1799,16 +1955,20 @@ func _step_forge_piston(ob: Dictionary, sim_dt: float) -> void:
 	if jammed_now:
 		if not bool(ob.get("jammed", false)):
 			ob["jammed"] = true
+			ob["heavy_jammed"] = true
 			if m.sfx != null:
 				m.sfx.play_at("shield_block", op_w, -6.5, 0.86)
 			m._spawn_popup(op, "PISTON JAMMED!", Color("#fde047"))
 			var w_pj: Variant = m.get("wow")
 			if w_pj != null:
 				w_pj.on_piston_jammed(ob)
+			if m.has_method("record_chain_event"):
+				m.record_chain_event("OBSTACLE_ACTUATED", {"id": str(ob.get("id", "")), "kind": "FORGE_PISTON", "pos": op, "heavy_jammed": true})
 		ob["state"] = "JAMMED"
 		ob["_piston_warn_t"] = 0.0
 		return
 	ob["jammed"] = false
+	ob["heavy_jammed"] = false
 
 	if float(ob.get("suppress_timer", 0.0)) > 0.0:
 		ob["state"] = "IDLE"
@@ -2259,14 +2419,18 @@ func _step_rail_shuttle(ob: Dictionary, sim_dt: float, has_sw: bool, sw_now: boo
 	if jammed_now:
 		if not bool(ob.get("jammed", false)):
 			ob["jammed"] = true
+			ob["heavy_jammed"] = true
 			if m.sfx != null:
 				m.sfx.play_at("shield_block", prev_w, -6.0, 0.84)
 			var jtp := Vector2i(int(floor(prev_w.x / TILE_SIZE)), int(floor(prev_w.y / TILE_SIZE)))
 			m._spawn_popup(jtp, "SHUTTLE JAMMED!", Color("#fde047"))
+			if m.has_method("record_chain_event"):
+				m.record_chain_event("OBSTACLE_ACTUATED", {"id": str(ob.get("id", "")), "kind": "RAIL_SHUTTLE", "pos": jtp, "heavy_jammed": true})
 		ob["state"] = "JAMMED"
 		ob["plat_delta_wpos"] = Vector2.ZERO
 		return
 	ob["jammed"] = false
+	ob["heavy_jammed"] = false
 
 	# Linked switch brakes & holds shuttle in place while pressed
 	if has_sw and sw_now:
@@ -2337,12 +2501,16 @@ func _step_forge_hoist(ob: Dictionary, sim_dt: float, has_sw: bool, sw_now: bool
 	if jammed_now:
 		if not bool(ob.get("jammed", false)):
 			ob["jammed"] = true
+			ob["heavy_jammed"] = true
 			if m.sfx != null:
 				m.sfx.play_at("shield_block", op_w, -6.0, 0.80)
 			m._spawn_popup(op, "HOIST JAMMED!", Color("#fde047"))
+			if m.has_method("record_chain_event"):
+				m.record_chain_event("OBSTACLE_ACTUATED", {"id": str(ob.get("id", "")), "kind": "FORGE_HOIST", "pos": op, "heavy_jammed": true})
 		ob["state"] = "JAMMED"
 		return
 	ob["jammed"] = false
+	ob["heavy_jammed"] = false
 
 	var period: float = maxf(1.0, float(ob["period"]))
 	var act_d: float = float(ob["active_dur"])
@@ -2504,6 +2672,8 @@ func _step_slag_sluice(ob: Dictionary, sim_dt: float) -> void:
 			if has_hcb:
 				(m.hot_casting_beds as Dictionary).erase(tp)
 			m._spawn_popup(tp, "QUENCH STEAM!", Color("#e2e8f0"))
+			if m.has_method("record_chain_event"):
+				m.record_chain_event("STEAM_ERUPTION", {"pos": tp, "source": "SLAG_SLUICE_QUENCH"})
 		else:
 			if has_hcb and not (m.hot_casting_beds as Dictionary).has(tp):
 				(m.hot_casting_beds as Dictionary)[tp] = true
@@ -2560,10 +2730,31 @@ func release_seal_lock(ob: Dictionary) -> bool:
 		var lv_sl: Variant = m.get("living") if (is_instance_valid(m) and m is Node and "living" in m) else null
 		if lv_sl != null:
 			lv_sl.on_seal_lock_released(ob, rem_locks)
+		if m.has_method("record_chain_event"):
+			m.record_chain_event("OBSTACLE_ACTUATED", {"id": str(ob.get("id", "")), "kind": "SEAL_LOCK", "pos": op, "rem_locks": rem_locks})
 	_sync_single_visual(ob, 0.0)
 	return true
 
 func _step_toggle_mechanism(ob: Dictionary, sim_dt: float, has_sw: bool, sw_now: bool) -> void:
+	var op: Vector2i = ob["pos"]
+	var op_w: Vector2 = _tile_center(op)
+	var jammed_gate: bool = false
+	if _step_in_frame:
+		var jn_g: int = _step_jam_wpos.size()
+		for ji_g in range(jn_g):
+			if _step_jam_wpos[ji_g].distance_squared_to(op_w) <= 676.0:
+				jammed_gate = true
+				break
+	if jammed_gate:
+		if not bool(ob.get("jammed", false)):
+			ob["jammed"] = true
+			ob["heavy_jammed"] = true
+			if m.has_method("record_chain_event"):
+				m.record_chain_event("OBSTACLE_ACTUATED", {"id": str(ob.get("id", "")), "kind": str(ob.get("kind", "")), "pos": op, "heavy_jammed": true})
+		ob["state"] = "JAMMED"
+		return
+	ob["jammed"] = false
+	ob["heavy_jammed"] = false
 	var lockdown_on: bool = (m != null and bool(m.get("garrison_lockdown")))
 	var want_open: bool = bool(ob.get("start_open", false))
 	if has_sw:
@@ -3972,7 +4163,7 @@ func _sync_single_visual(ob: Dictionary, dt: float) -> void:
 							core.scale = Vector3(1.22, 1.22, 1.22)
 							ob["_last_core_st"] = "ACTIVE"
 					elif st == "TELEGRAPH":
-						var tk_v: float = _step_ticks_ms if _step_in_frame else float(Time.get_ticks_msec())
+						var tk_v: float = _step_ticks_ms if _step_in_frame else _sim_time_ms
 						var p_osc: float = 1.0 + 0.18 * sin(tk_v * 0.024)
 						core.scale = Vector3(p_osc, p_osc, p_osc)
 						ob["_last_core_st"] = "TELEGRAPH"
@@ -4030,7 +4221,7 @@ func _sync_single_visual(ob: Dictionary, dt: float) -> void:
 						if st == "ACTIVE":
 							tgt_y = 0.06
 						elif st == "TELEGRAPH":
-							var tk_p: float = _step_ticks_ms if _step_in_frame else float(Time.get_ticks_msec())
+							var tk_p: float = _step_ticks_ms if _step_in_frame else _sim_time_ms
 							tgt_y = 2.15 + 0.12 * sin(tk_p * 0.03)
 						elif st == "JAMMED":
 							tgt_y = 1.32
@@ -4072,7 +4263,7 @@ func _sync_single_visual(ob: Dictionary, dt: float) -> void:
 						slab.visible = want_sl_vis
 					if is_shaking:
 						ob["_was_shaking"] = true
-						var tk_s: float = (_step_ticks_ms if _step_in_frame else float(Time.get_ticks_msec())) * 0.055
+						var tk_s: float = (_step_ticks_ms if _step_in_frame else _sim_time_ms) * 0.055
 						var sn_s: float = sin(tk_s)
 						var jx: float = sn_s * 0.055
 						slab.position = Vector3(jx, -0.025, -jx * 0.6)

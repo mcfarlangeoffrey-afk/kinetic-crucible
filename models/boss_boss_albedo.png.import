@@ -3,24 +3,24 @@
 importer="texture"
 type="CompressedTexture2D"
 uid="uid://bafgxufl1e87t"
-path.s3tc="res://.godot/imported/boss_boss_albedo.png-d15e125906e5a6610fca7721bc751fcd.s3tc.ctex"
+path.bptc="res://.godot/imported/boss_boss_albedo.png-d15e125906e5a6610fca7721bc751fcd.bptc.ctex"
 metadata={
 "imported_formats": ["s3tc_bptc"],
 "vram_texture": true
 }
 generator_parameters={
-"md5": "2312ab8cb07df18185659ac878ea57bf"
+"md5": "dc9d0aac113181283bbaf8be47231ffa"
 }
 
 [deps]
 
 source_file="res://models/boss_boss_albedo.png"
-dest_files=["res://.godot/imported/boss_boss_albedo.png-d15e125906e5a6610fca7721bc751fcd.s3tc.ctex"]
+dest_files=["res://.godot/imported/boss_boss_albedo.png-d15e125906e5a6610fca7721bc751fcd.bptc.ctex"]
 
 [params]
 
 compress/mode=2
-compress/high_quality=false
+compress/high_quality=true
 compress/lossy_quality=0.7
 compress/uastc_level=0
 compress/rdo_quality_loss=0.0
@@ -35,10 +35,10 @@ process/channel_remap/red=0
 process/channel_remap/green=1
 process/channel_remap/blue=2
 process/channel_remap/alpha=3
-process/fix_alpha_border=true
+process/fix_alpha_border=false
 process/premult_alpha=false
 process/normal_map_invert_y=false
 process/hdr_as_srgb=false
 process/hdr_clamp_exposure=false
-process/size_limit=512
+process/size_limit=0
 detect_3d/compress_to=0

@@ -951,7 +951,16 @@ func sync_world_visual_uniforms(_delta: float = 0.0, chap_override: int = -1) ->
 	if m_water_e_u != null:
 		m_water_e_u.set_shader_parameter("map_size_3d", map_sz_3d)
 
-func apply_living_env_mood(_delta: float = 0.0) -> void:
+func set_foundry_act(act_idx: int, delta: float = 0.0, immediate: bool = false) -> void:
+	if d3 == null or not is_instance_valid(d3):
+		return
+	var clamped: int = clampi(act_idx, 1, 3)
+	if not bool(d3._living_is_foundry) and _current_chapter() < 5:
+		clamped = 1
+	d3._living_act_idx = clamped
+	apply_living_env_mood(delta, immediate)
+
+func apply_living_env_mood(delta: float = 0.0, immediate: bool = false) -> void:
 	if d3 == null or not is_instance_valid(d3) or not bool(d3._living_env_base_valid):
 		return
 	if not (is_instance_valid(m) and m is Node):
@@ -960,9 +969,39 @@ func apply_living_env_mood(_delta: float = 0.0) -> void:
 	if we == null or we.environment == null:
 		return
 	var env: Environment = we.environment
-	var bw: float = _get_act3_breath_weight()
+	var act_idx: int = clampi(int(d3._living_act_idx), 1, 3)
+	var tgt2: float = 1.0 if (act_idx == 2) else 0.0
+	var tgt3: float = 1.0 if (act_idx == 3) else 0.0
 	var b2: float = clampf(float(d3._living_act_blend_2), 0.0, 1.0)
 	var b3: float = clampf(float(d3._living_act_blend_3), 0.0, 1.0)
+	var rm_on: bool = bool(m.get("reduced_motion_enabled"))
+	if immediate or rm_on:
+		b2 = tgt2
+		b3 = tgt3
+		d3._living_act_blend_2 = b2
+		d3._living_act_blend_3 = b3
+	elif delta > 0.0:
+		if absf(b2 - tgt2) > 0.0001:
+			b2 = lerpf(b2, tgt2, minf(1.0, delta * 2.5))
+			if absf(b2 - tgt2) <= 0.0005:
+				b2 = tgt2
+			d3._living_act_blend_2 = b2
+		if absf(b3 - tgt3) > 0.0001:
+			b3 = lerpf(b3, tgt3, minf(1.0, delta * 2.0))
+			if absf(b3 - tgt3) <= 0.0005:
+				b3 = tgt3
+			d3._living_act_blend_3 = b3
+	else:
+		var mid_interp: bool = (
+			(b2 > 0.0005 and b2 < 0.9995)
+			or (b3 > 0.0005 and b3 < 0.9995)
+		)
+		if not mid_interp:
+			b2 = tgt2
+			b3 = tgt3
+			d3._living_act_blend_2 = b2
+			d3._living_act_blend_3 = b3
+	var bw: float = _get_act3_breath_weight()
 	var fp_k: float = maxf(0.0, float(d3._last_fp_vis_ots)) if (_current_chapter() >= 5) else 0.0
 	if b2 <= 0.0005 and b3 <= 0.0005 and bw <= 0.0005 and fp_k <= 0.0005:
 		if bool(d3._living_env_mood_applied):

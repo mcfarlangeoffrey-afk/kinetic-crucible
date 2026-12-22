@@ -10,7 +10,10 @@ const VERTICAL_SLICE_MODULES: Array[String] = [
 	"res://scripts/vertical_slice/FoundryCombatVFX3D.gd",
 	"res://scripts/vertical_slice/FoundryHUDController.gd",
 	"res://scripts/vertical_slice/FoundrySliceDirector.gd",
+	"res://scripts/vertical_slice/EmergentChainTracker.gd",
 ]
+
+const ALLOWED_HIGH_GLYPHS: Array[int] = [0x2726, 0x25C7, 0x25C6, 0x00B7, 0x2014, 0x2039, 0x203A]
 
 const LEAKED_STUDIO_TEXTS: Array[String] = [
 	"EDIT [P]",
@@ -163,6 +166,84 @@ func _count_pcm16_wav_imports(dir_path: String) -> Vector2i:
 		fn = da.get_next()
 	da.list_dir_end()
 	return Vector2i(ok, total)
+
+
+func _import_lossless_rgba8_512(res_path: String) -> String:
+	var imp_path: String = res_path + ".import"
+	if not FileAccess.file_exists(imp_path):
+		return "no_import:" + res_path.get_file()
+	var imp_txt: String = FileAccess.get_file_as_string(imp_path).replace("\r\n", "\n")
+	if not imp_txt.contains("\ncompress/mode=0\n"):
+		return "not_lossless:" + res_path.get_file()
+	if not imp_txt.contains("\nmipmaps/generate=false\n"):
+		return "mipmaps_on:" + res_path.get_file()
+	var img := Image.load_from_file(ProjectSettings.globalize_path(res_path))
+	if img == null or img.is_empty():
+		return "unreadable:" + res_path.get_file()
+	if img.get_width() != 512 or img.get_height() != 512 or img.get_format() != Image.FORMAT_RGBA8:
+		return "fmt:%s(%dx%d f=%d)" % [res_path.get_file(), img.get_width(), img.get_height(), img.get_format()]
+	return ""
+
+
+func _count_live_video_players(root_n: Node) -> int:
+	var cnt: int = 0
+	if root_n == null or not is_instance_valid(root_n):
+		return 0
+	var stk: Array[Node] = [root_n]
+	while not stk.is_empty():
+		var cur: Node = stk.pop_back()
+		if not is_instance_valid(cur) or cur.is_queued_for_deletion():
+			continue
+		if cur is VideoStreamPlayer:
+			cnt += 1
+		for ch in cur.get_children():
+			stk.append(ch)
+	return cnt
+
+
+func _find_forbidden_emojis(txt: String) -> Array[String]:
+	var bad: Array[String] = []
+	for i in range(txt.length()):
+		var cp: int = txt.unicode_at(i)
+		if cp >= 0x2600 and not ALLOWED_HIGH_GLYPHS.has(cp):
+			bad.append("U+%04X" % cp)
+	return bad
+
+
+func _collect_label_texts(root_n: Node) -> String:
+	var parts := PackedStringArray()
+	if root_n == null or not is_instance_valid(root_n):
+		return ""
+	var stk: Array[Node] = [root_n]
+	while not stk.is_empty():
+		var cur: Node = stk.pop_back()
+		if not is_instance_valid(cur) or cur.is_queued_for_deletion():
+			continue
+		if cur is Label:
+			parts.append((cur as Label).text)
+		elif cur is RichTextLabel:
+			parts.append((cur as RichTextLabel).text)
+		for ch in cur.get_children():
+			stk.append(ch)
+	return "\n".join(parts)
+
+
+func _count_gauge_bezels(root_n: Node) -> int:
+	var cnt: int = 0
+	if root_n == null or not is_instance_valid(root_n):
+		return 0
+	var stk: Array[Node] = [root_n]
+	while not stk.is_empty():
+		var cur: Node = stk.pop_back()
+		if not is_instance_valid(cur) or cur.is_queued_for_deletion():
+			continue
+		if cur.get_script() != null and str(cur.get_script().resource_path).ends_with("GaugeBezel9Slice.gd"):
+			cnt += 1
+		elif cur.name.contains("GaugeBezel") or cur.get_class() == "GaugeBezel9Slice":
+			cnt += 1
+		for ch in cur.get_children():
+			stk.append(ch)
+	return cnt
 
 
 func _run_suite() -> void:
@@ -698,9 +779,368 @@ func _run_suite() -> void:
 	var pcm_res: Vector2i = _count_pcm16_wav_imports("res://audio/sfx")
 	_check(pcm_res.y == 488 and pcm_res.x == 488, "7b. SFX PCM16 integrity (%d/%d compress/mode=0)" % [pcm_res.x, pcm_res.y])
 
+	# --------------------------------------------------------------------------
+	# 8. Phase 3: Living 2.5D Portrait, Title Live Vista Fly-In & Vault-Arch Chains
+	# --------------------------------------------------------------------------
+	var fh: FoundryHUDController = ma.ui.foundry_hud
+	var pp_mat: ShaderMaterial = ma.ui._painted_portrait_mat as ShaderMaterial
+	var p3_hid: String = str(ma.hero_data.get("id", ""))
+	var p3_max_hp: int = maxi(1, int(ma.player_ent.get("max_hp", 100)))
+	ma.player_ent["hp"] = p3_max_hp
+	ma.reduced_motion_enabled = false
+	for _pf in range(3):
+		fh.step_hud_fx(0.016)
+	var p3_bad: Array[String] = []
+	var mask_err: String = _import_lossless_rgba8_512("res://art/portraits/crag_forge_depth_mask.png")
+	if not mask_err.is_empty():
+		p3_bad.append(mask_err)
+	var p3_unames: Array[String] = []
+	if pp_mat != null and pp_mat.shader != null:
+		for u_d in pp_mat.shader.get_shader_uniform_list():
+			p3_unames.append(str((u_d as Dictionary).get("name", "")))
+	for need_u in ["depth_mask_tex", "has_depth_mask", "u_blink", "u_env_tint", "u_env_strength", "u_parallax_offset", "u_reduced_motion"]:
+		if not p3_unames.has(need_u):
+			p3_bad.append("uniform_missing:" + need_u)
+	var p3_mask_tex: Texture2D = pp_mat.get_shader_parameter("depth_mask_tex") as Texture2D if pp_mat != null else null
+	if p3_mask_tex == null or p3_mask_tex.get_width() != 512 or float(pp_mat.get_shader_parameter("has_depth_mask")) < 0.5:
+		p3_bad.append("depth_mask_unbound")
+	if pp_mat != null and (pp_mat.get_shader_parameter("u_env_tint") == null or pp_mat.get_shader_parameter("u_blink") == null or float(pp_mat.get_shader_parameter("u_reduced_motion")) != 0.0):
+		p3_bad.append("params_unbound(env=%s blink=%s rm=%s)" % [str(pp_mat.get_shader_parameter("u_env_tint")), str(pp_mat.get_shader_parameter("u_blink")), str(pp_mat.get_shader_parameter("u_reduced_motion"))])
+	# Force a natural blink cycle: close -> peak -> reopen within 0.16 s
+	fh._blink_wait_t = 0.0
+	fh.step_hud_fx(0.016)
+	var blink_peak: float = 0.0
+	for _bf in range(4):
+		fh.step_hud_fx(0.016)
+		blink_peak = maxf(blink_peak, float(pp_mat.get_shader_parameter("u_blink")) if pp_mat != null else 0.0)
+	for _bf2 in range(8):
+		fh.step_hud_fx(0.03)
+	var blink_end: float = float(pp_mat.get_shader_parameter("u_blink")) if pp_mat != null else -1.0
+	if blink_peak < 0.5 or blink_end > 0.01:
+		p3_bad.append("blink(peak=%.2f end=%.2f)" % [blink_peak, blink_end])
+	# Reduced-motion gate
+	ma.reduced_motion_enabled = true
+	fh._blink_wait_t = 0.0
+	for _rf in range(4):
+		fh.step_hud_fx(0.016)
+	if pp_mat != null and (float(pp_mat.get_shader_parameter("u_reduced_motion")) < 0.5 or float(pp_mat.get_shader_parameter("u_blink")) > 0.0 or (pp_mat.get_shader_parameter("u_parallax_offset") as Vector2).length() > 0.0001):
+		p3_bad.append("reduced_motion_gate")
+	ma.reduced_motion_enabled = false
+	var lp_still_asleep: bool = (
+		bool(ma.painted_portraits_enabled)
+		and not ma.ui.live_portrait.visible
+		and not ma.ui.live_portrait.is_processing()
+		and ma.ui.live_portrait.get_subviewport().render_target_update_mode == SubViewport.UPDATE_DISABLED
+		and d3._portrait_bg_vp.render_target_update_mode == SubViewport.UPDATE_DISABLED
+	)
+	if not lp_still_asleep:
+		p3_bad.append("live_portrait_awake")
+	_check(
+		p3_hid == "crag_forge" and p3_bad.is_empty(),
+		"8a. Living portrait: lossless RGBA8 depth mask bound, u_blink/u_env_tint/u_reduced_motion live, blink cycle + RM gate, LivePortrait3D asleep",
+		"hid=%s bad=%s" % [p3_hid, str(p3_bad)]
+	)
+
+	var var_bad: Array[String] = []
+	for vp_path in ["res://art/portraits/variants/crag_forge_roar.png", "res://art/portraits/variants/crag_forge_wounded.png"]:
+		var v_err: String = _import_lossless_rgba8_512(vp_path)
+		if not v_err.is_empty():
+			var_bad.append(v_err)
+	var hero_rect: TextureRect = ma.ui._hero_portrait_rect as TextureRect
+	fh.trigger_portrait_roar(0.6)
+	var var_roar: String = fh.get_portrait_active_variant()
+	var roar_w: int = hero_rect.texture.get_width() if hero_rect != null and hero_rect.texture != null else -1
+	for _vf in range(10):
+		fh.step_hud_fx(0.10)
+	var var_after_roar: String = fh.get_portrait_active_variant()
+	ma.player_ent["hp"] = maxi(1, int(float(p3_max_hp) * 0.25))
+	fh.step_hud_fx(0.016)
+	var var_wounded: String = fh.get_portrait_active_variant()
+	ma.player_ent["hp"] = p3_max_hp
+	fh.step_hud_fx(0.016)
+	var var_restored: String = fh.get_portrait_active_variant()
+	_check(
+		var_bad.is_empty() and var_roar == "roar" and roar_w == 512 and var_after_roar == "base" and var_wounded == "wounded" and var_restored == "base",
+		"8b. Portrait variants crag_forge_{roar,wounded}.png lossless RGBA8 512x512 & roar/wounded/base swaps",
+		"bad=%s roar=%s(w=%d) after=%s wounded=%s restored=%s" % [str(var_bad), var_roar, roar_w, var_after_roar, var_wounded, var_restored]
+	)
+
+	# Title Live Vista -> quintic fly-in -> instant skip lands gameplay camera
+	ma.ui.show_title_screen()
+	await process_frame
+	var vista_on: bool = ma.slice_director.is_title_vista_active()
+	var modal_on: bool = ma.modal_overlay.visible
+	d3.step(0.016)
+	var cam_vista_pos: Vector3 = d3.cam3d.global_position
+	var title_vsp: int = _count_live_video_players(ma)
+	ma.ui.dismiss_title_screen()
+	ma.start_crucible_descent("", true)
+	var fly_started: bool = ma.slice_director.is_title_fly_in_active()
+	d3.step(0.016)
+	var fly_prog: Array[float] = []
+	for _ff in range(2):
+		ma.slice_director.step_title_fly_in(1.45 * 0.25)
+		d3.step(0.016)
+		fly_prog.append(float(ma.slice_director.get_title_fly_in_progress()))
+	var fly_mid_active: bool = ma.slice_director.is_title_fly_in_active()
+	var cam_mid_pos: Vector3 = d3.cam3d.global_position
+	var mid_t: float = float(ma.slice_director.get_title_fly_in_t())
+	ma.slice_director.finish_title_fly_in()
+	for _lf in range(3):
+		d3.step(0.016)
+	await process_frame
+	await process_frame
+	var land_pose: Dictionary = d3.camera_rig._compute_gameplay_iso_pose()
+	var land_focus_err: float = (d3._cam_focus_3d as Vector3).distance_to(land_pose.get("focus", Vector3.INF) as Vector3)
+	var land_dist_err: float = absf(float(d3._cam_dist) - float(land_pose.get("dist", -100.0)))
+	var vsp_after: int = _count_live_video_players(ma)
+	var hud_clean: bool = (ma.hud != null and ma.hud.visible and not ma.modal_overlay.visible and _collect_visible_studio_buttons(ma).is_empty())
+	_check(
+		vista_on and modal_on and fly_started
+		and fly_prog.size() == 2 and fly_prog[0] > 0.0 and fly_prog[1] > fly_prog[0] and absf(fly_prog[1] - 0.5) < 0.02 and absf(mid_t - 0.5) < 0.02
+		and fly_mid_active and cam_mid_pos.distance_to(cam_vista_pos) > 0.5
+		and not ma.slice_director.is_title_fly_in_active() and not ma.slice_director.is_title_vista_active()
+		and float(ma.slice_director.get_title_fly_in_progress()) == 1.0
+		and d3.cam3d.global_position.is_finite() and land_focus_err < 0.75 and land_dist_err < 0.75
+		and hud_clean and vsp_after == 0 and not bool(ma.intro_pan_active),
+		"8c. Title Live Vista -> begin/step quintic fly-in (t=0.50) -> instant finish lands Iso gameplay cam, clean HUD, 0 leaked VideoStreamPlayers",
+		"vista=%s modal=%s started=%s prog=%s mid_t=%.3f mid_act=%s cam_move=%.2f focus_err=%.3f dist_err=%.3f hud=%s vsp(title=%d after=%d) pan=%s" % [
+			str(vista_on), str(modal_on), str(fly_started), str(fly_prog), mid_t, str(fly_mid_active),
+			cam_mid_pos.distance_to(cam_vista_pos), land_focus_err, land_dist_err, str(hud_clean), title_vsp, vsp_after, str(ma.intro_pan_active)
+		]
+	)
+
+	# FoundryVaultArchesMM3D: 4 instances, 2 surfaces, both vault_arch shader with ORM bound
+	d3 = ma.diorama_3d
+	var va_mmi: MultiMeshInstance3D = d3.find_child("FoundryVaultArchesMM3D", true, false) as MultiMeshInstance3D
+	var va_bad: Array[String] = []
+	var va_inst: int = -1
+	var va_surf: int = -1
+	if va_mmi == null or va_mmi.multimesh == null or va_mmi.multimesh.mesh == null:
+		va_bad.append("missing_mm")
+	else:
+		va_inst = va_mmi.multimesh.instance_count
+		var va_mesh: Mesh = va_mmi.multimesh.mesh
+		va_surf = va_mesh.get_surface_count()
+		if va_mmi.material_override != null:
+			va_bad.append("material_override_set")
+		for si in range(va_surf):
+			var sm_v := va_mesh.surface_get_material(si) as ShaderMaterial
+			if sm_v == null or sm_v.shader == null or not sm_v.shader.resource_path.ends_with("diorama_3d_vault_arch.gdshader"):
+				va_bad.append("surf%d_shader" % si)
+			elif not bool(sm_v.get_shader_parameter("has_orm_tex")):
+				va_bad.append("surf%d_no_orm" % si)
+	var va_mm_count: int = 0
+	for va_n in d3.find_children("FoundryVaultArches*", "MultiMeshInstance3D", true, false):
+		va_mm_count += 1
+	_check(
+		va_bad.is_empty() and va_inst == 4 and va_surf == 2 and va_mm_count == 1,
+		"8d. FoundryVaultArchesMM3D: 4 instances, 2 surfaces, both diorama_3d_vault_arch.gdshader w/ has_orm_tex (+0 MMIs)",
+		"inst=%d surf=%d mm_nodes=%d bad=%s" % [va_inst, va_surf, va_mm_count, str(va_bad)]
+	)
+
+	# --------------------------------------------------------------------------
+	# 9. Phase 4: 3-Act Sync, EmergentChainTracker, Collateral Resistance & Caps
+	# --------------------------------------------------------------------------
+	ma.start_crucible_descent("torvald")
+	if ma.ui != null:
+		ma.ui.dismiss_modal_overlay()
+	ma.finish_floor_intro_pan(true)
+	d3 = ma.diorama_3d
+	rt = ma.realtime
+	fh = ma.ui.foundry_hud
+	d3.step(0.016)
+
+	# 9a. Bidirectional 3-Act sync (Director -> Living -> LightingRig3D AND Living -> Director -> LightingRig3D) & Engine.time_scale == 1.0 cleanup
+	var act1_ok: bool = (ma.slice_director.get_foundry_act() == 1) and (ma.living != null and int(ma.living.get("_act")) == 1)
+	ma.slice_director.on_foundry_trigger("act_2")
+	d3.lighting_rig.apply_living_env_mood(0.0)
+	var act2_ok: bool = (ma.slice_director.get_foundry_act() == 2) and (int(ma.living.get("_act")) == 2) and (int(d3.get("_living_act_idx")) == 2)
+	ma.slice_director.on_foundry_trigger("act_3")
+	d3.lighting_rig.apply_living_env_mood(0.0)
+	var act3_ok: bool = (ma.slice_director.get_foundry_act() == 3) and (int(ma.living.get("_act")) == 3) and (int(d3.get("_living_act_idx")) == 3)
+	# Reverse direction: reset floor cleanly and trigger Living -> SliceDirector sync
+	ma.start_crucible_descent("torvald")
+	if ma.ui != null:
+		ma.ui.dismiss_modal_overlay()
+	ma.finish_floor_intro_pan(true)
+	d3 = ma.diorama_3d
+	rt = ma.realtime
+	d3.step(0.016)
+	ma.living._advance_to_act2()
+	d3.lighting_rig.apply_living_env_mood(0.0)
+	var rev2_ok: bool = (ma.slice_director.get_foundry_act() == 2) and (int(d3.get("_living_act_idx")) == 2)
+	ma.living._kael_slain = true
+	ma.living._check_act3_unsealed(true)
+	d3.lighting_rig.apply_living_env_mood(0.0)
+	var rev3_ok: bool = (ma.slice_director.get_foundry_act() == 3) and (int(d3.get("_living_act_idx")) == 3)
+	Engine.time_scale = 1.0
+	var counts_9a: Vector2i = _count_live_nodes(d3, d3.actors_root)
+	rt.reset_floor_state() if rt.has_method("reset_floor_state") else rt.cleanup()
+	var ts_9a_ok: bool = is_equal_approx(Engine.time_scale, 1.0)
+	_check(
+		act1_ok and act2_ok and act3_ok and rev2_ok and rev3_ok and d3._omni_pool.size() == 8 and counts_9a.y <= 10 and ts_9a_ok,
+		"9a. Bidirectional 3-Act sync (Director <-> Living <-> LightingRig3D), omni_pool==8, world_omni<=10, Engine.time_scale==1.0",
+		"act=(%s,%s,%s) rev=(%s,%s) omni_pool=%d world_omni=%d ts=%.2f" % [str(act1_ok), str(act2_ok), str(act3_ok), str(rev2_ok), str(rev3_ok), d3._omni_pool.size(), counts_9a.y, Engine.time_scale]
+	)
+
+	# 9b. EmergentChainTracker 5/5 Signature Accidents, >2.4s attribution, Persistent HUD, Chronicle (0 emojis) & Portrait Roar
+	ma.start_crucible_descent("torvald")
+	if ma.ui != null:
+		ma.ui.dismiss_modal_overlay()
+	ma.finish_floor_intro_pan(true)
+	fh = ma.ui.foundry_hud
+	var ect = ma.get("emergent_chains")
+	var p4_9b_bad: Array[String] = []
+	if ect == null:
+		p4_9b_bad.append("missing_emergent_chains")
+	else:
+		ect.reset_run()
+		ect.reset_floor()
+		ect.record_event("FLUID_SPREAD", {"pos": Vector2i(15, 2), "fluid_kind": "WET"})
+		ect.step(2.8)
+		ect.record_event("WET_CONDUCTION", {"pos": Vector2i(15, 23)})
+		ect.step(1.2)
+		ect.record_event("SHOCK_COIL", {"pos": Vector2i(13, 23)})
+		var kill_qf: Dictionary = ect.on_entity_killed({"id": "k_qf", "name": "Zealot", "kind": "MONSTER", "pos": Vector2i(14, 23), "hp": 0}, "SHOCK_COIL", "SHOCK!", false)
+		if int(kill_qf.get("link_count", 0)) < 3 or not ect.is_discovered("quenched_and_fried"):
+			p4_9b_bad.append("qf_fail")
+
+		ect.reset_floor()
+		ect.record_event("CARRIER_TRANSPORT", {"pos": Vector2i(18, 11)})
+		ect.record_event("OIL_CASK_RUPTURE", {"pos": Vector2i(24, 11)})
+		ect.record_event("IGNITE_OIL", {"pos": Vector2i(24, 11)})
+		ect.on_entity_killed({"id": "k_rts", "name": "Guard", "kind": "MONSTER", "pos": Vector2i(24, 11), "hp": 0}, "OIL_CASK", "BLAST!", false)
+
+		ect.reset_floor()
+		ect.record_event("ENEMY_CHARGE_COMMIT", {"pos": Vector2i(9, 13)})
+		ect.record_event("PILLAR_COLLAPSE", {"pos": Vector2i(28, 17)})
+		ect.record_event("WALL_OR_OBSTACLE_HIT", {"pos": Vector2i(28, 17)})
+		ect.on_entity_killed({"id": "k_mog", "name": "Squad", "kind": "MONSTER", "pos": Vector2i(28, 17), "hp": 0}, "PILLAR_COLLAPSE", "ROCKFALL!", false)
+
+		ect.reset_floor()
+		ect.record_event("FLUID_SPREAD", {"pos": Vector2i(15, 2), "fluid_kind": "WET"})
+		ect.record_event("OBSTACLE_ACTUATED", {"kind": "BELLOWS_DAMPER", "pos": Vector2i(29, 5)})
+		ect.record_event("THERMAL_SHOCK", {"pos": Vector2i(36, 11)})
+		ect.on_entity_killed({"id": "k_tss", "name": "Vault", "kind": "MONSTER", "pos": Vector2i(36, 11), "hp": 0}, "THERMAL_SHOCK", "THERMAL!", false)
+
+		ect.reset_floor()
+		ect.record_event("CHANDELIER_DROP", {"pos": Vector2i(29, 14)})
+		ect.record_event("IGNITE_OIL", {"pos": Vector2i(29, 14)})
+		ect.record_event("WALL_SLAM", {"pos": Vector2i(29, 14)})
+		ect.on_entity_killed({"id": "overseer_vip", "name": "Overseer Kael", "kind": "MONSTER", "is_overseer": true, "damaged_by_player_weapon": false, "pos": Vector2i(29, 14), "hp": 0}, "CHANDELIER", "CRUSH!", false)
+
+		if int(ect.get_discovered_count()) != 5 or int(ect.get_total_count()) != 5:
+			p4_9b_bad.append("disc=%d/5" % int(ect.get_discovered_count()))
+		var epi: String = str(ect.get_foundry_epitaph())
+		if epi.is_empty():
+			p4_9b_bad.append("empty_epitaph")
+		var epi_emojis: Array[String] = _find_forbidden_emojis(epi)
+		if not epi_emojis.is_empty():
+			p4_9b_bad.append("epitaph_emoji:" + str(epi_emojis))
+
+		fh.trigger_portrait_roar(0.8)
+		if fh.get_portrait_active_variant() != "roar":
+			p4_9b_bad.append("roar_var=" + fh.get_portrait_active_variant())
+
+		# Persistent HUD survives UIController.refresh_hud()
+		ma.ui.refresh_hud()
+		ma.ui.sync_realtime_hud()
+		var hud_txt: String = _collect_label_texts(ma.hud)
+		if not (hud_txt.contains("5 / 5") or hud_txt.contains("5/5") or hud_txt.contains("CLOCKWORK CHAINS")):
+			p4_9b_bad.append("hud_chain_readout_missing")
+		var hud_p4_node: Node = ma.hud.find_child("*Chain*", true, false) if ma.hud != null else null
+		if hud_p4_node != null:
+			var hud_emojis: Array[String] = _find_forbidden_emojis(_collect_label_texts(hud_p4_node))
+			if not hud_emojis.is_empty():
+				p4_9b_bad.append("hud_emoji:" + str(hud_emojis))
+
+		# Chronicle modal displays epitaph / chains cleanly with 0 forbidden emojis
+		ma.ui.show_chronicle_modal(true)
+		var chr_txt: String = _collect_label_texts(ma.modal_overlay)
+		if not (chr_txt.contains("5 / 5") or chr_txt.contains("5/5") or chr_txt.contains("Clockwork Chains")):
+			p4_9b_bad.append("chronicle_missing_chains")
+		var chr_emojis: Array[String] = _find_forbidden_emojis(chr_txt)
+		if not chr_emojis.is_empty():
+			p4_9b_bad.append("chronicle_emoji:" + str(chr_emojis))
+		ma.ui.dismiss_modal_overlay()
+
+	_check(
+		p4_9b_bad.is_empty(),
+		"9b. EmergentChainTracker 5/5 Signature Accidents, >2.4s attribution, Persistent HUD, Chronicle (0 emojis) & Portrait Roar",
+		str(p4_9b_bad)
+	)
+
+	# 9c. Torvald ~50% collateral mitigation vs direct hits + unified clutch adrenaline beat
+	rt = ma.realtime
+	ma.player_ent["hp"] = 100
+	ma.player_ent["max_hp"] = 100
+	ma.player_ent["ward"] = 0
+	ma.player_ent["con"] = 3
+	ma.player_ent["armor"] = 4
+	var cm_coll: int = CombatMath.apply_collateral_plate_mitigation(ma.hero_data, ma.player_ent, 10, true)
+	var cm_dir: int = CombatMath.apply_collateral_plate_mitigation(ma.hero_data, ma.player_ent, 10, false)
+	var hp_pre_coll: int = int(ma.player_ent["hp"])
+	ma._damage_player_hazard(10, Color("#fb923c"), "COLLATERAL -%d", false, true)
+	var coll_dmg_taken: int = hp_pre_coll - int(ma.player_ent["hp"])
+	var hp_pre_dir: int = int(ma.player_ent["hp"])
+	ma._damage_player_hazard(10, Color("#ef4444"), "DIRECT -%d", false, false)
+	var dir_dmg_taken: int = hp_pre_dir - int(ma.player_ent["hp"])
+
+	ma.reduced_motion_enabled = true
+	var adr_rm_blocked: bool = not rt.trigger_adrenaline_beat(0.28, 0.42)
+	ma.reduced_motion_enabled = false
+	var foc_e_before: float = rt.focus_energy
+	var adr_ok: bool = rt.trigger_adrenaline_beat(0.28, 0.42)
+	var foc_untouched: bool = (not rt.focus_active) and is_equal_approx(rt.focus_energy, foc_e_before)
+	rt.reset_floor_state()
+	var ts_9c_ok: bool = is_equal_approx(Engine.time_scale, 1.0) and is_equal_approx(rt.time_scale, 1.0)
+
+	_check(
+		cm_coll == 5 and cm_dir == 10 and coll_dmg_taken == 5 and dir_dmg_taken == 10 and adr_rm_blocked and adr_ok and foc_untouched and ts_9c_ok,
+		"9c. Torvald ~50%% collateral mitigation (%d->%d) vs direct (%d), adrenaline beat (RM-gated, Focus untouched, ts=1.0)" % [10, coll_dmg_taken, dir_dmg_taken],
+		"cm=(%d,%d) dmg=(%d,%d) rm=%s adr=%s foc=%s ts=%.2f" % [cm_coll, cm_dir, coll_dmg_taken, dir_dmg_taken, str(adr_rm_blocked), str(adr_ok), str(foc_untouched), Engine.time_scale]
+	)
+
+	# 9d. Phase 4 pool/MI caps, 4 GaugeBezel9Slice bars, Focus intact & 0 SceneTreeTimer
+	d3 = ma.diorama_3d
+	d3.step(0.016)
+	var counts_9d: Vector2i = _count_live_nodes(d3, d3.actors_root)
+	var arch_mi_9d: int = 0
+	for arch_root in [d3.level_root, d3.clutter_root, d3.chandeliers_root, d3.obstacles_root, d3.surfaces_root]:
+		arch_mi_9d += _count_live_nodes(arch_root, d3.actors_root).x
+	var bezel_cnt: int = _count_gauge_bezels(ma.hud)
+	var focus_intact: bool = (rt.focus_max > 0.0) and (ma.focus_bar_fill != null)
+	var vs_timers_p4: Array[String] = []
+	for mod_p4 in VERTICAL_SLICE_MODULES:
+		if not FileAccess.file_exists(mod_p4):
+			vs_timers_p4.append("missing:" + mod_p4.get_file())
+		else:
+			var s_p4: String = FileAccess.get_file_as_string(mod_p4)
+			if s_p4.contains("SceneTreeTimer") or s_p4.contains("create_timer"):
+				vs_timers_p4.append(mod_p4.get_file())
+	_check(
+		d3._attack_tele_slots.size() <= 6
+		and d3._brute_charge_lanes.size() <= 3
+		and d3._active_scorch_decals.size() <= 36
+		and d3._omni_pool.size() == 8
+		and counts_9d.y <= 10
+		and arch_mi_9d <= 290
+		and counts_9d.x <= 470
+		and bezel_cnt >= 4
+		and focus_intact
+		and vs_timers_p4.is_empty(),
+		"9d. Phase 4 pool/MI caps, >=4 GaugeBezel9Slice bars (%d), Focus intact, 0 SceneTreeTimer in vertical_slice/*.gd" % bezel_cnt,
+		"tele=%d lanes=%d scorch=%d omni_pool=%d world_omni=%d arch_MI=%d total_MI=%d bezels=%d timers=%s" % [
+			d3._attack_tele_slots.size(), d3._brute_charge_lanes.size(), d3._active_scorch_decals.size(),
+			d3._omni_pool.size(), counts_9d.y, arch_mi_9d, counts_9d.x, bezel_cnt, str(vs_timers_p4)
+		]
+	)
+
 	var elapsed_s: float = float(Time.get_ticks_usec() - _t0_usec) / 1000000.0
 	_check(elapsed_s < 60.0, "7c. Timing budget (< 60.0 s): %.3f s" % elapsed_s)
 
+	Engine.time_scale = 1.0
 	ma.queue_free()
 	await process_frame
 	print("=== VERTICAL SLICE SUITE COMPLETE: %d PASS, %d FAIL (%.3f s) ===" % [_pass_count, _fail_count, elapsed_s])
