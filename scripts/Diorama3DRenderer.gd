@@ -11,6 +11,9 @@ const IconBank = preload("res://scripts/IconBank.gd")
 const FoundryWowVFX3DScript = preload("res://scripts/FoundryWowVFX3D.gd")
 const FoundryThralls3DScript = preload("res://scripts/FoundryThralls3D.gd")
 const FoundryOuterSiege3DScript = preload("res://scripts/FoundryOuterSiege3D.gd")
+const FoundryCameraRig3DScript = preload("res://scripts/vertical_slice/FoundryCameraRig3D.gd")
+const FoundryLightingRig3DScript = preload("res://scripts/vertical_slice/FoundryLightingRig3D.gd")
+const FoundryCombatVFX3DScript = preload("res://scripts/vertical_slice/FoundryCombatVFX3D.gd")
 const TILE_SIZE := 48.0
 const TILE_3D := 2.0
 const SCALE_2D_TO_3D := TILE_3D / TILE_SIZE
@@ -23,6 +26,11 @@ var _shared_sky_mat: Material = null
 
 var m: Node2D = null
 var active: bool = true
+
+# Vertical Slice Modular Subsystems (owned RefCounted delegators)
+var camera_rig: FoundryCameraRig3D = null
+var lighting_rig: FoundryLightingRig3D = null
+var combat_vfx: FoundryCombatVFX3D = null
 
 # Core 3D Stage Nodes
 var cam3d: Camera3D = null
@@ -673,7 +681,7 @@ var _threat_arc_amt_smooth: float = 0.0
 var _fore_frame_layer: CanvasLayer = null
 var _fore_frame_ctrl: Control = null
 var _fore_frame_rects: Array = []
-var _fore_frame_textures: Array[Texture2D] = []
+var _fore_frame_textures: Array = []
 
 func _exit_tree() -> void:
 	if _outer_siege != null and is_instance_valid(_outer_siege):
@@ -757,9 +765,6 @@ func _exit_tree() -> void:
 	living_vfx = null
 	_reset_living_state()
 	_reset_campaign4_overlook_state()
-	if is_instance_valid(_cam_ots_reticle):
-		_cam_ots_reticle.queue_free()
-		_cam_ots_reticle = null
 	_mats.clear()
 	_world_shader_mats.clear()
 	_cutaway_shader_mats.clear()
@@ -990,20 +995,6 @@ func _exit_tree() -> void:
 	_last_bound_gi_tex = null
 	_gi_dirty = false
 	_gi_smooth_spill = false
-	if _reflection_probe != null and is_instance_valid(_reflection_probe):
-		_reflection_probe.visible = false
-		if _reflection_probe.get_parent() != null:
-			_reflection_probe.get_parent().remove_child(_reflection_probe)
-		_reflection_probe.queue_free()
-	_reflection_probe = null
-	for rp_ex in [_foundry_aqueduct_probe, _foundry_overlook_probe]:
-		if rp_ex != null and is_instance_valid(rp_ex):
-			(rp_ex as ReflectionProbe).visible = false
-			if (rp_ex as ReflectionProbe).get_parent() != null:
-				(rp_ex as ReflectionProbe).get_parent().remove_child(rp_ex)
-			(rp_ex as ReflectionProbe).queue_free()
-	_foundry_aqueduct_probe = null
-	_foundry_overlook_probe = null
 	_gobo_tex = null
 	_gobo_tex_loaded = false
 	_env_hdr_cache.clear()
@@ -1013,18 +1004,15 @@ func _exit_tree() -> void:
 	_boulder_prev_wpos.clear()
 	_hero_prev_wet_step_valid = false
 	_foundry_pbr_bound = false
-	for fd_c in _fore_frame_rects:
-		var tr_c: Variant = fd_c.get("ctrl")
-		if tr_c is TextureRect and is_instance_valid(tr_c):
-			(tr_c as TextureRect).texture = null
-	_fore_frame_rects.clear()
-	_fore_frame_textures.clear()
-	_fore_frame_ctrl = null
-	if _fore_frame_layer != null and is_instance_valid(_fore_frame_layer):
-		if _fore_frame_layer.get_parent() != null:
-			_fore_frame_layer.get_parent().remove_child(_fore_frame_layer)
-		_fore_frame_layer.queue_free()
-	_fore_frame_layer = null
+	if camera_rig != null:
+		camera_rig.dispose()
+		camera_rig = null
+	if combat_vfx != null:
+		combat_vfx.dispose()
+		combat_vfx = null
+	if lighting_rig != null:
+		lighting_rig.dispose()
+		lighting_rig = null
 
 # ==============================================================================
 # Lifecycle & Setup
@@ -1036,6 +1024,12 @@ func setup(host: Node2D) -> void:
 	process_priority = 10
 	m = host
 	name = "Diorama3D"
+	camera_rig = FoundryCameraRig3DScript.new()
+	camera_rig.setup(self, m)
+	lighting_rig = FoundryLightingRig3DScript.new()
+	lighting_rig.setup(self, m)
+	combat_vfx = FoundryCombatVFX3DScript.new()
+	combat_vfx.setup(self, m)
 	_init_fov_texture(44, 28)
 	_init_gi_and_history()
 	_init_materials()
@@ -1060,86 +1054,6 @@ func _build_stage_nodes() -> void:
 	cam3d.current = active
 	add_child(cam3d)
 
-	# 2. Primary Real-Time Soft Shadow-Casting Key Light (tight 25m ortho frustum = +131% texel density at 0.0ms GPU cost!)
-	key_light = DirectionalLight3D.new()
-	key_light.name = "KeyLight3D"
-	key_light.light_color = Color(0.66, 0.78, 0.98)
-	key_light.light_energy = 1.08
-	key_light.light_volumetric_fog_energy = 0.42
-	key_light.rotation_degrees = Vector3(-42.0, 32.0, 0.0)
-	key_light.shadow_enabled = true
-	key_light.directional_shadow_mode = DirectionalLight3D.SHADOW_ORTHOGONAL
-	key_light.directional_shadow_max_distance = 25.0
-	key_light.directional_shadow_pancake_size = 18.0
-	key_light.shadow_bias = 0.016
-	key_light.shadow_normal_bias = 0.28
-	key_light.shadow_opacity = 0.80
-	key_light.shadow_blur = 1.65
-	# Keep main shadow-casting key_light on Layer bit 10 so _portrait_bg_cam skips redundant 2048x2048 shadow-map re-renders!
-	key_light.layers = 1 << 10
-	add_child(key_light)
-
-	# 3. Subterranean Counter-Rim Bounce Light (subtle cool iron rim — never washes out dark shadows!)
-	fill_light = DirectionalLight3D.new()
-	fill_light.name = "SubterraneanFill3D"
-	fill_light.light_color = Color(0.46, 0.58, 0.84)
-	fill_light.light_energy = 0.14
-	fill_light.light_volumetric_fog_energy = 0.0
-	fill_light.rotation_degrees = Vector3(18.0, -142.0, 0.0)
-	fill_light.shadow_enabled = false
-	add_child(fill_light)
-
-	# 4. Hero's Live [L]-Toggleable Crucible Hip Lantern (tight Diablo IV warm torch pool — zero stadium floodlight wash!)
-	hero_lantern = OmniLight3D.new()
-	hero_lantern.name = "HeroLantern3D"
-	hero_lantern.light_color = Color(1.0, 0.62, 0.24)
-	hero_lantern.light_energy = 3.25
-	hero_lantern.omni_range = 12.0
-	hero_lantern.omni_attenuation = 1.48
-	hero_lantern.light_volumetric_fog_energy = 1.25
-	hero_lantern.shadow_enabled = false
-	add_child(hero_lantern)
-
-	# 4b. Dedicated Cool Sapphire Hero Rim Kicker (separates hair, velvet shoulders & cloak crisply against dark stone!)
-	hero_rim_light = OmniLight3D.new()
-	hero_rim_light.name = "HeroRimKicker3D"
-	hero_rim_light.light_color = Color(0.56, 0.80, 1.0)
-	hero_rim_light.light_energy = 2.45
-	hero_rim_light.omni_range = 5.2
-	hero_rim_light.omni_attenuation = 1.30
-	hero_rim_light.light_volumetric_fog_energy = 0.0
-	hero_rim_light.shadow_enabled = false
-	add_child(hero_rim_light)
-
-	# 5. Pooled Dynamic 3D OmniLight3Ds (nearest 8 visible lit braziers, sconces, fires & spell flashes — smooth 0.18s lerp!)
-	_omni_pool_state.clear()
-	for i in range(OMNI_POOL_SIZE):
-		var ol := OmniLight3D.new()
-		ol.name = "DynamicPoolLight_%d" % i
-		ol.light_color = Color(1.0, 0.50, 0.14)
-		ol.light_energy = 0.0
-		ol.omni_range = 11.0
-		ol.omni_attenuation = 1.48
-		ol.light_volumetric_fog_energy = 2.10
-		ol.shadow_enabled = false
-		ol.visible = false
-		add_child(ol)
-		_omni_pool.append(ol)
-		_omni_pool_state.append({
-			"active": false,
-			"inited": false,
-			"cur_pos": Vector3.ZERO,
-			"tgt_pos": Vector3.ZERO,
-			"cur_col": Color(1.0, 0.50, 0.14),
-			"tgt_col": Color(1.0, 0.50, 0.14),
-			"cur_e": 0.0,
-			"tgt_e": 0.0,
-			"cur_rng": 11.0,
-			"tgt_rng": 11.0,
-			"cur_vf": 1.6,
-			"tgt_vf": 1.6,
-		})
-
 	# Scene Hierarchy Buckets
 	level_root = Node3D.new(); level_root.name = "Level3D"; add_child(level_root)
 	clutter_root = Node3D.new(); clutter_root.name = "Clutter3D"; add_child(clutter_root)
@@ -1155,42 +1069,9 @@ func _build_stage_nodes() -> void:
 	_ensure_wow_vfx()
 	_ensure_living_vfx()
 
-	# 5b. Single Cached Floor ReflectionProbe (UPDATE_ONCE -> 0.00 ms/frame after floor bake; excludes Layer bit 1 player/reticles!)
-	_reflection_probe = ReflectionProbe.new()
-	_reflection_probe.name = "FloorReflectionProbe3D"
-	_reflection_probe.update_mode = ReflectionProbe.UPDATE_ONCE
-	_reflection_probe.box_projection = true
-	_reflection_probe.interior = true
-	_reflection_probe.intensity = 0.36
-	_reflection_probe.max_distance = 0.0
-	_reflection_probe.cull_mask = 1048575 & ~(1 << 1)
-	_reflection_probe.position = Vector3(44.0, 4.0, 28.0)
-	_reflection_probe.size = Vector3(96.0, 20.0, 64.0)
-	add_child(_reflection_probe)
-
-	# 5c. Localized Foundry UPDATE_ONCE probes (0.00 ms/frame after bake; cold aqueduct vs moonlit overlook!)
-	_foundry_aqueduct_probe = ReflectionProbe.new()
-	_foundry_aqueduct_probe.name = "FoundryAqueductProbe3D"
-	_foundry_aqueduct_probe.update_mode = ReflectionProbe.UPDATE_ONCE
-	_foundry_aqueduct_probe.box_projection = true
-	_foundry_aqueduct_probe.interior = true
-	_foundry_aqueduct_probe.intensity = 0.44
-	_foundry_aqueduct_probe.max_distance = 0.0
-	_foundry_aqueduct_probe.cull_mask = 1048575 & ~(1 << 1)
-	_foundry_aqueduct_probe.visible = false
-	add_child(_foundry_aqueduct_probe)
-
-	_foundry_overlook_probe = ReflectionProbe.new()
-	_foundry_overlook_probe.name = "FoundryOverlookProbe3D"
-	_foundry_overlook_probe.update_mode = ReflectionProbe.UPDATE_ONCE
-	_foundry_overlook_probe.box_projection = true
-	_foundry_overlook_probe.interior = false
-	_foundry_overlook_probe.ambient_mode = ReflectionProbe.AMBIENT_ENVIRONMENT
-	_foundry_overlook_probe.intensity = 0.42
-	_foundry_overlook_probe.max_distance = 0.0
-	_foundry_overlook_probe.cull_mask = 1048575 & ~(1 << 1)
-	_foundry_overlook_probe.visible = false
-	add_child(_foundry_overlook_probe)
+	# Lights, 8-slot Omni Pool, ReflectionProbes & WorldEnv delegated cleanly to FoundryLightingRig3D
+	if lighting_rig != null:
+		lighting_rig.build_stage_lights_and_env()
 
 	# 6. Preset-Scaled Shared-World3D Portrait Backdrop Camera (64x64 PERFORMANCE / 128x128 CRISP & CINEMATIC; f/2.0 optical hex bokeh behind hero shoulders)
 	_portrait_bg_vp = SubViewport.new()
@@ -1379,184 +1260,18 @@ func _build_stage_nodes() -> void:
 	_brazier_smoke_mmi.custom_aabb = AABB(Vector3(-200.0, -20.0, -200.0), Vector3(400.0, 80.0, 400.0))
 	add_child(_brazier_smoke_mmi)
 
-	# Batched GPU MultiMesh VFX Pools (Sparks, Fire Embers/Blast Ash, Stone Debris & Wood Debris -> 4 static draw calls, Layer 2!)
-	if _spark_mesh != null:
-		var m_sp_pool := StandardMaterial3D.new()
-		m_sp_pool.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-		m_sp_pool.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-		m_sp_pool.blend_mode = BaseMaterial3D.BLEND_MODE_ADD
-		m_sp_pool.depth_draw_mode = BaseMaterial3D.DEPTH_DRAW_DISABLED
-		m_sp_pool.vertex_color_use_as_albedo = true
-		m_sp_pool.render_priority = 7
-		m_sp_pool.albedo_color = Color.WHITE
-		_mats["vfx_spark_pool"] = m_sp_pool
-		var mm_sp := MultiMesh.new()
-		mm_sp.transform_format = MultiMesh.TRANSFORM_3D
-		mm_sp.use_colors = true
-		mm_sp.mesh = _spark_mesh
-		mm_sp.instance_count = VFX_SPARKS_CAP
-		mm_sp.visible_instance_count = 0
-		_vfx_sparks_mmi = MultiMeshInstance3D.new()
-		_vfx_sparks_mmi.name = "VfxSparksMM3D"
-		_vfx_sparks_mmi.multimesh = mm_sp
-		_vfx_sparks_mmi.material_override = m_sp_pool
-		_vfx_sparks_mmi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-		_vfx_sparks_mmi.layers = 2
-		_vfx_sparks_mmi.custom_aabb = AABB(Vector3(-200.0, -20.0, -200.0), Vector3(400.0, 80.0, 400.0))
-		add_child(_vfx_sparks_mmi)
-
-	if _ember_quad_mesh != null:
-		var m_em_pool := StandardMaterial3D.new()
-		m_em_pool.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-		m_em_pool.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-		m_em_pool.blend_mode = BaseMaterial3D.BLEND_MODE_ADD
-		m_em_pool.billboard_mode = BaseMaterial3D.BILLBOARD_ENABLED
-		m_em_pool.billboard_keep_scale = true
-		m_em_pool.depth_draw_mode = BaseMaterial3D.DEPTH_DRAW_DISABLED
-		m_em_pool.vertex_color_use_as_albedo = true
-		m_em_pool.render_priority = 7
-		if m != null and m.light_tex != null:
-			m_em_pool.albedo_texture = m.light_tex
-		m_em_pool.albedo_color = Color.WHITE
-		_mats["vfx_ember_pool"] = m_em_pool
-		var mm_em := MultiMesh.new()
-		mm_em.transform_format = MultiMesh.TRANSFORM_3D
-		mm_em.use_colors = true
-		mm_em.mesh = _ember_quad_mesh
-		mm_em.instance_count = VFX_EMBERS_CAP
-		mm_em.visible_instance_count = 0
-		_vfx_embers_mmi = MultiMeshInstance3D.new()
-		_vfx_embers_mmi.name = "VfxEmbersMM3D"
-		_vfx_embers_mmi.multimesh = mm_em
-		_vfx_embers_mmi.material_override = m_em_pool
-		_vfx_embers_mmi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-		_vfx_embers_mmi.layers = 2
-		_vfx_embers_mmi.custom_aabb = AABB(Vector3(-200.0, -20.0, -200.0), Vector3(400.0, 80.0, 400.0))
-		add_child(_vfx_embers_mmi)
-
-	if _debris_stone_mesh != null:
-		var m_ds_pool := StandardMaterial3D.new()
-		m_ds_pool.albedo_texture = _load_pbr_tex("res://art/pbr3d/wall_cathedral_albedo.png", true)
-		m_ds_pool.albedo_color = Color.WHITE
-		m_ds_pool.vertex_color_use_as_albedo = true
-		m_ds_pool.roughness = 0.88
-		_mats["vfx_debris_stone_pool"] = m_ds_pool
-		var mm_ds := MultiMesh.new()
-		mm_ds.transform_format = MultiMesh.TRANSFORM_3D
-		mm_ds.use_colors = true
-		mm_ds.mesh = _debris_stone_mesh
-		mm_ds.instance_count = VFX_DEBRIS_CAP
-		mm_ds.visible_instance_count = 0
-		_vfx_debris_stone_mmi = MultiMeshInstance3D.new()
-		_vfx_debris_stone_mmi.name = "VfxDebrisStoneMM3D"
-		_vfx_debris_stone_mmi.multimesh = mm_ds
-		_vfx_debris_stone_mmi.material_override = m_ds_pool
-		_vfx_debris_stone_mmi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-		_vfx_debris_stone_mmi.layers = 2
-		_vfx_debris_stone_mmi.custom_aabb = AABB(Vector3(-200.0, -20.0, -200.0), Vector3(400.0, 80.0, 400.0))
-		add_child(_vfx_debris_stone_mmi)
-
-	if _debris_wood_mesh != null:
-		var m_dw_pool := StandardMaterial3D.new()
-		m_dw_pool.albedo_texture = _load_pbr_tex("res://art/pbr3d/wood_oak_albedo.png", true)
-		m_dw_pool.albedo_color = Color.WHITE
-		m_dw_pool.vertex_color_use_as_albedo = true
-		m_dw_pool.roughness = 0.86
-		_mats["vfx_debris_wood_pool"] = m_dw_pool
-		var mm_dw := MultiMesh.new()
-		mm_dw.transform_format = MultiMesh.TRANSFORM_3D
-		mm_dw.use_colors = true
-		mm_dw.mesh = _debris_wood_mesh
-		mm_dw.instance_count = VFX_DEBRIS_CAP
-		mm_dw.visible_instance_count = 0
-		_vfx_debris_wood_mmi = MultiMeshInstance3D.new()
-		_vfx_debris_wood_mmi.name = "VfxDebrisWoodMM3D"
-		_vfx_debris_wood_mmi.multimesh = mm_dw
-		_vfx_debris_wood_mmi.material_override = m_dw_pool
-		_vfx_debris_wood_mmi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-		_vfx_debris_wood_mmi.layers = 2
-		_vfx_debris_wood_mmi.custom_aabb = AABB(Vector3(-200.0, -20.0, -200.0), Vector3(400.0, 80.0, 400.0))
-		add_child(_vfx_debris_wood_mmi)
+	# Batched GPU MultiMesh VFX Pools & Fore-Frame Layer delegated cleanly to FoundryCombatVFX3D
+	if combat_vfx != null:
+		combat_vfx.build_vfx_pools()
 
 func _build_3d_reticles() -> void:
-	# 1. Diegetic Engraved Tarnished-Brass / Arcane Ground Reticle Quad (replaces stark white torus!)
-	_aim_ring_3d = MeshInstance3D.new()
-	var rq := QuadMesh.new()
-	rq.size = Vector2(1.22, 1.22)
-	_aim_ring_3d.mesh = rq
-	_aim_ring_3d.rotation_degrees = Vector3(-90.0, 0.0, 0.0)
-	_aim_ring_3d.material_override = _mats.get("reticle")
-	_aim_ring_3d.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	_aim_ring_3d.sorting_offset = 1.2
-	_aim_ring_3d.visible = false
-	reticle_root.add_child(_aim_ring_3d)
-	_aim_dot_3d = null
-
-	# 2. Animated Directional Force-Chevron 3D Kick Trajectory Ribbon & Engraved Impact Rune!
-	_kick_mat = StandardMaterial3D.new()
-	_kick_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-	_kick_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-	_kick_mat.albedo_color = Color(1.0, 0.78, 0.28, 0.88)
-	_kick_beam_3d = MeshInstance3D.new()
-	var kq := QuadMesh.new()
-	kq.size = Vector2(0.76, 1.0)
-	_kick_beam_3d.mesh = kq
-	_kick_beam_3d.rotation_degrees = Vector3(-90.0, 0.0, 0.0)
-	_kick_beam_3d.material_override = _kick_ribbon_mat if _kick_ribbon_mat != null else _kick_mat
-	_kick_beam_3d.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	_kick_beam_3d.visible = false
-	reticle_root.add_child(_kick_beam_3d)
-
-	# 2b. Second Bank-Shot / Prism-Bounce Kick Ribbon Segment + 3 Chain Impact Target Rings!
-	_kick_bounce_beam_3d = MeshInstance3D.new()
-	var kbq := QuadMesh.new()
-	kbq.size = Vector2(0.72, 1.0)
-	_kick_bounce_beam_3d.mesh = kbq
-	_kick_bounce_beam_3d.rotation_degrees = Vector3(-90.0, 0.0, 0.0)
-	_kick_bounce_beam_3d.material_override = _kick_bounce_ribbon_mat if _kick_bounce_ribbon_mat != null else _kick_mat
-	_kick_bounce_beam_3d.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	_kick_bounce_beam_3d.visible = false
-	reticle_root.add_child(_kick_bounce_beam_3d)
-
-	# 2b-3. Batched Auxiliary Reticles (3 chain impact rings [0..2], kick tip [3], armed spell ring [4]) -> 1 MultiMeshInstance3D (-5 MIs!)
-	_spell_mat = StandardMaterial3D.new()
-	_spell_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-	_spell_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-	_spell_mat.albedo_color = Color(0.42, 0.85, 1.0, 0.78)
-	_aux_reticles_mat = null
-	if _kick_tip_mat != null and _kick_tip_mat.shader != null:
-		_aux_reticles_mat = ShaderMaterial.new()
-		_aux_reticles_mat.shader = _kick_tip_mat.shader
-		_aux_reticles_mat.set_shader_parameter("use_instance_data", true)
-	var aux_q := QuadMesh.new()
-	aux_q.size = Vector2(1.0, 1.0)
-	var aux_mm := MultiMesh.new()
-	aux_mm.transform_format = MultiMesh.TRANSFORM_3D
-	aux_mm.use_colors = true
-	aux_mm.use_custom_data = true
-	aux_mm.mesh = aux_q
-	aux_mm.instance_count = 5
-	var hide_ret_xf := Transform3D(Basis(Vector3.ZERO, Vector3.ZERO, Vector3.ZERO), Vector3(0.0, -999.0, 0.0))
-	for ai_r in range(5):
-		aux_mm.set_instance_transform(ai_r, hide_ret_xf)
-		aux_mm.set_instance_color(ai_r, Color(0.0, 0.0, 0.0, 0.0))
-		aux_mm.set_instance_custom_data(ai_r, Color(0.0, 0.0, 0.0, 0.0))
-	_aux_reticles_mmi = MultiMeshInstance3D.new()
-	_aux_reticles_mmi.name = "AuxReticlesMM3D"
-	_aux_reticles_mmi.multimesh = aux_mm
-	_aux_reticles_mmi.material_override = _aux_reticles_mat if _aux_reticles_mat != null else _kick_mat
-	_aux_reticles_mmi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	_aux_reticles_mmi.layers = 1
-	_aux_reticles_mmi.visibility_range_end = 0.0
-	_aux_reticles_mmi.extra_cull_margin = 64.0
-	_aux_reticles_mmi.visible = false
-	reticle_root.add_child(_aux_reticles_mmi)
-	_kick_tip_visible = false
-	_kick_tip_pos = Vector3.ZERO
+	if camera_rig != null:
+		camera_rig.build_reticles()
 
 func _build_2d_overlay() -> void:
-	# Subtle Foreground Silhouette Parallax Framing (strictly outer top/bottom 8%, below MicroHUD, HUD & AudioAuditionUI!)
-	_build_fore_frame()
+	# Subtle Foreground Silhouette Parallax Framing (built once; combat_vfx.build_vfx_pools() builds it when present)
+	if _fore_frame_layer == null or not is_instance_valid(_fore_frame_layer):
+		_build_fore_frame()
 
 	# Dedicated lightweight screen-space CanvasLayer strictly below Main's HUD for unprojected HP bars, alerts & popups!
 	_overlay_layer = CanvasLayer.new()
@@ -1585,33 +1300,10 @@ func _get_noise_lut() -> Texture2D:
 	return _noise_lut_tex
 
 func _get_chapter_lut(chap: int) -> Texture3D:
-	if ResourceLoader.exists("res://scripts/AAAVisualAssets.gd"):
-		var aaa_cls: Variant = load("res://scripts/AAAVisualAssets.gd")
-		if aaa_cls != null and aaa_cls.has_method("get_chapter_lut"):
-			return aaa_cls.call("get_chapter_lut", chap) as Texture3D
-	return null
+	return lighting_rig._get_chapter_lut(chap) if lighting_rig != null else null
 
 func _load_pbr_tex(path: String, is_srgb: bool = true) -> Texture2D:
-	if _tex_cache.has(path):
-		return _tex_cache[path] as Texture2D
-	var tex: Texture2D = null
-	# Prefer Godot's VRAM-compressed BC7/BC5 .ctex resource first (4x lower shared-LPDDR bandwidth on Intel Iris Xe!)
-	if ResourceLoader.exists(path):
-		tex = ResourceLoader.load(path) as Texture2D
-	if tex == null and FileAccess.file_exists(path):
-		var img := Image.new()
-		if img.load(ProjectSettings.globalize_path(path)) == OK:
-			if img.get_format() != Image.FORMAT_RGBA8 and img.get_format() != Image.FORMAT_RGB8:
-				img.convert(Image.FORMAT_RGBA8)
-			img.generate_mipmaps()
-			tex = ImageTexture.create_from_image(img)
-	if tex == null:
-		# Clean neutral fallback texture so headless/missing assets never error
-		var fb := Image.create(4, 4, false, Image.FORMAT_RGBA8)
-		fb.fill(Color(0.5, 0.5, 1.0, 1.0) if not is_srgb else Color(0.45, 0.48, 0.54, 1.0))
-		tex = ImageTexture.create_from_image(fb)
-	_tex_cache[path] = tex
-	return tex
+	return lighting_rig._load_pbr_tex(path, is_srgb) if lighting_rig != null else null
 
 func _make_world_mat(shader: Shader, base_name: String, uv_scale: float, is_wall: bool, is_cliff: bool, normal_depth: float, rough_bias: float = 0.0, use_mesh_uv: bool = false, parallax_depth: float = 0.0) -> ShaderMaterial:
 	var mat := ShaderMaterial.new()
@@ -2873,301 +2565,19 @@ func set_enabled(on: bool) -> void:
 				m.call("_update_fov_visibility")
 
 func _sync_portrait_backdrop_preset() -> void:
-	if _portrait_bg_vp == null or not is_instance_valid(_portrait_bg_vp) or _portrait_bg_cam == null or not is_instance_valid(_portrait_bg_cam):
-		return
-	var target_sz := Vector2i(64, 64)
-	var target_far: float = 8.0
-	var target_lod: float = 8.0
-	if atmosphere_preset == "CRISP":
-		target_sz = Vector2i(128, 128)
-		target_far = 12.0
-		target_lod = 4.0
-	elif atmosphere_preset == "CINEMATIC":
-		target_sz = Vector2i(128, 128)
-		target_far = 14.0
-		target_lod = 4.0
-	var changed: bool = (
-		_portrait_bg_vp.size != target_sz
-		or not is_equal_approx(_portrait_bg_cam.far, target_far)
-		or not is_equal_approx(_portrait_bg_vp.mesh_lod_threshold, target_lod)
-	)
-	_portrait_bg_vp.size = target_sz
-	_portrait_bg_vp.mesh_lod_threshold = target_lod
-	_portrait_bg_cam.far = target_far
-	if changed and active:
-		_portrait_bg_bound = false
-		_portrait_bg_accum = 0.0
-		if m == null or not bool(m.get("painted_portraits_enabled")):
-			_portrait_bg_vp.render_target_update_mode = SubViewport.UPDATE_ONCE
-		else:
-			_portrait_bg_vp.render_target_update_mode = SubViewport.UPDATE_DISABLED
+	if lighting_rig != null:
+		lighting_rig._sync_portrait_backdrop_preset()
 
 func set_atmosphere_preset(preset: String) -> void:
-	if preset not in ATMOSPHERE_PRESETS:
-		preset = "CINEMATIC"
-	atmosphere_preset = preset
-	_sync_world_visual_uniforms()
-	_sync_vignette_static_uniforms()
-	_update_fore_frame_visibility()
-	_sync_portrait_backdrop_preset()
-	_heat_shimmer_last_mask = -1
-	_sync_heat_shimmer_visibility()
-	_sync_overlook_banner_visibility()
-	if _outer_siege != null and is_instance_valid(_outer_siege) and _outer_siege.has_method("set_quality_flags"):
-		var rm_f: bool = bool(m.get("reduced_motion_enabled")) if (m != null and is_instance_valid(m)) else false
-		_outer_siege.call("set_quality_flags", atmosphere_preset == "PERFORMANCE", rm_f)
-	if active:
-		_configure_world_environment(true)
+	if lighting_rig != null:
+		lighting_rig.set_atmosphere_preset(preset)
 
 func cycle_atmosphere_preset() -> String:
-	var idx: int = ATMOSPHERE_PRESETS.find(atmosphere_preset)
-	var next_p: String = ATMOSPHERE_PRESETS[(idx + 1) % ATMOSPHERE_PRESETS.size()]
-	set_atmosphere_preset(next_p)
-	return next_p
+	return lighting_rig.cycle_atmosphere_preset() if lighting_rig != null else atmosphere_preset
 
 func _configure_world_environment(use_3d: bool) -> void:
-	if m == null:
-		return
-	var we := m.get_node_or_null("WorldEnvironment") as WorldEnvironment
-	if we == null or we.environment == null:
-		return
-	var env: Environment = we.environment
-	# Preserve Hard Invariant: AgX filmic-grade HDR tonemapper + HDR glow always active!
-	env.tonemap_mode = Environment.TONE_MAPPER_AGX
-	env.glow_enabled = true
-	var vp: Viewport = get_viewport() if is_inside_tree() else null
-	if use_3d:
-		if _shared_sky == null or _shared_sky_mat == null:
-			_shared_sky = Sky.new()
-			_shared_sky.process_mode = Sky.PROCESS_MODE_QUALITY
-			if ResourceLoader.exists("res://shaders/diorama_3d_ibl_sky.gdshader"):
-				var sm_ibl := ShaderMaterial.new()
-				sm_ibl.shader = load("res://shaders/diorama_3d_ibl_sky.gdshader") as Shader
-				_shared_sky_mat = sm_ibl
-			elif ResourceLoader.exists("res://art/env/cathedral_hdri_1k.hdr"):
-				var pmat := PanoramaSkyMaterial.new()
-				pmat.panorama = load("res://art/env/cathedral_hdri_1k.hdr") as Texture2D
-				pmat.energy_multiplier = 0.44
-				_shared_sky_mat = pmat
-			else:
-				_shared_sky_mat = ProceduralSkyMaterial.new()
-			_shared_sky.sky_material = _shared_sky_mat
-		var b_amb: Color = m.current_biome.get("ambient", Color(0.46, 0.50, 0.62)) if not m.current_biome.is_empty() else Color(0.46, 0.50, 0.62)
-		var b_mist: Color = m.current_biome.get("mist", Color(0.36, 0.48, 0.68)) if not m.current_biome.is_empty() else Color(0.36, 0.48, 0.68)
-		var b_glow: Color = m.current_abyss_glow if (m.get("current_abyss_glow") is Color) else (m.current_biome.get("abyss_glow_tint", Color(0.10, 0.36, 0.48)) if not m.current_biome.is_empty() else Color(0.10, 0.36, 0.48))
-		var chap: int = int(m.current_biome.get("chapter", 0)) if not m.current_biome.is_empty() else 0
-		if chap <= 0:
-			chap = int(floor(float(maxi(1, m.depth) - 1) / 3.0)) + 1
-
-		if _shared_sky_mat is ShaderMaterial:
-			var ibl := _shared_sky_mat as ShaderMaterial
-			var kd_sky: Vector3 = key_light.global_basis.z.normalized() if (key_light != null and key_light.is_inside_tree()) else Vector3(0.45, 0.72, 0.52).normalized()
-			var kc_sky: Color = key_light.light_color if key_light != null else Color(0.76, 0.86, 1.0)
-			match chap:
-				5, 6: # Obsidian Foundry: cool smoky steel-slate skylight overhead + blazing molten-amber lower hemisphere bounce!
-					ibl.set_shader_parameter("sky_top_color", Color(0.11, 0.14, 0.20))
-					ibl.set_shader_parameter("sky_horizon_color", Color(0.28, 0.33, 0.42))
-					ibl.set_shader_parameter("ground_horizon_color", Color(0.76, 0.29, 0.08))
-					ibl.set_shader_parameter("ground_bottom_color", Color(0.32, 0.09, 0.03))
-					ibl.set_shader_parameter("key_dir", kd_sky)
-					ibl.set_shader_parameter("key_color", kc_sky)
-					ibl.set_shader_parameter("key_energy", 1.20)
-					ibl.set_shader_parameter("bounce_color", Color(1.0, 0.46, 0.14))
-					ibl.set_shader_parameter("bounce_energy", 1.60)
-				2: # Ember Crypts: warm smoky skylight + molten ember under-bounce
-					ibl.set_shader_parameter("sky_top_color", Color(0.11, 0.09, 0.12))
-					ibl.set_shader_parameter("sky_horizon_color", Color(0.32, 0.22, 0.17))
-					ibl.set_shader_parameter("ground_horizon_color", Color(0.58, 0.22, 0.08))
-					ibl.set_shader_parameter("ground_bottom_color", Color(0.18, 0.06, 0.03))
-					ibl.set_shader_parameter("key_dir", kd_sky)
-					ibl.set_shader_parameter("key_color", kc_sky)
-					ibl.set_shader_parameter("key_energy", 1.12)
-					ibl.set_shader_parameter("bounce_color", Color(1.0, 0.48, 0.18))
-					ibl.set_shader_parameter("bounce_energy", 1.15)
-				3: # Flooded Cisterns: cool moonlit cyan overhead + abyssal teal bounce
-					ibl.set_shader_parameter("sky_top_color", Color(0.06, 0.12, 0.19))
-					ibl.set_shader_parameter("sky_horizon_color", Color(0.18, 0.30, 0.40))
-					ibl.set_shader_parameter("ground_horizon_color", Color(0.10, 0.34, 0.42))
-					ibl.set_shader_parameter("ground_bottom_color", Color(0.02, 0.09, 0.14))
-					ibl.set_shader_parameter("key_dir", kd_sky)
-					ibl.set_shader_parameter("key_color", kc_sky)
-					ibl.set_shader_parameter("key_energy", 1.18)
-					ibl.set_shader_parameter("bounce_color", Color(0.24, 0.72, 0.86))
-					ibl.set_shader_parameter("bounce_energy", 0.95)
-				4: # Mirror Catacombs: regal twilight indigo + arcane violet bounce
-					ibl.set_shader_parameter("sky_top_color", Color(0.09, 0.08, 0.19))
-					ibl.set_shader_parameter("sky_horizon_color", Color(0.24, 0.22, 0.42))
-					ibl.set_shader_parameter("ground_horizon_color", Color(0.28, 0.18, 0.46))
-					ibl.set_shader_parameter("ground_bottom_color", Color(0.07, 0.04, 0.14))
-					ibl.set_shader_parameter("key_dir", kd_sky)
-					ibl.set_shader_parameter("key_color", kc_sky)
-					ibl.set_shader_parameter("key_energy", 1.15)
-					ibl.set_shader_parameter("bounce_color", Color(0.62, 0.42, 1.0))
-					ibl.set_shader_parameter("bounce_energy", 1.05)
-				_: # Ch. I Sunken Undercroft / Abbey: cool cathedral moonlight + warm subterranean torch bounce
-					ibl.set_shader_parameter("sky_top_color", Color(0.08, 0.11, 0.20))
-					ibl.set_shader_parameter("sky_horizon_color", Color(0.22, 0.28, 0.40))
-					ibl.set_shader_parameter("ground_horizon_color", Color(0.38, 0.24, 0.14))
-					ibl.set_shader_parameter("ground_bottom_color", Color(0.06, 0.05, 0.08))
-					ibl.set_shader_parameter("key_dir", kd_sky)
-					ibl.set_shader_parameter("key_color", kc_sky)
-					ibl.set_shader_parameter("key_energy", 1.20)
-					ibl.set_shader_parameter("bounce_color", Color(0.94, 0.58, 0.28))
-					ibl.set_shader_parameter("bounce_energy", 0.92)
-			var hdr_tex: Texture2D = _get_chapter_env_hdr(chap)
-			if hdr_tex != null:
-				ibl.set_shader_parameter("env_panorama", hdr_tex)
-				ibl.set_shader_parameter("env_pano_blend", 0.58)
-				ibl.set_shader_parameter("env_pano_exposure", 0.96 if chap >= 5 else 0.85)
-			else:
-				ibl.set_shader_parameter("env_pano_blend", 0.0)
-			env.background_mode = Environment.BG_COLOR
-			env.background_color = Color(b_amb.r * 0.05, b_amb.g * 0.06, b_amb.b * 0.11)
-		elif _shared_sky_mat is ProceduralSkyMaterial:
-			var psm := _shared_sky_mat as ProceduralSkyMaterial
-			psm.sky_top_color = Color(b_amb.r * 0.08, b_amb.g * 0.10, b_amb.b * 0.18)
-			psm.sky_horizon_color = Color(b_amb.r * 0.16, b_amb.g * 0.18, b_amb.b * 0.28)
-			psm.ground_horizon_color = Color(b_glow.r * 0.34, b_glow.g * 0.28, b_glow.b * 0.32)
-			psm.ground_bottom_color = Color(0.012, 0.015, 0.028)
-			env.background_mode = Environment.BG_SKY
-		else:
-			env.background_mode = Environment.BG_COLOR
-			env.background_color = Color(b_amb.r * 0.05, b_amb.g * 0.06, b_amb.b * 0.11)
-		env.sky = _shared_sky
-		env.reflected_light_source = Environment.REFLECTION_SOURCE_SKY
-
-		# Diablo IV Chiaroscuro Cathedral Ambient — HDRI sky-driven architectural bounce with desaturated shadow floor (avoids black crush!)
-		var amb_raw := Color(clampf(b_amb.r * 0.56, 0.16, 0.42), clampf(b_amb.g * 0.58, 0.16, 0.44), clampf(b_amb.b * 0.68, 0.18, 0.52))
-		var amb_l: float = amb_raw.r * 0.2126 + amb_raw.g * 0.7152 + amb_raw.b * 0.0722
-		var amb_base: Color = amb_raw.lerp(Color(amb_l, amb_l, amb_l), 0.58)
-		env.ambient_light_source = Environment.AMBIENT_SOURCE_SKY
-		env.ambient_light_color = amb_base.lerp(Color(0.24, 0.30, 0.42), 0.35) if chap >= 5 else amb_base
-		env.ambient_light_energy = 0.33 if chap >= 5 else 0.34
-		env.ambient_light_sky_contribution = 0.60
-
-		# Layered Exponential + Subterranean Height Fog pooling richly in sunken tiers & chasms
-		env.fog_enabled = true
-		env.fog_mode = Environment.FOG_MODE_EXPONENTIAL
-		env.fog_light_color = Color(b_mist.r * 0.16, b_mist.g * 0.19, b_mist.b * 0.30)
-		env.fog_density = 0.011 if atmosphere_preset != "CINEMATIC" else 0.006
-		env.fog_height = 1.35 if chap >= 5 else -0.55
-		env.fog_height_density = 0.26 if chap >= 5 else 0.36
-		env.fog_sky_affect = 0.50
-
-		# Forward+ Real-Time Half-Res SSAO (broad contact crevices preserved; sub-pixel detail tap disabled for overhead camera!)
-		var use_ssao: bool = (atmosphere_preset != "PERFORMANCE")
-		env.ssao_enabled = use_ssao
-		env.ssao_radius = 1.20
-		env.ssao_intensity = 1.65
-		env.ssao_power = 1.45
-		env.ssao_detail = 0.0
-		env.ssao_light_affect = 0.24
-
-		# Forward+ Volumetric Fog (Ch. V-VI smoky ember-lit anisotropy=0.76; Abbey cool cathedral air!)
-		var use_vfog: bool = (atmosphere_preset == "CINEMATIC")
-		env.volumetric_fog_enabled = use_vfog
-		env.volumetric_fog_density = 0.013 if chap >= 5 else (0.016 if chap in [2, 3] else 0.014)
-		if chap >= 5:
-			env.volumetric_fog_albedo = Color(0.36, 0.42, 0.52)
-			env.volumetric_fog_emission = Color(0.24, 0.09, 0.02)
-			env.volumetric_fog_emission_energy = 0.055
-			env.volumetric_fog_anisotropy = 0.76
-		else:
-			env.volumetric_fog_albedo = Color(
-				clampf(b_mist.r * 0.52 + 0.14, 0.22, 0.78),
-				clampf(b_mist.g * 0.52 + 0.14, 0.22, 0.78),
-				clampf(b_mist.b * 0.60 + 0.18, 0.26, 0.86)
-			)
-			env.volumetric_fog_emission = Color(b_glow.r * 0.04, b_glow.g * 0.04, b_glow.b * 0.06)
-			env.volumetric_fog_emission_energy = 0.08
-			env.volumetric_fog_anisotropy = 0.68
-		env.volumetric_fog_length = 42.0
-		env.volumetric_fog_temporal_reprojection_enabled = true
-		env.volumetric_fog_temporal_reprojection_amount = 0.90
-
-		# Modern AgX Filmic Exposure + Multi-Octave Cinema Bloom + Runtime 16^3 Chapter Filmic Color-Grade LUT (0.0ms extra!)
-		env.tonemap_exposure = 1.20 if chap >= 5 else 1.22
-		env.glow_normalized = true
-		env.glow_blend_mode = Environment.GLOW_BLEND_MODE_SCREEN
-		env.set_glow_level(0, 0.0)
-		env.set_glow_level(1, 0.28)
-		env.set_glow_level(2, 0.72)
-		env.set_glow_level(3, 0.88)
-		env.set_glow_level(4, 0.78)
-		env.set_glow_level(5, 0.44)
-		env.set_glow_level(6, 0.16)
-		env.glow_intensity = 0.56
-		env.glow_strength = 0.80
-		env.glow_bloom = 0.20
-		env.glow_hdr_threshold = 0.94
-		env.glow_hdr_luminance_cap = 6.0
-
-		var chap_lut: Texture3D = _get_chapter_lut(chap)
-		env.adjustment_enabled = true
-		env.adjustment_brightness = 1.00 if chap >= 5 else 1.02
-		env.adjustment_contrast = 1.08 if chap >= 5 else (1.03 if chap_lut != null else 1.06)
-		env.adjustment_saturation = 0.88 if chap_lut != null else 0.90
-		env.adjustment_color_correction = chap_lut
-
-		# Native 100% 1280x720: TAA + CAS in CINEMATIC (benchmarked on Iris Xe), FXAA in CRISP, OFF in PERFORMANCE
-		if vp != null:
-			vp.positional_shadow_atlas_size = 0
-			vp.mesh_lod_threshold = 3.5
-			if atmosphere_preset == "CINEMATIC":
-				vp.scaling_3d_mode = Viewport.SCALING_3D_MODE_BILINEAR
-				vp.scaling_3d_scale = 1.0
-				vp.use_taa = _cinematic_use_taa
-				vp.screen_space_aa = Viewport.SCREEN_SPACE_AA_DISABLED if _cinematic_use_taa else Viewport.SCREEN_SPACE_AA_FXAA
-			elif atmosphere_preset == "CRISP":
-				vp.scaling_3d_mode = Viewport.SCALING_3D_MODE_BILINEAR
-				vp.scaling_3d_scale = 1.0
-				vp.use_taa = false
-				vp.screen_space_aa = Viewport.SCREEN_SPACE_AA_FXAA
-			else:
-				vp.scaling_3d_mode = Viewport.SCALING_3D_MODE_BILINEAR
-				vp.scaling_3d_scale = 1.0
-				vp.use_taa = false
-				vp.screen_space_aa = Viewport.SCREEN_SPACE_AA_DISABLED
-		_sync_vignette_static_uniforms()
-		_living_env_base_fog_col = env.fog_light_color
-		_living_env_base_vfog_em = env.volumetric_fog_emission
-		_living_env_base_vfog_en = env.volumetric_fog_emission_energy
-		_living_env_base_amb_col = env.ambient_light_color
-		_living_env_base_exp = env.tonemap_exposure
-		_living_env_base_valid = true
-		_living_env_mood_applied = false
-		_fp_env_base_fog_density = env.fog_density
-		_fp_env_base_fog_height = env.fog_height
-		_fp_env_base_fog_h_density = env.fog_height_density
-		_fp_env_base_fog_sky_affect = env.fog_sky_affect
-		_fp_env_base_vfog_density = env.volumetric_fog_density
-		_fp_env_base_vfog_albedo = env.volumetric_fog_albedo
-		_fp_env_base_hero_vfog_en = hero_lantern.light_volumetric_fog_energy if hero_lantern != null else 1.25
-		_fp_env_base_ssao_detail = env.ssao_detail
-		_fp_env_base_ssao_radius = env.ssao_radius
-		_fp_env_base_valid = true
-		_last_fp_vis_ots = -1.0
-		_last_fp_vis_blend = -1.0
-		if _living_act_idx != 1 or _living_act_blend_2 > 0.001 or _living_act_blend_3 > 0.001 or _act3_breath_t > 0.0:
-			_apply_living_env_mood()
-	else:
-		_living_env_base_valid = false
-		_living_env_mood_applied = false
-		_fp_env_base_valid = false
-		_last_fp_vis_ots = -1.0
-		_last_fp_vis_blend = -1.0
-		env.background_mode = Environment.BG_CANVAS
-		env.sky = null
-		env.adjustment_color_correction = null
-		env.fog_enabled = false
-		env.ssao_enabled = false
-		env.volumetric_fog_enabled = false
-		env.tonemap_exposure = 1.04
-		if vp != null:
-			vp.mesh_lod_threshold = 1.0
-			vp.scaling_3d_mode = Viewport.SCALING_3D_MODE_BILINEAR
-			vp.scaling_3d_scale = 1.0
-			vp.screen_space_aa = Viewport.SCREEN_SPACE_AA_DISABLED
+	if lighting_rig != null:
+		lighting_rig.configure_world_environment(use_3d)
 
 # ==============================================================================
 # Floor Rebuild & Biome Application
@@ -3698,19 +3108,24 @@ func clear_wall_wear_3d(p: Vector2i) -> void:
 		_static_fov_vis_dirty = true
 
 func _clear_level_nodes() -> void:
-	_clear_cathedral_data()
-	if is_instance_valid(_fp_ceiling_root):
-		_fp_ceiling_root.queue_free()
-	_fp_ceiling_root = null
-	_last_fp_vis_ots = -1.0
-	_last_fp_vis_blend = -1.0
+	if lighting_rig != null:
+		lighting_rig.clear_cathedral_data()
+	if combat_vfx != null:
+		combat_vfx.clear_floor_vfx()
+	if camera_rig != null:
+		camera_rig.reset_fp_camera_state()
+		camera_rig.reset_overlook_camera_state()
+	_cam_punch_3d = Vector3.ZERO
+	_cam_platform_dist = 0.0
+	_cam_platform_pitch = 0.0
+	_cam_peek_active = false
+	_crane_glide_active = false
+	_crane_glide_done_for_floor = false
+	_crane_glide_t = 0.0
 	for parent_n in [level_root, clutter_root, chandeliers_root, obstacles_root, wall_wear_root, surfaces_root, vfx_root, apex_fx_root]:
 		if parent_n != null:
 			for ch in parent_n.get_children():
 				ch.queue_free()
-	_apex_ring_pool.clear()
-	_apex_tether_pool.clear()
-	_apex_line_pool.clear()
 	_wall_wear_nodes.clear()
 	for ch_d in _chandelier_3d:
 		var rn: Variant = ch_d.get("root")
@@ -3734,31 +3149,6 @@ func _clear_level_nodes() -> void:
 	_gas_part_vel_xz = Vector2.ZERO
 	_gas_warm_energy = 0.0
 	_waterfall_3d_nodes.clear()
-	_popups_3d.clear()
-	_flash_lights.clear()
-	for k_sa in _stasis_arrows_3d.keys():
-		var sa_d: Dictionary = _stasis_arrows_3d[k_sa]
-		var sa_r: Variant = sa_d.get("root")
-		if is_instance_valid(sa_r):
-			(sa_r as Node).queue_free()
-	_stasis_arrows_3d.clear()
-	_danger_ring_nodes.clear()
-	_active_sparks.clear()
-	_active_fire_embers.clear()
-	_active_scorch_decals.clear()
-	_active_napalm_globs.clear()
-	_fire_cluster_sigs.clear()
-	_fire_haze_nodes.clear()
-	_active_debris.clear()
-	_active_skid_dust.clear()
-	if _vfx_sparks_mmi != null and _vfx_sparks_mmi.multimesh != null:
-		_vfx_sparks_mmi.multimesh.visible_instance_count = 0
-	if _vfx_embers_mmi != null and _vfx_embers_mmi.multimesh != null:
-		_vfx_embers_mmi.multimesh.visible_instance_count = 0
-	if _vfx_debris_stone_mmi != null and _vfx_debris_stone_mmi.multimesh != null:
-		_vfx_debris_stone_mmi.multimesh.visible_instance_count = 0
-	if _vfx_debris_wood_mmi != null and _vfx_debris_wood_mmi.multimesh != null:
-		_vfx_debris_wood_mmi.multimesh.visible_instance_count = 0
 	_dirty_arch_tiles.clear()
 	_carpet_burn_dirty = false
 	_elec_water_hash = -1
@@ -3771,23 +3161,10 @@ func _clear_level_nodes() -> void:
 	_surf_hash_gas = -1
 	_surf_hash_liquid_tex = -1
 	_surf_hash_extra_tex = -1
-	_cam_punch_3d = Vector3.ZERO
-	_cam_platform_dist = 0.0
-	_cam_platform_pitch = 0.0
-	reset_visual_neuro_state()
 	_enemy_hp_trails.clear()
 	_foundry_furnace_positions.clear()
 	_foundry_cascade_positions.clear()
 	_foundry_chasm_anchor_positions.clear()
-	for fx_c in _active_foundry_fx:
-		var fm_c: Variant = fx_c.get("mat")
-		if fm_c is ShaderMaterial:
-			(fm_c as ShaderMaterial).set_shader_parameter("gi_tex", null)
-	_active_foundry_fx.clear()
-	_release_all_flume_foam_mats()
-	_cam_peek_active = false
-	_brute_charge_lanes.clear()
-	_attack_tele_slots.clear()
 	_overstoke_fx_timer = 0.0
 	_foundry_emergency_surge = false
 	_bellows_phase_accum = 0.0
@@ -3812,7 +3189,6 @@ func _clear_level_nodes() -> void:
 	_heat_shimmer_entries.clear()
 	_heat_shimmer_mmi = null
 	_heat_shimmer_last_mask = -1
-	_release_all_foundry_ring_mats()
 	_grotto_mote_anchors.clear()
 	if _grotto_mote_mmi != null and _grotto_mote_mmi.multimesh != null:
 		_grotto_mote_mmi.multimesh.visible_instance_count = 0
@@ -3833,9 +3209,6 @@ func _clear_level_nodes() -> void:
 	_flume_glint_beacons.clear()
 	_lingering_steam_timer = 0.0
 	_lingering_steam_accum = 0.0
-	_crane_glide_active = false
-	_crane_glide_done_for_floor = false
-	_crane_glide_t = 0.0
 	if is_instance_valid(wow_vfx) and wow_vfx is Node:
 		wow_vfx.clear_all()
 	_reset_wow_state()
@@ -3846,254 +3219,12 @@ func _clear_level_nodes() -> void:
 	_level_data.clear()
 
 func _apply_4tone_godray_materials() -> void:
-	if m == null:
-		return
-	var chap_g: int = int(m.current_biome.get("chapter", 0)) if not m.current_biome.is_empty() else 0
-	if chap_g <= 0:
-		chap_g = int(floor(float(maxi(1, m.depth) - 1) / 3.0)) + 1
-	if chap_g < 5:
-		return
-	var cl_col_map: Dictionary = {}
-	for cl_item in m.clerestory_nodes:
-		if cl_item.has("pos"):
-			cl_col_map[cl_item["pos"] as Vector2i] = cl_item.get("color", Color(1.0, 0.72, 0.42, 0.25)) as Color
-	var hot_pts: Array[Vector2i] = []
-	for bf_g in _level_data.get("blast_furnaces", []):
-		if bf_g.has("pos"):
-			hot_pts.append(bf_g["pos"] as Vector2i)
-	for cb_g in _level_data.get("casting_beds", []):
-		if cb_g.has("pos"):
-			hot_pts.append(cb_g["pos"] as Vector2i)
-	var amethyst_mat: Material = _mats.get("godray_amethyst") as Material
-	var amethyst_rooms_v: Variant = _cat_data.get("amethyst_rooms", [])
-	var amethyst_rooms: Array = (amethyst_rooms_v as Array) if (amethyst_rooms_v is Array) else []
-	for gr_i in _level_data.get("godray_nodes", []):
-		var gn: Variant = gr_i.get("node")
-		if not is_instance_valid(gn) or not (gn is MeshInstance3D):
-			continue
-		var gn_mi := gn as MeshInstance3D
-		var gp: Vector2i = gr_i.get("pos", Vector2i(-1, -1))
-		if amethyst_mat != null:
-			var is_amethyst: bool = (gn_mi.material_override == amethyst_mat)
-			if not is_amethyst:
-				for ar_v in amethyst_rooms:
-					if ar_v is Rect2i and (ar_v as Rect2i).has_point(gp):
-						is_amethyst = true
-						break
-			if is_amethyst:
-				gn_mi.material_override = amethyst_mat
-				continue
-		var rcol: Color = cl_col_map.get(gp, Color(1.0, 0.72, 0.42, 0.25)) as Color
-		var ev_g: int = int(m.elevation.get(gp, 1))
-		var chosen: Material = _mats.get("godray") as Material
-		if rcol.b >= rcol.r + 0.08 and rcol.g >= 0.72 and _mats.has("godray_cool"):
-			chosen = _mats["godray_cool"] as Material
-		elif ((rcol.b > rcol.r + 0.02) or (ev_g >= 4 and rcol.r < 0.98)) and _mats.has("godray_slate"):
-			chosen = _mats["godray_slate"] as Material
-		else:
-			var is_crimson: bool = (rcol.r >= 0.88 and rcol.g <= 0.62)
-			if not is_crimson:
-				var near_exit: bool = (m.stairs_pos.x >= 0 and (absi(gp.x - m.stairs_pos.x) + absi(gp.y - m.stairs_pos.y)) <= 6)
-				if not near_exit:
-					for hp_g in hot_pts:
-						if absi(gp.x - hp_g.x) + absi(gp.y - hp_g.y) <= 5:
-							is_crimson = true
-							break
-			if is_crimson and _mats.has("godray_crimson"):
-				chosen = _mats["godray_crimson"] as Material
-		if chosen != null:
-			gn_mi.material_override = chosen
+	if lighting_rig != null:
+		lighting_rig.apply_4tone_godray_materials()
 
 func apply_biome(biome: Dictionary) -> void:
-	var st_c: Color = biome.get("stone_tint", Color(0.94, 0.96, 1.04))
-	var ms_c: Color = biome.get("moss_tint", Color(0.18, 0.36, 0.24))
-	var ms_a: float = float(biome.get("moss_amount", 0.36))
-	var wet_s: float = float(biome.get("wet_sheen", 0.16))
-	var ab_mist: Color = biome.get("mist", Color(0.14, 0.28, 0.42))
-	var ab_glow: Color = m.current_abyss_glow if (m != null and m.get("current_abyss_glow") is Color) else biome.get("abyss_glow_tint", Color(0.10, 0.40, 0.52))
-	var cl_c: Color = biome.get("clerestory_tint", Color(0.84, 0.90, 1.0, 0.26))
-	var mote_c: Color = biome.get("mote_color", Color(0.95, 0.85, 0.65, 0.55))
-
-	var chap: int = int(biome.get("chapter", 0))
-	if chap <= 0 and m != null:
-		chap = int(floor(float(maxi(1, m.depth) - 1) / 3.0)) + 1
-	elif chap <= 0:
-		chap = 1
-	var f_mode: float = 1.0 if chap >= 5 else 0.0
-	# Calm background stone saturation so shadows & floors sit in readable neutral charcoal/slate (heroes & VFX pop!)
-	var st_l: float = st_c.r * 0.2126 + st_c.g * 0.7152 + st_c.b * 0.0722
-	var desat_k: float = 0.74 if chap == 5 else (0.68 if chap in [3, 4] else 0.56)
-	st_c = st_c.lerp(Color(st_l, st_l, st_l), desat_k)
-	if chap == 5:
-		var boost_5: float = maxf(1.0, 0.90 / maxf(0.15, st_l))
-		st_c = Color(clampf(st_c.r * boost_5, 0.0, 1.04), clampf(st_c.g * boost_5, 0.0, 1.04), clampf(st_c.b * boost_5 * 1.04, 0.0, 1.08))
-
-	var m_carp: ShaderMaterial = _mats.get("carpet_royal") as ShaderMaterial
-	var m_oak: ShaderMaterial = _mats.get("wood_oak") as ShaderMaterial
-	var m_wcap_b: ShaderMaterial = _mats.get("wall_cap") as ShaderMaterial
-	var m_trim_st: ShaderMaterial = _mats.get("trim_stone") as ShaderMaterial
-	if m_carp != null:
-		m_carp.set_shader_parameter("biome_tint", Vector3(lerpf(1.0, st_c.r, 0.35), lerpf(1.0, st_c.g, 0.35), lerpf(1.0, st_c.b, 0.35)))
-	for fk_b in ["fractured_floor", "fractured_floor_high"]:
-		var m_fr: ShaderMaterial = _mats.get(fk_b) as ShaderMaterial
-		if m_fr != null:
-			m_fr.set_shader_parameter("biome_tint", Vector3(st_c.r, st_c.g, st_c.b))
-	for sm in _world_shader_mats:
-		sm.set_shader_parameter("foundry_mode", f_mode)
-		if f_mode < 0.5:
-			sm.set_shader_parameter("bellows_pulse", 0.0)
-		if sm == m_carp:
-			sm.set_shader_parameter("moss_tint", Vector3(ms_c.r, ms_c.g, ms_c.b))
-			sm.set_shader_parameter("moss_amount", 0.0)
-			sm.set_shader_parameter("wet_sheen", 0.0)
-		elif sm == m_wcap_b:
-			if chap >= 5:
-				sm.set_shader_parameter("biome_tint", Vector3(st_c.r * 1.12, st_c.g * 1.15, st_c.b * 1.22))
-				sm.set_shader_parameter("rough_bias", 0.48)
-				sm.set_shader_parameter("normal_depth", 0.90)
-			else:
-				sm.set_shader_parameter("biome_tint", Vector3(st_c.r * 0.88, st_c.g * 0.90, st_c.b * 0.96))
-				sm.set_shader_parameter("rough_bias", 0.48)
-				sm.set_shader_parameter("normal_depth", 1.15)
-			sm.set_shader_parameter("moss_tint", Vector3(ms_c.r, ms_c.g, ms_c.b))
-			sm.set_shader_parameter("moss_amount", 0.0)
-			sm.set_shader_parameter("wet_sheen", 0.0)
-		elif sm == m_oak:
-			sm.set_shader_parameter("biome_tint", Vector3(st_c.r, st_c.g, st_c.b))
-			sm.set_shader_parameter("moss_tint", Vector3(ms_c.r, ms_c.g, ms_c.b))
-			sm.set_shader_parameter("moss_amount", ms_a * 0.25)
-			sm.set_shader_parameter("wet_sheen", wet_s * 0.35)
-		elif sm == m_trim_st and chap >= 5:
-			sm.set_shader_parameter("biome_tint", Vector3(st_c.r * 0.72, st_c.g * 0.72, st_c.b * 0.72))
-			sm.set_shader_parameter("moss_tint", Vector3(ms_c.r, ms_c.g, ms_c.b))
-			sm.set_shader_parameter("moss_amount", ms_a)
-			sm.set_shader_parameter("wet_sheen", wet_s)
-		else:
-			sm.set_shader_parameter("biome_tint", Vector3(st_c.r, st_c.g, st_c.b))
-			sm.set_shader_parameter("moss_tint", Vector3(ms_c.r, ms_c.g, ms_c.b))
-			sm.set_shader_parameter("moss_amount", ms_a)
-			sm.set_shader_parameter("wet_sheen", wet_s)
-
-	if _mats.has("abyss"):
-		var am: ShaderMaterial = _mats["abyss"]
-		var ab_glow_m: float = 1.48 if chap >= 5 else 1.25
-		am.set_shader_parameter("abyss_mist", Vector3(ab_mist.r * 0.48, ab_mist.g * 0.48, ab_mist.b * 0.58))
-		am.set_shader_parameter("abyss_glow", Vector3(ab_glow.r * ab_glow_m, ab_glow.g * ab_glow_m, ab_glow.b * ab_glow_m))
-		am.set_shader_parameter("foundry_mode", f_mode)
-
-	if _mats.has("chasm_mist"):
-		var cm: ShaderMaterial = _mats["chasm_mist"]
-		if chap >= 5:
-			cm.set_shader_parameter("mist_color", Vector3(ab_mist.r * 0.46 + 0.06, ab_mist.g * 0.38 + 0.02, ab_mist.b * 0.44))
-			cm.set_shader_parameter("mist_glow", Vector3(ab_glow.r * 1.14, ab_glow.g * 1.10, ab_glow.b * 1.04))
-			# Keep stacked Ch. V-VI chasm haze airy so AbyssBackdrop3D arches/ribs/flywheels silhouette clearly below!
-			cm.set_shader_parameter("mist_opacity", 0.24)
-		else:
-			cm.set_shader_parameter("mist_color", Vector3(ab_mist.r * 0.34, ab_mist.g * 0.36, ab_mist.b * 0.48))
-			cm.set_shader_parameter("mist_glow", Vector3(ab_glow.r * 0.85, ab_glow.g * 0.85, ab_glow.b * 0.90))
-			cm.set_shader_parameter("mist_opacity", 0.44)
-		cm.set_shader_parameter("foundry_mode", f_mode)
-
-	if _mats.has("godray"):
-		var gm: ShaderMaterial = _mats["godray"]
-		if chap >= 5:
-			gm.set_shader_parameter("ray_color", Color(1.0, 0.72, 0.42, 0.16))
-			gm.set_shader_parameter("ray_intensity", 0.94)
-		else:
-			gm.set_shader_parameter("ray_color", Color(cl_c.r, cl_c.g, cl_c.b, clampf(cl_c.a * 0.62, 0.10, 0.18)))
-			gm.set_shader_parameter("ray_intensity", 0.78)
-	if _mats.has("godray_cool"):
-		var gmc: ShaderMaterial = _mats["godray_cool"]
-		gmc.set_shader_parameter("ray_color", Color(0.50, 0.80, 1.0, 0.18))
-		gmc.set_shader_parameter("ray_intensity", 0.92 if chap >= 5 else 0.78)
-	if _mats.has("godray_crimson"):
-		var gmcr: ShaderMaterial = _mats["godray_crimson"]
-		gmcr.set_shader_parameter("ray_color", Color(1.0, 0.44, 0.34, 0.16))
-		gmcr.set_shader_parameter("ray_intensity", 0.88 if chap >= 5 else 0.78)
-	if _mats.has("godray_slate"):
-		var gmsl: ShaderMaterial = _mats["godray_slate"]
-		gmsl.set_shader_parameter("ray_color", Color(0.46, 0.68, 0.94, 0.19))
-		gmsl.set_shader_parameter("ray_intensity", 0.90 if chap >= 5 else 0.78)
-	if _mats.has("godray_amethyst"):
-		var gmam: ShaderMaterial = _mats["godray_amethyst"] as ShaderMaterial
-		if gmam != null:
-			gmam.set_shader_parameter("ray_color", Color(0.56, 0.64, 0.88, 0.14))
-			gmam.set_shader_parameter("ray_intensity", 0.72)
-			gmam.set_shader_parameter("depth_softness", 1.35)
-
-	if _mats.has("grate_glow"):
-		var ggm: ShaderMaterial = _mats["grate_glow"] as ShaderMaterial
-		ggm.set_shader_parameter("pit_glow_color", Vector3(ab_glow.r * 1.15, ab_glow.g * 1.15, ab_glow.b * 1.25))
-		ggm.set_shader_parameter("ember_mix", 0.78 if chap in [2, 5, 6] else 0.16)
-	if _mats.has("iron") and _mats["iron"] is ShaderMaterial:
-		var m_ir := _mats["iron"] as ShaderMaterial
-		m_ir.set_shader_parameter("foundry_mode", f_mode)
-		m_ir.set_shader_parameter("base_tint", Color(0.18, 0.19, 0.22) if chap >= 5 else Color(0.22, 0.24, 0.28))
-		m_ir.set_shader_parameter("soot_tint", Color(0.036, 0.032, 0.034) if chap >= 5 else Color(0.060, 0.068, 0.078))
-		m_ir.set_shader_parameter("edge_tint", Color(0.46, 0.44, 0.42) if chap >= 5 else Color(0.56, 0.60, 0.68))
-		m_ir.set_shader_parameter("roughness_base", 0.58 if chap >= 5 else 0.36)
-		m_ir.set_shader_parameter("metallic_val", 0.60 if chap >= 5 else 0.88)
-	if _mats.has("brass") and _mats["brass"] is ShaderMaterial:
-		var m_br := _mats["brass"] as ShaderMaterial
-		m_br.set_shader_parameter("foundry_mode", f_mode)
-		m_br.set_shader_parameter("base_tint", Color(0.38, 0.28, 0.14) if chap >= 5 else Color(0.52, 0.40, 0.21))
-		m_br.set_shader_parameter("soot_tint", Color(0.048, 0.036, 0.030) if chap >= 5 else Color(0.080, 0.068, 0.055))
-		m_br.set_shader_parameter("edge_tint", Color(0.72, 0.58, 0.32) if chap >= 5 else Color(0.86, 0.74, 0.48))
-		m_br.set_shader_parameter("roughness_base", 0.50 if chap >= 5 else 0.34)
-		m_br.set_shader_parameter("metallic_val", 0.68 if chap >= 5 else 0.82)
-
-	if _mats.has("mote"):
-		if chap >= 5:
-			(_mats["mote"] as StandardMaterial3D).albedo_color = Color(1.90, 0.74, 0.18, 0.90)
-		else:
-			var hdr_boost: float = 1.45 if chap == 2 else 1.15
-			(_mats["mote"] as StandardMaterial3D).albedo_color = Color(mote_c.r * hdr_boost, mote_c.g * hdr_boost, mote_c.b * hdr_boost, clampf(mote_c.a * 1.15, 0.40, 0.88))
-	_refresh_mote_instance_colors(chap)
-	_sync_chapter_pbr_textures(chap)
-
-	# Tune Directional Key & Counter-Rim Fill lights (gi_tex carries localized warm forge bounce; retire unshadowed orange wash!)
-	if key_light != null and fill_light != null:
-		match chap:
-			2: # Ember Crypts: warm smoky skylight + subtle counter-fill
-				key_light.light_color = Color(1.0, 0.82, 0.68)
-				key_light.light_energy = 1.02
-				fill_light.light_color = Color(0.55, 0.34, 0.24)
-				fill_light.light_energy = 0.16
-			5, 6: # Obsidian Foundry & Crucible Sanctum: cool smoky skylight + restrained iron silhouette fill (kills orange chain wash!)
-				key_light.light_color = Color(0.76, 0.84, 0.96)
-				key_light.light_energy = 1.06
-				fill_light.light_color = Color(0.28, 0.34, 0.46)
-				fill_light.light_energy = 0.14
-			3: # Flooded Cisterns: crisp moonlit cyan-blue skylight + subtle teal silhouette fill
-				key_light.light_color = Color(0.72, 0.90, 1.0)
-				key_light.light_energy = 1.08
-				fill_light.light_color = Color(0.18, 0.44, 0.56)
-				fill_light.light_energy = 0.16
-			4: # Mirror Catacombs: regal twilight indigo moonlight + subtle violet silhouette fill
-				key_light.light_color = Color(0.82, 0.80, 1.0)
-				key_light.light_energy = 1.06
-				fill_light.light_color = Color(0.36, 0.28, 0.62)
-				fill_light.light_energy = 0.16
-			_: # Sunken Undercroft / Abbey: crisp cool cathedral moonlight + subtle cool counter-rim
-				key_light.light_color = Color(0.76, 0.86, 1.0)
-				key_light.light_energy = 1.12
-				fill_light.light_color = Color(0.42, 0.46, 0.58)
-				fill_light.light_energy = 0.14
-
-	if key_light != null:
-		var kc_g: Color = key_light.light_color
-		var smoke_moon := Color(lerpf(0.54, kc_g.r * 0.72, 0.24), lerpf(0.64, kc_g.g * 0.76, 0.24), lerpf(0.80, kc_g.b * 0.86, 0.24))
-		var steam_moon := Color(lerpf(0.84, kc_g.r * 0.94, 0.20), lerpf(0.92, kc_g.g * 0.96, 0.20), lerpf(1.0, kc_g.b, 0.20))
-		for gk_s in ["gas_smoke", "gas_smoke_puff"]:
-			if _mats.has(gk_s):
-				(_mats[gk_s] as ShaderMaterial).set_shader_parameter("moonlight_color", smoke_moon)
-		for gk_t in ["gas_steam", "gas_steam_puff", "waterfall_mist"]:
-			if _mats.has(gk_t):
-				(_mats[gk_t] as ShaderMaterial).set_shader_parameter("moonlight_color", steam_moon)
-
-	_sync_world_visual_uniforms(chap)
-	if active:
-		_configure_world_environment(true)
+	if lighting_rig != null:
+		lighting_rig.apply_biome(biome)
 
 # ==============================================================================
 # Real-Time Smooth 44x28 FOV & Blueprint Memory GPU Texture
@@ -4136,11 +3267,9 @@ func has_floor_grate_at(p: Vector2i) -> bool:
 	return false
 
 func get_audio_listener_focus_2d_and_yaw() -> Dictionary:
-	return {
-		"wpos": Vector2(_cam_focus_3d.x, _cam_focus_3d.z) / SCALE_2D_TO_3D,
-		"yaw_deg": _cam_yaw_deg,
-		"active": active and is_instance_valid(cam3d),
-	}
+	if camera_rig != null:
+		return camera_rig.get_audio_listener_focus_2d_and_yaw()
+	return {"wpos": Vector2(_cam_focus_3d.x, _cam_focus_3d.z) / SCALE_2D_TO_3D, "yaw_deg": _cam_yaw_deg, "active": active and is_instance_valid(cam3d)}
 
 func sync_carpet_burn_texture() -> void:
 	_carpet_burn_dirty = false
@@ -4462,116 +3591,15 @@ func _get_hero_live_y_3d() -> float:
 	return hy
 
 func screen_to_sim_world(mouse_vp: Vector2, include_hero_elev_offset: bool = false) -> Vector2:
-	if cam3d == null or m == null or not cam3d.is_inside_tree():
-		return m.get_global_mouse_position() if m != null else Vector2.ZERO
-	var orig: Vector3 = cam3d.project_ray_origin(mouse_vp)
-	var dir: Vector3 = cam3d.project_ray_normal(mouse_vp)
-
-	var hit_xz := Vector2.ZERO
-	var found: bool = false
-	var best_t: float = 1e12
-
-	if dir.y < -0.025:
-		# Pass 1: Live Moving/Rideable Platform Decks FIRST (RAIL_SHUTTLE, SAW_TRACK, FORGE_HOIST with +0.18m margin)!
-		if m.get("obstacles") is Array and not m.obstacles.is_empty():
-			for ob_v in m.obstacles:
-				if not (ob_v is Dictionary):
-					continue
-				var pinfo: Dictionary = _get_moving_platform_deck_3d(ob_v as Dictionary)
-				if pinfo.is_empty():
-					continue
-				var py: float = float(pinfo["y"])
-				var t_p: float = (py - orig.y) / dir.y
-				if t_p <= 0.0 or t_p >= best_t or t_p > 65.0:
-					continue
-				var hp_p: Vector3 = orig + dir * t_p
-				var c_xz: Vector2 = pinfo["center_xz"]
-				var hm: float = float(pinfo["half_m"])
-				if absf(hp_p.x - c_xz.x) <= hm and absf(hp_p.z - c_xz.y) <= hm:
-					best_t = t_p
-					hit_xz = Vector2(hp_p.x, hp_p.z)
-					found = true
-
-		# Pass 2: Static Floors, Intact Wooden Bridges & Open Drawbridges top-down (z=4 -> z=0)
-		# Also honors closer foreground balconies (t < best_t) while elevated platform decks (deck_z > 0) always win over their own floor!
-		for test_elev in [4, 3, 2, 1, 0]:
-			var plane_y: float = Builder.elev_to_y(test_elev)
-			var t: float = (plane_y - orig.y) / dir.y
-			if t <= 0.0 or t >= best_t or t > 65.0:
-				continue
-			var hp: Vector3 = orig + dir * t
-			var gx: int = int(floor(hp.x / TILE_3D))
-			var gy: int = int(floor(hp.z / TILE_3D))
-			if gx >= 0 and gy >= 0 and gx < m.map_w and gy < m.map_h:
-				var gp := Vector2i(gx, gy)
-				if m.walls.has(gp) or int(m.elevation.get(gp, 1)) != test_elev:
-					continue
-				var open_bridge: bool = _is_tile_open_bridge_or_deck(gp)
-				var dyn_chasm: bool = (m.obstacles_sys != null and m.obstacles_sys.is_tile_dynamic_chasm(gp))
-				if open_bridge or (not m.chasms.has(gp) and not dyn_chasm):
-					best_t = t
-					hit_xz = Vector2(hp.x, hp.z)
-					found = true
-					break
-
-	# Pass 3: Empty Pit / Chasm Fallback at Hero's LIVE elevation (accounts for riding platforms over chasms!)
-	if not found and dir.y < -0.025:
-		var fallback_y: float = _get_hero_live_y_3d()
-		var tf: float = (fallback_y - orig.y) / dir.y
-		if tf > 0.1 and tf <= 48.0:
-			var hp_f: Vector3 = orig + dir * tf
-			hit_xz = Vector2(hp_f.x, hp_f.z)
-			found = true
-	if not found:
-		var hero_w2: Vector2 = m.player_ent.get("wpos", Vector2(200.0, 200.0))
-		var hdir := Vector2(dir.x, dir.z)
-		hdir = hdir.normalized() if hdir.length_squared() >= 1e-6 else Vector2(0.0, -1.0)
-		hit_xz = hero_w2 * SCALE_2D_TO_3D + hdir * (8.5 * TILE_3D)
-
-	var sim_pos := Vector2(hit_xz.x / SCALE_2D_TO_3D, hit_xz.y / SCALE_2D_TO_3D)
-	if include_hero_elev_offset and not m.player_ent.is_empty():
-		sim_pos.y += float(m.player_ent.get("visual_elev_y", 0.0))
-	return sim_pos
+	if camera_rig != null:
+		return camera_rig.screen_to_sim_world(mouse_vp, include_hero_elev_offset)
+	return m.get_global_mouse_position() if m != null else Vector2.ZERO
 
 func screen_to_editor_tile(mouse_vp: Vector2, lock_elev: int = -1) -> Vector2i:
-	## Accurate 3D grid tile picker for Map Maker (hits walls, chasms, elevated daises & sunken basins cleanly!).
-	if cam3d == null or m == null or not cam3d.is_inside_tree():
-		var w2: Vector2 = m.get_global_mouse_position() if m != null else Vector2.ZERO
-		return Vector2i(int(floor(w2.x / TILE_SIZE)), int(floor(w2.y / TILE_SIZE)))
-	var orig: Vector3 = cam3d.project_ray_origin(mouse_vp)
-	var dir: Vector3 = cam3d.project_ray_normal(mouse_vp)
-	if absf(dir.y) < 0.001:
-		return Vector2i(-1, -1)
-	if lock_elev >= 0:
-		var lock_y: float = Builder.elev_to_y(lock_elev)
-		var tl: float = (lock_y - orig.y) / dir.y
-		if tl <= 0.0:
-			return Vector2i(-1, -1)
-		var hp_l: Vector3 = orig + dir * tl
-		return Vector2i(int(floor(hp_l.x / TILE_3D)), int(floor(hp_l.z / TILE_3D)))
-	# Check elevated tiers top-down (z=4..2), then z=1 main floor & walls, then z=0 sunken/chasm
-	for test_elev in [4, 3, 2, 1, 0]:
-		var plane_y: float = Builder.elev_to_y(test_elev)
-		var t: float = (plane_y - orig.y) / dir.y
-		if t <= 0.0:
-			continue
-		var hp: Vector3 = orig + dir * t
-		var gx: int = int(floor(hp.x / TILE_3D))
-		var gy: int = int(floor(hp.z / TILE_3D))
-		if gx >= 0 and gy >= 0 and gx < m.map_w and gy < m.map_h:
-			var gp := Vector2i(gx, gy)
-			if test_elev >= 2 and not m.chasms.has(gp) and int(m.elevation.get(gp, 1)) == test_elev:
-				return gp
-			if test_elev == 1 and (m.walls.has(gp) or (not m.chasms.has(gp) and int(m.elevation.get(gp, 1)) == 1)):
-				return gp
-			if test_elev == 0 and (m.chasms.has(gp) or int(m.elevation.get(gp, 1)) <= 0):
-				return gp
-	# Fallback intersect main z=1 floor plane
-	var tf: float = (Builder.elev_to_y(1) - orig.y) / dir.y
-	if tf <= 0.0:
-		return Vector2i(-1, -1)
-	var hp_f: Vector3 = orig + dir * tf
-	return Vector2i(int(floor(hp_f.x / TILE_3D)), int(floor(hp_f.z / TILE_3D)))
+	if camera_rig != null:
+		return camera_rig.screen_to_editor_tile(mouse_vp, lock_elev)
+	var w2: Vector2 = m.get_global_mouse_position() if m != null else Vector2.ZERO
+	return Vector2i(int(floor(w2.x / TILE_SIZE)), int(floor(w2.y / TILE_SIZE)))
 
 # ==============================================================================
 # Actor & Interactive Prop Mounting (Zero Duplicate Rigs, Zero 2D SubViewport Cost!)
@@ -4718,47 +3746,11 @@ func _commit_multi_surface(pairs: Array) -> ArrayMesh:
 	return out
 
 func _refresh_mote_instance_colors(chap: int) -> void:
-	if _mote_mmi == null or _mote_mmi.multimesh == null or not _mote_mmi.multimesh.use_colors:
-		return
-	_mote_last_chap = chap
-	var mm: MultiMesh = _mote_mmi.multimesh
-	var is_foundry_c: bool = chap >= 5
-	for md in _mote_entries:
-		var idx: int = int(md["idx"])
-		var kind_m: int = int(md.get("kind", idx % 3))
-		var col_m: Color
-		if is_foundry_c:
-			# Multiplied against _mats["mote"].albedo_color (1.90, 0.74, 0.18, 0.90):
-			# First CASCADE_SPARK_SLOTS (0..15) = blazing white-gold ballistic cascade wheel sparks!
-			if idx < CASCADE_SPARK_SLOTS or kind_m == 0:
-				col_m = Color(1.28, 1.44, 1.56, 1.0)
-			elif kind_m == 1:
-				col_m = Color(1.00, 0.78, 0.42, 0.94)
-			else:
-				col_m = Color(0.36, 0.72, 1.85, 0.52)
-		else:
-			if kind_m == 0:
-				col_m = Color(1.12, 1.04, 0.90, 0.92)
-			elif kind_m == 1:
-				col_m = Color(0.92, 0.95, 1.04, 0.78)
-			else:
-				col_m = Color(0.76, 0.86, 1.06, 0.62)
-		mm.set_instance_color(idx, col_m)
+	if lighting_rig != null:
+		lighting_rig._refresh_mote_instance_colors(chap)
 
 func _resolve_cascade_impact_pos(mc_pos: Vector3) -> Vector3:
-	var best_pos: Vector3 = mc_pos - Vector3(0.0, 3.2, 0.0)
-	var best_d2: float = 56.25 # <= 7.5m XZ pairing to a chasm Foundry Wheel!
-	for fw_i in _level_data.get("foundry_wheels", []):
-		var wr_n: Variant = fw_i.get("root")
-		if is_instance_valid(wr_n):
-			var wp3: Vector3 = (wr_n as Node3D).position
-			var dx_w: float = wp3.x - mc_pos.x
-			var dz_w: float = wp3.z - mc_pos.z
-			var d2_w: float = dx_w * dx_w + dz_w * dz_w
-			if d2_w < best_d2:
-				best_d2 = d2_w
-				best_pos = Vector3(wp3.x, wp3.y + 2.25, wp3.z + 0.25)
-	return best_pos
+	return lighting_rig._resolve_cascade_impact_pos(mc_pos) if lighting_rig != null else mc_pos - Vector3(0.0, 3.2, 0.0)
 
 func _rebuild_cascade_impact_anchors() -> void:
 	_mote_cascade_impacts.clear()
@@ -4766,26 +3758,8 @@ func _rebuild_cascade_impact_anchors() -> void:
 		_mote_cascade_impacts.append(_resolve_cascade_impact_pos(mc_a))
 
 func _sync_cascade_mist_warm_glow() -> void:
-	if _current_chapter() < 5 or not _mats.has("waterfall_mist"):
-		return
-	var wm_mat := _mats["waterfall_mist"] as ShaderMaterial
-	if wm_mat == null:
-		return
-	if _mote_cascade_impacts.is_empty() and not _foundry_cascade_positions.is_empty():
-		_rebuild_cascade_impact_anchors()
-	if _mote_cascade_impacts.is_empty():
-		return
-	var best_imp: Vector3 = _mote_cascade_impacts[0]
-	var best_d2: float = best_imp.distance_squared_to(_cam_focus_3d)
-	for imp_p in _mote_cascade_impacts:
-		var d2_i: float = imp_p.distance_squared_to(_cam_focus_3d)
-		if d2_i < best_d2:
-			best_d2 = d2_i
-			best_imp = imp_p
-	wm_mat.set_shader_parameter("warm_light_pos", best_imp)
-	wm_mat.set_shader_parameter("warm_light_col", Color(1.45, 0.62, 0.16))
-	wm_mat.set_shader_parameter("warm_light_radius", 7.5)
-	wm_mat.set_shader_parameter("warm_light_energy", 2.4)
+	if lighting_rig != null:
+		lighting_rig._sync_cascade_mist_warm_glow()
 
 func _mount_all_entities_3d() -> void:
 	if m == null:
@@ -5488,7 +4462,8 @@ func step(delta: float) -> void:
 			fm.set_shader_parameter("pan_reveal", pan_val)
 
 	# 2. Smooth 3D Camera Tracking (follows gameplay, Establishing Pan, Boss Spotlight, Shake & Focus Zoom!)
-	_update_camera_3d(delta)
+	if camera_rig != null:
+		camera_rig.step_camera(delta)
 
 	# 3. Sync Actors, Interactive Props, Doors, Bridges, Cracked Walls, Hazards, Chandeliers & Projectiles
 	_sync_entities_3d(delta)
@@ -5505,28 +4480,21 @@ func step(delta: float) -> void:
 	_sync_electrified_water_3d()
 
 	# 5. Update Hero Lantern + 8-Slot Dynamic OmniLight3D Pool + Volumetric Gas Atmosphere + Atmospheric Motes + Live Portrait Dungeon Bokeh Feed
-	_update_lights_3d(delta, hero_3d)
+	if lighting_rig != null:
+		lighting_rig.update_lights_3d(delta, hero_3d)
 	_update_gas_atmosphere_3d(delta, hero_3d)
 	_update_motes_3d(delta)
 	_update_portrait_backdrop_cam_3d(hero_3d, delta)
 
-	# 6. Update 3D Floor Aim Reticle, Kick Force-Chevron Ribbon, Stasis Vector Arrows, Danger Rings, Sparks, Debris & Dust
-	_update_reticles_3d(delta)
-	_sync_stasis_arrows_3d(delta)
-	_sync_danger_telegraphs_3d()
-	_sync_brute_charge_telegraphs_3d(delta)
-	_sync_attack_telegraphs_3d(delta)
-	_update_sparks_3d(delta)
-	_update_fire_embers_3d(delta)
-	_update_scorch_decals_3d(delta)
-	_update_napalm_globs_3d(delta)
-	_update_debris_3d(delta)
-	_update_skid_dust_3d(delta)
-	_update_foundry_fx_3d(delta)
+	# 6. Update 3D Floor Aim Reticle, Kick Force-Chevron Ribbon, Telegraphs, Combat VFX, Stasis Arrows, Sparks, Debris & Dust
+	if camera_rig != null:
+		camera_rig.update_reticles_3d(delta)
+	if combat_vfx != null:
+		combat_vfx.sync_telegraphs(delta)
+		combat_vfx.step_vfx(delta)
+		combat_vfx.sync_apex_indicators_3d()
 	_step_wow_vfx_3d(delta, hero_3d)
-	_update_popups_3d(delta)
 	_step_gi_and_history(delta)
-	_step_cinematic_fx(delta)
 	if _overlay_ctrl != null and is_instance_valid(_overlay_ctrl):
 		_overlay_ctrl.queue_redraw()
 
@@ -5656,849 +4624,62 @@ func _tint_prop_3d_materials(node: Node, tint: Color) -> void:
 		_tint_prop_3d_materials(ch, tint)
 
 func _zoom_to_cam_dist(zoom_val: float) -> float:
-	# Maps Main's 2D zoom (0.42 editor overview .. 1.48 gameplay .. 1.96 precision .. 2.65 Heroic OTS .. 3.20 First-Person) to 3D dolly distance!
-	var is_mm_ed: bool = (m != null and m.is_map_maker_mode and m.map_maker != null and m.map_maker.is_editing)
-	if is_mm_ed:
-		var z_ed: float = clampf(zoom_val, 0.34, 2.2)
-		return clampf(30.8 / z_ed, 15.5, 96.0)
-	if zoom_val <= 1.96:
-		var z: float = clampf(zoom_val, 0.55, 1.96)
-		return clampf(30.8 / z, 13.8, 48.0)
-	if zoom_val <= 2.65:
-		var u: float = clampf((zoom_val - 1.96) / (2.65 - 1.96), 0.0, 1.0)
-		var s: float = u * u * (3.0 - 2.0 * u)
-		return lerpf(30.8 / 1.96, CAM_OTS_DIST_M, s)
-	var u_fp: float = clampf((zoom_val - 2.65) / (3.20 - 2.65), 0.0, 1.0)
-	var s_fp: float = u_fp * u_fp * (3.0 - 2.0 * u_fp)
-	return lerpf(CAM_OTS_DIST_M, 0.0, s_fp)
+	return camera_rig.zoom_to_cam_dist(zoom_val) if camera_rig != null else 20.8
 
 func add_camera_punch_3d(dir_2d: Vector2, strength: float = 0.30) -> void:
-	if not active:
-		return
-	var d2: Vector2 = dir_2d.normalized() if dir_2d.length_squared() > 0.0001 else Vector2(0.0, 1.0)
-	var imp := Vector3(d2.x * strength, -strength * 0.22, d2.y * strength)
-	_cam_punch_3d = (_cam_punch_3d + imp).limit_length(0.95)
-	if _cam_fp_hide_hero:
-		_fp_recoil_t = 0.16
-		_fp_recoil_amt = maxf(_fp_recoil_amt, clampf(strength, 0.15, 0.65))
+	if camera_rig != null:
+		camera_rig.add_camera_punch_3d(dir_2d, strength)
 
 func trigger_directional_punch_3d(dir_2d: Vector2, mag: float) -> void:
-	if not dir_2d.is_finite() or not is_finite(mag):
-		return
-	var d2: Vector2 = dir_2d.normalized() if dir_2d.length_squared() > 0.0001 else Vector2.RIGHT
-	var rm_k: float = 0.25 if (m != null and bool(m.get("reduced_motion_enabled"))) else 1.0
-	var impulse_spd: float = 0.065 * clampf(mag, 0.5, 16.0) * rm_k * 14.0
-	_cam_spring_vel_3d = (_cam_spring_vel_3d + Vector3(d2.x * impulse_spd, 0.0, d2.y * impulse_spd)).limit_length(12.0)
+	if camera_rig != null:
+		camera_rig.trigger_directional_punch_3d(dir_2d, mag)
 
 func request_brief_camera_peek(world_2d_pos: Vector2, hold_sec: float = 0.65) -> void:
-	if not active or m == null or not world_2d_pos.is_finite():
-		return
-	var is_mm_edit: bool = (bool(m.get("is_map_maker_mode")) and m.get("map_maker") != null and bool(m.map_maker.is_editing))
-	if is_mm_edit or bool(m.get("clip_mode")) or bool(m.get("intro_pan_active")):
-		return
-	var max_x: float = maxf(TILE_3D, float(maxi(2, int(m.get("map_w"))) - 1) * TILE_3D)
-	var max_z: float = maxf(TILE_3D, float(maxi(2, int(m.get("map_h"))) - 1) * TILE_3D)
-	var px: float = clampf(world_2d_pos.x * SCALE_2D_TO_3D, TILE_3D, max_x)
-	var pz: float = clampf(world_2d_pos.y * SCALE_2D_TO_3D, TILE_3D, max_z)
-	var py: float = sample_height_3d(world_2d_pos) + 0.85
-	_cam_peek_target_3d = Vector3(px, py, pz)
-	_cam_peek_hold = clampf(hold_sec, 0.10, 2.50)
-	_cam_peek_elapsed = 0.0
-	_cam_peek_start_player_2d = m.player_ent.get("wpos", world_2d_pos) if not m.player_ent.is_empty() else world_2d_pos
-	_cam_peek_active = true
+	if camera_rig != null:
+		camera_rig.request_brief_camera_peek(world_2d_pos, hold_sec)
 
 func _is_flagship_foundry_map() -> bool:
-	if m == null or _current_chapter() < 5:
-		return false
-	if m.map_maker != null:
-		var doc_v: Variant = m.map_maker.get("doc")
-		if doc_v is Dictionary and str((doc_v as Dictionary).get("id", "")) == "crucible_foundry_grand_01":
-			return true
-	var did_v: Variant = m.get("diorama_id")
-	if did_v != null and str(did_v) == "crucible_foundry_grand_01":
-		return true
-	return false
+	return camera_rig._is_flagship_foundry_map() if camera_rig != null else false
 
 func _cancel_crane_glide(also_skip_intro: bool = false) -> void:
-	if not _crane_glide_active:
-		return
-	_crane_glide_active = false
-	_crane_glide_done_for_floor = true
-	if also_skip_intro and m != null and is_instance_valid(m) and bool(m.get("intro_pan_active")) and m.has_method("skip_floor_intro_pan"):
-		m.call("skip_floor_intro_pan")
+	if camera_rig != null:
+		camera_rig._cancel_crane_glide(also_skip_intro)
 
 func _sync_ots_reticle(show_pip: bool) -> void:
-	if not show_pip:
-		if is_instance_valid(_cam_ots_reticle):
-			_cam_ots_reticle.visible = false
-		return
-	if m == null or m.hud == null or not is_instance_valid(m.hud):
-		return
-	if not is_instance_valid(_cam_ots_reticle):
-		var ctr := Control.new()
-		ctr.name = "OtsAimReticle"
-		ctr.set_anchors_preset(Control.PRESET_CENTER)
-		ctr.mouse_filter = Control.MOUSE_FILTER_IGNORE
-		var bg := ColorRect.new()
-		bg.color = Color(0.04, 0.04, 0.06, 0.72)
-		bg.size = Vector2(6.0, 6.0)
-		bg.position = Vector2(-3.0, -3.0)
-		bg.mouse_filter = Control.MOUSE_FILTER_IGNORE
-		ctr.add_child(bg)
-		var dot := ColorRect.new()
-		dot.name = "Dot"
-		dot.color = Color(0.98, 0.92, 0.78, 0.92)
-		dot.size = Vector2(4.0, 4.0)
-		dot.position = Vector2(-2.0, -2.0)
-		dot.mouse_filter = Control.MOUSE_FILTER_IGNORE
-		ctr.add_child(dot)
-		m.hud.add_child(ctr)
-		_cam_ots_reticle = ctr
-	_cam_ots_reticle.visible = true
-	_update_ots_reticle_tint()
+	if camera_rig != null:
+		camera_rig._sync_ots_reticle(show_pip)
 
 func _update_ots_reticle_tint() -> void:
-	if not is_instance_valid(_cam_ots_reticle) or not _cam_ots_reticle.visible:
-		return
-	var dot: ColorRect = _cam_ots_reticle.get_node_or_null("Dot") as ColorRect
-	if dot == null:
-		return
-	var on_tgt: bool = false
-	if m != null and m.realtime != null:
-		if m.realtime.has_method("is_crosshair_on_target"):
-			on_tgt = bool(m.realtime.call("is_crosshair_on_target"))
-		else:
-			var aw_r: Vector2 = m.realtime.aim_world
-			for e_r in m.entities:
-				if int(e_r.get("hp", 0)) <= 0:
-					continue
-				var ek_r: String = str(e_r.get("kind", ""))
-				if ek_r == "MONSTER":
-					if not m.is_entity_in_fov(e_r):
-						continue
-				elif ek_r == "PROP":
-					var pk_r: String = str(e_r.get("prop_kind", ""))
-					if pk_r not in ["SHRINE", "BRAZIER", "OIL_CASK", "FORGE_ANVIL", "PRISM", "ARC_PYLON", "CROWN"]:
-						continue
-				else:
-					continue
-				var ew_r: Vector2 = e_r["wpos"] if e_r.has("wpos") else m._grid_to_world(e_r.get("pos", Vector2i.ZERO))
-				if ew_r.distance_squared_to(aw_r) < 1296.0:
-					on_tgt = true
-					break
-	dot.color = Color(0.99, 0.88, 0.28, 0.96) if on_tgt else Color(0.98, 0.92, 0.78, 0.92)
+	if camera_rig != null:
+		camera_rig._update_ots_reticle_tint()
 
 func _set_ots_mouse_captured(want: bool) -> void:
-	if want == _cam_ots_mouse_captured:
-		return
-	if want and DisplayServer.get_name() == "headless":
-		return
-	_cam_ots_mouse_captured = want
-	if want:
-		_cam_ots_capture_guard_t = 0.08
-	if DisplayServer.get_name() != "headless":
-		Input.mouse_mode = Input.MOUSE_MODE_CAPTURED if want else Input.MOUSE_MODE_VISIBLE
-	_sync_ots_reticle(want)
+	if camera_rig != null:
+		camera_rig._set_ots_mouse_captured(want)
 
 func _notification(what: int) -> void:
-	if what == NOTIFICATION_APPLICATION_FOCUS_OUT or what == NOTIFICATION_WM_WINDOW_FOCUS_OUT:
-		_set_ots_mouse_captured(false)
+	if camera_rig != null:
+		camera_rig.on_notification(what)
 
 func _input(event: InputEvent) -> void:
-	if _cam_ots_mouse_captured and _cam_ots_snap_active and event is InputEventMouseMotion:
-		if _cam_ots_capture_guard_t <= 0.0:
-			var mm := event as InputEventMouseMotion
-			var rel: Vector2 = mm.relative.limit_length(220.0)
-			const OTS_SENS_X: float = 0.18
-			const OTS_SENS_Y: float = 0.14
-			_cam_ots_snap_yaw_deg = rad_to_deg(wrapf(deg_to_rad(_cam_ots_snap_yaw_deg - rel.x * OTS_SENS_X), -PI, PI))
-			var p_off_min: float = -45.0 if _cam_fp_active else -28.0
-			var p_off_max: float = 55.0 if _cam_fp_active else 28.0
-			_cam_ots_pitch_offset_deg = clampf(_cam_ots_pitch_offset_deg + rel.y * OTS_SENS_Y, p_off_min, p_off_max)
-			if _cam_fp_hide_hero:
-				_fp_sway_target = (_fp_sway_target + Vector2(-rel.x * 0.0007, rel.y * 0.0006)).limit_length(0.035)
-			# 1:1 zero-lag mouselook once entry glide finishes!
-			var ots_settled: bool = _cam_ots_glide_settled
-			if ots_settled:
-				_cam_yaw_deg = _cam_ots_snap_yaw_deg
-				var base_p_in: float = 0.0 if _cam_fp_active else CAM_OTS_PITCH_DEG
-				var p_min_in: float = -45.0 if _cam_fp_active else -16.0
-				var p_max_in: float = 55.0 if _cam_fp_active else 40.0
-				_cam_pitch_deg = clampf(base_p_in + _cam_ots_pitch_offset_deg, p_min_in, p_max_in)
-	if not _crane_glide_active:
-		return
-	if event is InputEventKey:
-		var ke := event as InputEventKey
-		if ke.pressed and not ke.echo:
-			_cancel_crane_glide(true)
-	elif event is InputEventMouseButton:
-		var mb := event as InputEventMouseButton
-		if mb.pressed:
-			_cancel_crane_glide(true)
+	if camera_rig != null:
+		camera_rig.handle_input(event)
 
 func _update_camera_3d(delta: float) -> void:
-	if cam3d == null or m == null or m.cam == null:
-		return
-	if _cam_ots_capture_guard_t > 0.0:
-		_cam_ots_capture_guard_t = maxf(0.0, _cam_ots_capture_guard_t - maxf(0.0, delta))
-	var is_mm_edit: bool = (m.is_map_maker_mode and m.map_maker != null and m.map_maker.is_editing)
-	var rm_on: bool = bool(m.get("reduced_motion_enabled"))
-	var dt_cam: float = clampf(delta, 0.0, 0.10)
-	var ots_u: float = clampf((m.cam.zoom.x - 1.96) / (2.65 - 1.96), 0.0, 1.0)
-	var ots_t: float = 0.0 if (is_mm_edit or m.intro_pan_active) else (ots_u * ots_u * (3.0 - 2.0 * ots_u))
-	var want_ots_mode: bool = (m.target_zoom >= 2.25 and not is_mm_edit and not m.intro_pan_active and not _crane_glide_active and not m.player_ent.is_empty())
-	var want_fp_mode: bool = (want_ots_mode and m.target_zoom >= CAM_FP_ZOOM_THRESH)
-	_cam_fp_active = want_fp_mode
-	var fp_u: float = clampf((m.cam.zoom.x - 2.65) / (3.20 - 2.65), 0.0, 1.0)
-	var fp_s: float = fp_u * fp_u * (3.0 - 2.0 * fp_u)
-	var fp_goal: float = 0.0
-	if want_fp_mode:
-		fp_goal = fp_s
-	elif want_ots_mode and _cam_fp_blend > 0.001 and m.cam.zoom.x > 2.76:
-		fp_goal = fp_s
-	var fp_alpha: float = 1.0 - exp(-(22.0 if rm_on else 12.0) * dt_cam)
-	_cam_fp_blend = lerpf(_cam_fp_blend, fp_goal, fp_alpha)
-	if not want_fp_mode and _cam_fp_blend < 0.004:
-		_cam_fp_blend = 0.0
-	elif want_fp_mode and _cam_fp_blend > 0.996:
-		_cam_fp_blend = 1.0
-	if want_ots_mode:
-		var ots_modal_open: bool = (m.modal_overlay != null and m.modal_overlay.visible)
-		var ots_ctx_open: bool = (m.ctx_menu != null and m.ctx_menu.visible)
-		var ots_demo_on: bool = (m.is_sandbox_mode and m.sandbox != null and m.sandbox.is_demo_active())
-		var ots_win_focused: bool = (is_inside_tree() and get_window() != null and get_window().has_focus())
-		if not _cam_ots_snap_active:
-			var ots_face := Vector2(0.0, -1.0)
-			if m.realtime != null and m.realtime.aim_dir.length_squared() > 0.001:
-				ots_face = m.realtime.aim_dir.normalized()
-			elif m.player_ent.has("facing_dir"):
-				var ots_fd: Vector2 = m.player_ent["facing_dir"]
-				if ots_fd.length_squared() > 0.001:
-					ots_face = ots_fd.normalized()
-			_cam_ots_snap_yaw_deg = rad_to_deg(atan2(-ots_face.x, -ots_face.y))
-			_cam_ots_pitch_offset_deg = 0.0
-			_cam_ots_arm_dist = maxf(_cam_dist, CAM_OTS_DIST_M)
-			_cam_ots_snap_active = true
-			_cam_ots_glide_settled = false
-		var want_cap: bool = (
-			m.realtime_mode
-			and not ots_modal_open
-			and not ots_ctx_open
-			and not ots_demo_on
-			and not bool(m.get("clip_mode"))
-			and not Input.is_key_pressed(KEY_ALT)
-			and ots_win_focused
-			and DisplayServer.get_name() != "headless"
-		)
-		_set_ots_mouse_captured(want_cap)
-		if not _cam_ots_mouse_captured and not ots_modal_open:
-			# Fallback chase-cam follow when cursor isn't captured (headless, unfocused, turn-based, demo)
-			var ots_dt: float = clampf(delta, 0.0, 0.05)
-			var ots_typing: bool = false
-			if is_inside_tree() and get_viewport() != null:
-				var ots_fo: Control = get_viewport().gui_get_focus_owner()
-				ots_typing = (ots_fo is LineEdit or ots_fo is TextEdit)
-			var ots_raw_x: float = 0.0
-			var ots_raw_y: float = 0.0
-			if not ots_typing and not ots_demo_on:
-				if Input.is_key_pressed(KEY_D) or Input.is_key_pressed(KEY_RIGHT):
-					ots_raw_x += 1.0
-				if Input.is_key_pressed(KEY_A) or Input.is_key_pressed(KEY_LEFT):
-					ots_raw_x -= 1.0
-				if Input.is_key_pressed(KEY_S) or Input.is_key_pressed(KEY_DOWN):
-					ots_raw_y += 1.0
-				if Input.is_key_pressed(KEY_W) or Input.is_key_pressed(KEY_UP):
-					ots_raw_y -= 1.0
-			if absf(ots_raw_x) > 0.01 and ots_raw_y <= 0.1:
-				var ots_turn_dps: float = 95.0 if ots_raw_y < -0.1 else 78.0
-				_cam_ots_snap_yaw_deg = rad_to_deg(wrapf(deg_to_rad(_cam_ots_snap_yaw_deg - ots_raw_x * ots_turn_dps * ots_dt), -PI, PI))
-			elif ots_raw_x == 0.0 and ots_raw_y == 0.0:
-				var pv_ots: Vector2 = m.player_ent.get("vel", Vector2.ZERO)
-				if pv_ots.length_squared() > 900.0:
-					var vel_yaw_rad: float = atan2(-pv_ots.x, -pv_ots.y)
-					_cam_ots_snap_yaw_deg = rad_to_deg(lerp_angle(deg_to_rad(_cam_ots_snap_yaw_deg), vel_yaw_rad, minf(1.0, ots_dt * 3.5)))
-	else:
-		_cam_ots_snap_active = false
-		_cam_ots_glide_settled = false
-		_cam_ots_pitch_offset_deg = 0.0
-		_set_ots_mouse_captured(false)
-	var cam_off_2d: Vector2 = m.cam.offset
-	var sp2_v: Variant = m.get("_cam_spring_pos")
-	if sp2_v is Vector2:
-		cam_off_2d -= sp2_v as Vector2
-	var target_2d: Vector2 = m.cam.position if is_mm_edit else (m.cam.position + cam_off_2d)
-	# Undo 2D elevation pixel bias so 3D target stays cleanly locked on actual (X, Z) floor!
-	var hero_ground_y: float = 1.15
-	var focus_y: float = 1.15
-	if not is_mm_edit and not m.intro_pan_active and not m.player_ent.is_empty():
-		var pw: Vector2 = m.player_ent.get("wpos", target_2d)
-		var pey: float = float(m.player_ent.get("visual_elev_y", 0.0))
-		target_2d.y -= pey
-		if ots_t > 0.001:
-			# Anchor pivot directly onto hero wpos in Band-3 OTS so 2D parallax & lead never cause orbit wobble!
-			target_2d = target_2d.lerp(pw, ots_t)
-		var cam_hy: float = sample_height_3d(pw)
-		var cam_air: bool = bool(m.player_ent.get("platform_jump_active", false)) or (m.realtime != null and m.realtime.is_player_airborne())
-		if str(m.player_ent.get("platform_id", "")) != "":
-			cam_hy = float(m.player_ent.get("platform_base_y3", cam_hy)) + float(m.player_ent.get("platform_deck_z", 0.0))
-		elif cam_air and _is_wpos_over_chasm_3d(pw, m.player_ent.get("pos", Vector2i(-1, -1))):
-			cam_hy = float(m.player_ent.get("platform_jump_y3", cam_hy))
-		hero_ground_y = cam_hy
-		var hz_p: float = maxf(0.0, float(m.player_ent.get("height_z", 0.0)))
-		var p_spd_fp: float = (m.player_ent.get("vel", Vector2.ZERO) as Vector2).length()
-		var move_ratio_fp: float = clampf(p_spd_fp / 180.0, 0.0, 1.0) if (hz_p <= 0.05) else 0.0
-		if move_ratio_fp > 0.05 and not rm_on:
-			_fp_bob_phase += delta * 10.5
-		var bob_y: float = (sin(_fp_bob_phase) * 0.024 * move_ratio_fp * _cam_fp_blend) if not rm_on else 0.0
-		focus_y = cam_hy + lerpf(lerpf(0.85, CAM_OTS_FOCUS_Y_ADD, ots_t), CAM_FP_EYE_H, _cam_fp_blend) + hz_p * _cam_fp_blend + bob_y
-		_intro_focus_y_init = false
-	elif is_mm_edit:
-		focus_y = clampf(sample_height_3d(target_2d) + 0.55, 1.15, 5.15)
-		_intro_focus_y_init = false
-	else:
-		var pan_target_y: float = sample_height_3d(target_2d) + 0.65
-		if not _intro_focus_y_init:
-			_intro_focus_y = pan_target_y
-			_intro_focus_y_init = true
-		else:
-			_intro_focus_y = lerpf(_intro_focus_y, pan_target_y, minf(1.0, delta * 5.5))
-		focus_y = _intro_focus_y
-
-	var goal_lookahead := Vector3.ZERO
-	var goal_breath_dist: float = 0.0
-	var goal_breath_pitch: float = 0.0
-	var goal_overlook: float = 0.0
-	var modal_up: bool = (m.modal_overlay != null and m.modal_overlay.visible)
-	if not is_mm_edit and not m.intro_pan_active and not modal_up and not m.player_ent.is_empty():
-		var hp_ov: Vector2i = m.player_ent.get("pos", Vector2i(-1, -1))
-		if hp_ov.x >= 0 and hp_ov.y >= 0 and not m.chasms.has(hp_ov):
-			var h_ev: int = int(m.elevation.get(hp_ov, 1))
-			if h_ev >= 2:
-				var blocked_s: bool = false
-				const OVERLOOK_W := [0.0, 1.0, 0.80, 0.56, 0.38]
-				for sy_off in [1, 2, 3, 4]:
-					var sp_ov := Vector2i(hp_ov.x, hp_ov.y + sy_off)
-					if sp_ov.y >= m.map_h or m.walls.has(sp_ov):
-						blocked_s = true
-						break
-					if m.chasms.has(sp_ov):
-						goal_overlook = OVERLOOK_W[sy_off]
-						break
-					var s_ev: int = int(m.elevation.get(sp_ov, h_ev))
-					if h_ev - s_ev >= 2:
-						goal_overlook = OVERLOOK_W[sy_off]
-						break
-				if goal_overlook <= 0.0 and not blocked_s:
-					for dx_ov in [-1, 1]:
-						var dp_ov := Vector2i(hp_ov.x + dx_ov, hp_ov.y + 1)
-						if dp_ov.x >= 0 and dp_ov.x < m.map_w and dp_ov.y < m.map_h and not m.walls.has(dp_ov):
-							if m.chasms.has(dp_ov) or (h_ev - int(m.elevation.get(dp_ov, h_ev))) >= 2:
-								goal_overlook = 0.65
-								break
-	_cam_overlook_blend = lerpf(_cam_overlook_blend, goal_overlook, minf(1.0, delta * 3.2))
-	_cam_overlook_dist = _cam_overlook_blend * 2.6
-	_cam_overlook_pitch = -_cam_overlook_blend * 2.8
-	_cam_overlook_look_z = _cam_overlook_blend * 0.8
-
-	var z_prec: float = clampf(float(m.call("get_zoom_precision_factor")), 0.0, 1.0) if m.has_method("get_zoom_precision_factor") else 0.0
-	var goal_plat_dist: float = 0.0
-	var goal_plat_pitch: float = 0.0
-	var smart_zoom_v: Variant = m.get("smart_zoom_enabled")
-	var smart_zoom_on: bool = (smart_zoom_v != null and bool(smart_zoom_v))
-	if smart_zoom_on and not rm_on and not is_mm_edit and not m.intro_pan_active and not modal_up and not m.player_ent.is_empty():
-		var near_plat_or_chasm: bool = (str(m.player_ent.get("platform_id", "")) != "")
-		if not near_plat_or_chasm and m.realtime != null and m.realtime.has_method("is_near_moving_platform_or_chasm"):
-			near_plat_or_chasm = bool(m.realtime.call("is_near_moving_platform_or_chasm"))
-		if near_plat_or_chasm:
-			goal_plat_dist = -1.8
-			goal_plat_pitch = -1.5
-		elif goal_overlook <= 0.1:
-			var pw_sz: Vector2 = m.player_ent.get("wpos", target_2d)
-			const ENGAGE_R2: float = (4.5 * TILE_SIZE) * (4.5 * TILE_SIZE) # 216 px
-			var has_eng_fn: bool = m.has_method("is_monster_player_engaged")
-			for e_sz in m.entities:
-				if str(e_sz.get("kind", "")) != "MONSTER" or int(e_sz.get("hp", 0)) <= 0:
-					continue
-				var is_vip_sz: bool = (str(e_sz.get("archetype", "")) == "BOSS" or bool(e_sz.get("is_boss", false)) or bool(e_sz.get("is_overseer", false)))
-				if not is_vip_sz:
-					continue
-				var is_eng_sz: bool = (str(e_sz.get("alert", "")) == "HOSTILE")
-				if not is_eng_sz and has_eng_fn:
-					is_eng_sz = bool(m.call("is_monster_player_engaged", e_sz))
-				if not is_eng_sz:
-					continue
-				var ew_sz: Vector2 = e_sz["wpos"] if e_sz.has("wpos") else m._grid_to_world(e_sz.get("pos", Vector2i.ZERO))
-				if ew_sz.distance_squared_to(pw_sz) <= ENGAGE_R2:
-					goal_plat_dist = -0.8
-					goal_plat_pitch = -0.8
-					break
-	_cam_platform_dist = lerpf(_cam_platform_dist, goal_plat_dist, minf(1.0, delta * 2.8))
-	_cam_platform_pitch = lerpf(_cam_platform_pitch, goal_plat_pitch, minf(1.0, delta * 2.8))
-
-	if not is_mm_edit and not m.intro_pan_active and not modal_up and not m.player_ent.is_empty() and m.realtime != null:
-		var rt_c = m.realtime
-		var ad_c: Vector2 = rt_c.aim_dir
-		var pv_c: Vector2 = m.player_ent.get("vel", Vector2.ZERO)
-		var rm_la: float = 0.55 if rm_on else 1.0
-		var aim_reach: float = lerpf(0.65, 1.45, z_prec) * rm_la
-		var lead_cap: float = lerpf(1.10, 1.95, z_prec) * rm_la
-		var lead_2d: Vector2 = ad_c * aim_reach + (pv_c * 0.0024).limit_length(0.55)
-		if ots_t > 0.001:
-			lead_2d.x *= lerpf(1.0, 0.45, ots_t)
-			if lead_2d.y > 0.0:
-				lead_2d.y *= lerpf(1.0, 0.35, ots_t)
-		lead_2d = lead_2d.limit_length(lead_cap)
-		if _cam_ots_snap_active:
-			goal_lookahead = Vector3.ZERO
-		else:
-			goal_lookahead = Vector3(lead_2d.x, 0.0, lead_2d.y + _cam_overlook_look_z)
-		if rt_c.focus_active:
-			goal_breath_dist = -1.45
-			goal_breath_pitch = -2.0
-		elif rt_c.is_player_airborne():
-			goal_breath_dist = 0.30
-			goal_breath_pitch = 0.35
-	else:
-		goal_lookahead.z += _cam_overlook_look_z
-	_cam_lookahead_3d = _cam_lookahead_3d.lerp(goal_lookahead, minf(1.0, delta * (14.0 if _cam_ots_snap_active else 4.6)))
-	_cam_breath_dist = lerpf(_cam_breath_dist, goal_breath_dist, minf(1.0, delta * 6.5))
-	_cam_breath_pitch = lerpf(_cam_breath_pitch, goal_breath_pitch, minf(1.0, delta * 6.5))
-
-	if rm_on:
-		_cam_ots_shoulder_x = 0.0
-	else:
-		var goal_shoulder_x: float = 0.0
-		if not is_mm_edit and not m.intro_pan_active and not modal_up and not m.player_ent.is_empty():
-			goal_shoulder_x = (CAM_OTS_SHOULDER_MAX_M * ots_t * (1.0 - _cam_fp_blend)) if _cam_ots_snap_active else 0.0
-		_cam_ots_shoulder_x = lerpf(_cam_ots_shoulder_x, goal_shoulder_x, 1.0 - exp(-(18.0 if rm_on else 7.5) * dt_cam))
-
-	var ots_right_yr: float = deg_to_rad(_cam_yaw_deg)
-	var ots_right_3d := Vector3(cos(ots_right_yr), 0.0, -sin(ots_right_yr))
-	var goal_3d := Vector3(target_2d.x * SCALE_2D_TO_3D, focus_y, target_2d.y * SCALE_2D_TO_3D) + ots_right_3d * _cam_ots_shoulder_x + _cam_lookahead_3d
-	var lerp_rate: float = minf(1.0, delta * (14.0 if not m.intro_pan_active else 9.0))
-	var crane_override: bool = false
-	var crane_eu: float = 0.0
-	var allow_crane: bool = (active and not is_mm_edit and not bool(m.get("clip_mode")) and bool(m.intro_pan_active) and _is_flagship_foundry_map())
-	var crane_just_started: bool = false
-	if allow_crane and not _crane_glide_active and not _crane_glide_done_for_floor:
-		_crane_glide_active = true
-		_crane_glide_t = 0.0
-		_crane_glide_start_player_2d = m.player_ent.get("wpos", Vector2.ZERO) if not m.player_ent.is_empty() else Vector2.ZERO
-		crane_just_started = true
-	if _crane_glide_active:
-		var cancel_cg: bool = not allow_crane
-		if not cancel_cg and not m.player_ent.is_empty():
-			var cur_pw_cg: Vector2 = m.player_ent.get("wpos", _crane_glide_start_player_2d)
-			if cur_pw_cg.distance_squared_to(_crane_glide_start_player_2d) > 16.0:
-				cancel_cg = true
-		if cancel_cg:
-			_cancel_crane_glide(allow_crane)
-		else:
-			if not crane_just_started:
-				_crane_glide_t += clampf(delta, 0.0, 0.10)
-			var u_cg: float = clampf(_crane_glide_t / CRANE_GLIDE_DUR, 0.0, 1.0)
-			crane_eu = (4.0 * u_cg * u_cg * u_cg) if u_cg < 0.5 else (1.0 - pow(-2.0 * u_cg + 2.0, 3.0) * 0.5)
-			var tp_mold := Vector2i(28, 11)
-			var tp_fall := Vector2i(15, 6)
-			var tp_hero: Vector2i = m.player_ent.get("pos", Vector2i(13, 5)) if not m.player_ent.is_empty() else Vector2i(13, 5)
-			var p0_cg := Vector3((float(tp_mold.x) + 0.5) * TILE_3D, Builder.elev_to_y(int(m.elevation.get(tp_mold, 2))) + 1.0, (float(tp_mold.y) + 0.5) * TILE_3D)
-			var p1_cg := Vector3((float(tp_fall.x) + 0.5) * TILE_3D, Builder.elev_to_y(int(m.elevation.get(tp_fall, 4))) + 1.25, (float(tp_fall.y) + 0.5) * TILE_3D)
-			var p2_cg := Vector3((float(tp_hero.x) + 0.5) * TILE_3D, Builder.elev_to_y(int(m.elevation.get(tp_hero, 4))) + 0.85, (float(tp_hero.y) + 0.5) * TILE_3D)
-			var ctrl_cg: Vector3 = p1_cg * 2.0 - (p0_cg + p2_cg) * 0.5
-			var inv_eu: float = 1.0 - crane_eu
-			goal_3d = p0_cg * (inv_eu * inv_eu) + ctrl_cg * (2.0 * inv_eu * crane_eu) + p2_cg * (crane_eu * crane_eu)
-			lerp_rate = 1.0
-			crane_override = true
-			if u_cg >= 1.0:
-				_crane_glide_active = false
-				_crane_glide_done_for_floor = true
-				if m.has_method("finish_floor_intro_pan"):
-					m.call("finish_floor_intro_pan", false)
-	if _cam_peek_active:
-		var cancel_peek: bool = is_mm_edit or bool(m.get("clip_mode")) or bool(m.get("intro_pan_active"))
-		if not cancel_peek and not m.player_ent.is_empty():
-			var cur_pw: Vector2 = m.player_ent.get("wpos", _cam_peek_start_player_2d)
-			if cur_pw.distance_squared_to(_cam_peek_start_player_2d) > (24.0 * 24.0):
-				cancel_peek = true
-		_cam_peek_elapsed += delta
-		if cancel_peek or _cam_peek_elapsed >= _cam_peek_hold:
-			_cam_peek_active = false
-		else:
-			var ramp_t: float = minf(0.22, _cam_peek_hold * 0.45)
-			var u_in: float = clampf(_cam_peek_elapsed / maxf(0.02, ramp_t), 0.0, 1.0)
-			var ease_in: float = u_in * u_in * (3.0 - 2.0 * u_in)
-			var peek_off: Vector3 = _cam_peek_target_3d - goal_3d
-			var peek_xz := Vector2(peek_off.x, peek_off.z).limit_length(12.0 * TILE_3D)
-			var clamped_peek := Vector3(goal_3d.x + peek_xz.x, clampf(_cam_peek_target_3d.y, goal_3d.y - 4.0, goal_3d.y + 4.0), goal_3d.z + peek_xz.y)
-			goal_3d = goal_3d.lerp(clamped_peek, ease_in * 0.82)
-			lerp_rate = minf(1.0, delta * 7.5)
-	_step_overlook_rail_lean(delta, is_mm_edit, modal_up or _cam_ots_snap_active, rm_on, crane_override, focus_y)
-	if _overlook_lean_01 > 0.001 and not _cam_ots_snap_active and not crane_override and not is_mm_edit:
-		var dir_ov := Vector3(_overlook_vista_center.x - goal_3d.x, 0.0, _overlook_vista_center.z - goal_3d.z)
-		dir_ov = dir_ov.normalized() if dir_ov.length_squared() > 0.01 else Vector3(0.0, 0.0, -1.0)
-		goal_3d += dir_ov * (OVERLOOK_LOOKAHEAD_M * _overlook_lean_01)
-	if _cam_ots_snap_active and not crane_override and not is_mm_edit:
-		# Crisp hero tracking in OTS: tight XZ lock so hero never drifts off-shoulder, smooth Y for stairs/jumps!
-		var xz_r: float = minf(1.0, delta * 34.0)
-		var y_r: float = minf(1.0, delta * 16.0)
-		_cam_focus_3d = Vector3(lerpf(_cam_focus_3d.x, goal_3d.x, xz_r), lerpf(_cam_focus_3d.y, goal_3d.y, y_r), lerpf(_cam_focus_3d.z, goal_3d.z, xz_r))
-	else:
-		_cam_focus_3d = _cam_focus_3d.lerp(goal_3d, lerp_rate)
-	_cam_punch_3d = _cam_punch_3d.lerp(Vector3.ZERO, minf(1.0, delta * 14.0))
-	const CAM_SPRING_3D_OMEGA: float = 22.0
-	if not _cam_spring_pos_3d.is_finite() or not _cam_spring_vel_3d.is_finite():
-		_cam_spring_pos_3d = Vector3.ZERO
-		_cam_spring_vel_3d = Vector3.ZERO
-	var sp3_dt: float = clampf(delta, 0.0, 0.10)
-	if sp3_dt > 0.0 and (_cam_spring_pos_3d.length_squared() > 0.0 or _cam_spring_vel_3d.length_squared() > 0.0):
-		var sp3_e: float = exp(-CAM_SPRING_3D_OMEGA * sp3_dt)
-		var sp3_j: Vector3 = _cam_spring_vel_3d + _cam_spring_pos_3d * CAM_SPRING_3D_OMEGA
-		_cam_spring_pos_3d = ((_cam_spring_pos_3d + sp3_j * sp3_dt) * sp3_e).limit_length(0.35)
-		_cam_spring_vel_3d = ((_cam_spring_vel_3d - sp3_j * (CAM_SPRING_3D_OMEGA * sp3_dt)) * sp3_e).limit_length(12.0)
-	if _cam_spring_pos_3d.length_squared() < 1e-6 and _cam_spring_vel_3d.length_squared() < 1e-4:
-		_cam_spring_pos_3d = Vector3.ZERO
-		_cam_spring_vel_3d = Vector3.ZERO
-	if _cam_nudge_3d.length_squared() > 1e-8:
-		_cam_nudge_3d = _cam_nudge_3d.lerp(Vector3.ZERO, minf(1.0, maxf(0.0, delta) * 18.0))
-		if _cam_nudge_3d.length_squared() <= 1e-6:
-			_cam_nudge_3d = Vector3.ZERO
-
-	var ots_eff: float = 0.0 if (is_mm_edit or m.intro_pan_active or crane_override) else ots_t
-	var iso_mod_w: float = 1.0 - ots_eff
-	var neg_mod_scale: float = lerpf(1.0, 0.25, ots_eff)
-	var eff_breath_dist: float = _cam_breath_dist * (neg_mod_scale if _cam_breath_dist < 0.0 else 1.0) * iso_mod_w
-	var eff_plat_dist: float = _cam_platform_dist * (neg_mod_scale if _cam_platform_dist < 0.0 else 1.0) * iso_mod_w
-	var eff_breath_pitch: float = _cam_breath_pitch * (neg_mod_scale if _cam_breath_pitch < 0.0 else 1.0) * iso_mod_w
-	var eff_plat_pitch: float = _cam_platform_pitch * (neg_mod_scale if _cam_platform_pitch < 0.0 else 1.0) * iso_mod_w
-
-	var zoom_punch_off: float = 0.0
-	if _zoom_punch_t > 0.0 and _zoom_punch_dur > 0.001:
-		var zpu: float = clampf(_zoom_punch_t / _zoom_punch_dur, 0.0, 1.0)
-		zoom_punch_off = _zoom_punch_amt * sin(zpu * PI)
-	var goal_dist: float = _zoom_to_cam_dist(m.cam.zoom.x + zoom_punch_off) + eff_breath_dist + _cam_overlook_dist * iso_mod_w + (eff_plat_dist if not is_mm_edit else 0.0)
-	if _overlook_lean_01 > 0.001 and not _cam_ots_snap_active and not crane_override and not is_mm_edit:
-		goal_dist = minf(goal_dist * lerpf(1.0, 1.0 / OVERLOOK_ZOOM_MULT, _overlook_lean_01), 42.0)
-	if not is_mm_edit and not crane_override:
-		goal_dist = maxf(goal_dist, lerpf(3.0, 0.0, _cam_fp_blend) if _cam_ots_snap_active else 4.95)
-	if crane_override:
-		goal_dist = lerpf(28.5, _zoom_to_cam_dist(1.48), crane_eu)
-	var dist_rate: float = 18.0 if (zoom_punch_off > 0.001 or rm_on) else (12.0 if crane_override else 9.0)
-	_cam_dist = lerpf(_cam_dist, goal_dist, 1.0 - exp(-dist_rate * dt_cam))
-
-	# Heroic angled 3D diorama camera pitch (zoom-coupled 42.5°..35.5°, 39.5° at default 1.48 -> Band-3 OTS 12.0°!)
-	var z_norm_p: float = clampf((m.cam.zoom.x - 1.12) / (1.96 - 1.12), 0.0, 1.0)
-	var base_pitch_z: float = lerpf(42.5, 35.5, z_norm_p) # equals 39.5 deg at default 1.48!
-	if ots_eff > 0.0001:
-		base_pitch_z = lerpf(base_pitch_z, lerpf(CAM_OTS_PITCH_DEG, 0.0, _cam_fp_blend), ots_eff)
-	var goal_pitch: float = (base_pitch_z + eff_breath_pitch + _cam_overlook_pitch * iso_mod_w + eff_plat_pitch) if not m.intro_pan_active else lerpf(45.5, 34.0, clampf((m.cam.zoom.x - 0.85) / 0.75, 0.0, 1.0))
-	if _cam_ots_snap_active and not is_mm_edit and not crane_override:
-		goal_pitch = clampf(goal_pitch + _cam_ots_pitch_offset_deg * ots_eff, lerpf(-16.0, -45.0, _cam_fp_blend), lerpf(40.0, 55.0, _cam_fp_blend))
-	elif not is_mm_edit and not crane_override:
-		goal_pitch = maxf(goal_pitch, 15.5)
-	if crane_override:
-		goal_pitch = lerpf(44.0, 39.5, crane_eu)
-	if _overlook_lean_01 > 0.001 and not _cam_ots_snap_active and not crane_override and not is_mm_edit:
-		goal_pitch = lerpf(goal_pitch, OVERLOOK_PITCH_DEG, _overlook_lean_01)
-	if is_mm_edit:
-		match editor_cam_mode:
-			"GAMEPLAY":
-				goal_pitch = 39.5
-			"TOPDOWN":
-				goal_pitch = 85.0
-			_:
-				goal_pitch = lerpf(58.0, 44.0, clampf((m.cam.zoom.x - 0.45) / 1.05, 0.0, 1.0))
-	var goal_yaw: float = editor_cam_yaw_deg if is_mm_edit else (_cam_ots_snap_yaw_deg if (_cam_ots_snap_active and not crane_override) else 0.0)
-	if _overlook_lean_01 > 0.001 and not _cam_ots_snap_active and not crane_override and not is_mm_edit and _overlook_vista_center != Vector3.ZERO:
-		var dx_ov: float = _overlook_vista_center.x - goal_3d.x
-		var dz_ov: float = _overlook_vista_center.z - goal_3d.z
-		if dz_ov < -2.0:
-			var target_ov_yaw: float = -clampf(rad_to_deg(atan2(dx_ov, maxf(2.0, -dz_ov))), -OVERLOOK_MAX_YAW_DEG, OVERLOOK_MAX_YAW_DEG)
-			goal_yaw = lerpf(goal_yaw, target_ov_yaw, _overlook_lean_01)
-	var yaw_diff_rad: float = wrapf(deg_to_rad(goal_yaw - _cam_yaw_deg), -PI, PI)
-	if _cam_ots_snap_active and ots_t >= 0.96 and absf(yaw_diff_rad) < 0.035 and absf(goal_pitch - _cam_pitch_deg) < 1.5:
-		_cam_ots_glide_settled = true
-	if _cam_ots_mouse_captured and _cam_ots_glide_settled:
-		_cam_pitch_deg = goal_pitch
-		_cam_yaw_deg = goal_yaw
-	else:
-		var pitch_rate: float = 18.0 if rm_on else (8.5 if _cam_ots_snap_active else 6.5)
-		_cam_pitch_deg = lerpf(_cam_pitch_deg, goal_pitch, 1.0 - exp(-pitch_rate * dt_cam))
-		if absf(yaw_diff_rad) > 0.0009:
-			var yaw_rate: float = 18.0 if rm_on else 8.5
-			_cam_yaw_deg = rad_to_deg(lerp_angle(deg_to_rad(_cam_yaw_deg), deg_to_rad(goal_yaw), 1.0 - exp(-yaw_rate * dt_cam)))
-		else:
-			_cam_yaw_deg = goal_yaw
-
-	var pitch_rad: float = deg_to_rad(_cam_pitch_deg)
-	var cam_off_dir := Vector3(0.0, sin(pitch_rad), cos(pitch_rad))
-	if absf(_cam_yaw_deg) > 0.05:
-		cam_off_dir = cam_off_dir.rotated(Vector3.UP, deg_to_rad(_cam_yaw_deg))
-	var eff_arm_dist: float = _cam_dist
-	if _cam_ots_snap_active and _cam_dist > 0.25 and _cam_dist <= 7.5 and not is_mm_edit and not m.intro_pan_active and not crane_override and not m.player_ent.is_empty() and m.map_w > 0 and m.map_h > 0:
-		# Smooth 24-step spring-arm (walls + closed doors + large immovable props) with lateral clearance!
-		var arm_orig := Vector3(_cam_focus_3d.x, hero_ground_y + 1.48, _cam_focus_3d.z)
-		var arm_right := Vector3(cos(deg_to_rad(_cam_yaw_deg)), 0.0, -sin(deg_to_rad(_cam_yaw_deg))) * 0.26
-		var probe_len: float = _cam_dist + 0.35
-		var max_prop_r2: float = (_cam_dist + 2.0) * (_cam_dist + 2.0)
-		var block_props_xz: Array[Vector2] = []
-		for e_bp in m.entities:
-			if e_bp.get("kind") == "PROP" and int(e_bp.get("hp", 1)) > 0:
-				var pk_bp: String = str(e_bp.get("prop_kind", ""))
-				if pk_bp in ["CRUMBLING_PILLAR", "SHRINE", "FORGE_ANVIL", "BOULDER"]:
-					var pw_bp: Vector2 = e_bp["wpos"] if e_bp.has("wpos") else m._grid_to_world(e_bp.get("pos", Vector2i.ZERO))
-					var px_bp: float = pw_bp.x * SCALE_2D_TO_3D
-					var pz_bp: float = pw_bp.y * SCALE_2D_TO_3D
-					var dx_fbp: float = px_bp - _cam_focus_3d.x
-					var dz_fbp: float = pz_bp - _cam_focus_3d.z
-					if dx_fbp * dx_fbp + dz_fbp * dz_fbp <= max_prop_r2:
-						block_props_xz.append(Vector2(px_bp, pz_bp))
-		var block_furnaces_xz: Array[Vector2] = []
-		for fp_arm in _foundry_furnace_positions:
-			var fpx_arm: float = fp_arm.x
-			var fpz_arm: float = fp_arm.z - 0.45
-			var dxf_arm: float = fpx_arm - _cam_focus_3d.x
-			var dzf_arm: float = fpz_arm - _cam_focus_3d.z
-			if dxf_arm * dxf_arm + dzf_arm * dzf_arm <= max_prop_r2 + 4.0:
-				block_furnaces_xz.append(Vector2(fpx_arm, fpz_arm))
-		var target_arm: float = _cam_dist
-		for si_arm in range(1, 25):
-			var d_arm: float = probe_len * (float(si_arm) / 24.0)
-			var sp_c: Vector3 = arm_orig + cam_off_dir * d_arm
-			var hit_w: bool = false
-			for lat_off in [Vector3.ZERO, arm_right, -arm_right]:
-				var sp_chk: Vector3 = sp_c + (lat_off as Vector3)
-				var gp_arm := Vector2i(int(floor(sp_chk.x / TILE_3D)), int(floor(sp_chk.z / TILE_3D)))
-				if gp_arm.x >= 0 and gp_arm.y >= 0 and gp_arm.x < m.map_w and gp_arm.y < m.map_h:
-					if m.walls.has(gp_arm):
-						var wt_arm: float = float(m.elevation.get(gp_arm, 1)) * 1.15 + 4.2
-						if sp_chk.y < wt_arm:
-							hit_w = true
-							break
-					elif m.doors.has(gp_arm) and not bool(m.doors[gp_arm].get("open", false)):
-						var dt_arm: float = float(m.elevation.get(gp_arm, 1)) * 1.15 + 3.2
-						if sp_chk.y < dt_arm:
-							hit_w = true
-							break
-					elif not m.chasms.has(gp_arm):
-						var fl_arm_y: float = Builder.elev_to_y(int(m.elevation.get(gp_arm, 1))) + 0.42
-						if sp_chk.y < fl_arm_y:
-							hit_w = true
-							break
-				if sp_chk.y < hero_ground_y + 2.4 and not block_props_xz.is_empty():
-					for bp_xz in block_props_xz:
-						var dx_bp: float = sp_chk.x - bp_xz.x
-						var dz_bp: float = sp_chk.z - bp_xz.y
-						if dx_bp * dx_bp + dz_bp * dz_bp <= 0.7225:
-							hit_w = true
-							break
-					if hit_w:
-						break
-				if sp_chk.y < hero_ground_y + 4.8 and not block_furnaces_xz.is_empty():
-					for bf_xz in block_furnaces_xz:
-						var dx_bf: float = sp_chk.x - bf_xz.x
-						var dz_bf: float = sp_chk.z - bf_xz.y
-						if dx_bf * dx_bf + dz_bf * dz_bf <= 1.25:
-							hit_w = true
-							break
-					if hit_w:
-						break
-			if hit_w:
-				target_arm = clampf(d_arm - 0.32, lerpf(1.35, 0.0, _cam_fp_blend), _cam_dist)
-				break
-		var arm_spd: float = 30.0 if target_arm < _cam_ots_arm_dist else 7.5
-		_cam_ots_arm_dist = lerpf(_cam_ots_arm_dist, target_arm, minf(1.0, delta * arm_spd))
-		eff_arm_dist = minf(_cam_dist, _cam_ots_arm_dist)
-	else:
-		_cam_ots_arm_dist = _cam_dist
-	var cam_imp: Vector3 = _cam_punch_3d + _cam_nudge_3d + _cam_spring_pos_3d
-	var cam_pos_3d: Vector3
-	if eff_arm_dist < 0.08:
-		cam_pos_3d = _cam_focus_3d + cam_imp * 0.28
-		cam3d.look_at_from_position(cam_pos_3d, cam_pos_3d - cam_off_dir * 8.0, Vector3.UP)
-	else:
-		var cam_off: Vector3 = cam_off_dir * eff_arm_dist
-		cam_pos_3d = _cam_focus_3d + cam_off + cam_imp
-		if _overlook_lean_01 > 0.001 and not _cam_ots_snap_active and not is_mm_edit and not m.player_ent.is_empty():
-			var min_cam_y: float = hero_ground_y + OVERLOOK_MIN_CAM_HEIGHT_ABOVE_PLAYER_M
-			if cam_pos_3d.y < min_cam_y:
-				cam_pos_3d.y = min_cam_y
-		if not is_mm_edit and not m.intro_pan_active and not crane_override and not m.player_ent.is_empty():
-			cam_pos_3d.y = maxf(cam_pos_3d.y, hero_ground_y + lerpf(2.55, 0.55, ots_eff))
-		cam3d.look_at_from_position(cam_pos_3d, _cam_focus_3d + cam_imp * 0.45, Vector3.UP)
-	cam3d.near = lerpf(0.60, lerpf(0.15, 0.10, _cam_fp_blend), ots_eff)
-
-	var goal_fov: float = lerpf(lerpf(CAM_BASE_FOV_DEG, CAM_OTS_FOV_DEG, ots_eff), CAM_FP_FOV_DEG, _cam_fp_blend)
-	_cam_base_fov_deg = lerpf(_cam_base_fov_deg, goal_fov, 1.0 - exp(-(18.0 if rm_on else 8.5) * dt_cam))
-	cam3d.fov = clampf(_cam_base_fov_deg + ACT3_BREATH_FOV_DEG * _get_act3_breath_weight(), 28.0, 78.0)
-
-	var want_cut_en: float = 0.0 if _cam_ots_snap_active else 1.0
-	if absf(want_cut_en - _last_cutaway_enabled) > 0.01:
-		_apply_cutaway_enabled(want_cut_en)
-
-	var want_rz: float = lerpf(6.4, 7.4, ots_eff)
-	if absf(want_rz - _last_cutaway_rz) > 0.02:
-		_last_cutaway_rz = want_rz
-		for sm_rz in _cutaway_shader_mats:
-			if sm_rz != null and is_instance_valid(sm_rz):
-				sm_rz.set_shader_parameter("cutaway_rz", want_rz)
-		for mk_rz in ["wall_cathedral", "wall_cap"]:
-			var mw_rz: ShaderMaterial = _mats.get(mk_rz) as ShaderMaterial
-			if mw_rz != null and is_instance_valid(mw_rz) and not _cutaway_shader_mats.has(mw_rz):
-				mw_rz.set_shader_parameter("cutaway_rz", want_rz)
-
-	_cam_fp_hide_hero = (_cam_ots_snap_active and eff_arm_dist < 0.72 and not is_mm_edit and not m.intro_pan_active)
-	var fp_vis_ots: float = ots_eff if (not is_mm_edit and not m.intro_pan_active and not crane_override) else 0.0
-	_sync_fp_visual_state(fp_vis_ots, _cam_fp_blend if fp_vis_ots > 0.001 else 0.0)
-	if _cam_ots_snap_active and not is_mm_edit and not m.intro_pan_active and not crane_override and _current_chapter() >= 5 and is_instance_valid(level_root):
-		if not is_instance_valid(_fp_ceiling_root):
-			_fp_ceiling_root = Builder.build_foundry_fp_ceiling_canopy(m, _mats)
-			level_root.add_child(_fp_ceiling_root)
-			var m_peri_fp: ShaderMaterial = _mats.get("_fmat_fp_perimeter_wall") as ShaderMaterial
-			if m_peri_fp != null and is_instance_valid(m_peri_fp):
-				var map_sz_fp := Vector2(float(maxi(1, _fov_w)) * TILE_3D, float(maxi(1, _fov_h)) * TILE_3D)
-				var gi_fp: Texture2D = _get_gi_texture()
-				m_peri_fp.set_shader_parameter("fov_tex", _fov_tex)
-				m_peri_fp.set_shader_parameter("map_size_3d", map_sz_fp)
-				m_peri_fp.set_shader_parameter("gi_tex", gi_fp)
-				m_peri_fp.set_shader_parameter("gi_strength", 0.24 if gi_fp != null else 0.0)
-				m_peri_fp.set_shader_parameter("bellows_pulse", _bellows_pulse)
-				m_peri_fp.set_shader_parameter("pan_reveal", 1.0)
-				m_peri_fp.set_shader_parameter("fp_view", fp_vis_ots)
-				m_peri_fp.set_shader_parameter("cutaway_enabled", 0.0)
-				if not _fov_shader_mats.has(m_peri_fp):
-					_fov_shader_mats.append(m_peri_fp)
-			var m_canopy_fp: ShaderMaterial = _mats.get("_fmat_foundry_trim_canopy_dark") as ShaderMaterial
-			if m_canopy_fp != null and is_instance_valid(m_canopy_fp):
-				m_canopy_fp.set_shader_parameter("fp_view", fp_vis_ots)
-		_fp_ceiling_root.visible = true
-	elif is_instance_valid(_fp_ceiling_root):
-		_fp_ceiling_root.visible = false
-	if _cam_ots_mouse_captured and is_instance_valid(_cam_ots_reticle) and _cam_ots_reticle.visible:
-		_update_ots_reticle_tint()
-	_step_fp_weapon_viewmodel(delta)
-
-	# Keep orthogonal real-time shadow frustum centered, dynamically zoomed in OTS/FP (+3.4x texel density!) & texel-snapped!
-	if key_light != null:
-		var ots_z: float = clampf(_last_fp_vis_ots, 0.0, 1.0)
-		var dyn_sh_dist: float = lerpf(25.0, 13.5, ots_z)
-		key_light.directional_shadow_max_distance = dyn_sh_dist
-		key_light.shadow_normal_bias = lerpf(0.28, 0.14, ots_z)
-		var fwd_xz := Vector3.ZERO
-		if is_instance_valid(cam3d):
-			var cf_s: Vector3 = -cam3d.global_basis.z
-			var cf_xz := Vector3(cf_s.x, 0.0, cf_s.z)
-			if cf_xz.length_squared() > 0.001:
-				fwd_xz = cf_xz.normalized()
-		var raw_lp: Vector3 = _cam_focus_3d + fwd_xz * (3.5 * ots_z) + Vector3(12.0, 22.0, 14.0)
-		if key_light.is_inside_tree():
-			var lb: Basis = key_light.global_basis.orthonormalized()
-			var texel_sz: float = (dyn_sh_dist * 2.0) / 1024.0
-			var lx: float = floor(raw_lp.dot(lb.x) / texel_sz) * texel_sz
-			var ly: float = floor(raw_lp.dot(lb.y) / texel_sz) * texel_sz
-			var lz: float = raw_lp.dot(lb.z)
-			key_light.global_position = lb.x * lx + lb.y * ly + lb.z * lz
-		else:
-			key_light.position = raw_lp
+	if camera_rig != null:
+		camera_rig.step_camera(delta)
 
 func _apply_cutaway_enabled(want_cut_en: float) -> void:
-	_last_cutaway_enabled = want_cut_en
-	for sm_ce in _cutaway_shader_mats:
-		if sm_ce != null and is_instance_valid(sm_ce):
-			sm_ce.set_shader_parameter("cutaway_enabled", want_cut_en)
-	for mk_ce in ["wall_cathedral", "wall_cap"]:
-		var mw_ce: ShaderMaterial = _mats.get(mk_ce) as ShaderMaterial
-		if mw_ce != null and is_instance_valid(mw_ce) and not _cutaway_shader_mats.has(mw_ce):
-			mw_ce.set_shader_parameter("cutaway_enabled", want_cut_en)
-	var va_ce_v: Variant = _cat_data.get("vault_arch_mats")
-	if va_ce_v is Array:
-		for vam_ce_v in va_ce_v as Array:
-			if vam_ce_v is ShaderMaterial and is_instance_valid(vam_ce_v):
-				(vam_ce_v as ShaderMaterial).set_shader_parameter("cutaway_enabled", want_cut_en)
+	if camera_rig != null:
+		camera_rig.apply_cutaway_enabled_float(want_cut_en)
 
 func _sync_fp_visual_state(ots_eff: float, fp_blend: float) -> void:
-	var oc: float = clampf(ots_eff, 0.0, 1.0)
-	var fb: float = clampf(fp_blend, 0.0, 1.0)
-	if absf(oc - _last_fp_vis_ots) <= 0.005 and absf(fb - _last_fp_vis_blend) <= 0.005:
-		return
-	_last_fp_vis_ots = oc
-	_last_fp_vis_blend = fb
-	for sm_fp in _world_shader_mats:
-		if sm_fp != null and is_instance_valid(sm_fp):
-			sm_fp.set_shader_parameter("fp_view", oc)
-	for gk_fp in ["godray", "godray_cool", "godray_crimson", "godray_slate", "godray_amethyst"]:
-		var gm_fp: ShaderMaterial = _mats.get(gk_fp) as ShaderMaterial
-		if gm_fp != null and is_instance_valid(gm_fp):
-			gm_fp.set_shader_parameter("fp_view", oc)
-	for fmk_fp in [
-		"iron_deck_plate",
-		"_fmat_foundry_trim_world",
-		"_fmat_foundry_trim_prop",
-		"_fmat_foundry_trim_furnace",
-		"_fmat_foundry_trim_hang",
-		"_fmat_foundry_trim_oil_cask",
-		"_fmat_foundry_trim_canopy_dark",
-		"_fmat_foundry_quad_iron",
-		"_fmat_foundry_rocks_world",
-		"_fmat_foundry_rocks_prop",
-		"_fmat_fp_perimeter_wall",
-	]:
-		var fmm_fp: ShaderMaterial = _mats.get(fmk_fp) as ShaderMaterial
-		if fmm_fp != null and is_instance_valid(fmm_fp):
-			fmm_fp.set_shader_parameter("fp_view", oc)
-	var vp_fp: Viewport = get_viewport() if is_inside_tree() else null
-	if vp_fp != null:
-		vp_fp.mesh_lod_threshold = lerpf(3.5, 0.80, oc)
-	if _fp_env_base_valid and m != null:
-		var we_fp := m.get_node_or_null("WorldEnvironment") as WorldEnvironment
-		if we_fp != null and we_fp.environment != null:
-			var env_fp: Environment = we_fp.environment
-			var is_f_fp: bool = (_current_chapter() >= 5)
-			var k_fp: float = oc if is_f_fp else (oc * 0.45)
-			env_fp.fog_density = lerpf(_fp_env_base_fog_density, _fp_env_base_fog_density * 0.28, k_fp)
-			env_fp.fog_height = lerpf(_fp_env_base_fog_height, -1.8, k_fp)
-			env_fp.fog_height_density = lerpf(_fp_env_base_fog_h_density, 0.03, k_fp)
-			env_fp.fog_sky_affect = lerpf(_fp_env_base_fog_sky_affect, 0.04, k_fp)
-			env_fp.volumetric_fog_density = lerpf(_fp_env_base_vfog_density, 0.0056 if is_f_fp else 0.0045, k_fp)
-			env_fp.volumetric_fog_albedo = _fp_env_base_vfog_albedo.lerp(Color(0.28, 0.17, 0.13) if is_f_fp else Color(0.22, 0.18, 0.17), k_fp)
-			env_fp.ssao_detail = (0.42 * oc) if (atmosphere_preset == "CINEMATIC") else _fp_env_base_ssao_detail
-			env_fp.ssao_radius = lerpf(_fp_env_base_ssao_radius, 0.72, fb)
-		if hero_lantern != null:
-			var kl_fp: float = oc if (_current_chapter() >= 5) else (oc * 0.45)
-			hero_lantern.light_volumetric_fog_energy = lerpf(_fp_env_base_hero_vfog_en, 0.22, kl_fp)
-	_apply_living_env_mood()
+	if camera_rig != null:
+		camera_rig.sync_fp_visual_state_values(ots_eff, fp_blend)
 
 func _reset_fp_camera_state() -> void:
-	_cam_fp_active = false
-	_cam_fp_blend = 0.0
-	_cam_fp_hide_hero = false
-	_fp_bob_phase = 0.0
-	_fp_swing_vis_t = 0.0
-	_fp_parry_vis_t = 0.0
-	_fp_sway_pos = Vector2.ZERO
-	_fp_sway_target = Vector2.ZERO
-	_fp_recoil_t = 0.0
-	_fp_recoil_amt = 0.0
-	_fp_weapon_hero_id = ""
-	_fp_weapon_shader_mat = null
-	_fp_gauntlet_mi = null
-	_fp_charge_mat = null
-	_fp_charge_mat_base_albedo = Color.WHITE
-	_fp_charge_mat_base_em_on = false
-	_fp_charge_mat_base_em_col = Color.BLACK
-	_fp_charge_mat_base_em_e = 0.0
-	if is_instance_valid(_fp_weapon_root):
-		_fp_weapon_root.queue_free()
-	_fp_weapon_root = null
-	_fp_weapon_pivot = null
-	if is_instance_valid(_fp_ceiling_root):
-		_fp_ceiling_root.queue_free()
-	_fp_ceiling_root = null
-	_solid_decor_cache.clear()
-	_solid_decor_dirty = true
-	_apply_cutaway_enabled(1.0)
-	_sync_fp_visual_state(0.0, 0.0)
-	if cam3d != null and is_instance_valid(cam3d):
-		cam3d.near = 0.60
+	if camera_rig != null:
+		camera_rig.reset_fp_camera_state()
 
 func get_solid_decor_colliders() -> Array:
 	if _solid_decor_dirty:
@@ -6533,289 +4714,18 @@ func remove_solid_decor_at_tile(tile: Vector2i) -> void:
 			_solid_decor_dirty = true
 
 func _build_fp_fallback_maul_mesh() -> ArrayMesh:
-	var st := SurfaceTool.new()
-	st.begin(Mesh.PRIMITIVE_TRIANGLES)
-	var bm := BoxMesh.new()
-	bm.size = Vector3(0.055, 1.05, 0.055)
-	st.append_from(bm, 0, Transform3D(Basis.IDENTITY, Vector3(0.0, 0.35, 0.0)))
-	var hm := BoxMesh.new()
-	hm.size = Vector3(0.36, 0.19, 0.18)
-	st.append_from(hm, 0, Transform3D(Basis.IDENTITY, Vector3(0.0, 0.88, 0.0)))
-	var mesh_out: ArrayMesh = st.commit()
-	var fmat := StandardMaterial3D.new()
-	fmat.albedo_color = Color(0.55, 0.54, 0.58)
-	fmat.metallic = 0.72
-	fmat.roughness = 0.42
-	mesh_out.surface_set_material(0, fmat)
-	return mesh_out
+	return camera_rig._build_fp_fallback_maul_mesh() if camera_rig != null else ArrayMesh.new()
 
 func _tex_channel_vec4(ch: int) -> Vector4:
-	match ch:
-		BaseMaterial3D.TEXTURE_CHANNEL_RED:
-			return Vector4(1.0, 0.0, 0.0, 0.0)
-		BaseMaterial3D.TEXTURE_CHANNEL_GREEN:
-			return Vector4(0.0, 1.0, 0.0, 0.0)
-		BaseMaterial3D.TEXTURE_CHANNEL_BLUE:
-			return Vector4(0.0, 0.0, 1.0, 0.0)
-		BaseMaterial3D.TEXTURE_CHANNEL_ALPHA:
-			return Vector4(0.0, 0.0, 0.0, 1.0)
-		_:
-			return Vector4(0.3333, 0.3333, 0.3333, 0.0)
+	return camera_rig._tex_channel_vec4(ch) if camera_rig != null else Vector4(0.3333, 0.3333, 0.3333, 0.0)
 
 func _rebuild_fp_weapon_mesh(hero_id: String) -> void:
-	if not is_instance_valid(_fp_weapon_pivot):
-		return
-	for ch_w in _fp_weapon_pivot.get_children():
-		_fp_weapon_pivot.remove_child(ch_w)
-		ch_w.queue_free()
-	_fp_weapon_shader_mat = null
-	_fp_gauntlet_mi = null
-	_fp_charge_mat = null
-	_fp_charge_mat_base_albedo = Color.WHITE
-	_fp_charge_mat_base_em_on = false
-	_fp_charge_mat_base_em_col = Color.BLACK
-	_fp_charge_mat_base_em_e = 0.0
-	_fp_weapon_hero_id = hero_id
-
-	var glb_path: String = "res://models/weapons/war_hammer.glb"
-	var sc_w: float = 0.44
-	var off_w := Vector3(0.0, -0.08, 0.0)
-	var rot_deg_w := Vector3(-18.0, 28.0, 8.0)
-	var grip_local_y: float = 0.42
-	match hero_id:
-		"night_veil":
-			glb_path = "res://models/weapons/dagger.glb"
-			sc_w = 0.80
-			off_w = Vector3(0.0, 0.02, 0.0)
-			rot_deg_w = Vector3(-22.0, 18.0, 10.0)
-		"cinder_pact":
-			glb_path = "res://models/weapons/alchemist_bellows.glb"
-			sc_w = 0.44
-			off_w = Vector3(0.0, -0.04, 0.0)
-			rot_deg_w = Vector3(-18.0, -14.0, 6.0)
-		"rime_court":
-			glb_path = "res://models/weapons/spire_staff.glb"
-			sc_w = 0.34
-			off_w = Vector3(0.0, -0.10, 0.0)
-			rot_deg_w = Vector3(-16.0, 8.0, 6.0)
-
-	var w_mesh: Mesh = _extract_glb_mesh(glb_path) if ResourceLoader.exists(glb_path) else null
-	if w_mesh == null:
-		w_mesh = _build_fp_fallback_maul_mesh()
-		sc_w = 0.50
-		off_w = Vector3(0.0, -0.06, 0.0)
-		rot_deg_w = Vector3(-18.0, 28.0, 8.0)
-
-	var mi_w := MeshInstance3D.new()
-	mi_w.name = "FPWeaponMesh"
-	mi_w.mesh = w_mesh
-	mi_w.position = off_w
-	mi_w.rotation_degrees = rot_deg_w
-	mi_w.scale = Vector3.ONE * sc_w
-	mi_w.lod_bias = 4.0
-	mi_w.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	mi_w.layers = 2
-	var sc_cnt: int = w_mesh.get_surface_count()
-	if sc_cnt > 0:
-		var tip_si: int = sc_cnt - 1
-		var src_mat: Material = mi_w.get_active_material(tip_si)
-		if hero_id == "crag_forge" and ResourceLoader.exists("res://shaders/diorama_3d_fp_weapon.gdshader") and src_mat is StandardMaterial3D:
-			var sm_src := src_mat as StandardMaterial3D
-			var sh_wpn := load("res://shaders/diorama_3d_fp_weapon.gdshader") as Shader
-			if sh_wpn != null:
-				var w_smat := ShaderMaterial.new()
-				w_smat.shader = sh_wpn
-				w_smat.set_shader_parameter("albedo_color", sm_src.albedo_color)
-				w_smat.set_shader_parameter("roughness_val", sm_src.roughness)
-				w_smat.set_shader_parameter("metallic_val", sm_src.metallic)
-				w_smat.set_shader_parameter("normal_scale", sm_src.normal_scale if sm_src.normal_enabled else 1.0)
-				if sm_src.albedo_texture != null:
-					w_smat.set_shader_parameter("albedo_tex", sm_src.albedo_texture)
-					w_smat.set_shader_parameter("has_albedo_tex", true)
-				if sm_src.normal_texture != null:
-					w_smat.set_shader_parameter("normal_tex", sm_src.normal_texture)
-					w_smat.set_shader_parameter("has_normal_tex", true)
-				if sm_src.roughness_texture != null:
-					w_smat.set_shader_parameter("rough_tex", sm_src.roughness_texture)
-					w_smat.set_shader_parameter("has_rough_tex", true)
-					w_smat.set_shader_parameter("rough_channel", _tex_channel_vec4(sm_src.roughness_texture_channel))
-				if sm_src.metallic_texture != null:
-					w_smat.set_shader_parameter("metal_tex", sm_src.metallic_texture)
-					w_smat.set_shader_parameter("has_metal_tex", true)
-					w_smat.set_shader_parameter("metal_channel", _tex_channel_vec4(sm_src.metallic_texture_channel))
-				w_smat.set_shader_parameter("head_y_min", 0.84)
-				w_smat.set_shader_parameter("head_y_max", 0.96)
-				w_smat.set_shader_parameter("charge_01", 0.0)
-				w_smat.set_shader_parameter("sweet_spot", 0.0)
-				w_smat.set_shader_parameter("heat_pulse", 0.0)
-				mi_w.set_surface_override_material(tip_si, w_smat)
-				_fp_weapon_shader_mat = w_smat
-		if _fp_weapon_shader_mat == null and src_mat is StandardMaterial3D:
-			var dup_m: StandardMaterial3D = (src_mat as StandardMaterial3D).duplicate() as StandardMaterial3D
-			_fp_charge_mat = dup_m
-			_fp_charge_mat_base_albedo = dup_m.albedo_color
-			_fp_charge_mat_base_em_on = dup_m.emission_enabled
-			_fp_charge_mat_base_em_col = dup_m.emission
-			_fp_charge_mat_base_em_e = dup_m.emission_energy_multiplier
-			mi_w.set_surface_override_material(tip_si, dup_m)
-	_fp_weapon_pivot.add_child(mi_w)
-	# Mount sculpted dark-iron/leather armored gauntlet gripping Torvald's hammer shaft (lazy, +0 Iso/OTS MIs!)
-	if hero_id == "crag_forge" and ResourceLoader.exists("res://models/weapons/fp_gauntlet_arm.glb"):
-		var g_mesh: Mesh = _extract_glb_mesh("res://models/weapons/fp_gauntlet_arm.glb")
-		if g_mesh != null:
-			var g_mi := MeshInstance3D.new()
-			g_mi.name = "FPGauntletArmMesh"
-			g_mi.mesh = g_mesh
-			var g_basis: Basis = Basis.from_euler(Vector3(deg_to_rad(rot_deg_w.x), deg_to_rad(rot_deg_w.y), deg_to_rad(rot_deg_w.z)))
-			g_mi.position = off_w + g_basis * Vector3(0.0, grip_local_y * sc_w, 0.0)
-			g_mi.rotation_degrees = rot_deg_w
-			g_mi.scale = Vector3.ONE * 0.92
-			g_mi.lod_bias = 4.0
-			g_mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-			g_mi.layers = 2
-			g_mi.material_override = Builder._make_foundry_trim_mat(_mats, "_fmat_foundry_trim_fp_arm", 0.35, 0.55, 0.25, 0.42, 0.14, 0.24)
-			_fp_weapon_pivot.add_child(g_mi)
-			_fp_gauntlet_mi = g_mi
-	_disable_shadows_recursive(_fp_weapon_root)
-	_set_visual_layers_recursive(_fp_weapon_root, 2)
+	if camera_rig != null:
+		camera_rig._rebuild_fp_weapon_mesh(hero_id)
 
 func _step_fp_weapon_viewmodel(delta: float) -> void:
-	if not _cam_fp_hide_hero or cam3d == null or not is_instance_valid(cam3d):
-		if is_instance_valid(_fp_weapon_root):
-			_fp_weapon_root.visible = false
-		return
-	if not is_instance_valid(_fp_weapon_root):
-		_fp_weapon_root = Node3D.new()
-		_fp_weapon_root.name = "FirstPersonWeaponRoot"
-		cam3d.add_child(_fp_weapon_root)
-		_fp_weapon_pivot = Node3D.new()
-		_fp_weapon_pivot.name = "WeaponPivot"
-		_fp_weapon_pivot.position = Vector3(0.58, -0.50, -0.66)
-		_fp_weapon_root.add_child(_fp_weapon_pivot)
-	_fp_weapon_root.visible = true
-
-	var fp_state: Dictionary = {}
-	if m != null and m.realtime != null and m.realtime.has_method("get_fp_weapon_state"):
-		var st_v: Variant = m.realtime.call("get_fp_weapon_state")
-		if st_v is Dictionary:
-			fp_state = st_v as Dictionary
-	var hero_id: String = str(fp_state.get("hero_id", ""))
-	if hero_id == "" and m != null and not m.player_ent.is_empty():
-		hero_id = str(m.player_ent.get("hero_id", ""))
-	if hero_id == "" and m != null:
-		var hd_fp: Variant = m.get("hero_data")
-		if hd_fp is Dictionary:
-			hero_id = str((hd_fp as Dictionary).get("id", ""))
-	if hero_id == "" and m != null:
-		var sh_fp: Variant = m.get("selected_hero")
-		if sh_fp is Dictionary:
-			hero_id = str((sh_fp as Dictionary).get("id", ""))
-	if hero_id == "":
-		hero_id = "crag_forge"
-	if hero_id != _fp_weapon_hero_id:
-		_rebuild_fp_weapon_mesh(hero_id)
-
-	var swing_t: float = float(fp_state.get("swing_t", 0.0))
-	var swing_dur: float = maxf(0.08, float(fp_state.get("swing_dur", 0.24)))
-	var swing_dir: float = float(fp_state.get("swing_dir", 1.0))
-	var swing_heavy: bool = bool(fp_state.get("swing_heavy", false))
-	var charge_01: float = clampf(float(fp_state.get("charge_01", 0.0)), 0.0, 1.0)
-	var sweet_spot: bool = bool(fp_state.get("sweet_spot", false))
-	var guard_active: bool = bool(fp_state.get("guard_active", false))
-	var parry_flash_t: float = float(fp_state.get("parry_flash_t", 0.0))
-	var move_01: float = clampf(float(fp_state.get("move_01", 0.0)), 0.0, 1.0)
-	_fp_swing_vis_t = swing_t
-	_fp_parry_vis_t = parry_flash_t
-
-	var rm_fp: bool = (m != null and bool(m.get("reduced_motion_enabled")))
-	var sway_x: float = (cos(_fp_bob_phase * 0.5) * 0.018 * move_01) if not rm_fp else 0.0
-	var sway_y: float = (sin(_fp_bob_phase) * 0.016 * move_01) if not rm_fp else 0.0
-	if rm_fp:
-		_fp_sway_target = Vector2.ZERO
-		_fp_sway_pos = Vector2.ZERO
-	else:
-		_fp_sway_target = _fp_sway_target.lerp(Vector2.ZERO, minf(1.0, delta * 9.0))
-		_fp_sway_pos = _fp_sway_pos.lerp(_fp_sway_target, minf(1.0, delta * 14.0))
-	var rec_kick: float = 0.0
-	if _fp_recoil_t > 0.0:
-		_fp_recoil_t = maxf(0.0, _fp_recoil_t - delta)
-		if not rm_fp:
-			rec_kick = sin(clampf(_fp_recoil_t / 0.16, 0.0, 1.0) * PI) * _fp_recoil_amt * 0.09
-		if _fp_recoil_t <= 0.0:
-			_fp_recoil_amt = 0.0
-	var target_pos := Vector3(0.58 + sway_x + _fp_sway_pos.x, -0.50 + sway_y + _fp_sway_pos.y - rec_kick * 0.35, -0.66 + rec_kick)
-	var target_rot := Vector3(_fp_sway_pos.y * 1.4 - rec_kick * 0.9, _fp_sway_pos.x * 1.6, 0.0)
-	var lerp_spd: float = 14.0
-
-	if swing_t > 0.001:
-		var u_sw: float = clampf(1.0 - swing_t / swing_dur, 0.0, 1.0)
-		lerp_spd = 26.0
-		if not swing_heavy:
-			var sweep: float = lerpf(swing_dir * 0.36, -swing_dir * 0.52, sin(minf(1.0, u_sw * 1.15) * PI * 0.5))
-			var arc_fwd: float = -0.18 * sin(u_sw * PI)
-			target_pos = Vector3(0.44 + sweep * 0.56, -0.50 + 0.06 * sin(u_sw * PI), -0.68 + arc_fwd)
-			target_rot = Vector3(-0.32 * sin(u_sw * PI), sweep * 1.25, swing_dir * lerpf(-0.45, 0.85, u_sw))
-		else:
-			var slam_u: float = clampf(u_sw / 0.45, 0.0, 1.0)
-			var slam_w: float = (slam_u * slam_u) if u_sw < 0.45 else maxf(0.0, 1.0 - (u_sw - 0.45) / 0.55)
-			target_pos = Vector3(lerpf(0.58, 0.22, slam_w), lerpf(-0.34, -0.62, slam_w), lerpf(-0.68, -0.88, slam_w))
-			target_rot = Vector3(lerpf(0.21, -0.91, slam_w), lerpf(-0.17, 0.21, slam_w), lerpf(-0.24, 0.17, slam_w))
-	elif charge_01 > 0.01:
-		var jit: float = (sin(_time * 42.0) * 0.004) if (sweet_spot and not rm_fp) else 0.0
-		target_pos = Vector3(0.58, -0.50, -0.66).lerp(Vector3(0.62 + jit, -0.34 + jit, -0.68), charge_01)
-		target_rot = Vector3(0.21 * charge_01, -0.17 * charge_01, -0.24 * charge_01)
-	elif guard_active or parry_flash_t > 0.001:
-		var pf_u: float = clampf(parry_flash_t / 0.28, 0.0, 1.0)
-		lerp_spd = 26.0 if parry_flash_t > 0.001 else 16.0
-		target_pos = Vector3(0.14, -0.38 + 0.05 * pf_u, -0.72 - 0.14 * pf_u)
-		target_rot = Vector3(-0.17 - 0.24 * pf_u, 0.42, 0.66 - 0.20 * pf_u)
-
-	if is_instance_valid(_fp_weapon_pivot):
-		var blend_w: float = minf(1.0, delta * lerp_spd)
-		_fp_weapon_pivot.position = _fp_weapon_pivot.position.lerp(target_pos, blend_w)
-		_fp_weapon_pivot.rotation = _fp_weapon_pivot.rotation.lerp(target_rot, blend_w)
-
-	if _fp_weapon_shader_mat != null and is_instance_valid(_fp_weapon_shader_mat):
-		var chap_wpn: int = _current_chapter()
-		var bounce_c := Color(0.18, 0.22, 0.28)
-		var hot_w: float = 0.0
-		var moon_exp: float = 0.0
-		if chap_wpn >= 5 and is_instance_valid(cam3d):
-			var cp_w: Vector3 = cam3d.global_position
-			var near_hot_d2: float = 9999.0
-			for bf_pw in _foundry_furnace_positions:
-				var hd2: float = cp_w.distance_squared_to(bf_pw)
-				if hd2 < near_hot_d2:
-					near_hot_d2 = hd2
-			hot_w = clampf(1.0 - sqrt(near_hot_d2) / 14.0, 0.0, 1.0)
-			bounce_c = Color(0.18, 0.20, 0.24).lerp(Color(0.42, 0.18, 0.07), maxf(0.32, hot_w))
-			var dome_v: Variant = _mats.get("_fmat_fp_caldera_dome")
-			if dome_v is ShaderMaterial:
-				var oculus_v: Variant = (dome_v as ShaderMaterial).get_shader_parameter("sky_oculus_strength")
-				if oculus_v != null and float(oculus_v) > 0.5:
-					moon_exp = clampf((24.0 - cp_w.z) / 14.0, 0.0, 1.0) * (1.0 - hot_w * 0.55)
-		_fp_weapon_shader_mat.set_shader_parameter("charge_01", charge_01)
-		_fp_weapon_shader_mat.set_shader_parameter("sweet_spot", 1.0 if sweet_spot else 0.0)
-		_fp_weapon_shader_mat.set_shader_parameter("heat_pulse", 0.5 + 0.5 * sin(_time * 18.0))
-		_fp_weapon_shader_mat.set_shader_parameter("env_bounce_col", bounce_c)
-		_fp_weapon_shader_mat.set_shader_parameter("bellows_pulse", _bellows_pulse if chap_wpn >= 5 else 0.0)
-		_fp_weapon_shader_mat.set_shader_parameter("moonlight_expose", moon_exp)
-	elif _fp_charge_mat != null and is_instance_valid(_fp_charge_mat):
-		if sweet_spot:
-			_fp_charge_mat.albedo_color = _fp_charge_mat_base_albedo.lerp(Color(1.0, 0.86, 0.62), 0.14)
-			_fp_charge_mat.emission_enabled = true
-			_fp_charge_mat.emission = Color(0.82, 0.38, 0.06)
-			_fp_charge_mat.emission_energy_multiplier = 0.16 + 0.06 * sin(_time * 18.0)
-		elif charge_01 > 0.02:
-			_fp_charge_mat.albedo_color = _fp_charge_mat_base_albedo.lerp(Color(1.0, 0.88, 0.68), 0.06 * charge_01)
-			_fp_charge_mat.emission_enabled = true
-			_fp_charge_mat.emission = Color(0.75, 0.32, 0.05)
-			_fp_charge_mat.emission_energy_multiplier = minf(0.10, charge_01 * 0.10)
-		else:
-			_fp_charge_mat.albedo_color = _fp_charge_mat_base_albedo
-			_fp_charge_mat.emission_enabled = _fp_charge_mat_base_em_on
-			_fp_charge_mat.emission = _fp_charge_mat_base_em_col
-			_fp_charge_mat.emission_energy_multiplier = _fp_charge_mat_base_em_e
+	if camera_rig != null:
+		camera_rig._step_fp_weapon_viewmodel(delta)
 
 func _sync_entities_3d(_delta: float) -> void:
 	_live_ids_scratch.clear()
@@ -6909,8 +4819,12 @@ func _sync_entities_3d(_delta: float) -> void:
 							lod_t = 1 if dist_m < 14.0 else 2
 						var is_grnd: bool = (air_z_ctx <= 0.04) and ((not over_chasm) or on_plat)
 						rig_c.set_world_motion_context(pos3, e_surf, lod_t, is_grnd)
-				# Keep ALL hidden 2D-mode actor SubViewports disabled while 3D world renders rig_root directly!
-				rig_c.render_target_update_mode = SubViewport.UPDATE_DISABLED
+				# Keep ALL hidden 2D-mode actor SubViewports disabled while 3D world renders rig_root directly,
+				# but keep CharacterRig3D._process() runnable under PROCESS_MODE_PAUSABLE so animations & Foot/Grip IK advance!
+				if active:
+					rig_c.render_target_update_mode = SubViewport.UPDATE_DISABLED
+					if rig_c.process_mode != Node.PROCESS_MODE_PAUSABLE:
+						rig_c.process_mode = Node.PROCESS_MODE_PAUSABLE
 				if is_player_e:
 					_update_hero_env_coupling_3d(rig_c, e, pos3, _delta)
 				else:
@@ -9585,24 +7499,8 @@ func inject_water_impulse_3d(sim_wpos: Vector2, radius_m: float = 1.2, height_pu
 	})
 
 func spawn_water_splash_3d(sim_wpos: Vector2, big: bool = false) -> void:
-	if not active or m == null:
-		return
-	stamp_history_wet(sim_wpos, 1.45 if big else 0.72, 0.85 if big else 0.55)
-	inject_water_impulse_3d(
-		sim_wpos,
-		1.45 if big else 0.34,
-		-0.36 if big else -0.16,
-		0.32 if big else 0.14,
-		0.38 if big else 0.03,
-		Vector2.ZERO
-	)
-	if big and vfx_root != null and _flipbook_shader != null:
-		var sz_3d: float = randf_range(2.45, 2.95)
-		var base_y: float = sample_height_3d(sim_wpos)
-		var pos3 := Vector3(sim_wpos.x * SCALE_2D_TO_3D, base_y + sz_3d * 0.30, sim_wpos.y * SCALE_2D_TO_3D)
-		_spawn_flipbook_at_pos3("SPLASH", pos3, sz_3d, 0.52, Color(0.92, 0.97, 1.0, 0.96), 1.30, randf_range(-0.18, 0.18), 0.24, 0.0, 6)
-		_spawn_flipbook_at_pos3("SPLASH", pos3 + Vector3(randf_range(-0.22, 0.22), -0.08, randf_range(-0.22, 0.22)), sz_3d * 0.72, 0.44, Color(0.86, 0.95, 1.0, 0.86), 1.22, randf_range(-0.4, 0.4), 0.32, 0.04, 6)
-		spawn_water_droplets_3d(Vector3(pos3.x, base_y + 0.18, pos3.z), base_y + 0.08, 16)
+	if combat_vfx != null:
+		combat_vfx.spawn_water_splash_3d(sim_wpos, big)
 
 func _sync_electrified_water_3d() -> void:
 	if m == null or surfaces_root == null:
@@ -10020,367 +7918,13 @@ func _sync_projectiles_3d() -> void:
 # Dynamic 8-Slot OmniLight3D Pool & Ambient Atmospheric Motes
 # ==============================================================================
 
-func _update_lights_3d(delta: float, hero_3d: Vector3) -> void:
-	# 1. Hero Hip Lantern (toggled with [L], tight Diablo IV Rembrandt torch pool + crisp cool rim kicker!)
-	if hero_lantern != null:
-		hero_lantern.visible = true
-		if m.lantern_lit:
-			var flk: float = 1.0 + sin(_time * 8.4) * 0.075 + cos(_time * 13.7) * 0.042
-			hero_lantern.position = hero_3d + Vector3(1.05, 2.55, 1.45)
-			hero_lantern.light_color = Color(1.0, 0.64, 0.26)
-			hero_lantern.light_energy = 3.65 * flk
-			hero_lantern.omni_range = 12.2
-			hero_lantern.omni_attenuation = 1.48
-			hero_lantern.light_volumetric_fog_energy = 1.25
-		else:
-			# Stealth mode: lantern extinguished — tight cool moonlight aura around hero!
-			hero_lantern.position = hero_3d + Vector3(0.95, 2.45, 1.30)
-			hero_lantern.light_color = Color(0.56, 0.74, 1.0)
-			hero_lantern.light_energy = 1.35
-			hero_lantern.omni_range = 8.5
-			hero_lantern.omni_attenuation = 1.40
-			hero_lantern.light_volumetric_fog_energy = 0.0
-	if hero_rim_light != null:
-		hero_rim_light.visible = true
-		hero_rim_light.position = hero_3d + Vector3(-1.15, 2.55, -1.35)
-		var is_foundry_rim: bool = _current_chapter() >= 5
-		# Cool steel-silver silhouette kicker with a subtle warm ember-gold lift on high ground (elev >= 3) while strictly preserving B > R + 0.15 (30r-4)!
-		var hero_ev_rim: int = int(m.elevation.get(m.player_ent.get("pos", Vector2i(-1, -1)), 1)) if (m != null and not m.player_ent.is_empty()) else 1
-		var tgt_hi_rim: float = 1.0 if hero_ev_rim >= 3 else 0.0
-		_hero_high_rim_blend = tgt_hi_rim if delta <= 0.0 else lerpf(_hero_high_rim_blend, tgt_hi_rim, minf(1.0, delta * 5.0))
-		var rim_c_lit: Color = Color(0.68, 0.84, 1.0) if is_foundry_rim else Color(0.60, 0.82, 1.0)
-		var rim_c_base: Color = rim_c_lit if m.lantern_lit else Color(0.46, 0.70, 1.0)
-		hero_rim_light.light_color = rim_c_base.lerp(Color(0.98, 0.84, 0.64), 0.18 * _hero_high_rim_blend)
-		hero_rim_light.light_energy = 3.20 if m.lantern_lit else 1.75
-		hero_rim_light.omni_range = 4.5
-		hero_rim_light.omni_attenuation = 1.65
-
-	# Decay transient spell / explosion flash lights
-	for fi in range(_flash_lights.size() - 1, -1, -1):
-		var fd: Dictionary = _flash_lights[fi]
-		fd["ttl"] = float(fd["ttl"]) - delta
-		if float(fd["ttl"]) <= 0.0:
-			_flash_lights.remove_at(fi)
-
-	# 2. Re-assign 8 pooled OmniLight3Ds to nearest active fires, braziers, sconces & spell flashes (~15 Hz sort)
-	#    with smooth 0.18s position/color/energy interpolation so room transitions have ZERO light pop-in!
-	_light_sort_accum += delta
-	var resort_now: bool = (_light_sort_accum >= 0.065) or (not _flash_lights.is_empty())
-	if not resort_now:
-		_step_omni_pool_lerp(delta)
-		return
-	_light_sort_accum = 0.0
-
-	var cands: Array = []
-	# Priority 1: Live spell/explosion flashes (intense violent transient illumination!)
-	for fd in _flash_lights:
-		var ratio: float = clampf(float(fd["ttl"]) / maxf(0.05, float(fd["max_ttl"])), 0.0, 1.0)
-		var curve: float = pow(ratio, 1.55)
-		cands.append({
-			"pos": fd["pos"],
-			"col": fd["col"],
-			"energy": float(fd["energy"]) * 1.25 * curve,
-			"range": float(fd.get("range", 16.0)),
-			"vf_e": 3.4,
-			"score": -20.0, # Highest priority!
-		})
-
-	# Priority 2A: Clustered Active Burning Inferno Patches (merged patch centroids with dancing warm firelight!)
-	var seen_fl: Dictionary = {}
-	var fire_patches: int = 0
-	for fp in _fire_cluster_nodes.keys():
-		if fire_patches >= 3:
-			break
-		var gp_f: Vector2i = fp
-		if seen_fl.has(gp_f) or not (m.intro_pan_active or m.visible_tiles.has(gp_f)):
-			continue
-		var fn: Node3D = _fire_cluster_nodes[fp]
-		if not is_instance_valid(fn):
-			continue
-		var q_fl: Array[Vector2i] = [gp_f]
-		seen_fl[gp_f] = true
-		var sum_p := Vector3.ZERO
-		var cnt_fl: int = 0
-		var head_fl: int = 0
-		while head_fl < q_fl.size() and cnt_fl < 18:
-			var cur_fl: Vector2i = q_fl[head_fl]
-			head_fl += 1
-			var fn_c: Node3D = _fire_cluster_nodes.get(cur_fl) as Node3D
-			if is_instance_valid(fn_c):
-				sum_p += fn_c.position
-				cnt_fl += 1
-			for d_fl in [Vector2i(1, 0), Vector2i(-1, 0), Vector2i(0, 1), Vector2i(0, -1)]:
-				var nf: Vector2i = cur_fl + d_fl
-				if _fire_cluster_nodes.has(nf) and not seen_fl.has(nf):
-					seen_fl[nf] = true
-					q_fl.append(nf)
-		if cnt_fl > 0:
-			var jitter_p := Vector3(sin(_time * 13.5 + float(fire_patches) * 3.1) * 0.14, 1.15 + cos(_time * 17.2 + float(fire_patches)) * 0.08, cos(_time * 11.8 - float(fire_patches) * 2.3) * 0.14)
-			var p3: Vector3 = (sum_p / float(cnt_fl)) + jitter_p
-			var f_eng: float = clampf(6.6 + sqrt(float(cnt_fl)) * 1.65, 6.6, 11.2)
-			var f_rng: float = clampf(11.5 + sqrt(float(cnt_fl)) * 1.65, 11.5, 17.0)
-			cands.append({"pos": p3, "col": Color(1.0, 0.44, 0.10), "energy": f_eng, "range": f_rng, "vf_e": 2.9, "score": p3.distance_squared_to(_cam_focus_3d) - 4.0})
-			fire_patches += 1
-
-	# Priority 2B: Lit Braziers & Powered Arc Pylons
-	for e in m.entities:
-		if int(e.get("hp", 0)) <= 0 or e.get("kind") != "PROP":
-			continue
-		var pk: String = str(e.get("prop_kind", ""))
-		if pk == "BRAZIER" and bool(e.get("lit", true)) and not bool(e.get("tipped", false)):
-			var bp: Vector2i = e["pos"]
-			if m.intro_pan_active or m.visible_tiles.has(bp):
-				var p3 := Builder.grid_to_3d_center(bp, int(m.elevation.get(bp, 1))) + Vector3(0.0, 1.45, 0.0)
-				cands.append({"pos": p3, "col": Color(1.0, 0.50, 0.14), "energy": 7.4, "range": 13.5, "vf_e": 2.3, "score": p3.distance_squared_to(_cam_focus_3d)})
-		elif pk == "ARC_PYLON" and bool(e.get("powered", false)):
-			var pp: Vector2i = e["pos"]
-			if m.intro_pan_active or m.visible_tiles.has(pp):
-				var p3 := Builder.grid_to_3d_center(pp, int(m.elevation.get(pp, 1))) + Vector3(0.0, 1.65, 0.0)
-				cands.append({"pos": p3, "col": Color(0.32, 0.88, 1.0), "energy": 4.8, "range": 12.0, "vf_e": 1.8, "score": p3.distance_squared_to(_cam_focus_3d)})
-
-	# Priority 2C: Hero Foundry Blast Furnaces, Unquenched Casting Beds & Molten Cascades (0 extra OmniLights — beats sconces & door lanterns!)
-	var furnace_l_pts: Array[Vector3] = _foundry_furnace_positions
-	if furnace_l_pts.is_empty():
-		var fb_bf: Array[Vector3] = []
-		for bf_l in _level_data.get("blast_furnaces", []):
-			var bfr_l: Variant = bf_l.get("root")
-			if is_instance_valid(bfr_l):
-				fb_bf.append((bfr_l as Node3D).position + Vector3(0.0, 1.45, 0.75))
-		furnace_l_pts = fb_bf
-	var bf_pulse_mult: float = lerpf(0.50, 1.35, _bellows_pulse)
-	for fp_bf in furnace_l_pts:
-		var bf_gp := Vector2i(int(floor(fp_bf.x / TILE_3D)), int(floor(fp_bf.z / TILE_3D)))
-		var bf_vis: bool = (
-			m.intro_pan_active
-			or m.visible_tiles.has(bf_gp)
-			or m.visible_tiles.has(bf_gp + Vector2i(0, 1))
-			or m.visible_tiles.has(bf_gp + Vector2i(0, 2))
-		)
-		if not bf_vis:
-			continue
-		var dsq_bf: float = fp_bf.distance_squared_to(_cam_focus_3d)
-		if dsq_bf <= 360.0:
-			cands.append({
-				"pos": fp_bf,
-				"col": Color(1.0, 0.44, 0.12),
-				"energy": 5.8 * bf_pulse_mult,
-				"range": 10.5,
-				"vf_e": 1.10 * bf_pulse_mult * lerpf(1.0, 0.45, _cam_fp_blend),
-				"score": dsq_bf + 1.5,
-			})
-
-	for cb_l in _level_data.get("casting_beds", []):
-		var cool_l: float = float(cb_l.get("cool_t", 0.0))
-		var heat_l: float = clampf(1.0 - cool_l, 0.0, 1.0)
-		if heat_l <= 0.05:
-			continue
-		var cb_gp: Vector2i = cb_l.get("pos", Vector2i(-1, -1))
-		if not (m.intro_pan_active or m.visible_tiles.has(cb_gp)):
-			continue
-		var cb_p3 := Builder.grid_to_3d_center(cb_gp, int(m.elevation.get(cb_gp, 1))) + Vector3(0.0, 0.95, 0.0)
-		var dsq_cb: float = cb_p3.distance_squared_to(_cam_focus_3d)
-		if dsq_cb <= 324.0:
-			cands.append({
-				"pos": cb_p3,
-				"col": Color(1.0, 0.42, 0.10),
-				"energy": 5.2 * heat_l,
-				"range": 8.5 * lerpf(0.45, 1.0, heat_l),
-				"vf_e": 1.9 * heat_l,
-				"score": dsq_cb + 2.5,
-			})
-
-	for mc_p3 in _foundry_cascade_positions:
-		var mc_gp := Vector2i(int(floor(mc_p3.x / TILE_3D)), int(floor(mc_p3.z / TILE_3D)))
-		var mc_vis: bool = (
-			m.intro_pan_active
-			or m.visible_tiles.has(mc_gp)
-			or m.visible_tiles.has(mc_gp + Vector2i(0, 1))
-			or m.visible_tiles.has(mc_gp + Vector2i(0, -1))
-		)
-		if not mc_vis:
-			continue
-		# Snap cascade pooled light onto the paired Foundry Wheel strike zone so chasm machinery gleams with molten firelight (0 extra OmniLights!)
-		var light_mc_p3: Vector3 = mc_p3
-		var mc_eng: float = 5.6 * 0.95
-		var mc_rng: float = 9.0
-		var best_wd2: float = 56.25
-		for fw_l in _level_data.get("foundry_wheels", []):
-			var wr_l: Variant = fw_l.get("root")
-			if is_instance_valid(wr_l):
-				var wp_l: Vector3 = (wr_l as Node3D).position
-				var dx_wl: float = wp_l.x - mc_p3.x
-				var dz_wl: float = wp_l.z - mc_p3.z
-				var d2_wl: float = dx_wl * dx_wl + dz_wl * dz_wl
-				if d2_wl < best_wd2:
-					best_wd2 = d2_wl
-					light_mc_p3 = Vector3(wp_l.x, wp_l.y + 2.15, wp_l.z + 0.35)
-					mc_eng = 6.8
-					mc_rng = 10.5
-		var dsq_mc: float = light_mc_p3.distance_squared_to(_cam_focus_3d)
-		if dsq_mc <= 360.0:
-			cands.append({
-				"pos": light_mc_p3,
-				"col": Color(1.0, 0.48, 0.14),
-				"energy": mc_eng,
-				"range": mc_rng,
-				"vf_e": 2.35,
-				"score": dsq_mc + 3.0,
-			})
-	_sync_cascade_mist_warm_glow()
-
-	# Priority 3: Wall Torch Sconces (check ALL 4 cardinal floor neighbors so E/W/N/S wall torches ALL cast live light!)
-	for sc in _level_data.get("sconce_nodes", []):
-		if not bool(sc.get("is_lit", true)):
-			continue
-		var sp: Vector2i = sc["pos"]
-		var sc_vis: bool = (
-			m.intro_pan_active
-			or m.visible_tiles.has(sp)
-			or m.visible_tiles.has(sp + Vector2i(0, 1))
-			or m.visible_tiles.has(sp + Vector2i(0, -1))
-			or m.visible_tiles.has(sp + Vector2i(1, 0))
-			or m.visible_tiles.has(sp + Vector2i(-1, 0))
-		)
-		if not sc_vis:
-			continue
-		var p3: Vector3 = sc["world_3d"]
-		cands.append({"pos": p3, "col": Color(1.0, 0.54, 0.16), "energy": 6.0, "range": 12.5, "vf_e": 1.8, "score": p3.distance_squared_to(_cam_focus_3d) + 6.0})
-
-	# Priority 4b: Visible Doorway Keystone Lanterns (warm candlelight pool illuminating every nearby doorway carpet!)
-	var d_nodes_l: Dictionary = _level_data.get("door_nodes", {})
-	for dp_l in d_nodes_l.keys():
-		var dd_l: Dictionary = d_nodes_l[dp_l]
-		var dl_vis: bool = (
-			m.intro_pan_active
-			or m.visible_tiles.has(dp_l)
-			or m.visible_tiles.has(dp_l + Vector2i(0, 1))
-			or m.visible_tiles.has(dp_l + Vector2i(0, -1))
-			or m.visible_tiles.has(dp_l + Vector2i(1, 0))
-			or m.visible_tiles.has(dp_l + Vector2i(-1, 0))
-		)
-		if not dl_vis:
-			continue
-		var lp3: Vector3 = dd_l.get("lantern_world_3d", Vector3.ZERO)
-		if lp3 == Vector3.ZERO:
-			continue
-		var dsq_l: float = lp3.distance_squared_to(_cam_focus_3d)
-		if dsq_l <= 256.0:
-			cands.append({"pos": lp3, "col": Color(1.0, 0.72, 0.30), "energy": 3.4, "range": 9.0, "vf_e": 1.15, "score": dsq_l + 9.0})
-
-	cands.sort_custom(func(a: Dictionary, b: Dictionary) -> bool: return float(a["score"]) < float(b["score"]))
-	var top_n: int = mini(OMNI_POOL_SIZE, cands.size())
-	var assigned_slot: Array[int] = []
-	assigned_slot.resize(top_n)
-	for ci_init in range(top_n):
-		assigned_slot[ci_init] = -1
-	var slot_used: Array[bool] = []
-	slot_used.resize(OMNI_POOL_SIZE)
-	for si_u in range(OMNI_POOL_SIZE):
-		slot_used[si_u] = false
-
-	# Hysteresis slot matching: keep each continuing torch/furnace in its existing slot so interpolation never crosses rooms!
-	for ci_m in range(top_n):
-		var cp_m: Vector3 = cands[ci_m]["pos"]
-		var best_si: int = -1
-		var best_d2: float = 9.0 # <= 3.0m match window
-		for si_m in range(OMNI_POOL_SIZE):
-			if slot_used[si_m] or si_m >= _omni_pool_state.size():
-				continue
-			var st_m: Dictionary = _omni_pool_state[si_m]
-			if not bool(st_m["inited"]) or not bool(st_m["active"]):
-				continue
-			var d2_m: float = (st_m["tgt_pos"] as Vector3).distance_squared_to(cp_m)
-			if d2_m < best_d2:
-				best_d2 = d2_m
-				best_si = si_m
-		if best_si >= 0:
-			assigned_slot[ci_m] = best_si
-			slot_used[best_si] = true
-
-	for ci_f in range(top_n):
-		if assigned_slot[ci_f] >= 0:
-			continue
-		for si_f in range(OMNI_POOL_SIZE):
-			if not slot_used[si_f]:
-				assigned_slot[ci_f] = si_f
-				slot_used[si_f] = true
-				break
-
-	var slot_cand: Array = []
-	slot_cand.resize(OMNI_POOL_SIZE)
-	for si_c in range(OMNI_POOL_SIZE):
-		slot_cand[si_c] = null
-	for ci_a in range(top_n):
-		var sl_i: int = assigned_slot[ci_a]
-		if sl_i >= 0 and sl_i < OMNI_POOL_SIZE:
-			slot_cand[sl_i] = cands[ci_a]
-
-	for i in range(OMNI_POOL_SIZE):
-		if i >= _omni_pool_state.size():
-			continue
-		var st_i: Dictionary = _omni_pool_state[i]
-		var ol: OmniLight3D = _omni_pool[i]
-		var c_raw: Variant = slot_cand[i]
-		if c_raw != null:
-			var c: Dictionary = c_raw as Dictionary
-			var was_active: bool = bool(st_i["active"]) and bool(st_i["inited"])
-			var tgt_p: Vector3 = c["pos"]
-			var tgt_c: Color = c["col"]
-			var tgt_e: float = float(c["energy"])
-			var tgt_r: float = float(c["range"])
-			var tgt_vf: float = float(c.get("vf_e", 1.6))
-			var is_flash: bool = float(c.get("score", 0.0)) < -10.0
-			if not was_active or is_flash or (st_i["cur_pos"] as Vector3).distance_squared_to(tgt_p) > 49.0:
-				# Fresh slot or violent spell flash: snap position immediately & smoothly ramp energy from 0 (or full for flash)!
-				st_i["cur_pos"] = tgt_p
-				st_i["cur_col"] = tgt_c
-				st_i["cur_rng"] = tgt_r
-				st_i["cur_vf"] = tgt_vf
-				st_i["cur_e"] = tgt_e if (is_flash or delta <= 0.0) else minf(float(st_i["cur_e"]), tgt_e * 0.25)
-				st_i["inited"] = true
-			st_i["active"] = true
-			st_i["tgt_pos"] = tgt_p
-			st_i["tgt_col"] = tgt_c
-			st_i["tgt_e"] = tgt_e
-			st_i["tgt_rng"] = tgt_r
-			st_i["tgt_vf"] = tgt_vf
-			ol.set_meta("base_e", tgt_e)
-		else:
-			st_i["active"] = false
-			st_i["tgt_e"] = 0.0
-			st_i["tgt_vf"] = 0.0
-	_step_omni_pool_lerp(delta)
+func _update_lights_3d(delta: float, hero_3d: Vector3 = Vector3(1e9, 0.0, 0.0)) -> void:
+	if lighting_rig != null:
+		lighting_rig.update_lights_3d(delta, hero_3d)
 
 func _step_omni_pool_lerp(delta: float) -> void:
-	# Smooth 0.18s light interpolation across the 8-slot OmniLight3D pool (zero extra lights, zero pop-in!)
-	var k_lerp: float = 1.0 if delta <= 0.0 else clampf(delta / 0.18, 0.0, 1.0)
-	for i in range(mini(_omni_pool.size(), _omni_pool_state.size())):
-		var ol: OmniLight3D = _omni_pool[i]
-		var st_i: Dictionary = _omni_pool_state[i]
-		if not bool(st_i["inited"]):
-			ol.visible = false
-			continue
-		var cur_p: Vector3 = (st_i["cur_pos"] as Vector3).lerp(st_i["tgt_pos"] as Vector3, k_lerp)
-		var cur_c: Color = (st_i["cur_col"] as Color).lerp(st_i["tgt_col"] as Color, k_lerp)
-		var cur_e: float = lerpf(float(st_i["cur_e"]), float(st_i["tgt_e"]), k_lerp)
-		var cur_r: float = lerpf(float(st_i["cur_rng"]), float(st_i["tgt_rng"]), k_lerp)
-		var cur_vf: float = lerpf(float(st_i["cur_vf"]), float(st_i["tgt_vf"]), k_lerp)
-		st_i["cur_pos"] = cur_p
-		st_i["cur_col"] = cur_c
-		st_i["cur_e"] = cur_e
-		st_i["cur_rng"] = cur_r
-		st_i["cur_vf"] = cur_vf
-		if not bool(st_i["active"]) and cur_e <= 0.05:
-			st_i["cur_e"] = 0.0
-			ol.visible = false
-			ol.light_energy = 0.0
-		else:
-			ol.visible = true
-			ol.position = cur_p
-			ol.light_color = cur_c
-			ol.omni_range = cur_r
-			ol.light_volumetric_fog_energy = cur_vf
-			ol.light_energy = cur_e * (0.91 + 0.11 * sin(_time * 7.8 + float(i) * 2.1))
+	if lighting_rig != null:
+		lighting_rig.step_omni_pool_lerp(delta)
 
 func _update_motes_3d(delta: float) -> void:
 	if _mote_mmi == null or _mote_mmi.multimesh == null:
@@ -10518,184 +8062,12 @@ func _update_motes_3d(delta: float) -> void:
 # ==============================================================================
 
 func _update_reticles_3d(delta: float) -> void:
-	var hide_ret_xf := Transform3D(Basis(Vector3.ZERO, Vector3.ZERO, Vector3.ZERO), Vector3(0.0, -999.0, 0.0))
-	if m == null or m.realtime == null or m.intro_pan_active or (m.modal_overlay != null and m.modal_overlay.visible) or (m.is_map_maker_mode and m.map_maker != null and m.map_maker.is_editing):
-		if _aim_ring_3d != null: _aim_ring_3d.visible = false
-		if _aim_dot_3d != null: _aim_dot_3d.visible = false
-		if _kick_beam_3d != null: _kick_beam_3d.visible = false
-		if _kick_bounce_beam_3d != null: _kick_bounce_beam_3d.visible = false
-		_kick_tip_visible = false
-		if is_instance_valid(_aux_reticles_mmi) and _aux_reticles_mmi.multimesh != null:
-			_aux_reticles_mmi.visible = false
-			var mm_clr: MultiMesh = _aux_reticles_mmi.multimesh
-			for ci_clr in range(5):
-				mm_clr.set_instance_transform(ci_clr, hide_ret_xf)
-		return
-
-	var rt = m.realtime
-	var aw: Vector2 = rt.aim_world
-	var plat_hit: Dictionary = _sample_rideable_platform_3d(aw)
-	var is_moving_plat: bool = bool(plat_hit.get("hit", false)) and bool(plat_hit.get("is_moving", false))
-	var is_static_bridge: bool = bool(plat_hit.get("hit", false)) and not is_moving_plat
-	var aim_gx: int = clampi(int(floor(aw.x / TILE_SIZE)), 0, maxi(0, m.map_w - 1))
-	var aim_gy: int = clampi(int(floor(aw.y / TILE_SIZE)), 0, maxi(0, m.map_h - 1))
-	var aim_gp := Vector2i(aim_gx, aim_gy)
-	var aim_dyn_chasm: bool = (m.obstacles_sys != null and m.obstacles_sys.is_tile_dynamic_chasm(aim_gp))
-	var is_over_pit: bool = (not is_moving_plat) and (not is_static_bridge) and (m.chasms.has(aim_gp) or aim_dyn_chasm)
-	var ay: float = sample_height_3d(aw) + 0.04
-	var ret_alpha: float = 0.76
-	if is_moving_plat:
-		ay = float(plat_hit["y"]) + 0.06
-		ret_alpha = 0.90
-	elif is_static_bridge:
-		ay = float(plat_hit["y"]) + 0.04
-		ret_alpha = 0.76
-	elif is_over_pit:
-		ay = _get_hero_live_y_3d() + 0.06
-		ret_alpha = 0.88
-	var aim_3d := Vector3(aw.x * SCALE_2D_TO_3D, ay, aw.y * SCALE_2D_TO_3D)
-	if _aim_ring_3d != null:
-		_aim_ring_3d.visible = true
-		_aim_ring_3d.position = aim_3d
-		if _reticle_mat != null:
-			var hover_hostile: bool = false
-			for e_h in m.entities:
-				if int(e_h.get("hp", 0)) > 0 and e_h.get("kind") == "MONSTER" and m.is_entity_in_fov(e_h):
-					var ew: Vector2 = e_h.get("wpos", m._grid_to_world(e_h["pos"]))
-					if ew.distance_squared_to(aw) < 1296.0:
-						hover_hostile = true
-						break
-			_aim_ring_3d.scale = Vector3.ONE
-			_reticle_mat.set_shader_parameter("reticle_alpha", ret_alpha)
-			if rt.focus_active:
-				_reticle_mat.set_shader_parameter("reticle_color", Vector3(0.36, 0.88, 1.0))
-				_reticle_mat.set_shader_parameter("spin_speed", 2.2)
-			elif hover_hostile:
-				_reticle_mat.set_shader_parameter("reticle_color", Vector3(1.0, 0.34, 0.22))
-				_reticle_mat.set_shader_parameter("spin_speed", 1.5)
-			elif is_moving_plat:
-				# Crisp luminous emerald-teal "LAND HERE!" cue on moving platform decks!
-				_reticle_mat.set_shader_parameter("reticle_color", Vector3(0.30, 0.98, 0.72))
-				_reticle_mat.set_shader_parameter("spin_speed", 1.65)
-			else:
-				_reticle_mat.set_shader_parameter("reticle_color", Vector3(0.96, 0.74, 0.34))
-				_reticle_mat.set_shader_parameter("spin_speed", 0.65)
-	if _aim_dot_3d != null:
-		_aim_dot_3d.visible = false
-
-	# Animated Multi-Leg Force-Chevron Kick Preview Ribbon (Leg 1 + Bank-Shot/Prism Leg 2 + Chain Impact Rings!)
-	var k_vis: bool = is_instance_valid(rt.kick_preview_line) and rt.kick_preview_line.visible and rt.kick_preview_line.points.size() >= 2
-	var pv_info: Dictionary = rt.last_kick_preview if not rt.last_kick_preview.is_empty() else {}
-	var raw_pts_3d: Array = pv_info.get("points", [])
-	if raw_pts_3d.size() < 2 and k_vis:
-		raw_pts_3d = [rt.kick_preview_line.points[0], rt.kick_preview_line.points[1]]
-	var aux_mm: MultiMesh = _aux_reticles_mmi.multimesh if (is_instance_valid(_aux_reticles_mmi) and _aux_reticles_mmi.multimesh != null) else null
-	var any_aux_vis: bool = false
-	var flat_rot := Basis(Vector3.RIGHT, -PI * 0.5)
-	if k_vis and raw_pts_3d.size() >= 2 and _kick_beam_3d != null and aux_mm != null:
-		var p0_2d: Vector2 = raw_pts_3d[0]
-		var p1_2d: Vector2 = raw_pts_3d[1]
-		var kcol: Color = pv_info.get("col", rt.kick_preview_line.default_color)
-		_kick_col = kcol
-		var ky: float = _get_hero_live_y_3d() + 0.11
-		var a3 := Vector3(p0_2d.x * SCALE_2D_TO_3D, ky, p0_2d.y * SCALE_2D_TO_3D)
-		var b3 := Vector3(p1_2d.x * SCALE_2D_TO_3D, ky, p1_2d.y * SCALE_2D_TO_3D)
-		var seg: Vector3 = b3 - a3
-		var seg_len: float = maxf(0.25, seg.length())
-		if _kick_mat != null:
-			_kick_mat.albedo_color = Color(kcol.r, kcol.g, kcol.b, 0.86)
-		if _kick_ribbon_mat != null:
-			_kick_ribbon_mat.set_shader_parameter("ribbon_color", Vector3(kcol.r, kcol.g, kcol.b))
-			_kick_ribbon_mat.set_shader_parameter("ribbon_len", seg_len)
-		if _kick_tip_mat != null:
-			_kick_tip_mat.set_shader_parameter("reticle_color", Vector3(kcol.r, kcol.g, kcol.b))
-		var k_pow: float = clampf(float(pv_info.get("power_frac", 0.35)), 0.0, 1.0)
-		_kick_beam_3d.visible = true
-		_kick_beam_3d.position = (a3 + b3) * 0.5
-		_kick_beam_3d.scale = Vector3(lerpf(0.92, 1.42, k_pow), seg_len, 1.0)
-		_kick_beam_3d.rotation = Vector3(-PI * 0.5, atan2(-seg.x, -seg.z), 0.0)
-
-		var tip_2d: Vector2 = raw_pts_3d[raw_pts_3d.size() - 1]
-		if raw_pts_3d.size() >= 3 and _kick_bounce_beam_3d != null:
-			var p2_2d: Vector2 = raw_pts_3d[2]
-			var c3 := Vector3(p2_2d.x * SCALE_2D_TO_3D, ky, p2_2d.y * SCALE_2D_TO_3D)
-			var seg2: Vector3 = c3 - b3
-			var seg2_len: float = seg2.length()
-			if seg2_len > 0.20:
-				var bcol := Color(0.26, 0.88, 1.0)
-				if _kick_bounce_ribbon_mat != null:
-					_kick_bounce_ribbon_mat.set_shader_parameter("ribbon_color", Vector3(bcol.r, bcol.g, bcol.b))
-					_kick_bounce_ribbon_mat.set_shader_parameter("ribbon_len", seg2_len)
-				_kick_bounce_beam_3d.visible = true
-				_kick_bounce_beam_3d.position = (b3 + c3) * 0.5
-				_kick_bounce_beam_3d.scale = Vector3(1.0, seg2_len, 1.0)
-				_kick_bounce_beam_3d.rotation = Vector3(-PI * 0.5, atan2(-seg2.x, -seg2.z), 0.0)
-			else:
-				_kick_bounce_beam_3d.visible = false
-		elif _kick_bounce_beam_3d != null:
-			_kick_bounce_beam_3d.visible = false
-
-		var tip_plat: Dictionary = _sample_rideable_platform_3d(tip_2d)
-		var tip_gx: int = clampi(int(floor(tip_2d.x / TILE_SIZE)), 0, maxi(0, m.map_w - 1))
-		var tip_gy: int = clampi(int(floor(tip_2d.y / TILE_SIZE)), 0, maxi(0, m.map_h - 1))
-		var tip_gp := Vector2i(tip_gx, tip_gy)
-		var tip_y: float = sample_height_3d(tip_2d) + 0.06
-		if bool(tip_plat.get("hit", false)):
-			tip_y = float(tip_plat["y"]) + 0.06
-		elif m.chasms.has(tip_gp) or (m.obstacles_sys != null and m.obstacles_sys.is_tile_dynamic_chasm(tip_gp)):
-			tip_y = ky - 0.05
-		_kick_tip_visible = true
-		_kick_tip_pos = Vector3(tip_2d.x * SCALE_2D_TO_3D, tip_y, tip_2d.y * SCALE_2D_TO_3D)
-		aux_mm.set_instance_transform(3, Transform3D(flat_rot.scaled_local(Vector3(1.42, 1.42, 1.0)), _kick_tip_pos))
-		aux_mm.set_instance_color(3, Color(kcol.r, kcol.g, kcol.b, 0.88))
-		aux_mm.set_instance_custom_data(3, Color(2.4, 0.10, 0.0, 0.0))
-		any_aux_vis = true
-
-		# Glowing Chain Target Highlight Rings along downstream hits! (slots 0..2)
-		var ch_hits: Array = pv_info.get("chain_hits", [])
-		for ci_h in range(3):
-			if ci_h < ch_hits.size():
-				var ch_d: Dictionary = ch_hits[ci_h]
-				var cw_h: Vector2 = ch_d["wpos"]
-				var cc_h: Color = ch_d.get("col", Color("#fde047"))
-				var cpos_h := Vector3(cw_h.x * SCALE_2D_TO_3D, sample_height_3d(cw_h) + 0.08, cw_h.y * SCALE_2D_TO_3D)
-				aux_mm.set_instance_transform(ci_h, Transform3D(flat_rot.scaled_local(Vector3(1.56, 1.56, 1.0)), cpos_h))
-				aux_mm.set_instance_color(ci_h, Color(cc_h.r, cc_h.g, cc_h.b, 0.90))
-				aux_mm.set_instance_custom_data(ci_h, Color(3.0, 0.10, 0.0, 0.0))
-			else:
-				aux_mm.set_instance_transform(ci_h, hide_ret_xf)
-	else:
-		if _kick_beam_3d != null: _kick_beam_3d.visible = false
-		if _kick_bounce_beam_3d != null: _kick_bounce_beam_3d.visible = false
-		_kick_tip_visible = false
-		if aux_mm != null:
-			for ci_h2 in range(4):
-				aux_mm.set_instance_transform(ci_h2, hide_ret_xf)
-
-	# Armed / Active-Preview RMB Spell Engraved Arcane Target Ring in True 3D! (slot 4)
-	if aux_mm != null:
-		var pv_rmb: bool = (not rt.rmb_ability.is_empty()) and (rt.rmb_preview_timer > 0.0 or rt.focus_active)
-		var has_armed: bool = (not rt.armed_ability.is_empty()) or pv_rmb
-		if has_armed:
-			var pv_ab3: Dictionary = rt.armed_ability if not rt.armed_ability.is_empty() else rt.rmb_ability
-			var scol: Color = pv_ab3.get("color", Color("#38bdf8"))
-			if _spell_ring_mat != null:
-				_spell_ring_mat.set_shader_parameter("reticle_color", Vector3(scol.r, scol.g, scol.b))
-			aux_mm.set_instance_transform(4, Transform3D(flat_rot.scaled_local(Vector3(3.65, 3.65, 1.0)), aim_3d + Vector3(0.0, 0.05, 0.0)))
-			aux_mm.set_instance_color(4, Color(scol.r, scol.g, scol.b, 0.74))
-			aux_mm.set_instance_custom_data(4, Color(-1.4, 0.10, 0.0, 0.0))
-			any_aux_vis = true
-		else:
-			aux_mm.set_instance_transform(4, hide_ret_xf)
-		_aux_reticles_mmi.visible = any_aux_vis
+	if camera_rig != null:
+		camera_rig.update_reticles_3d(delta)
 
 func _update_popups_3d(delta: float) -> void:
-	for i in range(_popups_3d.size() - 1, -1, -1):
-		var pd: Dictionary = _popups_3d[i]
-		pd["t"] = float(pd["t"]) + delta
-		pd["pos3"] = (pd["pos3"] as Vector3) + Vector3(0.0, delta * 1.45, 0.0)
-		if float(pd["t"]) >= float(pd["dur"]):
-			_popups_3d.remove_at(i)
+	if combat_vfx != null:
+		combat_vfx._update_popups_3d(delta)
 
 func _draw_micro_hud() -> void:
 	if not active or m == null or cam3d == null or not cam3d.is_inside_tree():
@@ -11040,228 +8412,33 @@ func _draw_micro_hud() -> void:
 # ==============================================================================
 
 func _get_flipbook_tex(kind: String) -> Texture2D:
-	if _flipbook_tex_cache.has(kind):
-		return _flipbook_tex_cache[kind] as Texture2D
-	var fname: String = ""
-	match kind:
-		"EXPLOSION":
-			fname = "res://art/vfx/vfx_explosion_6x6.png"
-			if not _asset_exists(fname):
-				fname = "res://art/vfx/vfx_explosion_4x4.png"
-		"FIRE_FLUID": fname = "res://art/vfx/vfx_fire_fluid_512.png"
-		"SMOKE_VOL": fname = "res://art/vfx/vfx_smoke_vol_512.png"
-		"BLAST_SMOKE": fname = "res://art/vfx/vfx_blast_smoke_6x6.png"
-		"SHOCK_DUST":
-			fname = "res://art/vfx/vfx_shock_dust_6x6.png"
-			if not _asset_exists(fname):
-				fname = "res://art/vfx/vfx_shock_dust_4x4.png"
-		"WATER_NS": fname = "res://art/vfx/vfx_water_ns_512.png"
-		"OIL_VISC": fname = "res://art/vfx/vfx_oil_viscous_512.png"
-		"ACID_VITRIOL": fname = "res://art/vfx/vfx_acid_vitriol_512.png"
-		"FIRE_LOOP": fname = "res://art/vfx/vfx_fire_loop_6x6.png"
-		"SMOKE":
-			fname = "res://art/vfx/vfx_smoke_plume_6x6.png"
-			if not _asset_exists(fname):
-				fname = "res://art/vfx/vfx_smoke_plume_4x4.png"
-		"SPLASH":
-			fname = "res://art/vfx/vfx_splash_6x6.png"
-			if not _asset_exists(fname):
-				fname = "res://art/vfx/vfx_splash_4x4.png"
-		"ACID": fname = "res://art/vfx/vfx_acid_4x4.png"
-		"IMPACT": fname = "res://art/vfx/vfx_impact_4x4.png"
-	_flipbook_is_6x6[kind] = fname.ends_with("_6x6.png")
-	var tex: Texture2D = null
-	if fname != "":
-		# Prefer Godot's VRAM-compressed BC7 .ctex resource first (4x lower shared-LPDDR bandwidth on Iris Xe!)
-		if ResourceLoader.exists(fname):
-			tex = ResourceLoader.load(fname) as Texture2D
-		if tex == null:
-			var gpath: String = ProjectSettings.globalize_path(fname)
-			if FileAccess.file_exists(fname) or FileAccess.file_exists(gpath):
-				var img: Image = Image.load_from_file(gpath)
-				if img != null and not img.is_empty():
-					if img.get_format() != Image.FORMAT_RGBA8:
-						img.convert(Image.FORMAT_RGBA8)
-					img.generate_mipmaps()
-					tex = ImageTexture.create_from_image(img)
-	_flipbook_tex_cache[kind] = tex
-	return tex
+	return combat_vfx._get_flipbook_tex(kind) if combat_vfx != null else null
 
 func _spawn_flipbook_at_pos3(kind: String, pos3: Vector3, sz_3d: float, duration: float, tint: Color = Color.WHITE, hdr: float = 1.85, spin_rad: float = 0.0, rise_y: float = 0.0, delay: float = 0.0, render_prio: int = 6) -> void:
-	if not active or vfx_root == null or _flipbook_shader == null:
-		return
-	var tex: Texture2D = _get_flipbook_tex(kind)
-	if tex == null:
-		return
-	var is_6x6: bool = bool(_flipbook_is_6x6.get(kind, (kind in ["EXPLOSION", "FIRE_LOOP", "BLAST_SMOKE"]) and tex.get_width() >= 1000))
-	var grid_n: float = 6.0 if is_6x6 else 4.0
-	var mi := MeshInstance3D.new()
-	mi.mesh = _vfx_unit_quad if _vfx_unit_quad != null else QuadMesh.new()
-	mi.position = pos3
-	mi.scale = Vector3(sz_3d, sz_3d, 1.0)
-	mi.visible = (delay <= 0.001)
-	var fmat := ShaderMaterial.new()
-	# Never render channel-packed BLAST_SMOKE raw RGB through _flipbook_shader — route cleanly to _blast_smoke_shader!
-	if kind == "BLAST_SMOKE" and _blast_smoke_shader != null:
-		fmat.shader = _blast_smoke_shader
-		fmat.render_priority = render_prio
-		fmat.set_shader_parameter("smoke_sheet", tex)
-		var fl_bs: Texture2D = _get_flipbook_tex("FIRE_FLUID")
-		if fl_bs != null:
-			fmat.set_shader_parameter("fluid_tex", fl_bs)
-		fmat.set_shader_parameter("grid_n", grid_n)
-		fmat.set_shader_parameter("progress", 0.0)
-		fmat.set_shader_parameter("max_opacity", clampf(tint.a * 0.88, 0.15, 0.92))
-		fmat.set_shader_parameter("soft_depth", clampf(sz_3d * 0.12, 0.30, 0.78))
-		fmat.set_shader_parameter("smoke_mode", 0.0)
-		fmat.set_shader_parameter("flip_x", 1.0 if randf() > 0.5 else 0.0)
-		fmat.set_shader_parameter("ember_heat", 0.35)
-		fmat.set_shader_parameter("smoke_dark", Color(0.024, 0.026, 0.034))
-		fmat.set_shader_parameter("smoke_lit", Color(0.36, 0.37, 0.42))
-		fmat.set_shader_parameter("ember_col", Color(1.45, 0.54, 0.12))
-		_bind_6way_smoke_params(fmat, "BLAST_SMOKE")
-	else:
-		fmat.shader = _flipbook_shader
-		fmat.render_priority = render_prio
-		fmat.set_shader_parameter("flipbook_tex", tex)
-		fmat.set_shader_parameter("grid_cols", grid_n)
-		fmat.set_shader_parameter("grid_rows", grid_n)
-		fmat.set_shader_parameter("progress", 0.0)
-		fmat.set_shader_parameter("hdr_boost", hdr)
-		fmat.set_shader_parameter("soft_depth", clampf(sz_3d * 0.10, 0.24, 0.72))
-		fmat.set_shader_parameter("spin_rad", spin_rad)
-		fmat.set_shader_parameter("fire_bloom_mode", 1.0 if kind in ["EXPLOSION", "FIRE_LOOP"] else 0.0)
-		fmat.set_shader_parameter("water_splash_mode", 1.0 if kind == "SPLASH" else 0.0)
-		fmat.set_shader_parameter("tint", tint)
-		if kind in ["SMOKE", "SHOCK_DUST", "BLAST_SMOKE"]:
-			_bind_6way_smoke_params(fmat, kind)
-	mi.material_override = fmat
-	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	vfx_root.add_child(mi)
-
-	var tw := mi.create_tween()
-	if delay > 0.001:
-		tw.tween_interval(delay)
-		tw.tween_callback(func():
-			if is_instance_valid(mi):
-				mi.visible = true
-		)
-	tw.set_parallel(true)
-	tw.tween_method(func(v: float):
-		if is_instance_valid(mi) and mi.material_override == fmat:
-			fmat.set_shader_parameter("progress", v)
-	, 0.0, 1.0, duration)
-	if absf(rise_y) > 0.01:
-		tw.tween_property(mi, "position:y", pos3.y + rise_y, duration).set_ease(Tween.EASE_OUT)
-	tw.chain().tween_callback(mi.queue_free)
+	if combat_vfx != null:
+		combat_vfx._spawn_flipbook_at_pos3(kind, pos3, sz_3d, duration, tint, hdr, spin_rad, rise_y, delay, render_prio)
 
 func spawn_flipbook_3d(kind: String, sim_wpos: Vector2, size_px: float = 112.0, duration: float = 0.56, tint: Color = Color.WHITE, hdr: float = 1.35) -> void:
-	if not active or vfx_root == null or _flipbook_shader == null:
-		return
-	var sz_3d: float = clampf(size_px * SCALE_2D_TO_3D * 0.88, 1.3, 6.8)
-	var pos3 := Vector3(sim_wpos.x * SCALE_2D_TO_3D, sample_height_3d(sim_wpos) + sz_3d * 0.40, sim_wpos.y * SCALE_2D_TO_3D)
-	var eff_hdr: float = maxf(hdr, 2.15) if kind == "EXPLOSION" else hdr
-	_spawn_flipbook_at_pos3(kind, pos3, sz_3d, duration, tint, eff_hdr, randf_range(-0.22, 0.22), 0.55 if kind == "EXPLOSION" else 0.15, 0.0, 6)
-	if kind == "SPLASH":
-		inject_water_impulse_3d(sim_wpos, 2.25, -0.46, 0.42, 0.58)
-		stamp_history_wet(sim_wpos, 1.55, 0.88)
-	if kind in ["EXPLOSION", "IMPACT"]:
-		spawn_flash_light_3d(pos3 + Vector3(0.0, 0.6, 0.0), Color(1.0, 0.60, 0.18) if kind == "EXPLOSION" else tint, 7.5 if kind == "EXPLOSION" else 3.2, 0.34)
+	if combat_vfx != null:
+		combat_vfx.spawn_flipbook_3d(kind, sim_wpos, size_px, duration, tint, hdr)
 
 func spawn_flash_light_3d(pos3: Vector3, col: Color, energy: float = 4.0, dur: float = 0.28, light_range: float = 16.0) -> void:
-	if not active:
-		return
-	_flash_lights.append({"pos": pos3, "col": col, "energy": energy, "ttl": dur, "max_ttl": dur, "range": light_range})
-
-# ==============================================================================
-# Foundry "WOW" Moments Visual Spectacle FX (0 Extra OmniLight3Ds!)
-# ==============================================================================
+	if combat_vfx != null:
+		combat_vfx.spawn_flash_light_3d(pos3, col, energy, dur, light_range)
 
 func _release_foundry_fx_entry(entry: Dictionary) -> void:
-	var pool_tag: String = str(entry.get("foam_pool", ""))
-	if pool_tag != "":
-		var pm: Variant = entry.get("mat")
-		if pm is ShaderMaterial:
-			if pool_tag == "SPLASH" and not _flume_splash_mat_free.has(pm):
-				_flume_splash_mat_free.append(pm as ShaderMaterial)
-			elif pool_tag == "MIST" and not _flume_mist_mat_free.has(pm):
-				var pm_m := pm as ShaderMaterial
-				pm_m.set_shader_parameter("hdr_boost", 1.0)
-				pm_m.set_shader_parameter("soft_depth", 0.36)
-				pm_m.set_shader_parameter("tint", Color(0.80, 0.93, 1.0, 0.36))
-				_flume_mist_mat_free.append(pm_m)
-			elif pool_tag == "RING" and not _foundry_ring_mat_free.has(pm):
-				_foundry_ring_mat_free.append(pm as ShaderMaterial)
-		entry["foam_pool"] = ""
+	if combat_vfx != null:
+		combat_vfx._release_foundry_fx_entry(entry)
 
 func _release_all_flume_foam_mats() -> void:
-	_flume_splash_mat_free.clear()
-	for fm_s in _flume_splash_mat_all:
-		if fm_s != null:
-			_flume_splash_mat_free.append(fm_s)
-	_flume_mist_mat_free.clear()
-	for fm_m in _flume_mist_mat_all:
-		if fm_m != null:
-			_flume_mist_mat_free.append(fm_m)
+	if combat_vfx != null:
+		combat_vfx._release_all_flume_foam_mats()
 
 func _acquire_flume_foam_mat(is_mist: bool) -> ShaderMaterial:
-	if _flipbook_shader == null:
-		return null
-	var free_arr: Array[ShaderMaterial] = _flume_mist_mat_free if is_mist else _flume_splash_mat_free
-	var all_arr: Array[ShaderMaterial] = _flume_mist_mat_all if is_mist else _flume_splash_mat_all
-	if not free_arr.is_empty():
-		return free_arr.pop_back() as ShaderMaterial
-	if all_arr.size() >= FLUME_FOAM_MAT_POOL_CAP:
-		return null
-	var kind_k: String = "SMOKE" if is_mist else "SPLASH"
-	var tex: Texture2D = _get_flipbook_tex(kind_k)
-	if tex == null:
-		return null
-	var grid_n: float = 6.0 if bool(_flipbook_is_6x6.get(kind_k, tex.get_width() >= 1000)) else 4.0
-	var sm := ShaderMaterial.new()
-	sm.shader = _flipbook_shader
-	sm.render_priority = 6
-	sm.set_shader_parameter("flipbook_tex", tex)
-	sm.set_shader_parameter("grid_cols", grid_n)
-	sm.set_shader_parameter("grid_rows", grid_n)
-	sm.set_shader_parameter("progress", 0.0)
-	sm.set_shader_parameter("fire_bloom_mode", 0.0)
-	if is_mist:
-		sm.set_shader_parameter("water_splash_mode", 0.0)
-		sm.set_shader_parameter("hdr_boost", 1.0)
-		sm.set_shader_parameter("soft_depth", 0.36)
-		sm.set_shader_parameter("tint", Color(0.80, 0.93, 1.0, 0.36))
-		_bind_6way_smoke_params(sm, "SMOKE")
-	else:
-		sm.set_shader_parameter("water_splash_mode", 1.0)
-		sm.set_shader_parameter("hdr_boost", 1.05)
-		sm.set_shader_parameter("soft_depth", 0.30)
-		sm.set_shader_parameter("tint", Color(0.84, 0.90, 0.96, 0.54))
-	all_arr.append(sm)
-	return sm
+	return combat_vfx._acquire_flume_foam_mat(is_mist) if combat_vfx != null else null
 
 func _get_flume_foam_fallback_mat() -> StandardMaterial3D:
-	if _flume_foam_fb_mat != null:
-		return _flume_foam_fb_mat
-	var grad := Gradient.new()
-	grad.colors = PackedColorArray([Color(0.86, 0.96, 1.0, 0.65), Color(0.82, 0.95, 1.0, 0.28), Color(0.80, 0.94, 1.0, 0.0)])
-	grad.offsets = PackedFloat32Array([0.0, 0.52, 1.0])
-	_flume_foam_fb_tex = GradientTexture2D.new()
-	_flume_foam_fb_tex.gradient = grad
-	_flume_foam_fb_tex.fill = GradientTexture2D.FILL_RADIAL
-	_flume_foam_fb_tex.fill_from = Vector2(0.5, 0.5)
-	_flume_foam_fb_tex.fill_to = Vector2(0.5, 0.0)
-	_flume_foam_fb_tex.width = 32
-	_flume_foam_fb_tex.height = 32
-	_flume_foam_fb_mat = StandardMaterial3D.new()
-	_flume_foam_fb_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-	_flume_foam_fb_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-	_flume_foam_fb_mat.depth_draw_mode = BaseMaterial3D.DEPTH_DRAW_DISABLED
-	_flume_foam_fb_mat.billboard_mode = BaseMaterial3D.BILLBOARD_ENABLED
-	_flume_foam_fb_mat.billboard_keep_scale = true
-	_flume_foam_fb_mat.albedo_texture = _flume_foam_fb_tex
-	_flume_foam_fb_mat.albedo_color = Color(0.86, 0.97, 1.0, 0.62)
-	return _flume_foam_fb_mat
+	return combat_vfx._get_flume_foam_fallback_mat() if combat_vfx != null else null
 
 func _seed_obstacle_pbr_mats() -> void:
 	if m == null or m.obstacles_sys == null or not (m.obstacles_sys._shared_mats_3d is Dictionary):
@@ -11306,412 +8483,38 @@ func _seed_obstacle_pbr_mats() -> void:
 	sb_sm.emission_energy_multiplier = 1.15
 
 func _push_foundry_fx_entry(entry: Dictionary) -> void:
-	while _active_foundry_fx.size() >= 64:
-		var old_fx: Dictionary = _active_foundry_fx.pop_front()
-		_release_foundry_fx_entry(old_fx)
-		var old_n: Variant = old_fx.get("node")
-		if is_instance_valid(old_n):
-			(old_n as Node).queue_free()
-	_active_foundry_fx.append(entry)
+	if combat_vfx != null:
+		combat_vfx._push_foundry_fx_entry(entry)
 
 func _update_foundry_fx_3d(delta: float) -> void:
-	if _lingering_steam_timer > 0.0:
-		_lingering_steam_timer = maxf(0.0, _lingering_steam_timer - delta)
-		if active and vfx_root != null and delta > 0.0:
-			_lingering_steam_accum -= delta
-			if _lingering_steam_accum <= 0.0:
-				_lingering_steam_accum = randf_range(0.45, 0.72)
-				var a_st: float = clampf(lerpf(0.06, 0.20, _lingering_steam_timer / 8.0), 0.04, 0.22)
-				var off_st := Vector3(randf_range(-4.8, 4.8), randf_range(0.35, 1.35), randf_range(-3.6, 3.6))
-				_spawn_foundry_steam_puff_3d(
-					_lingering_steam_center_3d + off_st,
-					Vector3(randf_range(-0.35, 0.35), randf_range(0.28, 0.48), randf_range(-0.25, 0.25)),
-					Color(0.84, 0.88, 0.92, a_st),
-					Vector3(2.0, 1.8, 1.0),
-					Vector3(4.6, 4.0, 1.0),
-					2.8
-				)
-	if _active_foundry_fx.is_empty():
-		return
-	for i in range(_active_foundry_fx.size() - 1, -1, -1):
-		var fx: Dictionary = _active_foundry_fx[i]
-		var nd: Variant = fx.get("node")
-		fx["t"] = float(fx.get("t", 0.0)) + delta
-		var t: float = float(fx["t"])
-		var dur: float = maxf(0.05, float(fx.get("dur", 0.55)))
-		if not is_instance_valid(nd) or t >= dur:
-			_release_foundry_fx_entry(fx)
-			if is_instance_valid(nd):
-				(nd as Node).queue_free()
-			_active_foundry_fx.remove_at(i)
-			continue
-		var u: float = clampf(t / dur, 0.0, 1.0)
-		var n3 := nd as Node3D
-		var kind: String = str(fx.get("kind", "FOAM"))
-		var vel: Vector3 = fx.get("vel", Vector3.ZERO)
-		if kind == "FOAM":
-			vel.y -= float(fx.get("grav", 2.4)) * delta
-			fx["vel"] = vel
-		n3.position += vel * delta
-		var bsc: Vector3 = fx.get("base_sc", Vector3.ONE)
-		var esc: Vector3 = fx.get("end_sc", Vector3.ONE)
-		var ease_u: float = 1.0 - pow(1.0 - u, 2.0)
-		var sc_cur: Vector3 = bsc.lerp(esc, ease_u)
-		if kind == "PLUME":
-			var flk_p: float = 0.90 + 0.14 * sin(_time * 18.0 + float(i) * 1.9)
-			sc_cur.x *= flk_p
-			sc_cur.z *= flk_p
-			sc_cur.y *= (0.94 + 0.10 * cos(_time * 14.0 + float(i) * 2.3))
-		elif kind == "GLINT":
-			var gl_p: float = 0.90 + 0.16 * sin(_time * 26.0 + float(i) * 2.1)
-			sc_cur.x *= gl_p
-			sc_cur.z *= gl_p
-		n3.scale = sc_cur
-		var mat: Variant = fx.get("mat")
-		if mat is ShaderMaterial:
-			(mat as ShaderMaterial).set_shader_parameter("progress", u)
-		elif mat is StandardMaterial3D:
-			var sm := mat as StandardMaterial3D
-			var ba: float = float(fx.get("base_alpha", 0.85))
-			var alpha_env: float = (sin(minf(u / 0.14, 1.0) * PI * 0.5) * pow(1.0 - u, 1.35)) if kind == "PLUME" else ((sin(minf(u / 0.12, 1.0) * PI * 0.5) * pow(1.0 - u, 1.15)) if kind == "GLINT" else (1.0 - u * u))
-			var c_now: Color = sm.albedo_color
-			c_now.a = clampf(ba * alpha_env, 0.0, 1.0)
-			sm.albedo_color = c_now
+	if combat_vfx != null:
+		combat_vfx._update_foundry_fx_3d(delta)
 
 func _make_foundry_flipbook_mat(kind_k: String, tint_c: Color, hdr: float, soft_d: float, is_fire: bool) -> Material:
-	if _flipbook_shader != null:
-		var tex: Texture2D = _get_flipbook_tex(kind_k)
-		if tex != null:
-			var grid_n: float = 6.0 if bool(_flipbook_is_6x6.get(kind_k, tex.get_width() >= 1000)) else 4.0
-			var sm := ShaderMaterial.new()
-			sm.shader = _flipbook_shader
-			sm.render_priority = 6
-			sm.set_shader_parameter("flipbook_tex", tex)
-			sm.set_shader_parameter("grid_cols", grid_n)
-			sm.set_shader_parameter("grid_rows", grid_n)
-			sm.set_shader_parameter("progress", 0.0)
-			sm.set_shader_parameter("hdr_boost", hdr)
-			sm.set_shader_parameter("soft_depth", soft_d)
-			sm.set_shader_parameter("spin_rad", randf_range(-0.32, 0.32))
-			sm.set_shader_parameter("fire_bloom_mode", 1.0 if is_fire else 0.0)
-			sm.set_shader_parameter("water_splash_mode", 0.0)
-			sm.set_shader_parameter("tint", tint_c)
-			if not is_fire and kind_k in ["SMOKE", "SHOCK_DUST", "BLAST_SMOKE"]:
-				_bind_6way_smoke_params(sm, kind_k)
-			return sm
-	var fb := _get_flume_foam_fallback_mat().duplicate() as StandardMaterial3D
-	fb.albedo_color = tint_c
-	return fb
+	return combat_vfx._make_foundry_flipbook_mat(kind_k, tint_c, hdr, soft_d, is_fire) if combat_vfx != null else null
 
 func _make_foundry_ring_fallback_mat(col: Color) -> StandardMaterial3D:
-	var grad := Gradient.new()
-	grad.colors = PackedColorArray([Color(col.r, col.g, col.b, 0.0), Color(col.r, col.g, col.b, 0.0), Color(col.r, col.g, col.b, col.a), Color(col.r, col.g, col.b, 0.0)])
-	grad.offsets = PackedFloat32Array([0.0, 0.72, 0.88, 1.0])
-	var gtex := GradientTexture2D.new()
-	gtex.gradient = grad
-	gtex.fill = GradientTexture2D.FILL_RADIAL
-	gtex.fill_from = Vector2(0.5, 0.5)
-	gtex.fill_to = Vector2(0.5, 0.0)
-	gtex.width = 64
-	gtex.height = 64
-	var rmat := StandardMaterial3D.new()
-	rmat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-	rmat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-	rmat.cull_mode = BaseMaterial3D.CULL_DISABLED
-	rmat.depth_draw_mode = BaseMaterial3D.DEPTH_DRAW_DISABLED
-	rmat.render_priority = 6
-	rmat.albedo_texture = gtex
-	rmat.albedo_color = Color(1.0, 1.0, 1.0, col.a)
-	return rmat
+	return combat_vfx._make_foundry_ring_fallback_mat(col) if combat_vfx != null else null
 
 func trigger_furnace_overstoke_fx_3d(world_2d_pos: Vector2) -> void:
-	_overstoke_fx_timer = 6.5
-	mark_gi_dirty(false)
-	var orig_y3: float = sample_height_3d(world_2d_pos)
-	var orig_3d := Vector3(world_2d_pos.x * SCALE_2D_TO_3D, orig_y3 + 1.6, world_2d_pos.y * SCALE_2D_TO_3D)
-	# Schedule ~8 s of lingering wispy low-alpha steam drifts across the Pouring Heart (COLOSSUS_MOLD)!
-	_lingering_steam_timer = 8.0
-	_lingering_steam_accum = 0.30
-	_lingering_steam_center_3d = orig_3d
-	for cb_ls in _level_data.get("casting_beds", []):
-		if cb_ls is Dictionary and bool((cb_ls as Dictionary).get("is_colossus_mold", false)):
-			var mp_ls: Vector2i = (cb_ls as Dictionary).get("pos", Vector2i(28, 11))
-			_lingering_steam_center_3d = Builder.grid_to_3d_center(mp_ls, int(m.elevation.get(mp_ls, 2))) + Vector3(0.0, 0.65, 0.0) if m != null else orig_3d
-			break
-	spawn_flash_light_3d(orig_3d, Color(1.0, 0.68, 0.24), 6.0, 0.72, 17.0)
-	if vfx_root == null:
-		return
-	if _vfx_unit_quad == null:
-		_vfx_unit_quad = QuadMesh.new()
-		_vfx_unit_quad.size = Vector2(1.0, 1.0)
-
-	var plume_pts: Array[Vector3] = []
-	for fp_o in _foundry_furnace_positions:
-		var fp_gp := Vector2i(int(floor(fp_o.x / TILE_3D)), int(floor(fp_o.z / TILE_3D)))
-		if m == null or m.intro_pan_active or m.is_tile_known(fp_gp) or m.is_tile_known(fp_gp + Vector2i(0, 1)) or m.is_tile_known(fp_gp + Vector2i(0, 2)):
-			plume_pts.append(fp_o)
-	if plume_pts.is_empty():
-		for bf_o in _level_data.get("blast_furnaces", []):
-			var bfr_o: Variant = bf_o.get("root")
-			if is_instance_valid(bfr_o):
-				plume_pts.append((bfr_o as Node3D).position + Vector3(0.0, 1.4, 0.0))
-	if plume_pts.is_empty():
-		plume_pts.append(orig_3d)
-
-	var first_f_flash: bool = false
-	for fp_p in plume_pts:
-		if not first_f_flash:
-			spawn_flash_light_3d(fp_p + Vector3(0.0, 2.2, 0.4), Color(1.0, 0.58, 0.16), 6.8, 0.85, 19.0)
-			first_f_flash = true
-		# Soft volumetric billboard flipbook fire-roar & 6-way soot plume (0 CylinderMesh cones, clamped HDR!)
-		var fire_specs := [
-			[Vector3(0.0, 2.05, -0.22), Color(1.0, 0.56, 0.16, 0.56), 0.72, Vector3(1.85, 2.45, 1.0), Vector3(3.10, 4.35, 1.0), 0.62, 2.55],
-			[Vector3(0.08, 3.25, -0.26), Color(1.0, 0.72, 0.28, 0.42), 0.68, Vector3(1.45, 2.05, 1.0), Vector3(2.55, 3.65, 1.0), 0.82, 2.95],
-		]
-		for fs in fire_specs:
-			var fmat: Material = _make_foundry_flipbook_mat("FIRE_LOOP", fs[1] as Color, float(fs[2]), 0.52, true)
-			var fmi := MeshInstance3D.new()
-			fmi.mesh = _vfx_unit_quad
-			fmi.position = fp_p + (fs[0] as Vector3)
-			fmi.material_override = fmat
-			fmi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-			fmi.layers = 2
-			vfx_root.add_child(fmi)
-			_push_foundry_fx_entry({
-				"node": fmi, "mat": fmat, "vel": Vector3(0.0, float(fs[5]), 0.0),
-				"t": 0.0, "dur": float(fs[6]), "kind": "PLUME",
-				"base_sc": fs[3] as Vector3, "end_sc": fs[4] as Vector3, "base_alpha": (fs[1] as Color).a,
-			})
-		for sk_i in range(2):
-			var sm_mat: Material = _make_foundry_flipbook_mat("SMOKE", Color(0.72, 0.62, 0.56, 0.42 - float(sk_i) * 0.08), 0.85, 0.68, false)
-			var smi := MeshInstance3D.new()
-			smi.mesh = _vfx_unit_quad
-			smi.position = fp_p + Vector3((float(sk_i) - 0.5) * 0.36, 3.15 + float(sk_i) * 1.15, -0.30)
-			smi.material_override = sm_mat
-			smi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-			smi.layers = 2
-			vfx_root.add_child(smi)
-			_push_foundry_fx_entry({
-				"node": smi, "mat": sm_mat, "vel": Vector3((float(sk_i) - 0.5) * 0.25, 0.95 + float(sk_i) * 0.22, 0.0),
-				"t": 0.0, "dur": 3.1 + float(sk_i) * 0.45, "kind": "PLUME",
-				"base_sc": Vector3(1.8, 1.8, 1.0), "end_sc": Vector3(4.2, 4.0, 1.0), "base_alpha": 0.42 - float(sk_i) * 0.08,
-			})
-		if active:
-			spawn_explosion_sparks_3d(fp_p + Vector3(0.0, 2.4, 0.2), fp_p.y, 12, 1.35)
+	if combat_vfx != null:
+		combat_vfx.trigger_furnace_overstoke_fx_3d(world_2d_pos)
 
 func trigger_thermal_shock_fx_3d(world_2d_pos: Vector2) -> void:
-	_overstoke_fx_timer = maxf(_overstoke_fx_timer, 3.5)
-	stamp_history_scorch(world_2d_pos, 2.4, 0.92, 1.0)
-	stamp_history_wet(world_2d_pos, 3.0, 0.85)
-	mark_gi_dirty(true)
-	var base_y3: float = sample_height_3d(world_2d_pos)
-	var center3 := Vector3(world_2d_pos.x * SCALE_2D_TO_3D, base_y3 + 0.22, world_2d_pos.y * SCALE_2D_TO_3D)
-	_lingering_steam_timer = maxf(_lingering_steam_timer, 8.0)
-	_lingering_steam_accum = 0.15
-	_lingering_steam_center_3d = center3
-	spawn_flash_light_3d(center3 + Vector3(0.0, 1.8, 0.0), Color(0.68, 0.88, 0.98), 6.2, 0.78, 20.0)
-	if vfx_root == null:
-		return
-	if _vfx_unit_quad == null:
-		_vfx_unit_quad = QuadMesh.new()
-		_vfx_unit_quad.size = Vector2(1.0, 1.0)
+	if combat_vfx != null:
+		combat_vfx.trigger_thermal_shock_fx_3d(world_2d_pos)
 
-	# 1. Smooth low-alpha horizontal radial-ring QuadMesh pressure shockwave (0 TorusMesh, alpha <= 0.45, clamped HDR!)
-	var rmi := MeshInstance3D.new()
-	rmi.mesh = _vfx_unit_quad
-	rmi.position = center3
-	rmi.rotation_degrees = Vector3(-90.0, randf() * 360.0, 0.0)
-	rmi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	rmi.layers = 2
-	var rmat_use: Material
-	var ring_base_sc := Vector3(13.5, 13.5, 1.0)
-	var ring_end_sc := Vector3(15.0, 15.0, 1.0)
-	if _shockwave_shader != null:
-		var sm_r := ShaderMaterial.new()
-		sm_r.shader = _shockwave_shader
-		sm_r.render_priority = 6
-		sm_r.set_shader_parameter("ring_color", Vector3(0.58, 0.84, 0.94))
-		sm_r.set_shader_parameter("progress", 0.0)
-		sm_r.set_shader_parameter("hdr_boost", 0.72)
-		sm_r.set_shader_parameter("implode_mode", 0.0)
-		sm_r.set_shader_parameter("dust_wave_mode", 1.0)
-		rmat_use = sm_r
-	else:
-		rmat_use = _make_foundry_ring_fallback_mat(Color(0.66, 0.88, 0.96, 0.38))
-		ring_base_sc = Vector3(1.8, 1.8, 1.0)
-		ring_end_sc = Vector3(15.0, 15.0, 1.0)
-	rmi.material_override = rmat_use
-	vfx_root.add_child(rmi)
-	_push_foundry_fx_entry({
-		"node": rmi, "mat": rmat_use, "vel": Vector3(0.0, 0.14, 0.0),
-		"t": 0.0, "dur": 1.35, "kind": "SHOCK_RING",
-		"base_sc": ring_base_sc, "end_sc": ring_end_sc, "base_alpha": 0.38,
-	})
-
-	# 2. Billowing soft 6-way lit steam-vapor billboard flipbooks (0 SphereMesh domes, alpha <= 0.45, clamped HDR!)
-	var c_mat: Material = _make_foundry_flipbook_mat("SMOKE", Color(0.76, 0.88, 0.96, 0.44), 0.86, 0.72, false)
-	var dmi := MeshInstance3D.new()
-	dmi.mesh = _vfx_unit_quad
-	dmi.position = center3 + Vector3(0.0, 0.85, 0.0)
-	dmi.material_override = c_mat
-	dmi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	dmi.layers = 2
-	vfx_root.add_child(dmi)
-	_push_foundry_fx_entry({
-		"node": dmi, "mat": c_mat, "vel": Vector3(0.0, 0.82, 0.0),
-		"t": 0.0, "dur": 1.65, "kind": "STEAM_DOME",
-		"base_sc": Vector3(2.2, 2.0, 1.0), "end_sc": Vector3(6.8, 5.4, 1.0), "base_alpha": 0.44,
-	})
-
-	var lobe_dirs := [Vector2(1.0, 1.0), Vector2(-1.0, 1.0), Vector2(1.0, -1.0), Vector2(-1.0, -1.0)]
-	for li in range(lobe_dirs.size()):
-		var ld: Vector2 = lobe_dirs[li]
-		var l_kind: String = "SHOCK_DUST" if (li % 2 == 0) else "SMOKE"
-		var lmat: Material = _make_foundry_flipbook_mat(l_kind, Color(0.74, 0.86, 0.95, 0.38), 0.84, 0.64, false)
-		var lmi := MeshInstance3D.new()
-		lmi.mesh = _vfx_unit_quad
-		lmi.position = center3 + Vector3(ld.x * 1.15, 0.65, ld.y * 1.15)
-		lmi.material_override = lmat
-		lmi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-		lmi.layers = 2
-		vfx_root.add_child(lmi)
-		_push_foundry_fx_entry({
-			"node": lmi, "mat": lmat, "vel": Vector3(ld.x * 2.05, 1.05, ld.y * 2.05),
-			"t": 0.0, "dur": 1.50 + float(li) * 0.08, "kind": "STEAM_DOME",
-			"base_sc": Vector3(1.8, 1.6, 1.0), "end_sc": Vector3(4.8, 4.0, 1.0), "base_alpha": 0.38,
-		})
-
-func set_foundry_emergency_surge(on: bool) -> void:
-	_foundry_emergency_surge = on
-	if _mats.has("mote") and (_mats["mote"] is StandardMaterial3D):
-		var chap_s: int = (int(floor(float(maxi(1, m.depth) - 1) / 3.0)) + 1) if m != null else 1
-		if chap_s >= 5:
-			(_mats["mote"] as StandardMaterial3D).albedo_color = Color(2.45, 0.86, 0.22, 0.96) if on else Color(1.90, 0.74, 0.18, 0.90)
+func set_foundry_emergency_surge(on: bool, strength: float = 1.0) -> void:
+	if lighting_rig != null:
+		lighting_rig.set_foundry_emergency_surge(on, strength)
 
 func spawn_flume_foam_burst_3d(world_2d_pos: Vector2, elev_y3: float = -99.0) -> void:
-	if vfx_root == null:
-		return
-	var y3: float = elev_y3 if elev_y3 > -90.0 else sample_height_3d(world_2d_pos)
-	var origin3 := Vector3(world_2d_pos.x * SCALE_2D_TO_3D, y3 + 0.24, world_2d_pos.y * SCALE_2D_TO_3D)
-	if _vfx_unit_quad == null:
-		_vfx_unit_quad = QuadMesh.new()
-		_vfx_unit_quad.size = Vector2(1.0, 1.0)
-	# 2 soft FLIP splash-spray billboards + 1 airy 6-way mist puff using pooled ShaderMaterials & shared _vfx_unit_quad (0 per-tick mesh/mat allocations!)
-	for k in range(3):
-		var is_mist: bool = (k == 2)
-		var ang: float = float(k) * (TAU / 3.0) + randf() * 0.75
-		var rad_spd: float = randf_range(0.32, 0.72) if is_mist else randf_range(0.55, 1.28)
-		var pmat: ShaderMaterial = _acquire_flume_foam_mat(is_mist)
-		var mat_use: Material = pmat
-		var pool_tag: String = ("MIST" if is_mist else "SPLASH") if pmat != null else ""
-		if pmat != null:
-			pmat.set_shader_parameter("progress", 0.0)
-			pmat.set_shader_parameter("spin_rad", randf_range(-0.65, 0.65))
-		else:
-			if (is_mist and _flume_mist_mat_all.size() >= FLUME_FOAM_MAT_POOL_CAP) or (not is_mist and _flume_splash_mat_all.size() >= FLUME_FOAM_MAT_POOL_CAP):
-				continue
-			mat_use = _get_flume_foam_fallback_mat()
-		var fmi := MeshInstance3D.new()
-		fmi.mesh = _vfx_unit_quad
-		fmi.position = origin3 + Vector3(cos(ang) * (0.14 if is_mist else 0.22), randf_range(0.04, 0.22), sin(ang) * (0.14 if is_mist else 0.22))
-		fmi.material_override = mat_use
-		fmi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-		fmi.layers = 2
-		vfx_root.add_child(fmi)
-		_push_foundry_fx_entry({
-			"node": fmi,
-			"mat": pmat if pmat != null else null,
-			"foam_pool": pool_tag,
-			"vel": Vector3(cos(ang) * rad_spd, randf_range(0.52, 0.92) if is_mist else randf_range(0.88, 1.56), sin(ang) * rad_spd),
-			"grav": 0.95 if is_mist else 2.25,
-			"t": 0.0,
-			"dur": randf_range(0.50, 0.64) if is_mist else randf_range(0.42, 0.56),
-			"kind": "FOAM",
-			"base_sc": Vector3(0.58, 0.58, 1.0) if is_mist else Vector3(0.52, 0.52, 1.0),
-			"end_sc": Vector3(1.36, 1.24, 1.0) if is_mist else Vector3(1.22, 1.12, 1.0),
-			"base_alpha": 0.36 if is_mist else 0.54,
-		})
+	if combat_vfx != null:
+		combat_vfx.spawn_flume_foam_burst_3d(world_2d_pos, elev_y3)
 
 func spawn_flume_catch_glint_3d(world_2d_pos: Vector2, elev_y3: float = -99.0) -> void:
-	var y3: float = elev_y3 if elev_y3 >= -50.0 else sample_height_3d(world_2d_pos)
-	var center3 := Vector3(world_2d_pos.x * SCALE_2D_TO_3D, y3 + 0.20, world_2d_pos.y * SCALE_2D_TO_3D)
-	spawn_flash_light_3d(center3 + Vector3(0.0, 1.1, 0.0), Color(1.0, 0.88, 0.42), 5.2, 0.42, 11.0)
-	if vfx_root == null:
-		return
-
-	# 1. Outer radiant cyan catch ring
-	var or_mesh := TorusMesh.new()
-	or_mesh.inner_radius = 0.86
-	or_mesh.outer_radius = 1.02
-	or_mesh.rings = 20
-	or_mesh.ring_segments = 8
-	var or_mat := StandardMaterial3D.new()
-	or_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-	or_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-	or_mat.blend_mode = BaseMaterial3D.BLEND_MODE_ADD
-	or_mat.depth_draw_mode = BaseMaterial3D.DEPTH_DRAW_DISABLED
-	or_mat.albedo_color = Color(0.55, 2.15, 2.40, 0.94)
-	var or_mi := MeshInstance3D.new()
-	or_mi.mesh = or_mesh
-	or_mi.position = center3
-	or_mi.material_override = or_mat
-	or_mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	vfx_root.add_child(or_mi)
-	_push_foundry_fx_entry({
-		"node": or_mi, "mat": or_mat, "vel": Vector3(0.0, 0.22, 0.0),
-		"t": 0.0, "dur": 0.60, "kind": "GLINT",
-		"base_sc": Vector3(0.45, 0.8, 0.45), "end_sc": Vector3(2.35, 1.0, 2.35), "base_alpha": 0.94,
-	})
-
-	# 2. Inner concentric gold catch ring
-	var ir_mesh := TorusMesh.new()
-	ir_mesh.inner_radius = 0.48
-	ir_mesh.outer_radius = 0.62
-	ir_mesh.rings = 18
-	ir_mesh.ring_segments = 8
-	var ir_mat := StandardMaterial3D.new()
-	ir_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-	ir_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-	ir_mat.blend_mode = BaseMaterial3D.BLEND_MODE_ADD
-	ir_mat.depth_draw_mode = BaseMaterial3D.DEPTH_DRAW_DISABLED
-	ir_mat.albedo_color = Color(2.60, 2.05, 0.58, 0.96)
-	var ir_mi := MeshInstance3D.new()
-	ir_mi.mesh = ir_mesh
-	ir_mi.position = center3 + Vector3(0.0, 0.08, 0.0)
-	ir_mi.material_override = ir_mat
-	ir_mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	vfx_root.add_child(ir_mi)
-	_push_foundry_fx_entry({
-		"node": ir_mi, "mat": ir_mat, "vel": Vector3(0.0, 0.30, 0.0),
-		"t": 0.0, "dur": 0.60, "kind": "GLINT",
-		"base_sc": Vector3(0.35, 0.9, 0.35), "end_sc": Vector3(1.65, 1.1, 1.65), "base_alpha": 0.96,
-	})
-
-	# 3. Vertical brass glint beam marking the Hidden Grotto ledge!
-	var bm_mesh := CylinderMesh.new()
-	bm_mesh.top_radius = 0.08
-	bm_mesh.bottom_radius = 0.34
-	bm_mesh.height = 4.6
-	bm_mesh.radial_segments = 10
-	bm_mesh.rings = 1
-	var bm_mat := StandardMaterial3D.new()
-	bm_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-	bm_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-	bm_mat.blend_mode = BaseMaterial3D.BLEND_MODE_ADD
-	bm_mat.cull_mode = BaseMaterial3D.CULL_DISABLED
-	bm_mat.depth_draw_mode = BaseMaterial3D.DEPTH_DRAW_DISABLED
-	bm_mat.albedo_color = Color(2.50, 1.92, 0.64, 0.88)
-	var bm_mi := MeshInstance3D.new()
-	bm_mi.mesh = bm_mesh
-	bm_mi.position = center3 + Vector3(0.0, 2.15, 0.0)
-	bm_mi.material_override = bm_mat
-	bm_mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	vfx_root.add_child(bm_mi)
-	_push_foundry_fx_entry({
-		"node": bm_mi, "mat": bm_mat, "vel": Vector3(0.0, 0.45, 0.0),
-		"t": 0.0, "dur": 0.60, "kind": "GLINT",
-		"base_sc": Vector3(0.65, 0.40, 0.65), "end_sc": Vector3(1.40, 1.25, 1.40), "base_alpha": 0.88,
-	})
+	if combat_vfx != null:
+		combat_vfx.spawn_flume_catch_glint_3d(world_2d_pos, elev_y3)
 
 # ==============================================================================
 # Foundry ABC: Living Mechanical Loops, Pooled FX Helpers & Public Hooks (0 OmniLights!)
@@ -11740,128 +8543,22 @@ func _reset_slag_channel_wave_state() -> void:
 		sm_sc.set_shader_parameter("slag_wave_dir_xz", Vector2.ZERO)
 
 func _release_all_foundry_ring_mats() -> void:
-	_foundry_ring_mat_free.clear()
-	for rm_f in _foundry_ring_mat_all:
-		if rm_f != null:
-			_foundry_ring_mat_free.append(rm_f)
+	if combat_vfx != null:
+		combat_vfx._release_all_foundry_ring_mats()
 
 func _acquire_foundry_ring_mat() -> ShaderMaterial:
-	if _shockwave_shader == null:
-		return null
-	if not _foundry_ring_mat_free.is_empty():
-		return _foundry_ring_mat_free.pop_back() as ShaderMaterial
-	if _foundry_ring_mat_all.size() >= FOUNDRY_RING_MAT_POOL_CAP:
-		return null
-	var sm := ShaderMaterial.new()
-	sm.shader = _shockwave_shader
-	sm.render_priority = 6
-	sm.set_shader_parameter("implode_mode", 0.0)
-	sm.set_shader_parameter("progress", 0.0)
-	_foundry_ring_mat_all.append(sm)
-	return sm
+	return combat_vfx._acquire_foundry_ring_mat() if combat_vfx != null else null
 
 func _get_foundry_ring_fallback_mat() -> StandardMaterial3D:
-	if _foundry_ring_fb_mat != null:
-		return _foundry_ring_fb_mat
-	var grad := Gradient.new()
-	grad.colors = PackedColorArray([Color(1.0, 1.0, 1.0, 0.0), Color(1.0, 1.0, 1.0, 0.0), Color(1.0, 1.0, 1.0, 0.65), Color(1.0, 1.0, 1.0, 0.0)])
-	grad.offsets = PackedFloat32Array([0.0, 0.72, 0.88, 1.0])
-	_foundry_ring_fb_tex = GradientTexture2D.new()
-	_foundry_ring_fb_tex.gradient = grad
-	_foundry_ring_fb_tex.fill = GradientTexture2D.FILL_RADIAL
-	_foundry_ring_fb_tex.fill_from = Vector2(0.5, 0.5)
-	_foundry_ring_fb_tex.fill_to = Vector2(0.5, 0.0)
-	_foundry_ring_fb_tex.width = 64
-	_foundry_ring_fb_tex.height = 64
-	_foundry_ring_fb_mat = StandardMaterial3D.new()
-	_foundry_ring_fb_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-	_foundry_ring_fb_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-	_foundry_ring_fb_mat.cull_mode = BaseMaterial3D.CULL_DISABLED
-	_foundry_ring_fb_mat.depth_draw_mode = BaseMaterial3D.DEPTH_DRAW_DISABLED
-	_foundry_ring_fb_mat.vertex_color_use_as_albedo = false
-	_foundry_ring_fb_mat.render_priority = 6
-	_foundry_ring_fb_mat.albedo_texture = _foundry_ring_fb_tex
-	_foundry_ring_fb_mat.albedo_color = Color(0.80, 0.86, 0.90, 0.28)
-	return _foundry_ring_fb_mat
+	return combat_vfx._get_foundry_ring_fallback_mat() if combat_vfx != null else null
 
 func _spawn_foundry_steam_puff_3d(pos3: Vector3, vel3: Vector3, tint_c: Color, base_sc: Vector3, end_sc: Vector3, dur: float = 0.65) -> void:
-	if vfx_root == null or not is_instance_valid(vfx_root):
-		return
-	if _vfx_unit_quad == null:
-		_vfx_unit_quad = QuadMesh.new()
-		_vfx_unit_quad.size = Vector2(1.0, 1.0)
-	var pmat: ShaderMaterial = _acquire_flume_foam_mat(true)
-	var mat_use: Material = pmat
-	var pool_tag: String = "MIST" if pmat != null else ""
-	if pmat != null:
-		pmat.set_shader_parameter("progress", 0.0)
-		pmat.set_shader_parameter("spin_rad", randf_range(-0.45, 0.45))
-		pmat.set_shader_parameter("hdr_boost", 0.85)
-		pmat.set_shader_parameter("soft_depth", 0.46)
-		pmat.set_shader_parameter("tint", tint_c)
-	else:
-		if _flume_mist_mat_all.size() >= FLUME_FOAM_MAT_POOL_CAP:
-			return
-		mat_use = _get_flume_foam_fallback_mat()
-	var smi := MeshInstance3D.new()
-	smi.mesh = _vfx_unit_quad
-	smi.position = pos3
-	smi.material_override = mat_use
-	smi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	smi.layers = 2
-	vfx_root.add_child(smi)
-	_push_foundry_fx_entry({
-		"node": smi,
-		"mat": pmat if pmat != null else null,
-		"foam_pool": pool_tag,
-		"vel": vel3,
-		"t": 0.0,
-		"dur": maxf(0.10, dur),
-		"kind": "STEAM",
-		"base_sc": base_sc,
-		"end_sc": end_sc,
-		"base_alpha": tint_c.a,
-	})
+	if combat_vfx != null:
+		combat_vfx._spawn_foundry_steam_puff_3d(pos3, vel3, tint_c, base_sc, end_sc, dur)
 
 func _spawn_foundry_ripple_ring_3d(pos3: Vector3, start_d: float, end_d: float, dur: float, ring_col: Vector3, hdr_boost: float, dust_wave: bool, base_alpha: float) -> void:
-	if vfx_root == null or not is_instance_valid(vfx_root):
-		return
-	if _vfx_unit_quad == null:
-		_vfx_unit_quad = QuadMesh.new()
-		_vfx_unit_quad.size = Vector2(1.0, 1.0)
-	var rmat: ShaderMaterial = _acquire_foundry_ring_mat()
-	var mat_use: Material = rmat
-	var pool_tag: String = "RING" if rmat != null else ""
-	if rmat != null:
-		rmat.set_shader_parameter("ring_color", ring_col)
-		rmat.set_shader_parameter("progress", 0.0)
-		rmat.set_shader_parameter("hdr_boost", clampf(hdr_boost, 0.3, 1.4))
-		rmat.set_shader_parameter("implode_mode", 0.0)
-		rmat.set_shader_parameter("dust_wave_mode", 1.0 if dust_wave else 0.0)
-	else:
-		if _foundry_ring_mat_all.size() >= FOUNDRY_RING_MAT_POOL_CAP:
-			return
-		mat_use = _get_foundry_ring_fallback_mat()
-	var rmi := MeshInstance3D.new()
-	rmi.mesh = _vfx_unit_quad
-	rmi.position = pos3
-	rmi.rotation_degrees = Vector3(-90.0, randf() * 360.0, 0.0)
-	rmi.material_override = mat_use
-	rmi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	rmi.layers = 2
-	vfx_root.add_child(rmi)
-	_push_foundry_fx_entry({
-		"node": rmi,
-		"mat": rmat if rmat != null else null,
-		"foam_pool": pool_tag,
-		"vel": Vector3.ZERO,
-		"t": 0.0,
-		"dur": maxf(0.10, dur),
-		"kind": "RING",
-		"base_sc": Vector3(start_d, start_d, 1.0),
-		"end_sc": Vector3(end_d, end_d, 1.0),
-		"base_alpha": base_alpha,
-	})
+	if combat_vfx != null:
+		combat_vfx._spawn_foundry_ripple_ring_3d(pos3, start_d, end_d, dur, ring_col, hdr_boost, dust_wave, base_alpha)
 
 func _cache_foundry_living_nodes() -> void:
 	for pm_old in _piston_pad_fov_mats:
@@ -11912,11 +8609,11 @@ func _cache_foundry_living_nodes() -> void:
 				if not owned_paddles.has(cur.get_instance_id()):
 					var bp_tp: Vector2i = Vector2i(-99, -99)
 					if cur.has_meta("tile_pos"):
-						bp_tp = _to_vec2i_safe(cur.get_meta("tile_pos"), Vector2i(-99, -99))
+						bp_tp = _to_vec2i_safe(cur.get_meta("tile_pos", Vector2i(-99, -99)), Vector2i(-99, -99))
 					if bp_tp.x < -50:
 						var bp_wp: Vector3 = cur3.global_position if cur3.is_inside_tree() else cur3.position
 						bp_tp = Vector2i(int(floor(bp_wp.x / TILE_3D)), int(floor(bp_wp.z / TILE_3D)))
-					var bp_ph: float = float(cur.get_meta("phase")) if cur.has_meta("phase") else float(_cached_bellows_paddles.size()) * 0.65
+					var bp_ph: float = float(cur.get_meta("phase", float(_cached_bellows_paddles.size()) * 0.65))
 					_cached_bellows_paddles.append({"node": cur3, "phase": bp_ph, "tile_pos": bp_tp})
 			elif nm.begins_with("AbyssFlywheel_"):
 				_cached_abyss_flywheels.append({"node": cur3, "speed": float(cur.get_meta("spin_speed", 0.09))})
@@ -11926,7 +8623,7 @@ func _cache_foundry_living_nodes() -> void:
 					seen_shrines[cid] = true
 					_cached_shrine_crystals.append(cur3)
 			elif nm == "ValveWheelPivot":
-				var tp_v: Vector2i = _to_vec2i_safe(cur.get_meta("tile_pos") if cur.has_meta("tile_pos") else null, Vector2i(-99, -99))
+				var tp_v: Vector2i = _to_vec2i_safe(cur.get_meta("tile_pos", Vector2i(-99, -99)), Vector2i(-99, -99))
 				if tp_v.x < -50:
 					var wp_n: Vector3 = cur3.global_position if cur3.is_inside_tree() else cur3.position
 					tp_v = Vector2i(int(floor(wp_n.x / TILE_3D)), int(floor(wp_n.z / TILE_3D)))
@@ -11950,7 +8647,7 @@ func _cache_foundry_living_nodes() -> void:
 				_cached_exit_bolt_r = cur3
 			elif nm == "SlagCrustMesh" and cur is MeshInstance3D:
 				var c_par: Node3D = cur.get_parent() as Node3D
-				var c_tp: Vector2i = _to_vec2i_safe(cur.get_meta("tile_pos") if cur.has_meta("tile_pos") else null, Vector2i(-99, -99))
+				var c_tp: Vector2i = _to_vec2i_safe(cur.get_meta("tile_pos", Vector2i(-99, -99)), Vector2i(-99, -99))
 				if c_tp.x < -50:
 					var wp_c: Vector3 = cur3.global_position if cur3.is_inside_tree() else cur3.position
 					c_tp = Vector2i(int(floor(wp_c.x / TILE_3D)), int(floor(wp_c.z / TILE_3D)))
@@ -12777,2674 +9474,196 @@ func trigger_slag_channel_wave_3d(tiles: Array, duration: float = 1.5) -> void:
 		sm_sc.set_shader_parameter("slag_wave_radius", 2.8)
 
 func spawn_piston_slam_fx_3d(tile_pos: Vector2i, is_windup_puff: bool = false) -> void:
-	if m == null or vfx_root == null:
-		return
-	var ey: float = Builder.elev_to_y(int(m.elevation.get(tile_pos, 1)))
-	var c3 := Vector3((float(tile_pos.x) + 0.5) * TILE_3D, ey, (float(tile_pos.y) + 0.5) * TILE_3D)
-	if is_windup_puff:
-		for sx in [-1.0, 1.0]:
-			_spawn_foundry_steam_puff_3d(
-				c3 + Vector3(sx * 0.48, 0.35, 0.12),
-				Vector3(sx * 1.35, 0.32, 0.15),
-				Color(0.88, 0.90, 0.92, 0.34),
-				Vector3(0.42, 0.42, 1.0),
-				Vector3(1.18, 1.02, 1.0),
-				0.48
-			)
-	else:
-		if active:
-			_spawn_callout_sparks_3d(c3 + Vector3(0.0, 0.18, 0.0), ey, 7, Color(1.0, 0.62, 0.18), Color(1.0, 0.82, 0.38), true, Vector2.RIGHT, PI, 2.4, 5.2, 1.8, 4.0, 0.28, 0.46, 1.05, 0.95, 1.25, 1.38)
-		_spawn_foundry_ripple_ring_3d(c3 + Vector3(0.0, 0.055, 0.0), 2.8, 4.2, 0.42, Vector3(0.68, 0.60, 0.52), 0.48, true, 0.26)
-		_trigger_c4_shudder_and_bats(c3, 0.65, false)
+	if combat_vfx != null:
+		combat_vfx.spawn_piston_slam_fx_3d(tile_pos, is_windup_puff)
 
 func _ensure_brute_charge_lane(idx: int) -> Dictionary:
-	while _brute_charge_lanes.size() <= idx:
-		var lane_i: int = _brute_charge_lanes.size()
-		var l_root := Node3D.new()
-		l_root.name = "BruteChargeLane_%d" % lane_i
-		l_root.visible = false
-		vfx_root.add_child(l_root)
-
-		var r_mat: Material = null
-		if _attack_tele_shader != null:
-			var r_sm := ShaderMaterial.new()
-			r_sm.shader = _attack_tele_shader
-			r_sm.render_priority = 6
-			r_sm.set_shader_parameter("primary_col", Vector3(1.0, 0.24, 0.07))
-			r_sm.set_shader_parameter("core_col", Vector3(1.0, 0.78, 0.28))
-			r_sm.set_shader_parameter("is_lane", 1.0)
-			r_sm.set_shader_parameter("is_rim", 0.0)
-			r_sm.set_shader_parameter("urgency", 0.5)
-			r_sm.set_shader_parameter("high_vis", 0.0)
-			r_sm.set_shader_parameter("snap", 0.0)
-			r_sm.set_shader_parameter("opacity_mult", 1.0)
-			r_mat = r_sm
-		else:
-			var r_std := StandardMaterial3D.new()
-			r_std.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-			r_std.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-			r_std.blend_mode = BaseMaterial3D.BLEND_MODE_ADD
-			r_std.cull_mode = BaseMaterial3D.CULL_DISABLED
-			r_std.depth_draw_mode = BaseMaterial3D.DEPTH_DRAW_DISABLED
-			r_std.render_priority = 6
-			r_std.albedo_color = Color(1.45, 0.24, 0.08, 0.34)
-			r_mat = r_std
-		var rib := MeshInstance3D.new()
-		var rq := QuadMesh.new()
-		rq.size = Vector2(1.55, 1.0)
-		rib.mesh = rq
-		rib.rotation_degrees = Vector3(-90.0, 0.0, 0.0)
-		rib.material_override = r_mat
-		rib.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-		l_root.add_child(rib)
-
-		var rail_mat := StandardMaterial3D.new()
-		rail_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-		rail_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-		rail_mat.blend_mode = BaseMaterial3D.BLEND_MODE_ADD
-		rail_mat.depth_draw_mode = BaseMaterial3D.DEPTH_DRAW_DISABLED
-		rail_mat.render_priority = 6
-		rail_mat.albedo_color = Color(2.40, 0.52, 0.14, 0.86)
-		var rail_bm := BoxMesh.new()
-		rail_bm.size = Vector3(0.09, 0.04, 1.0)
-		var rail_l := MeshInstance3D.new()
-		rail_l.mesh = rail_bm
-		rail_l.material_override = rail_mat
-		rail_l.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-		l_root.add_child(rail_l)
-		var rail_r := MeshInstance3D.new()
-		rail_r.mesh = rail_bm
-		rail_r.material_override = rail_mat
-		rail_r.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-		l_root.add_child(rail_r)
-
-		var chev_mat := StandardMaterial3D.new()
-		chev_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-		chev_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-		chev_mat.blend_mode = BaseMaterial3D.BLEND_MODE_ADD
-		chev_mat.depth_draw_mode = BaseMaterial3D.DEPTH_DRAW_DISABLED
-		chev_mat.render_priority = 6
-		chev_mat.albedo_color = Color(2.60, 0.92, 0.20, 0.88)
-		var cwing_bm := BoxMesh.new()
-		cwing_bm.size = Vector3(0.74, 0.03, 0.14)
-		var chevrons: Array = []
-		for ci in range(3):
-			var ch_n := Node3D.new()
-			ch_n.name = "Chevron_%d" % ci
-			var cw_r := MeshInstance3D.new()
-			cw_r.mesh = cwing_bm
-			cw_r.position = Vector3(0.28, 0.025, -0.14)
-			cw_r.rotation_degrees = Vector3(0.0, 36.0, 0.0)
-			cw_r.material_override = chev_mat
-			cw_r.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-			ch_n.add_child(cw_r)
-			var cw_l := MeshInstance3D.new()
-			cw_l.mesh = cwing_bm
-			cw_l.position = Vector3(-0.28, 0.025, -0.14)
-			cw_l.rotation_degrees = Vector3(0.0, -36.0, 0.0)
-			cw_l.material_override = chev_mat
-			cw_l.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-			ch_n.add_child(cw_l)
-			l_root.add_child(ch_n)
-			chevrons.append(ch_n)
-
-		_brute_charge_lanes.append({
-			"root": l_root,
-			"ribbon": rib,
-			"rail_l": rail_l,
-			"rail_r": rail_r,
-			"chevrons": chevrons,
-			"ribbon_mat": r_mat,
-			"rail_mat": rail_mat,
-			"chev_mat": chev_mat,
-		})
-	return _brute_charge_lanes[idx]
+	return combat_vfx._ensure_brute_charge_lane(idx) if combat_vfx != null else {}
 
 func _sync_brute_charge_telegraphs_3d(_delta: float) -> void:
-	if not active or m == null or vfx_root == null:
-		for ln_h in _brute_charge_lanes:
-			var rn_h: Variant = ln_h.get("root")
-			if is_instance_valid(rn_h):
-				(rn_h as Node3D).visible = false
-		return
-
-	var used_lanes: int = 0
-	for e in m.entities:
-		if used_lanes >= BRUTE_CHARGE_POOL_CAP:
-			break
-		if str(e.get("kind", "")) != "MONSTER" or int(e.get("hp", 0)) <= 0:
-			continue
-		if str(e.get("windup_kind", "")) != "BRUTE_CHARGE":
-			continue
-		var wt: float = float(e.get("windup_timer", 0.0))
-		if wt <= 0.0:
-			continue
-		if not (m.intro_pan_active or m.is_entity_in_fov(e)):
-			continue
-
-		var ew: Vector2 = e.get("wpos", m._grid_to_world(e.get("pos", Vector2i.ZERO)))
-		var wdir: Vector2 = e.get("windup_dir", Vector2.RIGHT)
-		if wdir.length_squared() < 0.0001:
-			wdir = Vector2.RIGHT
-		else:
-			wdir = wdir.normalized()
-
-		# Trace up to 8.5 * TILE_SIZE (408 px), clamping cleanly at first wall or closed door!
-		var max_px: float = 8.5 * TILE_SIZE
-		var clamped_px: float = max_px
-		var step_px: float = 12.0
-		var d_px: float = step_px
-		while d_px <= max_px + 0.01:
-			var pt_w: Vector2 = ew + wdir * d_px
-			var tp := Vector2i(int(floor(pt_w.x / TILE_SIZE)), int(floor(pt_w.y / TILE_SIZE)))
-			if tp.x < 0 or tp.y < 0 or tp.x >= m.map_w or tp.y >= m.map_h or m.walls.has(tp):
-				clamped_px = maxf(20.0, d_px - 6.0)
-				break
-			if m.doors.has(tp) and not bool(m.doors[tp].get("open", false)):
-				clamped_px = maxf(20.0, d_px - 6.0)
-				break
-			d_px += step_px
-
-		var len_m: float = maxf(0.85, clamped_px * SCALE_2D_TO_3D)
-		var lane: Dictionary = _ensure_brute_charge_lane(used_lanes)
-		var l_root: Node3D = lane["root"] as Node3D
-		if not is_instance_valid(l_root):
-			continue
-		l_root.visible = true
-		l_root.position = Vector3(ew.x * SCALE_2D_TO_3D, sample_height_3d(ew) + 0.06, ew.y * SCALE_2D_TO_3D)
-		l_root.rotation = Vector3(0.0, atan2(wdir.x, wdir.y), 0.0)
-
-		var rib: MeshInstance3D = lane["ribbon"] as MeshInstance3D
-		rib.position = Vector3(0.0, 0.0, len_m * 0.5)
-		rib.scale = Vector3(1.0, len_m, 1.0)
-
-		var rail_l: MeshInstance3D = lane["rail_l"] as MeshInstance3D
-		var rail_r: MeshInstance3D = lane["rail_r"] as MeshInstance3D
-		rail_l.position = Vector3(-0.775, 0.02, len_m * 0.5)
-		rail_l.scale = Vector3(1.0, 1.0, len_m)
-		rail_r.position = Vector3(0.775, 0.02, len_m * 0.5)
-		rail_r.scale = Vector3(1.0, 1.0, len_m)
-
-		var wtot: float = maxf(0.1, float(e.get("windup_total", 1.10)))
-		var urgency: float = clampf(1.0 - (wt / wtot), 0.0, 1.0)
-		var u_loom: float = urgency * urgency
-		var snap: float = (0.5 + 0.5 * sin(_time * 62.83185)) if urgency >= 0.78 else 0.0
-		var hv: float = 1.0 if (m != null and bool(m.get("high_vis_telegraphs_enabled"))) else 0.0
-		var hv_b: float = lerpf(1.0, 1.22, hv)
-		var strobe: float = 0.82 + 0.24 * sin(_time * lerpf(10.0, 30.0, u_loom))
-		var r_mat_v: Material = lane["ribbon_mat"] as Material
-		var rail_mat: StandardMaterial3D = lane["rail_mat"] as StandardMaterial3D
-		var chev_mat: StandardMaterial3D = lane["chev_mat"] as StandardMaterial3D
-		if r_mat_v is ShaderMaterial:
-			var r_sm_u := r_mat_v as ShaderMaterial
-			r_sm_u.set_shader_parameter("primary_col", Vector3(1.0, 0.24, 0.07))
-			r_sm_u.set_shader_parameter("core_col", Vector3(1.0, 0.78, 0.28))
-			r_sm_u.set_shader_parameter("urgency", urgency)
-			r_sm_u.set_shader_parameter("high_vis", hv)
-			r_sm_u.set_shader_parameter("snap", snap)
-			r_sm_u.set_shader_parameter("opacity_mult", 1.0)
-		elif r_mat_v is StandardMaterial3D:
-			(r_mat_v as StandardMaterial3D).albedo_color = Color(minf(lerpf(1.20, 2.05, u_loom) * hv_b, 2.4), minf(lerpf(0.24, 0.44 + 0.14 * snap, u_loom) * hv_b, 0.95), lerpf(0.08, 0.12 + 0.06 * hv, u_loom), clampf(lerpf(0.22, 0.56, u_loom) * strobe * (1.0 + 0.15 * hv), 0.0, 0.92))
-		rail_mat.albedo_color = Color(minf(lerpf(1.15, 1.55, u_loom) * hv_b, 1.65), minf(lerpf(0.32, 0.56 + 0.16 * snap, u_loom) * hv_b, 0.92), lerpf(0.08, 0.16 + 0.10 * hv, u_loom), clampf(lerpf(0.45, 0.80, u_loom) * strobe, 0.0, 0.92))
-		chev_mat.albedo_color = Color(minf(lerpf(1.20, 1.60, u_loom) * hv_b, 1.65), minf(lerpf(0.56, 0.92 + 0.18 * snap, u_loom) * hv_b, 1.25), lerpf(0.12, 0.24 + 0.16 * hv, u_loom), clampf(lerpf(0.48, 0.86, u_loom) * strobe, 0.0, 0.92))
-
-		var chev_spd: float = lerpf(1.15, 2.85, u_loom)
-		var chevs: Array = lane["chevrons"]
-		for ci in range(chevs.size()):
-			var cn: Node3D = chevs[ci] as Node3D
-			var frac: float = fposmod(_time * chev_spd + float(ci) / 3.0, 1.0)
-			cn.position = Vector3(0.0, 0.0, lerpf(0.45, maxf(0.60, len_m - 0.25), frac))
-			var c_sc: float = (0.78 + 0.30 * sin(frac * PI)) * (1.0 + 0.10 * snap + 0.08 * hv)
-			cn.scale = Vector3(c_sc, 1.0, c_sc)
-
-		used_lanes += 1
-
-	for hi in range(used_lanes, _brute_charge_lanes.size()):
-		var rn_u: Variant = _brute_charge_lanes[hi].get("root")
-		if is_instance_valid(rn_u):
-			(rn_u as Node3D).visible = false
+	if combat_vfx != null:
+		combat_vfx._sync_brute_charge_telegraphs_3d(_delta)
 
 func _ensure_attack_tele_meshes() -> void:
-	if _tele_wedge_fill_mesh != null:
-		return
-	var wedge_m: Dictionary = _build_tele_wedge_meshes(0.88, 18, true, 0.945, 1.005)
-	_tele_wedge_fill_mesh = wedge_m["fill"] as ArrayMesh
-	_tele_wedge_rim_mesh = wedge_m["rim"] as ArrayMesh
-	var bash_m: Dictionary = _build_tele_wedge_meshes(0.62, 14, true, 0.940, 1.005)
-	_tele_bash_fill_mesh = bash_m["fill"] as ArrayMesh
-	_tele_bash_rim_mesh = bash_m["rim"] as ArrayMesh
-	var disc_m: Dictionary = _build_tele_disc_meshes(32, 0.950, 1.005)
-	_tele_disc_fill_mesh = disc_m["fill"] as ArrayMesh
-	_tele_ring_rim_mesh = disc_m["rim"] as ArrayMesh
+	if combat_vfx != null:
+		combat_vfx._ensure_attack_tele_meshes()
 
 func _build_tele_wedge_meshes(half_angle: float, segs: int, with_side_rails: bool, rim_inner: float, rim_outer: float) -> Dictionary:
-	var st_f := SurfaceTool.new()
-	st_f.begin(Mesh.PRIMITIVE_TRIANGLES)
-	st_f.set_normal(Vector3.UP)
-	var center_col := Color(1.0, 1.0, 1.0, 0.14)
-	var mid_col := Color(1.0, 1.0, 1.0, 0.42)
-	var edge_col := Color(1.0, 1.0, 1.0, 0.88)
-	var r_mid: float = 0.58
-	for i in range(segs):
-		var a0: float = lerpf(-half_angle, half_angle, float(i) / float(segs))
-		var a1: float = lerpf(-half_angle, half_angle, float(i + 1) / float(segs))
-		var p0_m := Vector3(sin(a0) * r_mid, 0.0, cos(a0) * r_mid)
-		var p1_m := Vector3(sin(a1) * r_mid, 0.0, cos(a1) * r_mid)
-		var p0_e := Vector3(sin(a0), 0.0, cos(a0))
-		var p1_e := Vector3(sin(a1), 0.0, cos(a1))
-		st_f.set_color(center_col); st_f.add_vertex(Vector3.ZERO)
-		st_f.set_color(mid_col); st_f.add_vertex(p0_m)
-		st_f.set_color(mid_col); st_f.add_vertex(p1_m)
-		st_f.set_color(mid_col); st_f.add_vertex(p0_m)
-		st_f.set_color(edge_col); st_f.add_vertex(p0_e)
-		st_f.set_color(edge_col); st_f.add_vertex(p1_e)
-		st_f.set_color(mid_col); st_f.add_vertex(p0_m)
-		st_f.set_color(edge_col); st_f.add_vertex(p1_e)
-		st_f.set_color(mid_col); st_f.add_vertex(p1_m)
-	var fill_mesh: ArrayMesh = st_f.commit()
-
-	var st_r := SurfaceTool.new()
-	st_r.begin(Mesh.PRIMITIVE_TRIANGLES)
-	st_r.set_normal(Vector3.UP)
-	var y_r: float = 0.015
-	for i in range(segs):
-		var a0: float = lerpf(-half_angle, half_angle, float(i) / float(segs))
-		var a1: float = lerpf(-half_angle, half_angle, float(i + 1) / float(segs))
-		var i0 := Vector3(sin(a0) * rim_inner, y_r, cos(a0) * rim_inner)
-		var i1 := Vector3(sin(a1) * rim_inner, y_r, cos(a1) * rim_inner)
-		var o0 := Vector3(sin(a0) * rim_outer, y_r, cos(a0) * rim_outer)
-		var o1 := Vector3(sin(a1) * rim_outer, y_r, cos(a1) * rim_outer)
-		st_r.set_color(Color.WHITE); st_r.add_vertex(i0)
-		st_r.set_color(Color.WHITE); st_r.add_vertex(o0)
-		st_r.set_color(Color.WHITE); st_r.add_vertex(o1)
-		st_r.set_color(Color.WHITE); st_r.add_vertex(i0)
-		st_r.set_color(Color.WHITE); st_r.add_vertex(o1)
-		st_r.set_color(Color.WHITE); st_r.add_vertex(i1)
-	if with_side_rails:
-		var rail_w: float = (rim_outer - rim_inner) * 0.65
-		var r_start: float = 0.14
-		var rail_base_col := Color(1.0, 1.0, 1.0, 0.55)
-		for side in [-1.0, 1.0]:
-			var sa: float = half_angle * float(side)
-			var fwd := Vector3(sin(sa), 0.0, cos(sa))
-			var nrm := Vector3(cos(sa), 0.0, -sin(sa)) * float(side) * (-rail_w * 0.5)
-			var b0 := fwd * r_start + Vector3(0.0, y_r, 0.0) - nrm
-			var b1 := fwd * r_start + Vector3(0.0, y_r, 0.0) + nrm
-			var t0 := fwd * rim_outer + Vector3(0.0, y_r, 0.0) - nrm
-			var t1 := fwd * rim_outer + Vector3(0.0, y_r, 0.0) + nrm
-			st_r.set_color(rail_base_col); st_r.add_vertex(b0)
-			st_r.set_color(rail_base_col); st_r.add_vertex(b1)
-			st_r.set_color(Color.WHITE); st_r.add_vertex(t1)
-			st_r.set_color(rail_base_col); st_r.add_vertex(b0)
-			st_r.set_color(Color.WHITE); st_r.add_vertex(t1)
-			st_r.set_color(Color.WHITE); st_r.add_vertex(t0)
-	var rim_mesh: ArrayMesh = st_r.commit()
-	return {"fill": fill_mesh, "rim": rim_mesh}
+	return combat_vfx._build_tele_wedge_meshes(half_angle, segs, with_side_rails, rim_inner, rim_outer) if combat_vfx != null else {}
 
 func _build_tele_disc_meshes(segs: int, rim_inner: float, rim_outer: float) -> Dictionary:
-	var st_f := SurfaceTool.new()
-	st_f.begin(Mesh.PRIMITIVE_TRIANGLES)
-	st_f.set_normal(Vector3.UP)
-	var center_col := Color(1.0, 1.0, 1.0, 0.14)
-	var mid_col := Color(1.0, 1.0, 1.0, 0.36)
-	var edge_col := Color(1.0, 1.0, 1.0, 0.88)
-	var r_mid: float = 0.62
-	for i in range(segs):
-		var a0: float = TAU * float(i) / float(segs)
-		var a1: float = TAU * float(i + 1) / float(segs)
-		var p0_m := Vector3(sin(a0) * r_mid, 0.0, cos(a0) * r_mid)
-		var p1_m := Vector3(sin(a1) * r_mid, 0.0, cos(a1) * r_mid)
-		var p0_e := Vector3(sin(a0), 0.0, cos(a0))
-		var p1_e := Vector3(sin(a1), 0.0, cos(a1))
-		st_f.set_color(center_col); st_f.add_vertex(Vector3.ZERO)
-		st_f.set_color(mid_col); st_f.add_vertex(p0_m)
-		st_f.set_color(mid_col); st_f.add_vertex(p1_m)
-		st_f.set_color(mid_col); st_f.add_vertex(p0_m)
-		st_f.set_color(edge_col); st_f.add_vertex(p0_e)
-		st_f.set_color(edge_col); st_f.add_vertex(p1_e)
-		st_f.set_color(mid_col); st_f.add_vertex(p0_m)
-		st_f.set_color(edge_col); st_f.add_vertex(p1_e)
-		st_f.set_color(mid_col); st_f.add_vertex(p1_m)
-	var fill_mesh: ArrayMesh = st_f.commit()
-
-	var st_r := SurfaceTool.new()
-	st_r.begin(Mesh.PRIMITIVE_TRIANGLES)
-	st_r.set_normal(Vector3.UP)
-	var y_r: float = 0.015
-	for i in range(segs):
-		var a0: float = TAU * float(i) / float(segs)
-		var a1: float = TAU * float(i + 1) / float(segs)
-		var i0 := Vector3(sin(a0) * rim_inner, y_r, cos(a0) * rim_inner)
-		var i1 := Vector3(sin(a1) * rim_inner, y_r, cos(a1) * rim_inner)
-		var o0 := Vector3(sin(a0) * rim_outer, y_r, cos(a0) * rim_outer)
-		var o1 := Vector3(sin(a1) * rim_outer, y_r, cos(a1) * rim_outer)
-		st_r.set_color(Color.WHITE); st_r.add_vertex(i0)
-		st_r.set_color(Color.WHITE); st_r.add_vertex(o0)
-		st_r.set_color(Color.WHITE); st_r.add_vertex(o1)
-		st_r.set_color(Color.WHITE); st_r.add_vertex(i0)
-		st_r.set_color(Color.WHITE); st_r.add_vertex(o1)
-		st_r.set_color(Color.WHITE); st_r.add_vertex(i1)
-	var rim_mesh: ArrayMesh = st_r.commit()
-	return {"fill": fill_mesh, "rim": rim_mesh}
+	return combat_vfx._build_tele_disc_meshes(segs, rim_inner, rim_outer) if combat_vfx != null else {}
 
 func _make_attack_tele_mat(priority: int, is_rim_flag: bool = false) -> Material:
-	if _attack_tele_shader != null:
-		var sm := ShaderMaterial.new()
-		sm.shader = _attack_tele_shader
-		sm.render_priority = priority
-		sm.set_shader_parameter("is_rim", 1.0 if is_rim_flag else 0.0)
-		sm.set_shader_parameter("is_lane", 0.0)
-		sm.set_shader_parameter("urgency", 0.0)
-		sm.set_shader_parameter("high_vis", 0.0)
-		sm.set_shader_parameter("snap", 0.0)
-		sm.set_shader_parameter("opacity_mult", 1.0)
-		return sm
-	var mat := StandardMaterial3D.new()
-	mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-	mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-	mat.blend_mode = BaseMaterial3D.BLEND_MODE_ADD
-	mat.cull_mode = BaseMaterial3D.CULL_DISABLED
-	mat.depth_draw_mode = BaseMaterial3D.DEPTH_DRAW_DISABLED
-	mat.no_depth_test = false
-	mat.vertex_color_use_as_albedo = true
-	mat.render_priority = priority
-	mat.albedo_color = Color(1.0, 1.0, 1.0, 0.0)
-	return mat
+	return combat_vfx._make_attack_tele_mat(priority, is_rim_flag) if combat_vfx != null else null
 
 func _ensure_attack_tele_slot(idx: int) -> Dictionary:
-	_ensure_attack_tele_meshes()
-	while _attack_tele_slots.size() <= idx:
-		var slot_i: int = _attack_tele_slots.size()
-		var t_root := Node3D.new()
-		t_root.name = "AttackTelegraph_%d" % slot_i
-		t_root.visible = false
-		vfx_root.add_child(t_root)
-
-		var fill_mat: Material = _make_attack_tele_mat(6, false)
-		var fill_mi := MeshInstance3D.new()
-		fill_mi.name = "Fill"
-		fill_mi.mesh = _tele_wedge_fill_mesh
-		fill_mi.material_override = fill_mat
-		fill_mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-		fill_mi.layers = 2
-		t_root.add_child(fill_mi)
-
-		var rim_mat: Material = _make_attack_tele_mat(7, true)
-		var rim_mi := MeshInstance3D.new()
-		rim_mi.name = "Rim"
-		rim_mi.mesh = _tele_wedge_rim_mesh
-		rim_mi.material_override = rim_mat
-		rim_mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-		rim_mi.layers = 2
-		t_root.add_child(rim_mi)
-
-		_attack_tele_slots.append({
-			"root": t_root,
-			"fill": fill_mi,
-			"rim": rim_mi,
-			"fill_mat": fill_mat,
-			"rim_mat": rim_mat,
-		})
-	return _attack_tele_slots[idx]
+	return combat_vfx._ensure_attack_tele_slot(idx) if combat_vfx != null else {}
 
 func _sync_attack_telegraphs_3d(_delta: float) -> void:
-	if not active or m == null or vfx_root == null:
-		for sl_h in _attack_tele_slots:
-			var rn_h: Variant = sl_h.get("root")
-			if is_instance_valid(rn_h):
-				(rn_h as Node3D).visible = false
-		return
-
-	var hv: float = 1.0 if bool(m.get("high_vis_telegraphs_enabled")) else 0.0
-	var hv_b: float = lerpf(1.0, 1.22, hv)
-	var used_slots: int = 0
-	for e in m.entities:
-		if used_slots >= ATTACK_TELE_POOL_CAP:
-			break
-		if str(e.get("kind", "")) != "MONSTER" or int(e.get("hp", 0)) <= 0:
-			continue
-		var wt: float = float(e.get("windup_timer", 0.0))
-		if wt <= 0.0:
-			continue
-		var wkind: String = str(e.get("windup_kind", ""))
-		if wkind == "" or wkind == "BRUTE_CHARGE" or wkind in ["MARKSMAN_SHOT", "ZEALOT_ARC", "ZEALOT_PYRE"]:
-			continue
-		if not (m.intro_pan_active or m.is_entity_in_fov(e)):
-			continue
-
-		var ew: Vector2 = e.get("wpos", m._grid_to_world(e.get("pos", Vector2i.ZERO)))
-		var wdir: Vector2 = e.get("windup_dir", Vector2.RIGHT)
-		if wdir.length_squared() < 0.0001:
-			wdir = Vector2.RIGHT
-		else:
-			wdir = wdir.normalized()
-
-		var wtot: float = maxf(0.1, float(e.get("windup_total", 0.70)))
-		var urgency: float = clampf(1.0 - (wt / wtot), 0.0, 1.0)
-		var u_loom: float = urgency * urgency
-		var snap: float = (0.5 + 0.5 * sin(_time * 62.83185)) if urgency >= 0.78 else 0.0
-		var strobe: float = 0.86 + 0.18 * sin(_time * lerpf(8.0, 26.0, u_loom))
-
-		var slot: Dictionary = _ensure_attack_tele_slot(used_slots)
-		var t_root: Node3D = slot["root"] as Node3D
-		if not is_instance_valid(t_root):
-			continue
-		t_root.visible = true
-		t_root.position = Vector3(ew.x * SCALE_2D_TO_3D, sample_height_3d(ew) + 0.075, ew.y * SCALE_2D_TO_3D)
-
-		var fill_mi: MeshInstance3D = slot["fill"] as MeshInstance3D
-		var rim_mi: MeshInstance3D = slot["rim"] as MeshInstance3D
-		var fill_mat: Material = slot["fill_mat"] as Material
-		var rim_mat: Material = slot["rim_mat"] as Material
-
-		var is_red: bool = (wkind == "HEAVY_SLAM" or wkind == "SHIELD_BASH")
-		if not is_red and m.realtime != null and m.realtime.has_method("is_windup_unblockable"):
-			is_red = bool(m.realtime.is_windup_unblockable(wkind))
-
-		var use_tele_shader: bool = (fill_mat is ShaderMaterial and rim_mat is ShaderMaterial)
-		if wkind == "HEAVY_SLAM":
-			t_root.rotation = Vector3.ZERO
-			var slam_r_m: float = (116.0 if int(e.get("size_tiles", 1)) >= 2 else 96.0) * SCALE_2D_TO_3D
-			var rim_sc: float = slam_r_m * (1.0 + 0.03 * hv + 0.025 * snap)
-			var fill_sc: float = rim_sc if use_tele_shader else (slam_r_m * lerpf(0.28, 1.02, u_loom))
-			fill_mi.mesh = _tele_disc_fill_mesh
-			rim_mi.mesh = _tele_ring_rim_mesh
-			fill_mi.scale = Vector3(fill_sc, 1.0, fill_sc)
-			rim_mi.scale = Vector3(rim_sc, 1.0, rim_sc)
-		elif wkind == "SHIELD_BASH":
-			t_root.rotation = Vector3(0.0, atan2(wdir.x, wdir.y), 0.0)
-			var bash_r_m: float = 68.0 * SCALE_2D_TO_3D
-			var b_rim_sc: float = bash_r_m * (1.0 + 0.03 * hv + 0.03 * snap)
-			var b_fill_sc: float = b_rim_sc if use_tele_shader else (bash_r_m * lerpf(0.32, 1.02, u_loom))
-			fill_mi.mesh = _tele_bash_fill_mesh
-			rim_mi.mesh = _tele_bash_rim_mesh
-			fill_mi.scale = Vector3(b_rim_sc * 1.04 if use_tele_shader else b_fill_sc * lerpf(0.86, 1.06, u_loom), 1.0, b_fill_sc)
-			rim_mi.scale = Vector3(b_rim_sc * 1.04, 1.0, b_rim_sc)
-		else:
-			t_root.rotation = Vector3(0.0, atan2(wdir.x, wdir.y), 0.0)
-			var melee_r_m: float = 62.0 * SCALE_2D_TO_3D
-			var m_w_sc: float = lerpf(0.86, 1.06, u_loom) + 0.03 * hv
-			var m_l_sc: float = lerpf(0.92, 1.03, u_loom) + 0.03 * hv + 0.025 * snap
-			var m_fill_sc: float = melee_r_m * m_l_sc if use_tele_shader else (melee_r_m * lerpf(0.34, 1.02, u_loom))
-			fill_mi.mesh = _tele_wedge_fill_mesh
-			rim_mi.mesh = _tele_wedge_rim_mesh
-			fill_mi.scale = Vector3(melee_r_m * m_w_sc if use_tele_shader else melee_r_m * lerpf(0.34, 1.06, u_loom), 1.0, m_fill_sc)
-			rim_mi.scale = Vector3(melee_r_m * m_w_sc, 1.0, melee_r_m * m_l_sc)
-
-		if use_tele_shader:
-			var p_col: Vector3 = Vector3(0.95, 0.10, 0.03) if is_red else Vector3(0.98, 0.46, 0.05)
-			var c_col: Vector3 = Vector3(1.0, 0.42, 0.10) if is_red else Vector3(1.0, 0.78, 0.22)
-			var fsm := fill_mat as ShaderMaterial
-			fsm.set_shader_parameter("primary_col", p_col)
-			fsm.set_shader_parameter("core_col", c_col)
-			fsm.set_shader_parameter("urgency", urgency)
-			fsm.set_shader_parameter("high_vis", hv)
-			fsm.set_shader_parameter("snap", snap)
-			fsm.set_shader_parameter("opacity_mult", 1.0)
-			var rsm := rim_mat as ShaderMaterial
-			rsm.set_shader_parameter("primary_col", p_col)
-			rsm.set_shader_parameter("core_col", c_col)
-			rsm.set_shader_parameter("urgency", urgency)
-			rsm.set_shader_parameter("high_vis", hv)
-			rsm.set_shader_parameter("snap", snap)
-			rsm.set_shader_parameter("opacity_mult", 1.0)
-		elif is_red and fill_mat is StandardMaterial3D and rim_mat is StandardMaterial3D:
-			(fill_mat as StandardMaterial3D).albedo_color = Color(
-				minf(lerpf(1.15, 2.05 + 0.25 * snap, u_loom) * hv_b, 2.6),
-				minf(lerpf(0.14, 0.24 + 0.10 * snap, u_loom) * hv_b, 0.55),
-				minf(lerpf(0.10, 0.18 + 0.08 * hv, u_loom), 0.42),
-				clampf(lerpf(0.24, 0.62, u_loom) * strobe * (1.0 + 0.18 * hv), 0.0, 0.94)
-			)
-			(rim_mat as StandardMaterial3D).albedo_color = Color(
-				minf(lerpf(1.65, 2.65 + 0.30 * snap, u_loom) * hv_b, 3.0),
-				minf(lerpf(0.20, 0.34 + 0.14 * snap, u_loom) * hv_b, 0.72),
-				minf(lerpf(0.14, 0.24 + 0.08 * hv, u_loom), 0.50),
-				clampf(lerpf(0.68, 0.98, u_loom) * strobe * (1.0 + 0.12 * hv), 0.0, 1.0)
-			)
-		elif fill_mat is StandardMaterial3D and rim_mat is StandardMaterial3D:
-			(fill_mat as StandardMaterial3D).albedo_color = Color(
-				minf(lerpf(1.20, 2.05 + 0.20 * snap, u_loom) * hv_b, 2.6),
-				minf(lerpf(0.74, 1.32 + 0.16 * snap, u_loom) * hv_b, 1.65),
-				minf(lerpf(0.08, 0.16 + 0.08 * hv, u_loom), 0.36),
-				clampf(lerpf(0.22, 0.56, u_loom) * strobe * (1.0 + 0.18 * hv), 0.0, 0.92)
-			)
-			(rim_mat as StandardMaterial3D).albedo_color = Color(
-				minf(lerpf(1.65, 2.55 + 0.25 * snap, u_loom) * hv_b, 3.0),
-				minf(lerpf(1.04, 1.64 + 0.18 * snap, u_loom) * hv_b, 1.95),
-				minf(lerpf(0.10, 0.22 + 0.10 * hv, u_loom), 0.44),
-				clampf(lerpf(0.64, 0.96, u_loom) * strobe * (1.0 + 0.12 * hv), 0.0, 1.0)
-			)
-
-		used_slots += 1
-
-	for hi in range(used_slots, _attack_tele_slots.size()):
-		var rn_u: Variant = _attack_tele_slots[hi].get("root")
-		if is_instance_valid(rn_u):
-			(rn_u as Node3D).visible = false
+	if combat_vfx != null:
+		combat_vfx._sync_attack_telegraphs_3d(_delta)
 
 func spawn_shockwave_3d(grid_pos: Vector2i, radius_px: float = 140.0, col: Color = Color(1.0, 0.80, 0.44), implode: bool = false, dur: float = 0.36, dust_wave: bool = false) -> void:
-	if not active or vfx_root == null:
-		return
-	var p3 := Builder.grid_to_3d_center(grid_pos, int(m.elevation.get(grid_pos, 1))) + Vector3(0.0, 0.16, 0.0)
-	var max_d: float = clampf(radius_px * SCALE_2D_TO_3D * 1.46, 2.8, 11.4)
-	var ring := MeshInstance3D.new()
-	ring.mesh = _vfx_unit_quad if _vfx_unit_quad != null else QuadMesh.new()
-	ring.position = p3
-	ring.scale = Vector3(max_d, max_d, 1.0)
-	ring.rotation_degrees = Vector3(-90.0, randf() * 360.0, 0.0)
-	ring.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	if not dust_wave:
-		spawn_flash_light_3d(p3 + Vector3(0.0, 0.85, 0.0), col, 4.8, 0.28)
-		if radius_px >= 135.0:
-			_trigger_c4_shudder_and_bats(p3, 0.72, true)
-	if _shockwave_shader != null:
-		var smat := ShaderMaterial.new()
-		smat.shader = _shockwave_shader
-		smat.render_priority = 6
-		smat.set_shader_parameter("ring_color", Vector3(col.r, col.g, col.b))
-		smat.set_shader_parameter("progress", 0.0)
-		smat.set_shader_parameter("hdr_boost", 0.92 if dust_wave else 1.72)
-		smat.set_shader_parameter("implode_mode", 1.0 if implode else 0.0)
-		smat.set_shader_parameter("dust_wave_mode", 1.0 if dust_wave else 0.0)
-		ring.material_override = smat
-		vfx_root.add_child(ring)
-		var tw := ring.create_tween()
-		tw.tween_method(func(v: float):
-			if is_instance_valid(ring) and ring.material_override == smat:
-				smat.set_shader_parameter("progress", v)
-		, 0.0, 1.0, dur)
-		tw.tween_callback(ring.queue_free)
-	else:
-		var rmat := StandardMaterial3D.new()
-		rmat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-		rmat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-		rmat.blend_mode = BaseMaterial3D.BLEND_MODE_ADD
-		rmat.albedo_color = Color(col.r, col.g, col.b, 0.92)
-		ring.material_override = rmat
-		vfx_root.add_child(ring)
-		var tw2 := ring.create_tween()
-		tw2.tween_property(ring, "scale", Vector3(1.2 * max_d, 1.2 * max_d, 1.0), 0.34).from(Vector3(0.2 * max_d, 0.2 * max_d, 1.0))
-		tw2.tween_callback(ring.queue_free)
+	if combat_vfx != null:
+		combat_vfx.spawn_shockwave_3d(grid_pos, radius_px, col, implode, dur, dust_wave)
 
 func spawn_scorch_3d(grid_pos: Vector2i, radius_scale: float = 1.0, initial_heat: float = 0.85) -> void:
-	if m != null:
-		var sc_w2 := Vector2((float(grid_pos.x) + 0.5) * TILE_SIZE, (float(grid_pos.y) + 0.5) * TILE_SIZE)
-		stamp_history_scorch(sc_w2, clampf(1.05 * radius_scale, 0.65, 2.8), 0.88, clampf(initial_heat * 0.45, 0.0, 1.0))
-	if not active or vfx_root == null or _scorch_decal_shader == null or _scorch_quad_mesh == null or m == null:
-		return
-	# Cap persistent 3D scorch craters at 36 with clean FIFO recycling (locked 60 FPS, zero memory creep!)
-	if _active_scorch_decals.size() >= 36:
-		var old_d: Dictionary = _active_scorch_decals.pop_front()
-		var old_n: Variant = old_d.get("node")
-		if is_instance_valid(old_n):
-			(old_n as Node).queue_free()
-	var elev_y: float = Builder.elev_to_y(int(m.elevation.get(grid_pos, 1)))
-	var p3 := Vector3((float(grid_pos.x) + 0.5) * TILE_3D + randf_range(-0.18, 0.18), elev_y + 0.036, (float(grid_pos.y) + 0.5) * TILE_3D + randf_range(-0.18, 0.18))
-	var mi := MeshInstance3D.new()
-	mi.mesh = _scorch_quad_mesh
-	var sc_sz: float = clampf(2.45 * radius_scale * randf_range(0.88, 1.18), 1.6, 6.4)
-	mi.scale = Vector3(sc_sz, sc_sz, 1.0)
-	mi.position = p3
-	mi.rotation_degrees = Vector3(-90.0, randf() * 360.0, 0.0)
-	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	var smat := ShaderMaterial.new()
-	smat.shader = _scorch_decal_shader
-	smat.render_priority = 1
-	smat.set_shader_parameter("heat", clampf(initial_heat, 0.0, 1.0))
-	smat.set_shader_parameter("opacity", randf_range(0.72, 0.84))
-	smat.set_shader_parameter("seed_val", randf_range(0.5, 95.0))
-	mi.material_override = smat
-	vfx_root.add_child(mi)
-	_active_scorch_decals.append({"node": mi, "mat": smat, "heat": clampf(initial_heat, 0.0, 1.0), "t": 0.0})
+	if combat_vfx != null:
+		combat_vfx.spawn_scorch_3d(grid_pos, radius_scale, initial_heat)
 
 func _spawn_explosion_core_sphere(pos3: Vector3, max_radius: float, core_col: Color, rim_col: Color, dur: float = 0.22, delay: float = 0.0) -> void:
-	if not active or vfx_root == null or _explosion_core_shader == null or _explosion_core_mesh == null:
-		return
-	var mi := MeshInstance3D.new()
-	mi.mesh = _explosion_core_mesh
-	mi.position = pos3
-	mi.scale = Vector3(0.18, 0.18, 0.18)
-	mi.visible = (delay <= 0.001)
-	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	var cmat := ShaderMaterial.new()
-	cmat.shader = _explosion_core_shader
-	cmat.render_priority = 7
-	cmat.set_shader_parameter("progress", 0.0)
-	cmat.set_shader_parameter("core_color", core_col)
-	cmat.set_shader_parameter("rim_color", rim_col)
-	cmat.set_shader_parameter("hdr_energy", 3.6)
-	mi.material_override = cmat
-	vfx_root.add_child(mi)
-	var tw := mi.create_tween()
-	if delay > 0.001:
-		tw.tween_interval(delay)
-		tw.tween_callback(func():
-			if is_instance_valid(mi):
-				mi.visible = true
-		)
-	tw.set_parallel(true)
-	tw.tween_property(mi, "scale", Vector3(max_radius, max_radius * 0.92, max_radius), dur).set_ease(Tween.EASE_OUT).set_trans(Tween.TRANS_EXPO)
-	tw.tween_method(func(v: float):
-		if is_instance_valid(mi) and mi.material_override == cmat:
-			cmat.set_shader_parameter("progress", v)
-	, 0.0, 1.0, dur)
-	tw.chain().tween_callback(mi.queue_free)
+	if combat_vfx != null:
+		combat_vfx._spawn_explosion_core_sphere(pos3, max_radius, core_col, rim_col, dur, delay)
 
 func _spawn_refraction_wave_3d(pos3: Vector3, max_d: float, dur: float = 0.36, delay: float = 0.0) -> void:
-	if not active or vfx_root == null or _heat_haze_shader == null:
-		return
-	var mi := MeshInstance3D.new()
-	mi.mesh = _vfx_unit_quad if _vfx_unit_quad != null else QuadMesh.new()
-	mi.position = pos3 + Vector3(0.0, 0.24, 0.0)
-	mi.scale = Vector3(max_d, max_d, 1.0)
-	mi.rotation_degrees = Vector3(-90.0, 0.0, 0.0)
-	mi.visible = (delay <= 0.001)
-	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	mi.layers = 2
-	var hmat := ShaderMaterial.new()
-	hmat.shader = _heat_haze_shader
-	hmat.render_priority = 4
-	hmat.set_shader_parameter("strength", 0.022)
-	hmat.set_shader_parameter("fade_alpha", 0.92)
-	hmat.set_shader_parameter("radial_ring_mode", 1.0)
-	hmat.set_shader_parameter("progress", 0.0)
-	mi.material_override = hmat
-	vfx_root.add_child(mi)
-	var tw := mi.create_tween()
-	if delay > 0.001:
-		tw.tween_interval(delay)
-		tw.tween_callback(func():
-			if is_instance_valid(mi):
-				mi.visible = true
-		)
-	tw.tween_method(func(v: float):
-		if is_instance_valid(mi) and mi.material_override == hmat:
-			hmat.set_shader_parameter("progress", v)
-	, 0.0, 1.0, dur)
-	tw.tween_callback(mi.queue_free)
+	if combat_vfx != null:
+		combat_vfx._spawn_refraction_wave_3d(pos3, max_d, dur, delay)
 
 func _spawn_pyroclastic_lobe_3d(pos3: Vector3, start_r: float, end_r: float, dur: float, delay: float = 0.0, rise_y: float = 1.1, drift_xz: Vector2 = Vector2.ZERO, plasma_tint: Color = Color(1.0, 0.96, 0.88), smoke_tint: Color = Color(0.08, 0.072, 0.084), hdr_e: float = 3.5) -> void:
-	if not active or vfx_root == null or _fireball_shader == null or _fireball_mesh == null:
-		return
-	var fluid_tex: Texture2D = _get_flipbook_tex("FIRE_FLUID")
-	var mi := MeshInstance3D.new()
-	mi.mesh = _fireball_mesh
-	mi.position = pos3
-	mi.rotation = Vector3(randf() * TAU, randf() * TAU, randf() * TAU)
-	mi.scale = Vector3(start_r, start_r, start_r)
-	mi.visible = (delay <= 0.001)
-	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	var fmat := ShaderMaterial.new()
-	fmat.shader = _fireball_shader
-	fmat.render_priority = 6
-	if fluid_tex != null:
-		fmat.set_shader_parameter("fluid_tex", fluid_tex)
-	fmat.set_shader_parameter("progress", 0.0)
-	fmat.set_shader_parameter("seed_val", randf_range(0.5, 95.0))
-	fmat.set_shader_parameter("hdr_energy", hdr_e)
-	fmat.set_shader_parameter("disp_strength", randf_range(0.28, 0.42))
-	fmat.set_shader_parameter("soft_depth", clampf(end_r * 0.32, 0.28, 0.65))
-	fmat.set_shader_parameter("plasma_tint", plasma_tint)
-	fmat.set_shader_parameter("smoke_tint", smoke_tint)
-	mi.material_override = fmat
-	vfx_root.add_child(mi)
-
-	var end_pos := pos3 + Vector3(drift_xz.x, rise_y, drift_xz.y)
-	var tw := mi.create_tween()
-	if delay > 0.001:
-		tw.tween_interval(delay)
-		tw.tween_callback(func():
-			if is_instance_valid(mi):
-				mi.visible = true
-		)
-	tw.set_parallel(true)
-	tw.tween_property(mi, "scale", Vector3(end_r, end_r * 0.94, end_r), dur).set_ease(Tween.EASE_OUT).set_trans(Tween.TRANS_EXPO)
-	tw.tween_property(mi, "position", end_pos, dur).set_ease(Tween.EASE_OUT).set_trans(Tween.TRANS_QUAD)
-	tw.tween_property(mi, "rotation:y", mi.rotation.y + randf_range(-1.1, 1.1), dur)
-	tw.tween_method(func(v: float):
-		if is_instance_valid(mi) and mi.material_override == fmat:
-			fmat.set_shader_parameter("progress", v)
-	, 0.0, 1.0, dur)
-	tw.chain().tween_callback(mi.queue_free)
+	if combat_vfx != null:
+		combat_vfx._spawn_pyroclastic_lobe_3d(pos3, start_r, end_r, dur, delay, rise_y, drift_xz, plasma_tint, smoke_tint, hdr_e)
 
 func _spawn_blast_smoke_aftermath_3d(base_p3: Vector3, burst_p3: Vector3, r_mult: float, det_delay: float, is_oil_cask: bool, is_gas: bool) -> void:
-	if not active or vfx_root == null or _blast_smoke_shader == null:
-		return
-	var fluid_tex: Texture2D = _get_flipbook_tex("FIRE_FLUID")
-	var blast_sheet: Texture2D = _get_flipbook_tex("BLAST_SMOKE")
-	var dust_sheet: Texture2D = _get_flipbook_tex("SHOCK_DUST")
-
-	# Physically-calibrated cathedral relighting palettes for 3-channel raytraced Mantaflow sheets!
-	var dark_c := Color(0.018, 0.019, 0.024) if is_oil_cask else (Color(0.026, 0.030, 0.042) if is_gas else Color(0.022, 0.023, 0.030))
-	var lit_c := Color(0.320, 0.326, 0.365) if is_oil_cask else (Color(0.350, 0.380, 0.440) if is_gas else Color(0.340, 0.344, 0.375))
-	var dust_dark := Color(0.045, 0.042, 0.042)
-	var dust_lit := Color(0.410, 0.375, 0.335) # Warm kicked-up cathedral limestone floor dust!
-	var hearth_c := Color(1.75, 0.62, 0.11) if not is_gas else Color(0.82, 0.56, 0.24)
-	var draft_xz := Vector2(randf_range(0.28, 0.62), randf_range(-0.22, 0.16))
-	var sc_clamped: float = clampf(r_mult * 0.86, 0.90, 1.52)
-
-	# STRATUM 1: Real 3D Mantaflow Radial Ground Shock-Dust Torus (4x4 relightable sheet @ exact 39.5-deg angle!)
-	var uq_smoke: QuadMesh = _vfx_unit_quad if _vfx_unit_quad != null else QuadMesh.new()
-	if dust_sheet != null:
-		var d_mi := MeshInstance3D.new()
-		var d_sz: float = 5.8 * sc_clamped
-		d_mi.mesh = uq_smoke
-		d_mi.position = base_p3 + Vector3(0.0, 0.68, 0.0)
-		d_mi.scale = Vector3(0.74 * d_sz, 0.74 * d_sz, 1.0)
-		d_mi.visible = false
-		d_mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-		var dmat := ShaderMaterial.new()
-		dmat.shader = _blast_smoke_shader
-		dmat.render_priority = 4
-		dmat.set_shader_parameter("smoke_sheet", dust_sheet)
-		if fluid_tex != null:
-			dmat.set_shader_parameter("fluid_tex", fluid_tex)
-		dmat.set_shader_parameter("grid_n", 6.0 if bool(_flipbook_is_6x6.get("SHOCK_DUST", false)) else 4.0)
-		dmat.set_shader_parameter("progress", 0.0)
-		dmat.set_shader_parameter("max_opacity", 0.78 if is_oil_cask else 0.68)
-		dmat.set_shader_parameter("soft_depth", 0.52)
-		dmat.set_shader_parameter("smoke_mode", 1.0)
-		dmat.set_shader_parameter("flip_x", 1.0 if randf() > 0.5 else 0.0)
-		dmat.set_shader_parameter("ember_heat", 0.92)
-		dmat.set_shader_parameter("smoke_dark", dust_dark)
-		dmat.set_shader_parameter("smoke_lit", dust_lit)
-		dmat.set_shader_parameter("ember_col", hearth_c)
-		_bind_6way_smoke_params(dmat, "SHOCK_DUST")
-		d_mi.material_override = dmat
-		vfx_root.add_child(d_mi)
-		var d_dur: float = 1.55
-		var dtw := d_mi.create_tween()
-		dtw.tween_interval(det_delay + 0.06)
-		dtw.tween_callback(func():
-			if is_instance_valid(d_mi):
-				d_mi.visible = true
-		)
-		dtw.set_parallel(true)
-		dtw.tween_property(d_mi, "scale", Vector3(1.26 * d_sz, 1.26 * d_sz, 1.0), d_dur).set_ease(Tween.EASE_OUT).set_trans(Tween.TRANS_QUAD)
-		dtw.tween_property(d_mi, "position", d_mi.position + Vector3(draft_xz.x * 0.35, 0.25, draft_xz.y * 0.35), d_dur).set_ease(Tween.EASE_OUT)
-		dtw.tween_method(func(v: float):
-			if is_instance_valid(d_mi) and d_mi.material_override == dmat:
-				dmat.set_shader_parameter("progress", v)
-		, 0.0, 1.0, d_dur)
-		dtw.chain().tween_callback(d_mi.queue_free)
-
-	# STRATUM 2: 2 Layered Real 3D Mantaflow Rising Volumetric Smoke Plumes (6x6 = 36 smooth frame-blended frames!)
-	if blast_sheet != null:
-		var primary_flip: float = 1.0 if randf() > 0.5 else 0.0
-		var plume_specs: Array = [
-			# [offset_xz, y_off, size_mult, op_mult, dur, delay, flip, ember_h, tint_shift]
-			[Vector2(0.0, 0.0), 1.48, 5.15, 0.94, 2.75, 0.06, primary_flip, 1.15, 0.0],
-			[Vector2(randf_range(-0.55, 0.55), randf_range(-0.42, 0.42)), 1.22, 3.85, 0.72, 2.25, 0.14, 1.0 - primary_flip, 0.85, 0.25],
-		]
-		for pi in range(plume_specs.size()):
-			var ps: Array = plume_specs[pi]
-			var off2: Vector2 = ps[0]
-			var y_off: float = float(ps[1]) * sc_clamped
-			var sz_p: float = float(ps[2]) * sc_clamped
-			var op_p: float = float(ps[3]) * (1.0 if is_oil_cask else 0.86)
-			var dur_p: float = float(ps[4])
-			var del_p: float = det_delay + float(ps[5])
-			var flp_p: float = float(ps[6])
-			var eh_p: float = float(ps[7])
-			var tsh: float = float(ps[8])
-
-			var s_mi := MeshInstance3D.new()
-			s_mi.mesh = uq_smoke
-			var p0 := base_p3 + Vector3(off2.x * sc_clamped, y_off, off2.y * sc_clamped)
-			s_mi.position = p0
-			s_mi.scale = Vector3(0.76 * sz_p, 0.76 * sz_p, 1.0)
-			s_mi.visible = false
-			s_mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-			var smat := ShaderMaterial.new()
-			smat.shader = _blast_smoke_shader
-			smat.render_priority = 5 if pi == 0 else 4
-			smat.set_shader_parameter("smoke_sheet", blast_sheet)
-			if fluid_tex != null:
-				smat.set_shader_parameter("fluid_tex", fluid_tex)
-			smat.set_shader_parameter("grid_n", 6.0)
-			smat.set_shader_parameter("progress", 0.0)
-			smat.set_shader_parameter("max_opacity", op_p)
-			smat.set_shader_parameter("soft_depth", 0.72)
-			smat.set_shader_parameter("smoke_mode", 0.0)
-			smat.set_shader_parameter("flip_x", flp_p)
-			smat.set_shader_parameter("ember_heat", eh_p)
-			smat.set_shader_parameter("smoke_dark", dark_c.lerp(dust_dark, tsh))
-			smat.set_shader_parameter("smoke_lit", lit_c.lerp(dust_lit, tsh))
-			smat.set_shader_parameter("ember_col", hearth_c)
-			_bind_6way_smoke_params(smat, "BLAST_SMOKE")
-			s_mi.material_override = smat
-			vfx_root.add_child(s_mi)
-
-			var p1 := p0 + Vector3(draft_xz.x * (0.85 if pi == 0 else 1.15), 0.58 * sc_clamped, draft_xz.y * (0.85 if pi == 0 else 1.15))
-			var stw := s_mi.create_tween()
-			stw.tween_interval(del_p)
-			stw.tween_callback(func():
-				if is_instance_valid(s_mi):
-					s_mi.visible = true
-			)
-			stw.set_parallel(true)
-			stw.tween_property(s_mi, "position", p1, dur_p).set_ease(Tween.EASE_OUT).set_trans(Tween.TRANS_QUAD)
-			stw.tween_property(s_mi, "scale", Vector3(1.18 * sz_p, 1.18 * sz_p, 1.0), dur_p).set_ease(Tween.EASE_OUT).set_trans(Tween.TRANS_QUAD)
-			stw.tween_method(func(v: float):
-				if is_instance_valid(s_mi) and s_mi.material_override == smat:
-					smat.set_shader_parameter("progress", v)
-			, 0.0, 1.0, dur_p)
-			stw.chain().tween_callback(s_mi.queue_free)
-
-	# STRATUM 3: 2 silky lingering smoldering smoke wisps curling lazily off the scorched flagstones for ~3.4s!
-	for wi in range(2):
-		var wang: float = (TAU * float(wi) / 2.0) + randf_range(-0.6, 0.6)
-		var wr: float = randf_range(0.10, 0.48) * r_mult
-		var w_mi := MeshInstance3D.new()
-		var w_w: float = randf_range(0.85, 1.18) * sc_clamped
-		var w_h: float = randf_range(1.90, 2.50) * sc_clamped
-		w_mi.mesh = uq_smoke
-		w_mi.scale = Vector3(w_w, w_h, 1.0)
-		w_mi.position = base_p3 + Vector3(cos(wang) * wr, w_h * 0.44 + 0.05, sin(wang) * wr)
-		w_mi.visible = false
-		w_mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-		var wmat := ShaderMaterial.new()
-		wmat.shader = _blast_smoke_shader
-		wmat.render_priority = 4
-		if blast_sheet != null:
-			wmat.set_shader_parameter("smoke_sheet", blast_sheet)
-		if fluid_tex != null:
-			wmat.set_shader_parameter("fluid_tex", fluid_tex)
-		wmat.set_shader_parameter("progress", 0.0)
-		wmat.set_shader_parameter("seed_val", randf_range(0.5, 95.0))
-		wmat.set_shader_parameter("max_opacity", randf_range(0.32, 0.44))
-		wmat.set_shader_parameter("soft_depth", 0.45)
-		wmat.set_shader_parameter("smoke_mode", 2.0)
-		wmat.set_shader_parameter("smoke_dark", Color(0.060, 0.064, 0.074))
-		wmat.set_shader_parameter("smoke_lit", Color(0.32, 0.33, 0.36))
-		w_mi.material_override = wmat
-		vfx_root.add_child(w_mi)
-		var w_dur: float = randf_range(2.85, 3.65)
-		var wtw := w_mi.create_tween()
-		wtw.tween_interval(det_delay + 0.42 + float(wi) * 0.16)
-		wtw.tween_callback(func():
-			if is_instance_valid(w_mi):
-				w_mi.visible = true
-		)
-		wtw.tween_method(func(v: float):
-			if is_instance_valid(w_mi) and w_mi.material_override == wmat:
-				wmat.set_shader_parameter("progress", v)
-		, 0.0, 1.0, w_dur)
-		wtw.tween_callback(w_mi.queue_free)
-
-	# STRATUM 4: Pooled GPU MultiMesh blackbody-cooling cinders & smoldering ash flakes (0 MeshInstance3D / 0 ShaderMaterial allocs!)
-	if _vfx_embers_mmi != null:
-		var c_cnt: int = clampi(int(round(18.0 * r_mult)), 14, 24)
-		for ci in range(c_cnt):
-			if _active_fire_embers.size() >= VFX_EMBERS_CAP:
-				_active_fire_embers.pop_front()
-			var ca: float = randf() * TAU
-			var cr: float = randf_range(0.12, 1.55) * r_mult
-			var is_ash_only: bool = (ci % 3 == 0)
-			var bsc: float = randf_range(0.95, 1.55) if is_ash_only else randf_range(0.55, 1.05)
-			_active_fire_embers.append({
-				"pos": base_p3 + Vector3(cos(ca) * cr, randf_range(0.18, 1.05), sin(ca) * cr),
-				"vel": Vector3(cos(ca) * randf_range(0.25, 1.15) + draft_xz.x * 0.35, randf_range(0.45, 1.35), sin(ca) * randf_range(0.25, 1.15) + draft_xz.y * 0.35),
-				"t": 0.0,
-				"dur": randf_range(1.65, 2.85),
-				"phase": randf() * TAU,
-				"base_sc": bsc,
-				"kind": 2 if is_ash_only else 1,
-				"drag": 1.35,
-			})
+	if combat_vfx != null:
+		combat_vfx._spawn_blast_smoke_aftermath_3d(base_p3, burst_p3, r_mult, det_delay, is_oil_cask, is_gas)
 
 func spawn_explosion_3d(center_grid: Vector2i, radius_tiles: int = 1, style: String = "OIL_CASK") -> void:
-	# AAA 5-Layer Choreographed 3D Volumetric Pyroclastic Explosion + Atmospheric Aftermath Pipeline!
-	# Styles: "OIL_CASK", "FIRE_BLAST", "THERMOBARIC_GAS", "NAPALM_AIRBURST"
-	if not active or vfx_root == null or m == null:
-		return
-	var elev_y: float = Builder.elev_to_y(int(m.elevation.get(center_grid, 1)))
-	var base_p3 := Vector3((float(center_grid.x) + 0.5) * TILE_3D, elev_y, (float(center_grid.y) + 0.5) * TILE_3D)
-	var r_mult: float = clampf(0.88 + float(radius_tiles) * 0.42, 1.05, 2.35)
-	var is_gas: bool = (style == "THERMOBARIC_GAS")
-	var is_napalm: bool = (style == "NAPALM_AIRBURST")
-	var det_delay: float = 0.09 if is_gas else 0.0
-	var burst_y: float = 1.95 if is_napalm else 0.56
-	var burst_p3 := base_p3 + Vector3(0.0, burst_y, 0.0)
-
-	# Camera shock punch away from blast epicenter
-	var to_hero := Vector2(base_p3.x - _cam_focus_3d.x, base_p3.z - _cam_focus_3d.z)
-	add_camera_punch_3d(-to_hero if to_hero.length_squared() > 0.01 else Vector2(0.0, 1.0), 0.34 if radius_tiles <= 1 else 0.52)
-	_trigger_c4_shudder_and_bats(base_p3, 1.15 if radius_tiles <= 1 else 1.55, true)
-
-	# STYLE BEAT 0 (Thermobaric Gas): Iconic Inward Cyan-Amber Vacuum Implosion Snap!
-	if is_gas:
-		spawn_shockwave_3d(center_grid, 178.0 * r_mult, Color(0.28, 0.82, 1.0), true, 0.16)
-		_spawn_explosion_core_sphere(base_p3 + Vector3(0.0, 0.88, 0.0), 0.95 * r_mult, Color(0.76, 0.96, 1.0), Color(0.18, 0.68, 1.0), 0.12, 0.0)
-		spawn_flash_light_3d(base_p3 + Vector3(0.0, 1.2, 0.0), Color(0.38, 0.84, 1.0), 13.0, 0.15, 19.0)
-
-	# LAYER 1: Razor-Fast Solar-Gold Ignition Flash Core (snaps violently on frames 1-3 without flat whiteout!)
-	var core_c := Color(0.92, 0.96, 1.0) if is_gas else Color(1.0, 0.86, 0.54)
-	var rim_c := Color(1.0, 0.44, 0.06) if is_gas else Color(1.0, 0.22, 0.015)
-	_spawn_explosion_core_sphere(burst_p3, 0.82 * r_mult, core_c, rim_c, 0.10, det_delay)
-	spawn_flash_light_3d(burst_p3 + Vector3(0.0, 0.70, 0.0), Color(1.0, 0.50, 0.12), 14.5 * r_mult, 0.38, 20.0)
-
-	# LAYER 2: Fast-Eroding 3D Pyroclastic Plasma Eruption (0.00..0.44s -> tears apart cleanly into wispy smoke!)
-	var p_tint := Color(1.0, 0.92, 0.82) if is_gas else (Color(1.0, 0.82, 0.60) if is_napalm else Color(1.0, 0.88, 0.72))
-	var s_tint := Color(0.034, 0.038, 0.052) if is_gas else Color(0.028, 0.030, 0.040)
-	var main_dur: float = 0.38 if radius_tiles <= 1 else 0.45
-	_spawn_pyroclastic_lobe_3d(burst_p3 + Vector3(0.0, 0.04, 0.0), 0.24 * r_mult, 1.12 * r_mult, main_dur, det_delay, 0.48 * r_mult, Vector2.ZERO, p_tint, s_tint, 1.56)
-	var lobe_cnt: int = 4 if radius_tiles <= 1 else 5
-	for li in range(lobe_cnt):
-		var ang_l: float = (TAU * float(li) / float(lobe_cnt)) + randf_range(-0.30, 0.30)
-		var dist0: float = randf_range(0.24, 0.44) * r_mult
-		var drift_d: float = randf_range(0.55, 0.98) * r_mult
-		var l_pos := burst_p3 + Vector3(cos(ang_l) * dist0, randf_range(-0.14, 0.18), sin(ang_l) * dist0)
-		var end_rad: float = randf_range(0.62, 0.90) * r_mult
-		_spawn_pyroclastic_lobe_3d(
-			l_pos,
-			0.18 * r_mult,
-			end_rad,
-			main_dur * randf_range(0.84, 1.06),
-			det_delay + 0.012 + float(li) * 0.016,
-			randf_range(0.22, 0.52) * r_mult,
-			Vector2(cos(ang_l) * drift_d, sin(ang_l) * drift_d),
-			p_tint,
-			s_tint,
-			randf_range(1.42, 1.72)
-		)
-	_spawn_pyroclastic_lobe_3d(burst_p3 + Vector3(0.0, 0.24 * r_mult, 0.0), 0.20 * r_mult, 0.84 * r_mult, main_dur * 1.10, det_delay + 0.035, 0.78 * r_mult, Vector2(randf_range(-0.18, 0.18), randf_range(-0.18, 0.18)), p_tint, s_tint, 1.48)
-
-	# Whipping curl-advected fiery blast tongues leaping OUT of the detonation silhouette (reuses shared unit quad)!
-	if _mats.has("fire"):
-		var uq_fire: QuadMesh = _vfx_unit_quad if _vfx_unit_quad != null else QuadMesh.new()
-		var fw_t: float = 1.45 * r_mult
-		var fh_t: float = 1.95 * r_mult
-		for fi_b in range(3):
-			var fang: float = (TAU * float(fi_b) / 3.0) + randf_range(-0.4, 0.4)
-			var f_mi := MeshInstance3D.new()
-			f_mi.mesh = uq_fire
-			f_mi.position = burst_p3 + Vector3(cos(fang) * 0.35 * r_mult, 0.25, sin(fang) * 0.35 * r_mult)
-			f_mi.material_override = _mats["fire"]
-			f_mi.scale = Vector3(0.35 * fw_t, 0.35 * fh_t, 1.0)
-			f_mi.visible = (det_delay <= 0.001)
-			f_mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-			vfx_root.add_child(f_mi)
-			var ftw := f_mi.create_tween()
-			if det_delay > 0.001:
-				ftw.tween_interval(det_delay)
-				ftw.tween_callback(func():
-					if is_instance_valid(f_mi):
-						f_mi.visible = true
-				)
-			ftw.set_parallel(true)
-			ftw.tween_property(f_mi, "scale", Vector3(1.22 * fw_t, 1.32 * fh_t, 1.0), 0.14).set_ease(Tween.EASE_OUT)
-			ftw.tween_property(f_mi, "position", f_mi.position + Vector3(cos(fang) * 0.68 * r_mult, 0.85 * r_mult, sin(fang) * 0.68 * r_mult), 0.32).set_ease(Tween.EASE_OUT)
-			ftw.chain().tween_property(f_mi, "scale", Vector3(0.04 * fw_t, 0.08 * fh_t, 1.0), 0.18).set_ease(Tween.EASE_IN)
-			ftw.tween_callback(f_mi.queue_free)
-
-	# LAYER 3: Realistic Atmospheric Compressed-Air & Limestone Dust Shock Front + Screen-Space Thermal Refraction + Navier-Stokes Blast Surge!
-	var use_dust_sw: bool = not is_gas
-	spawn_shockwave_3d(center_grid, 148.0 * r_mult, Color(0.95, 0.62, 0.34) if use_dust_sw else Color(1.0, 0.62, 0.16), false, 0.28 if use_dust_sw else 0.32, use_dust_sw)
-	_spawn_refraction_wave_3d(base_p3, 6.4 * r_mult, 0.36, det_delay)
-	inject_water_impulse_3d(m._grid_to_world(center_grid), 4.4 * r_mult, -0.82, 0.78, 0.90)
-	var hero_gp_e: Vector2i = m.player_ent.get("pos", Vector2i(-99, -99))
-	if hero_gp_e.distance_to(center_grid) <= 5.5:
-		_hero_soot_level = maxf(_hero_soot_level, 0.72)
-		_hero_floor_soot = minf(0.68, _hero_floor_soot + 0.18)
-		_hero_floor_grime = minf(0.60, _hero_floor_grime + 0.14)
-		var push_e := Vector3(float(hero_gp_e.x - center_grid.x), 0.0, float(hero_gp_e.y - center_grid.y))
-		if push_e.length_squared() > 0.01:
-			_hero_wind_world = push_e.normalized() * 2.2
-		if m.ui != null:
-			m.ui.trigger_portrait_expression("FLINCH", 0.95, 0.0)
-			if m.ui.has_method("trigger_portrait_hair_gust"):
-				m.ui.trigger_portrait_hair_gust(1.55, signf(push_e.x) if absf(push_e.x) > 0.05 else 0.7)
-			if m.ui.has_method("glance_portrait_toward"):
-				m.ui.glance_portrait_toward(clampf(-push_e.x, -1.0, 1.0), 0.0, 0.45)
-
-	# LAYER 4: High-Velocity Razor Incandescent Sparks + Real Physical Tumbling Charred Debris Chunks!
-	spawn_explosion_sparks_3d(burst_p3, elev_y + 0.08, int(round(32.0 * r_mult)), 1.05 if not is_gas else 1.28)
-	spawn_debris_3d(center_grid, "CHARRED_WOOD" if style == "OIL_CASK" else "CHARRED_STONE", 9 if radius_tiles <= 1 else 13)
-
-	# LAYER 5: 3-Stratum World-Lit Volumetric Smoke Column, Rolling Limestone Shock-Dust, Smoldering Floor Wisps, Cooling Ash & Blast-Streaked Soot!
-	_spawn_blast_smoke_aftermath_3d(base_p3, burst_p3, r_mult, det_delay, style == "OIL_CASK", is_gas)
-	spawn_scorch_3d(center_grid, 1.32 * r_mult, 0.88)
-
-	# STYLE BONUS (Vesper Napalm Airburst): Rain 10 arcing blazing napalm globules across the 5x5 footprint!
-	if is_napalm:
-		for ni in range(10):
-			var ang_n: float = (TAU * float(ni) / 10.0) + randf_range(-0.24, 0.24)
-			var spd_n: float = randf_range(3.2, 6.8)
-			var g_mi := MeshInstance3D.new()
-			g_mi.mesh = _ember_quad_mesh
-			g_mi.position = burst_p3 + Vector3(randf_range(-0.35, 0.35), randf_range(-0.2, 0.35), randf_range(-0.35, 0.35))
-			g_mi.scale = Vector3(3.2, 3.6, 3.2)
-			g_mi.material_override = _mats.get("ember_spark")
-			g_mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-			vfx_root.add_child(g_mi)
-			_active_napalm_globs.append({
-				"node": g_mi,
-				"vel": Vector3(cos(ang_n) * spd_n, randf_range(0.8, 2.8), sin(ang_n) * spd_n),
-				"floor_y": elev_y + 0.08,
-				"t": 0.0,
-				"dur": randf_range(0.42, 0.72),
-			})
+	if combat_vfx != null:
+		combat_vfx.spawn_explosion_3d(center_grid, radius_tiles, style)
 
 func spawn_fire_engulf_3d(grid_pos: Vector2i, intensity: int = 1) -> void:
-	if not active or vfx_root == null or m == null:
-		return
-	var elev_y: float = Builder.elev_to_y(int(m.elevation.get(grid_pos, 1)))
-	var p3 := Vector3((float(grid_pos.x) + 0.5) * TILE_3D, elev_y + 0.95, (float(grid_pos.y) + 0.5) * TILE_3D)
-	var inten: int = clampi(intensity, 1, 3)
-	_spawn_flipbook_at_pos3("EXPLOSION", p3, 1.85 + float(inten) * 0.45, 0.52, Color(1.0, 0.94, 0.84, 0.95), 2.35, randf_range(-0.25, 0.25), 0.65, 0.0, 6)
-	spawn_explosion_sparks_3d(p3, elev_y + 0.08, 8 + inten * 5, 0.78)
-	spawn_flash_light_3d(p3 + Vector3(0.0, 0.4, 0.0), Color(1.0, 0.58, 0.16), 5.2 + float(inten) * 1.4, 0.26, 12.0)
+	if combat_vfx != null:
+		combat_vfx.spawn_fire_engulf_3d(grid_pos, intensity)
 
 func pulse_flames_wind_3d(wind_dir: Vector2i) -> void:
-	# Push a real directional Gale wave surge across nearby water pools in the live Navier-Stokes solver!
-	if m != null:
-		var hero_w: Vector2 = m.player_ent.get("wpos", Vector2.ZERO)
-		var wd := Vector2(float(wind_dir.x), float(wind_dir.y))
-		if wd.length_squared() > 0.001:
-			wd = wd.normalized()
-			inject_water_impulse_3d(hero_w + wd * TILE_SIZE * 2.2, 4.8, -0.34, 0.24, 0.45, wd * 0.72)
-			_hero_wind_world = Vector3(wd.x, 0.0, wd.y) * 2.4
-	var lean_val: float = clampf(float(wind_dir.x) * 1.15 + (0.45 if wind_dir.x == 0 else 0.0), -1.25, 1.25)
-	var fmats: Array[ShaderMaterial] = []
-	for fk in ["fire", "fire_oil", "fire_brazier", "fire_sconce", "fire_smoke"]:
-		var sm: ShaderMaterial = _mats.get(fk) as ShaderMaterial
-		if sm != null:
-			fmats.append(sm)
-	if fmats.is_empty():
-		return
-	var tw := create_tween()
-	tw.tween_method(func(v: float):
-		for sm in fmats:
-			if is_instance_valid(sm):
-				sm.set_shader_parameter("wind_lean", v)
-	, 0.0, lean_val, 0.10).set_ease(Tween.EASE_OUT)
-	tw.tween_method(func(v: float):
-		for sm in fmats:
-			if is_instance_valid(sm):
-				sm.set_shader_parameter("wind_lean", v)
-	, lean_val, 0.0, 0.60).set_ease(Tween.EASE_OUT)
+	if combat_vfx != null:
+		combat_vfx.pulse_flames_wind_3d(wind_dir)
 
 func spawn_explosion_sparks_3d(origin3: Vector3, floor_y: float, count: int = 28, speed_mult: float = 1.0) -> void:
-	if not active or _vfx_sparks_mmi == null:
-		return
-	var n_sp: int = clampi(count, 6, 42)
-	for _i in range(n_sp):
-		if _active_sparks.size() >= VFX_SPARKS_CAP:
-			_active_sparks.pop_front()
-		var ang: float = randf() * TAU
-		var spd: float = randf_range(4.2, 12.8) * speed_mult
-		_active_sparks.append({
-			"pos": origin3 + Vector3(randf_range(-0.35, 0.35), randf_range(-0.20, 0.45), randf_range(-0.35, 0.35)),
-			"vel": Vector3(cos(ang) * spd, randf_range(3.2, 9.6) * speed_mult, sin(ang) * spd),
-			"t": 0.0,
-			"dur": randf_range(0.42, 0.95),
-			"col": Color(1.0, 0.72, 0.24),
-			"hdr_mult": 1.0,
-			"floor_y": floor_y,
-			"is_fire": true,
-			"is_water": false,
-			"grav_mult": 1.0,
-			"scale_mult": 1.0,
-			"len_mult": 1.0,
-		})
+	if combat_vfx != null:
+		combat_vfx.spawn_explosion_sparks_3d(origin3, floor_y, count, speed_mult)
 
 func spawn_beam_3d(grid_path: Array, col: Color) -> void:
-	if not active or vfx_root == null or grid_path.size() < 2:
-		return
-	var holder := Node3D.new()
-	vfx_root.add_child(holder)
-	var bmat := StandardMaterial3D.new()
-	bmat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-	bmat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-	bmat.blend_mode = BaseMaterial3D.BLEND_MODE_ADD
-	bmat.albedo_color = Color(col.r * 1.4, col.g * 1.4, col.b * 1.4, 0.96)
-
-	for i in range(grid_path.size() - 1):
-		var pa: Vector2i = grid_path[i]
-		var pb: Vector2i = grid_path[i + 1]
-		var a3 := Builder.grid_to_3d_center(pa, int(m.elevation.get(pa, 1))) + Vector3(0.0, 1.05, 0.0)
-		var b3 := Builder.grid_to_3d_center(pb, int(m.elevation.get(pb, 1))) + Vector3(0.0, 1.05, 0.0)
-		var diff: Vector3 = b3 - a3
-		var dlen: float = maxf(0.1, diff.length())
-		var seg := MeshInstance3D.new()
-		var bm := BoxMesh.new()
-		bm.size = Vector3(0.16, 0.16, dlen)
-		seg.mesh = bm
-		seg.position = (a3 + b3) * 0.5
-		seg.look_at_from_position(seg.position, b3, Vector3.UP)
-		seg.material_override = bmat
-		seg.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-		holder.add_child(seg)
-
-	var end_p: Vector2i = grid_path[grid_path.size() - 1]
-	spawn_flash_light_3d(Builder.grid_to_3d_center(end_p, int(m.elevation.get(end_p, 1))) + Vector3(0.0, 1.2, 0.0), col, 4.5, 0.28)
-
-	var tw := holder.create_tween()
-	tw.tween_method(func(a: float):
-		if is_instance_valid(holder):
-			bmat.albedo_color = Color(col.r * 1.4, col.g * 1.4, col.b * 1.4, a)
-	, 0.96, 0.0, 0.34)
-	tw.tween_callback(holder.queue_free)
+	if combat_vfx != null:
+		combat_vfx.spawn_beam_3d(grid_path, col)
 
 func _build_slash_ribbon_mesh() -> ArrayMesh:
-	# Builds a curved 155-degree tapered horizontal crescent blade-ribbon mesh centered on +Z forward!
-	var st := SurfaceTool.new()
-	st.begin(Mesh.PRIMITIVE_TRIANGLES)
-	var segs: int = 20
-	var span_rad: float = deg_to_rad(164.0)
-	var r_in: float = 0.46
-	var r_out: float = 2.04
-	for i in range(segs):
-		var u0: float = float(i) / float(segs)
-		var u1: float = float(i + 1) / float(segs)
-		var a0: float = (u0 - 0.5) * span_rad
-		var a1: float = (u1 - 0.5) * span_rad
-		var w0: float = 0.42 + 0.58 * sin(u0 * PI)
-		var w1: float = 0.42 + 0.58 * sin(u1 * PI)
-		var ri0: float = lerpf(r_out, r_in, w0)
-		var ri1: float = lerpf(r_out, r_in, w1)
-		var p_in0 := Vector3(sin(a0) * ri0, 0.0, cos(a0) * ri0)
-		var p_out0 := Vector3(sin(a0) * r_out, 0.04 * sin(u0 * PI), cos(a0) * r_out)
-		var p_in1 := Vector3(sin(a1) * ri1, 0.0, cos(a1) * ri1)
-		var p_out1 := Vector3(sin(a1) * r_out, 0.04 * sin(u1 * PI), cos(a1) * r_out)
-		st.set_normal(Vector3.UP)
-		st.set_uv(Vector2(u0, 0.0)); st.add_vertex(p_in0)
-		st.set_uv(Vector2(u0, 1.0)); st.add_vertex(p_out0)
-		st.set_uv(Vector2(u1, 1.0)); st.add_vertex(p_out1)
-		st.set_uv(Vector2(u0, 0.0)); st.add_vertex(p_in0)
-		st.set_uv(Vector2(u1, 1.0)); st.add_vertex(p_out1)
-		st.set_uv(Vector2(u1, 0.0)); st.add_vertex(p_in1)
-	return st.commit()
+	return combat_vfx._build_slash_ribbon_mesh() if combat_vfx != null else ArrayMesh.new()
 
 func spawn_melee_slash_3d(sim_wpos: Vector2, aim_dir: Vector2, col: Color = Color("#fde047"), reach_mult: float = 1.0) -> void:
-	if not active or vfx_root == null or _slash_ribbon_mesh == null:
-		return
-	var pos3 := Vector3(sim_wpos.x * SCALE_2D_TO_3D, sample_height_3d(sim_wpos) + 1.12, sim_wpos.y * SCALE_2D_TO_3D)
-	var arc := MeshInstance3D.new()
-	arc.mesh = _slash_ribbon_mesh
-	arc.position = pos3
-	var yaw: float = atan2(aim_dir.x, aim_dir.y) if aim_dir.length_squared() > 0.001 else 0.0
-	_slash_combo_flip = (_slash_combo_flip + 1) % 3
-	var roll_deg: float = -18.0 if _slash_combo_flip == 0 else (18.0 if _slash_combo_flip == 1 else 0.0)
-	var flip_x: float = -1.0 if _slash_combo_flip == 1 else 1.0
-	arc.rotation = Vector3(deg_to_rad(6.0), yaw, deg_to_rad(roll_deg))
-	var sc: float = clampf(reach_mult * 1.15, 0.85, 2.2)
-	arc.scale = Vector3(sc * flip_x, sc, sc)
-	arc.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-
-	if _slash_shader != null:
-		var smat := ShaderMaterial.new()
-		smat.shader = _slash_shader
-		smat.set_shader_parameter("slash_color", Vector3(col.r, col.g, col.b))
-		smat.set_shader_parameter("core_color", Vector3(minf(1.0, col.r + 0.35), minf(1.0, col.g + 0.35), minf(1.0, col.b + 0.35)))
-		smat.set_shader_parameter("progress", 0.0)
-		smat.set_shader_parameter("hdr_boost", 2.40)
-		arc.material_override = smat
-		vfx_root.add_child(arc)
-		var tw := arc.create_tween()
-		tw.tween_method(func(v: float):
-			if is_instance_valid(arc) and arc.material_override == smat:
-				smat.set_shader_parameter("progress", v)
-		, 0.0, 1.0, 0.32)
-		tw.tween_callback(arc.queue_free)
-	else:
-		var fallback_m := StandardMaterial3D.new()
-		fallback_m.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-		fallback_m.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-		fallback_m.blend_mode = BaseMaterial3D.BLEND_MODE_ADD
-		fallback_m.cull_mode = BaseMaterial3D.CULL_DISABLED
-		fallback_m.albedo_color = Color(col.r, col.g, col.b, 0.85)
-		arc.material_override = fallback_m
-		vfx_root.add_child(arc)
-		var twf := arc.create_tween()
-		twf.tween_interval(0.18)
-		twf.tween_callback(arc.queue_free)
-	spawn_flash_light_3d(pos3 + Vector3(sin(yaw) * 1.1, 0.25, cos(yaw) * 1.1), col, 2.8, 0.16)
+	if combat_vfx != null:
+		combat_vfx.spawn_melee_slash_3d(sim_wpos, aim_dir, col, reach_mult)
 
 func spawn_heavy_slam_3d(sim_wpos: Vector2, aim_dir: Vector2, is_sweet_spot: bool = false, supercharged: bool = false) -> void:
-	if not active or vfx_root == null:
-		return
-	var aim_n: Vector2 = aim_dir.normalized() if aim_dir.length_squared() > 0.001 else Vector2.RIGHT
-	var yaw: float = atan2(aim_n.x, aim_n.y)
-	var col: Color = Color("#fef08a") if is_sweet_spot else Color("#f97316")
-	var hdr: float = 2.85 if is_sweet_spot else (2.45 if supercharged else 2.15)
-	var ground_y: float = sample_height_3d(sim_wpos)
-	var pos3 := Vector3(sim_wpos.x * SCALE_2D_TO_3D, ground_y + 1.24, sim_wpos.y * SCALE_2D_TO_3D)
-	# 1) Vertical overhead cleavage crescent (distinct 90-deg roll vs horizontal Light Cleave!)
-	if _slash_ribbon_mesh != null:
-		var arc := MeshInstance3D.new()
-		arc.mesh = _slash_ribbon_mesh
-		arc.layers = 2
-		arc.position = pos3
-		arc.rotation = Vector3(deg_to_rad(14.0), yaw, deg_to_rad(90.0))
-		var sc: float = 1.58 if is_sweet_spot else 1.36
-		arc.scale = Vector3(sc, sc * 1.12, sc)
-		arc.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-		if _slash_shader != null:
-			var smat := ShaderMaterial.new()
-			smat.shader = _slash_shader
-			smat.set_shader_parameter("slash_color", Vector3(col.r, col.g, col.b))
-			smat.set_shader_parameter("core_color", Vector3(minf(1.0, col.r + 0.35), minf(1.0, col.g + 0.35), minf(1.0, col.b + 0.35)))
-			smat.set_shader_parameter("progress", 0.0)
-			smat.set_shader_parameter("hdr_boost", hdr)
-			arc.material_override = smat
-			vfx_root.add_child(arc)
-			var tw_a := arc.create_tween()
-			tw_a.tween_method(func(v: float):
-				if is_instance_valid(arc) and arc.material_override == smat:
-					smat.set_shader_parameter("progress", v)
-			, 0.0, 1.0, 0.38)
-			tw_a.tween_callback(arc.queue_free)
-		else:
-			var fm := StandardMaterial3D.new()
-			fm.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-			fm.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-			fm.blend_mode = BaseMaterial3D.BLEND_MODE_ADD
-			fm.cull_mode = BaseMaterial3D.CULL_DISABLED
-			fm.albedo_color = Color(col.r, col.g, col.b, 0.90)
-			arc.material_override = fm
-			vfx_root.add_child(arc)
-			var tw_af := arc.create_tween()
-			tw_af.tween_interval(0.28)
-			tw_af.tween_callback(arc.queue_free)
-	# 2) Dual-layer jagged cracked-ember shockwave + trailing smoky dust wave + persistent floor scorch/magma & sparks (0 flat TorusMesh hoops!)
-	var imp_w2: Vector2 = sim_wpos + aim_n * 42.0
-	var imp_y: float = sample_height_3d(imp_w2) + 0.10
-	var imp_p3 := Vector3(imp_w2.x * SCALE_2D_TO_3D, imp_y, imp_w2.y * SCALE_2D_TO_3D)
-	var imp_gp := Vector2i(int(floor(imp_w2.x / TILE_SIZE)), int(floor(imp_w2.y / TILE_SIZE)))
-	stamp_history_scorch(imp_w2, 0.92 if is_sweet_spot else 0.72, 0.62, 0.85 if (is_sweet_spot or supercharged) else 0.35)
-	if m != null:
-		spawn_hit_sparks_3d(imp_gp, col, 16 if (is_sweet_spot or supercharged) else 10)
-		spawn_debris_3d(imp_gp, "STONE", 8 if is_sweet_spot else 5, aim_n)
-	if _shockwave_shader != null and _vfx_unit_quad != null:
-		var end_d: float = (5.8 if is_sweet_spot else 4.5) * (1.12 if supercharged else 1.0)
-		for pass_i in range(2):
-			var is_dust: bool = (pass_i == 1)
-			var wq := MeshInstance3D.new()
-			wq.mesh = _vfx_unit_quad
-			wq.layers = 2
-			wq.position = imp_p3 + Vector3(0.0, 0.02 if is_dust else 0.05, 0.0)
-			wq.rotation_degrees = Vector3(-90.0, randf() * 360.0, 0.0)
-			var d_sz: float = end_d * (1.22 if is_dust else 1.0)
-			wq.scale = Vector3(d_sz, d_sz, 1.0)
-			wq.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-			var wsm := ShaderMaterial.new()
-			wsm.shader = _shockwave_shader
-			wsm.render_priority = 5 if is_dust else 6
-			wsm.set_shader_parameter("ring_color", Vector3(col.r, col.g, col.b))
-			wsm.set_shader_parameter("progress", 0.0)
-			wsm.set_shader_parameter("hdr_boost", 0.92 if is_dust else (1.72 if (is_sweet_spot or supercharged) else 1.55))
-			wsm.set_shader_parameter("implode_mode", 0.0)
-			wsm.set_shader_parameter("dust_wave_mode", 1.0 if is_dust else 0.0)
-			wq.material_override = wsm
-			vfx_root.add_child(wq)
-			var dur_w: float = 0.44 if is_dust else 0.34
-			var tw_w := wq.create_tween()
-			tw_w.tween_method(func(v: float):
-				if is_instance_valid(wq) and wq.material_override == wsm:
-					wsm.set_shader_parameter("progress", v)
-			, 0.0, 1.0, dur_w)
-			tw_w.tween_callback(wq.queue_free)
-	else:
-		var ring := MeshInstance3D.new()
-		var tm := TorusMesh.new()
-		tm.inner_radius = 0.90; tm.outer_radius = 1.0; tm.rings = 36; tm.ring_segments = 10
-		ring.mesh = tm; ring.layers = 2; ring.position = imp_p3; ring.scale = Vector3(0.45, 0.16, 0.45)
-		ring.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-		var rmat := StandardMaterial3D.new()
-		rmat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED; rmat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-		rmat.blend_mode = BaseMaterial3D.BLEND_MODE_ADD; rmat.cull_mode = BaseMaterial3D.CULL_DISABLED; rmat.depth_draw_mode = BaseMaterial3D.DEPTH_DRAW_DISABLED
-		rmat.albedo_color = Color(col.r * 1.15, col.g * 1.15, col.b * 1.15, 0.68 if is_sweet_spot else 0.58)
-		ring.material_override = rmat; vfx_root.add_child(ring)
-		var tw_r := ring.create_tween(); tw_r.set_parallel(true)
-		tw_r.tween_property(ring, "scale", Vector3(2.85 if is_sweet_spot else 2.15, 0.10, 2.85 if is_sweet_spot else 2.15), 0.34).set_ease(Tween.EASE_OUT).set_trans(Tween.TRANS_QUAD)
-		tw_r.tween_method(func(a: float):
-			if is_instance_valid(ring) and ring.material_override == rmat:
-				rmat.albedo_color = Color(col.r * 1.15, col.g * 1.15, col.b * 1.15, a)
-		, rmat.albedo_color.a, 0.0, 0.34)
-		tw_r.chain().tween_callback(ring.queue_free)
-	spawn_flash_light_3d(imp_p3 + Vector3(0.0, 0.55, 0.0), col, 3.6 if is_sweet_spot else 2.9, 0.22)
-	_trigger_c4_shudder_and_bats(imp_p3, 1.10 if (is_sweet_spot or supercharged) else 0.82, is_sweet_spot or supercharged)
+	if combat_vfx != null:
+		combat_vfx.spawn_heavy_slam_3d(sim_wpos, aim_dir, is_sweet_spot, supercharged)
 
 func spawn_inertia_discharge_3d(sim_wpos: Vector2, aim_dir: Vector2, supercharged: bool = false) -> void:
-	if not active or vfx_root == null:
-		return
-	var aim_n: Vector2 = aim_dir.normalized() if aim_dir.length_squared() > 0.001 else Vector2.RIGHT
-	var col: Color = Color("#fef08a") if supercharged else Color("#fb923c")
-	spawn_dash_trail_3d(sim_wpos, aim_n, col)
-	if _shockwave_shader != null and _vfx_unit_quad != null:
-		var dq := MeshInstance3D.new()
-		dq.mesh = _vfx_unit_quad
-		dq.layers = 2
-		dq.position = Vector3(sim_wpos.x * SCALE_2D_TO_3D, sample_height_3d(sim_wpos) + 0.12, sim_wpos.y * SCALE_2D_TO_3D)
-		dq.rotation_degrees = Vector3(-90.0, randf() * 360.0, 0.0)
-		var d_end: float = 5.2 if supercharged else 4.0
-		dq.scale = Vector3(d_end, d_end, 1.0)
-		dq.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-		var dsm := ShaderMaterial.new()
-		dsm.shader = _shockwave_shader
-		dsm.render_priority = 6
-		dsm.set_shader_parameter("ring_color", Vector3(col.r, col.g, col.b))
-		dsm.set_shader_parameter("progress", 0.0)
-		dsm.set_shader_parameter("hdr_boost", 1.55 if supercharged else 1.38)
-		dsm.set_shader_parameter("implode_mode", 0.0)
-		dsm.set_shader_parameter("dust_wave_mode", 0.0)
-		dq.material_override = dsm
-		vfx_root.add_child(dq)
-		var tw_d := dq.create_tween()
-		tw_d.tween_method(func(v: float):
-			if is_instance_valid(dq) and dq.material_override == dsm:
-				dsm.set_shader_parameter("progress", v)
-		, 0.0, 1.0, 0.28)
-		tw_d.tween_callback(dq.queue_free)
-	else:
-		var wave := MeshInstance3D.new()
-		var tm := TorusMesh.new()
-		tm.inner_radius = 0.91; tm.outer_radius = 1.0; tm.rings = 32; tm.ring_segments = 8
-		wave.mesh = tm; wave.layers = 2
-		wave.position = Vector3(sim_wpos.x * SCALE_2D_TO_3D, sample_height_3d(sim_wpos) + 0.10, sim_wpos.y * SCALE_2D_TO_3D)
-		wave.scale = Vector3(0.50, 0.12, 0.50); wave.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-		var wmat := StandardMaterial3D.new()
-		wmat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED; wmat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-		wmat.blend_mode = BaseMaterial3D.BLEND_MODE_ADD; wmat.cull_mode = BaseMaterial3D.CULL_DISABLED; wmat.depth_draw_mode = BaseMaterial3D.DEPTH_DRAW_DISABLED
-		var w_a: float = 0.62 if supercharged else 0.48
-		wmat.albedo_color = Color(col.r * 1.12, col.g * 1.12, col.b * 1.12, w_a)
-		wave.material_override = wmat; vfx_root.add_child(wave)
-		var tw_w := wave.create_tween(); tw_w.set_parallel(true)
-		tw_w.tween_property(wave, "scale", Vector3(2.65 if supercharged else 2.00, 0.09, 2.65 if supercharged else 2.00), 0.26).set_ease(Tween.EASE_OUT).set_trans(Tween.TRANS_QUAD)
-		tw_w.tween_method(func(a: float):
-			if is_instance_valid(wave) and wave.material_override == wmat:
-				wmat.albedo_color = Color(col.r * 1.12, col.g * 1.12, col.b * 1.12, a)
-		, w_a, 0.0, 0.26)
-		tw_w.chain().tween_callback(wave.queue_free)
-	spawn_combo_weapon_glint_3d(sim_wpos + aim_n * 24.0, 0.55, col, supercharged)
+	if combat_vfx != null:
+		combat_vfx.spawn_inertia_discharge_3d(sim_wpos, aim_dir, supercharged)
 
 func spawn_slash_arc_3d(grid_pos: Vector2i, col: Color) -> void:
-	if not active or m == null:
-		return
-	var target_w2: Vector2 = m._grid_to_world(grid_pos)
-	var hero_w2: Vector2 = m.player_ent.get("wpos", target_w2 - Vector2(0.0, 24.0))
-	var d2: Vector2 = target_w2 - hero_w2
-	if d2.length_squared() < 4.0:
-		d2 = Vector2(1.0, 0.0)
-	spawn_melee_slash_3d(hero_w2.lerp(target_w2, 0.42), d2.normalized(), col, 1.05)
+	if combat_vfx != null:
+		combat_vfx.spawn_slash_arc_3d(grid_pos, col)
 
 func spawn_dash_trail_3d(from_w2: Vector2, dir_2d: Vector2, col: Color = Color(0.45, 0.88, 1.0)) -> void:
-	if not active or vfx_root == null:
-		return
-	var dnorm: Vector2 = dir_2d.normalized() if dir_2d.length_squared() > 0.001 else Vector2(0.0, 1.0)
-	var yaw: float = atan2(-dnorm.x, -dnorm.y)
-	var fwd3 := Vector3(dnorm.x, 0.0, dnorm.y)
-	var side3 := Vector3(-dnorm.y, 0.0, dnorm.x)
-	var base_y: float = sample_height_3d(from_w2) + 0.58
-	# Spawn 3 animated elemental slipstream ribbons along the dash vector!
-	for si in range(3):
-		var mi := MeshInstance3D.new()
-		var qm := QuadMesh.new()
-		qm.size = Vector2(0.46 - float(si) * 0.07, 2.75 + float(si) * 0.35)
-		mi.mesh = qm
-		var side_off: float = (float(si) - 1.0) * 0.36
-		var p3 := Vector3(from_w2.x * SCALE_2D_TO_3D, base_y + float(si) * 0.16, from_w2.y * SCALE_2D_TO_3D) + side3 * side_off + fwd3 * 0.85
-		mi.position = p3
-		mi.rotation = Vector3(-PI * 0.5 + deg_to_rad(10.0 * (float(si) - 1.0)), yaw, 0.0)
-		mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-		vfx_root.add_child(mi)
-		var tw := mi.create_tween()
-		tw.set_parallel(true)
-		tw.tween_property(mi, "position", p3 + fwd3 * 1.45 + Vector3(0.0, 0.18, 0.0), 0.34).set_ease(Tween.EASE_OUT)
-		if _kick_ribbon_shader != null:
-			var smat := ShaderMaterial.new()
-			smat.shader = _kick_ribbon_shader
-			smat.set_shader_parameter("ribbon_color", Vector3(col.r, col.g, col.b))
-			smat.set_shader_parameter("ribbon_len", 2.8)
-			smat.set_shader_parameter("scroll_speed", 6.5)
-			smat.set_shader_parameter("alpha_mult", 0.95)
-			mi.material_override = smat
-			tw.tween_method(func(a: float):
-				if is_instance_valid(mi) and mi.material_override == smat:
-					smat.set_shader_parameter("alpha_mult", a)
-			, 0.95, 0.0, 0.36)
-		else:
-			var dmat := StandardMaterial3D.new()
-			dmat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-			dmat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-			dmat.blend_mode = BaseMaterial3D.BLEND_MODE_ADD
-			dmat.cull_mode = BaseMaterial3D.CULL_DISABLED
-			dmat.albedo_color = Color(col.r * 1.35, col.g * 1.35, col.b * 1.35, 0.72)
-			mi.material_override = dmat
-			tw.tween_method(func(a: float):
-				if is_instance_valid(mi):
-					dmat.albedo_color = Color(col.r * 1.35, col.g * 1.35, col.b * 1.35, a)
-			, 0.72, 0.0, 0.36)
-		tw.chain().tween_callback(mi.queue_free)
-	spawn_flash_light_3d(Vector3(from_w2.x * SCALE_2D_TO_3D, base_y + 0.5, from_w2.y * SCALE_2D_TO_3D), col, 3.0, 0.24)
+	if combat_vfx != null:
+		combat_vfx.spawn_dash_trail_3d(from_w2, dir_2d, col)
 
 func spawn_hit_sparks_3d(grid_pos: Vector2i, col: Color = Color("#fde047"), count: int = 10) -> void:
-	if not active or _vfx_sparks_mmi == null or m == null:
-		return
-	var p3 := Builder.grid_to_3d_center(grid_pos, int(m.elevation.get(grid_pos, 1))) + Vector3(0.0, 1.15, 0.0)
-	var n_sp: int = clampi(count, 4, 18)
-	for _i in range(n_sp):
-		if _active_sparks.size() >= VFX_SPARKS_CAP:
-			_active_sparks.pop_front()
-		var ang: float = randf() * TAU
-		var spd: float = randf_range(3.6, 9.2)
-		var is_elec_col: bool = (col.b > 0.70 and col.r < 0.62)
-		_active_sparks.append({
-			"pos": p3 + Vector3(randf_range(-0.22, 0.22), randf_range(-0.15, 0.28), randf_range(-0.22, 0.22)),
-			"vel": Vector3(cos(ang) * spd, randf_range(3.0, 6.8), sin(ang) * spd),
-			"t": 0.0,
-			"dur": randf_range(0.22, 0.38) if is_elec_col else randf_range(0.34, 0.56),
-			"col": col,
-			"hdr_mult": 1.45 if is_elec_col else 2.40,
-			"is_fire": false,
-			"is_water": false,
-			"grav_mult": 1.25 if is_elec_col else 1.0,
-			"scale_mult": 0.72 if is_elec_col else 1.0,
-			"len_mult": 0.78 if is_elec_col else 1.0,
-		})
-	spawn_flash_light_3d(p3, col, 3.6, 0.20)
+	if combat_vfx != null:
+		combat_vfx.spawn_hit_sparks_3d(grid_pos, col, count)
 
 func spawn_water_droplets_3d(origin3: Vector3, floor_y: float, count: int = 14) -> void:
-	if not active or _vfx_sparks_mmi == null:
-		return
-	var n_dr: int = clampi(count, 4, 24)
-	for _i in range(n_dr):
-		if _active_sparks.size() >= VFX_SPARKS_CAP:
-			_active_sparks.pop_front()
-		var ang: float = randf() * TAU
-		var spd: float = randf_range(1.6, 4.4)
-		_active_sparks.append({
-			"pos": origin3 + Vector3(randf_range(-0.28, 0.28), randf_range(0.0, 0.20), randf_range(-0.28, 0.28)),
-			"vel": Vector3(cos(ang) * spd, randf_range(2.8, 5.8), sin(ang) * spd),
-			"floor_y": floor_y,
-			"col": Color(0.84, 0.94, 1.0),
-			"hdr_mult": 1.0,
-			"is_fire": false,
-			"is_water": true,
-			"grav_mult": 1.0,
-			"scale_mult": 1.0,
-			"len_mult": 1.0,
-			"t": 0.0,
-			"dur": randf_range(0.32, 0.56),
-		})
+	if combat_vfx != null:
+		combat_vfx.spawn_water_droplets_3d(origin3, floor_y, count)
 
 func _update_sparks_3d(delta: float) -> void:
-	var mm_sp: MultiMesh = _vfx_sparks_mmi.multimesh if (_vfx_sparks_mmi != null and is_instance_valid(_vfx_sparks_mmi)) else null
-	if mm_sp == null:
-		_active_sparks.clear()
-		return
-	if _active_sparks.is_empty():
-		if mm_sp.visible_instance_count != 0:
-			mm_sp.visible_instance_count = 0
-		return
-	var out_i: int = 0
-	for i in range(_active_sparks.size() - 1, -1, -1):
-		var sd: Dictionary = _active_sparks[i]
-		var t_now: float = float(sd["t"]) + delta
-		sd["t"] = t_now
-		var dur: float = maxf(0.05, float(sd["dur"]))
-		if t_now >= dur:
-			_active_sparks.remove_at(i)
-			continue
-		var pos: Vector3 = sd["pos"]
-		var vel: Vector3 = sd["vel"]
-		vel.y -= 15.5 * float(sd.get("grav_mult", 1.0)) * delta
-		pos += vel * delta
-		if sd.has("floor_y"):
-			var fy: float = float(sd["floor_y"])
-			if pos.y < fy and vel.y < 0.0:
-				if bool(sd.get("is_water", false)):
-					_active_sparks.remove_at(i)
-					continue
-				pos.y = fy
-				vel.y = absf(vel.y) * 0.44
-				vel.x *= 0.72
-				vel.z *= 0.72
-		sd["pos"] = pos
-		sd["vel"] = vel
-		if out_i >= VFX_SPARKS_CAP:
-			continue
-		var u: float = clampf(t_now / dur, 0.0, 1.0)
-		var fade: float = 1.0 - u
-		var v_len2: float = vel.length_squared()
-		var spd_len: float = clampf(sqrt(v_len2) * 0.12, 0.20, 1.45)
-		var rot_b: Basis = Basis.IDENTITY
-		if v_len2 > 0.04:
-			var vdir: Vector3 = vel / sqrt(v_len2)
-			if absf(vdir.y) < 0.98:
-				rot_b = Basis.looking_at(vdir, Vector3.UP)
-			else:
-				rot_b = Basis.looking_at(vdir, Vector3.RIGHT)
-		var sc_v: Vector3
-		var inst_c: Color
-		if bool(sd.get("is_water", false)):
-			sc_v = Vector3(maxf(0.26, fade * 0.55), maxf(0.26, fade * 0.55), maxf(0.14, fade * spd_len * 0.28))
-			inst_c = Color(0.72, 0.90, 1.0, fade * 0.72)
-		else:
-			var sm_s: float = float(sd.get("scale_mult", 1.0))
-			var sl_s: float = float(sd.get("len_mult", 1.0))
-			sc_v = Vector3(maxf(0.18, fade * 0.85 * sm_s), maxf(0.18, fade * 0.85 * sm_s), maxf(0.28, fade * spd_len * sl_s))
-			if bool(sd.get("is_fire", false)):
-				# Blackbody cooling: blinding white-gold -> molten orange -> deep crimson ember!
-				inst_c = Color(lerpf(3.6, 1.35, u), lerpf(2.5, 0.22, pow(u, 0.78)), lerpf(0.85, 0.02, pow(u, 0.45)), fade)
-			else:
-				var base_c: Color = sd.get("col", Color(1.0, 0.86, 0.34))
-				var hm_c: float = float(sd.get("hdr_mult", 2.40))
-				inst_c = Color(base_c.r * hm_c, base_c.g * hm_c, base_c.b * hm_c, fade)
-		mm_sp.set_instance_transform(out_i, Transform3D(rot_b.scaled_local(sc_v), pos))
-		mm_sp.set_instance_color(out_i, inst_c)
-		out_i += 1
-	mm_sp.visible_instance_count = out_i
+	if combat_vfx != null:
+		combat_vfx._update_sparks_3d(delta)
 
 func _update_fire_embers_3d(delta: float) -> void:
-	if not active:
-		return
-	var mm_em: MultiMesh = _vfx_embers_mmi.multimesh if (_vfx_embers_mmi != null and is_instance_valid(_vfx_embers_mmi)) else null
-	if mm_em == null:
-		_active_fire_embers.clear()
-		return
-	# 1. Advance existing rising fire embers & explosion blast cinders into VfxEmbersMM3D (0 node / 0 material allocs!)
-	var out_i: int = 0
-	for i in range(_active_fire_embers.size() - 1, -1, -1):
-		var ed: Dictionary = _active_fire_embers[i]
-		var t_e: float = float(ed["t"]) + delta
-		ed["t"] = t_e
-		var dur: float = maxf(0.1, float(ed["dur"]))
-		if t_e >= dur:
-			_active_fire_embers.remove_at(i)
-			continue
-		var pos_e: Vector3 = ed["pos"]
-		var vel: Vector3 = ed["vel"]
-		var ph: float = float(ed["phase"])
-		var u: float = clampf(t_e / dur, 0.0, 1.0)
-		var drag_v: float = float(ed.get("drag", 0.0))
-		if drag_v > 0.0:
-			var damp: float = maxf(0.0, 1.0 - drag_v * delta)
-			vel.x *= damp
-			vel.z *= damp
-			ed["vel"] = vel
-		var curl_x: float = sin(_time * 4.4 + ph + u * 6.0) * 0.62
-		var curl_z: float = cos(_time * 3.8 - ph + u * 5.2) * 0.62
-		pos_e += Vector3(vel.x + curl_x, vel.y, vel.z + curl_z) * delta
-		ed["pos"] = pos_e
-		if out_i >= VFX_EMBERS_CAP:
-			continue
-		var kind_e: int = int(ed.get("kind", 0))
-		var bsc_e: float = float(ed["base_sc"])
-		var sc_vec: Vector3
-		var col_e: Color
-		if kind_e == 1:
-			# Blackbody-cooling blast cinder: solar gold -> molten orange -> glowing crimson ember!
-			var sc_a: float = maxf(0.08, bsc_e * (0.75 + 0.35 * sin(u * PI)))
-			sc_vec = Vector3(sc_a, sc_a, sc_a)
-			var fade_e: float = 1.0 - u
-			col_e = Color(lerpf(3.4, 0.75, u), lerpf(1.9, 0.14, pow(u, 0.75)), lerpf(0.45, 0.02, pow(u, 0.45)), fade_e * 0.95)
-		elif kind_e == 2:
-			# Dim fluttering smoldering blast ash flake
-			var sc_f: float = maxf(0.08, bsc_e * (0.75 + 0.35 * sin(u * PI)))
-			sc_vec = Vector3(sc_f, sc_f * 0.85, sc_f)
-			var fade_f: float = 1.0 - u
-			col_e = Color(lerpf(0.62, 0.14, u), lerpf(0.30, 0.09, u), lerpf(0.14, 0.07, u), fade_f * 0.62)
-		else:
-			# Continuous rising fire / brazier glowing spark
-			var sc_s: float = maxf(0.05, bsc_e * sin(u * PI))
-			sc_vec = Vector3(sc_s, sc_s * 1.25, sc_s)
-			col_e = Color(2.8, 1.25, 0.24, 0.95)
-		mm_em.set_instance_transform(out_i, Transform3D(Basis.from_scale(sc_vec), pos_e))
-		mm_em.set_instance_color(out_i, col_e)
-		out_i += 1
-	mm_em.visible_instance_count = out_i
-
-	# 2. Continuously spawn glowing upward-drifting sparks from visible fires & lit braziers (capped at 64!)
-	_ember_spawn_accum += delta
-	if _ember_spawn_accum < 0.045 or _active_fire_embers.size() >= 64:
-		return
-	_ember_spawn_accum = 0.0
-
-	var sources: Array[Vector3] = []
-	for fp in _fire_cluster_nodes.keys():
-		if sources.size() >= 18:
-			break
-		var fn: Node3D = _fire_cluster_nodes[fp] as Node3D
-		if is_instance_valid(fn) and (m.intro_pan_active or m.visible_tiles.has(fp)):
-			sources.append(fn.position + Vector3(randf_range(-0.75, 0.75), randf_range(0.18, 0.55), randf_range(-0.75, 0.75)))
-	if _brazier_flame_mmi != null and is_instance_valid(_brazier_flame_mmi) and _brazier_flame_mmi.multimesh != null:
-		var mm_bf_e: MultiMesh = _brazier_flame_mmi.multimesh
-		var bf_vis: int = mm_bf_e.visible_instance_count
-		for bi in range(0, bf_vis, 2):
-			var b_pos: Vector3 = mm_bf_e.get_instance_transform(bi).origin
-			sources.append(b_pos + Vector3(randf_range(-0.28, 0.28), randf_range(-0.15, 0.25), randf_range(-0.28, 0.28)))
-	if sources.is_empty():
-		return
-
-	var spawn_cnt: int = mini(3, maxi(1, sources.size() / 4))
-	for _si in range(spawn_cnt):
-		if _active_fire_embers.size() >= 64:
-			break
-		var src_p: Vector3 = sources[randi() % sources.size()]
-		var bsc: float = randf_range(0.55, 1.35)
-		_active_fire_embers.append({
-			"pos": src_p,
-			"vel": Vector3(randf_range(-0.45, 0.45), randf_range(1.65, 3.40), randf_range(-0.45, 0.45)),
-			"t": 0.0,
-			"dur": randf_range(0.85, 1.65),
-			"phase": randf() * TAU,
-			"base_sc": bsc,
-			"kind": 0,
-			"drag": 0.0,
-		})
+	if combat_vfx != null:
+		combat_vfx._update_fire_embers_3d(delta)
 
 func _update_scorch_decals_3d(delta: float) -> void:
-	for i in range(_active_scorch_decals.size() - 1, -1, -1):
-		var sd: Dictionary = _active_scorch_decals[i]
-		var nd: Variant = sd.get("node")
-		if not is_instance_valid(nd):
-			_active_scorch_decals.remove_at(i)
-			continue
-		var cur_h: float = float(sd.get("heat", 0.0))
-		if cur_h > 0.002:
-			cur_h = maxf(0.0, cur_h - delta * 0.34)
-			sd["heat"] = cur_h
-			var smat: ShaderMaterial = sd.get("mat") as ShaderMaterial
-			if smat != null:
-				smat.set_shader_parameter("heat", cur_h)
+	if combat_vfx != null:
+		combat_vfx._update_scorch_decals_3d(delta)
 
 func _update_napalm_globs_3d(delta: float) -> void:
-	for i in range(_active_napalm_globs.size() - 1, -1, -1):
-		var gd: Dictionary = _active_napalm_globs[i]
-		var nd: Variant = gd.get("node")
-		gd["t"] = float(gd["t"]) + delta
-		if not is_instance_valid(nd) or float(gd["t"]) >= float(gd["dur"]):
-			if is_instance_valid(nd):
-				(nd as Node).queue_free()
-			_active_napalm_globs.remove_at(i)
-			continue
-		var gmi := nd as MeshInstance3D
-		var vel: Vector3 = gd["vel"]
-		vel.y -= 14.8 * delta
-		gd["vel"] = vel
-		gmi.position += vel * delta
-		var fy: float = float(gd["floor_y"])
-		if gmi.position.y <= fy:
-			# Napalm glob splash!
-			spawn_explosion_sparks_3d(Vector3(gmi.position.x, fy + 0.15, gmi.position.z), fy, 5, 0.55)
-			gmi.queue_free()
-			_active_napalm_globs.remove_at(i)
+	if combat_vfx != null:
+		combat_vfx._update_napalm_globs_3d(delta)
 
 func spawn_debris_3d(grid_pos: Vector2i, kind: String = "STONE", count: int = 10, dir_bias: Vector2 = Vector2.ZERO) -> void:
-	if not active or (_vfx_debris_stone_mmi == null and _vfx_debris_wood_mmi == null):
-		return
-	var ku: String = kind.to_upper()
-	var is_wood: bool = (ku == "WOOD" or ku == "CHARRED_WOOD")
-	var dcol: Color = Color(0.68, 0.66, 0.68)
-	match ku:
-		"WOOD":
-			dcol = Color(0.82, 0.64, 0.46)
-		"CHARRED_WOOD":
-			dcol = Color(0.14, 0.11, 0.095)
-		"CHARRED_STONE":
-			dcol = Color(0.24, 0.23, 0.25)
-		"IRON":
-			dcol = Color(0.34, 0.37, 0.42)
-		"CRYSTAL":
-			dcol = Color(0.55, 1.15, 1.35)
-		"CERAMIC":
-			dcol = Color(0.72, 0.44, 0.28)
-	var floor_y: float = Builder.elev_to_y(int(m.elevation.get(grid_pos, 1))) if m != null else 0.0
-	var base_p3 := Builder.grid_to_3d_center(grid_pos, int(m.elevation.get(grid_pos, 1)) if m != null else 1)
-	var bias_3d := Vector3(dir_bias.x, 0.0, dir_bias.y).normalized() if dir_bias.length_squared() > 0.01 else Vector3.ZERO
-	var n_deb: int = clampi(count, 4, 18)
-	for _i in range(n_deb):
-		if _active_debris.size() >= VFX_DEBRIS_CAP:
-			_active_debris.pop_front()
-		var bsc := Vector3(randf_range(0.70, 1.35), randf_range(0.75, 1.25), randf_range(0.75, 1.30)) if is_wood else Vector3(randf_range(0.65, 1.45), randf_range(0.65, 1.35), randf_range(0.65, 1.45))
-		var ang: float = randf() * TAU
-		var spd: float = randf_range(2.2, 6.2)
-		var vel := Vector3(cos(ang) * spd, randf_range(3.2, 7.0), sin(ang) * spd) + bias_3d * randf_range(1.8, 3.8)
-		var ang_vel := Vector3(randf_range(-10.0, 10.0), randf_range(-9.0, 9.0), randf_range(-10.0, 10.0))
-		_active_debris.append({
-			"pos": base_p3 + Vector3(randf_range(-0.48, 0.48), randf_range(0.35, 1.25), randf_range(-0.48, 0.48)),
-			"rot": Vector3(randf() * TAU, randf() * TAU, randf() * TAU),
-			"vel": vel,
-			"ang_vel": ang_vel,
-			"floor_y": floor_y + 0.08,
-			"bounces": 0,
-			"t": 0.0,
-			"dur": randf_range(1.20, 1.68),
-			"base_sc": bsc,
-			"is_wood": is_wood,
-			"col": dcol,
-		})
+	if combat_vfx != null:
+		combat_vfx.spawn_debris_3d(grid_pos, kind, count, dir_bias)
 
 func spawn_skid_dust_3d(world_2d: Vector2, count: int = 2, intensity: float = 1.0) -> void:
-	if not active or vfx_root == null or _skid_dust_mesh == null:
-		return
-	var k: float = clampf(intensity, 0.1, 1.0)
-	stamp_history_trail(world_2d, 0.42 + k * 0.22, clampf(k * 0.52, 0.20, 0.58))
-	var base_y: float = sample_height_3d(world_2d) + 0.14 * lerpf(0.55, 1.0, k)
-	var p3 := Vector3(world_2d.x * SCALE_2D_TO_3D, base_y, world_2d.y * SCALE_2D_TO_3D)
-	for _i in range(clampi(count, 1, 6)):
-		if _active_skid_dust.size() >= 28:
-			var old_d: Dictionary = _active_skid_dust.pop_front()
-			var odn: Variant = old_d.get("node")
-			if is_instance_valid(odn):
-				(odn as Node).queue_free()
-		var mi := MeshInstance3D.new()
-		mi.mesh = _skid_dust_mesh
-		var dmat := StandardMaterial3D.new()
-		dmat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-		dmat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-		dmat.billboard_mode = BaseMaterial3D.BILLBOARD_ENABLED
-		dmat.depth_draw_mode = BaseMaterial3D.DEPTH_DRAW_DISABLED
-		if m != null and m.light_tex != null:
-			dmat.albedo_texture = m.light_tex
-		dmat.albedo_color = Color(0.74, 0.68, 0.58, 0.42 * k)
-		mi.material_override = dmat
-		mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-		var spread: float = 0.34 * lerpf(0.45, 1.0, k)
-		mi.position = p3 + Vector3(randf_range(-spread, spread), randf_range(0.04, 0.22 * k + 0.02), randf_range(-spread, spread))
-		var bsc: float = randf_range(0.75, 1.32) * lerpf(0.45, 1.0, k)
-		mi.scale = Vector3(bsc, bsc, bsc)
-		vfx_root.add_child(mi)
-		var vk: float = lerpf(0.4, 1.0, k)
-		_active_skid_dust.append({
-			"node": mi,
-			"mat": dmat,
-			"vel": Vector3(randf_range(-0.65, 0.65) * vk, randf_range(0.55, 1.25) * vk, randf_range(-0.65, 0.65) * vk),
-			"t": 0.0,
-			"dur": randf_range(0.34, 0.52) * lerpf(0.7, 1.0, k),
-			"base_sc": bsc,
-			"a0": 0.44 * k,
-		})
+	if combat_vfx != null:
+		combat_vfx.spawn_skid_dust_3d(world_2d, count, intensity)
 
 func _update_skid_dust_3d(delta: float) -> void:
-	for i in range(_active_skid_dust.size() - 1, -1, -1):
-		var sd: Dictionary = _active_skid_dust[i]
-		var nd: Variant = sd.get("node")
-		sd["t"] = float(sd["t"]) + delta
-		var dur: float = maxf(0.08, float(sd["dur"]))
-		if not is_instance_valid(nd) or float(sd["t"]) >= dur:
-			if is_instance_valid(nd):
-				(nd as Node).queue_free()
-			_active_skid_dust.remove_at(i)
-			continue
-		var mi := nd as MeshInstance3D
-		mi.position += (sd["vel"] as Vector3) * delta
-		var frac: float = clampf(float(sd["t"]) / dur, 0.0, 1.0)
-		var sc: float = float(sd["base_sc"]) * (1.0 + frac * 1.45)
-		mi.scale = Vector3(sc, sc * 0.72, sc)
-		var dmat: StandardMaterial3D = sd["mat"] as StandardMaterial3D
-		if dmat != null:
-			dmat.albedo_color.a = float(sd.get("a0", 0.44)) * (1.0 - frac)
+	if combat_vfx != null:
+		combat_vfx._update_skid_dust_3d(delta)
 
 func _spawn_callout_ring_3d(pos3: Vector3, max_d: float, col: Color, dur: float, hdr_boost: float = 2.0, dust_wave: bool = false, delay: float = 0.0) -> void:
-	if not active or vfx_root == null or not is_instance_valid(vfx_root) or not vfx_root.is_inside_tree():
-		return
-	var ring := MeshInstance3D.new()
-	var qm := QuadMesh.new()
-	qm.size = Vector2(max_d, max_d)
-	ring.mesh = qm
-	ring.position = pos3
-	ring.rotation_degrees = Vector3(-90.0, randf() * 360.0, 0.0)
-	ring.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	ring.visible = (delay <= 0.001)
-	if _shockwave_shader != null:
-		var smat := ShaderMaterial.new()
-		smat.shader = _shockwave_shader
-		smat.render_priority = 7
-		smat.set_shader_parameter("ring_color", Vector3(col.r, col.g, col.b))
-		smat.set_shader_parameter("progress", 0.0)
-		smat.set_shader_parameter("hdr_boost", hdr_boost)
-		smat.set_shader_parameter("implode_mode", 0.0)
-		smat.set_shader_parameter("dust_wave_mode", 1.0 if dust_wave else 0.0)
-		ring.material_override = smat
-		vfx_root.add_child(ring)
-		var tw := ring.create_tween()
-		if delay > 0.001:
-			tw.tween_interval(delay)
-			tw.tween_callback(func():
-				if is_instance_valid(ring):
-					ring.visible = true
-			)
-		tw.tween_method(func(v: float):
-			if is_instance_valid(ring) and ring.material_override == smat:
-				smat.set_shader_parameter("progress", v)
-		, 0.0, 1.0, dur)
-		tw.tween_callback(ring.queue_free)
-	else:
-		var rmat := StandardMaterial3D.new()
-		rmat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-		rmat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-		rmat.blend_mode = BaseMaterial3D.BLEND_MODE_ADD
-		rmat.depth_draw_mode = BaseMaterial3D.DEPTH_DRAW_DISABLED
-		rmat.albedo_color = Color(col.r, col.g, col.b, 0.90)
-		ring.material_override = rmat
-		vfx_root.add_child(ring)
-		var tw2 := ring.create_tween()
-		if delay > 0.001:
-			tw2.tween_interval(delay)
-			tw2.tween_callback(func():
-				if is_instance_valid(ring):
-					ring.visible = true
-			)
-		tw2.tween_property(ring, "scale", Vector3(1.15, 1.15, 1.15), dur).from(Vector3(0.18, 0.18, 0.18))
-		tw2.tween_callback(ring.queue_free)
+	if combat_vfx != null:
+		combat_vfx._spawn_callout_ring_3d(pos3, max_d, col, dur, hdr_boost, dust_wave, delay)
 
 func _spawn_callout_ribbon_3d(pos3: Vector3, dir_2d: Vector2, width_m: float, len_m: float, travel_m: float, col: Color, alpha_start: float, dur: float, scroll_spd: float = 7.2, tilt_rad: float = 0.0) -> void:
-	if not active or vfx_root == null or not is_instance_valid(vfx_root) or not vfx_root.is_inside_tree():
-		return
-	var dnorm: Vector2 = dir_2d.normalized() if dir_2d.length_squared() > 0.0001 else Vector2.RIGHT
-	var yaw: float = atan2(-dnorm.x, -dnorm.y)
-	var fwd3 := Vector3(dnorm.x, 0.0, dnorm.y)
-	var mi := MeshInstance3D.new()
-	var qm := QuadMesh.new()
-	qm.size = Vector2(width_m, len_m)
-	mi.mesh = qm
-	mi.position = pos3
-	mi.rotation = Vector3(-PI * 0.5 + tilt_rad, yaw, 0.0)
-	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	vfx_root.add_child(mi)
-	var tw := mi.create_tween()
-	tw.set_parallel(true)
-	tw.tween_property(mi, "position", pos3 + fwd3 * travel_m, dur).set_ease(Tween.EASE_OUT)
-	if _kick_ribbon_shader != null:
-		var smat := ShaderMaterial.new()
-		smat.shader = _kick_ribbon_shader
-		smat.render_priority = 7
-		smat.set_shader_parameter("ribbon_color", Vector3(col.r, col.g, col.b))
-		smat.set_shader_parameter("ribbon_len", clampf(len_m, 1.2, 6.0))
-		smat.set_shader_parameter("scroll_speed", scroll_spd)
-		smat.set_shader_parameter("alpha_mult", alpha_start)
-		mi.material_override = smat
-		tw.tween_method(func(a: float):
-			if is_instance_valid(mi) and mi.material_override == smat:
-				smat.set_shader_parameter("alpha_mult", a)
-		, alpha_start, 0.0, dur)
-	else:
-		var dmat := StandardMaterial3D.new()
-		dmat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-		dmat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-		dmat.blend_mode = BaseMaterial3D.BLEND_MODE_ADD
-		dmat.cull_mode = BaseMaterial3D.CULL_DISABLED
-		dmat.depth_draw_mode = BaseMaterial3D.DEPTH_DRAW_DISABLED
-		dmat.albedo_color = Color(col.r * 1.4, col.g * 1.4, col.b * 1.4, alpha_start * 0.78)
-		mi.material_override = dmat
-		tw.tween_method(func(a: float):
-			if is_instance_valid(mi) and mi.material_override == dmat:
-				dmat.albedo_color = Color(col.r * 1.4, col.g * 1.4, col.b * 1.4, a)
-		, alpha_start * 0.78, 0.0, dur)
-	tw.chain().tween_callback(mi.queue_free)
+	if combat_vfx != null:
+		combat_vfx._spawn_callout_ribbon_3d(pos3, dir_2d, width_m, len_m, travel_m, col, alpha_start, dur, scroll_spd, tilt_rad)
 
 func _spawn_callout_sparks_3d(origin3: Vector3, floor_y: float, count: int, col_primary: Color, col_accent: Color, radial: bool, dir_2d: Vector2, cone_rad: float, spd_lo: float, spd_hi: float, vy_lo: float, vy_hi: float, dur_lo: float, dur_hi: float, grav_mult: float = 1.0, scale_mult: float = 1.0, len_mult: float = 1.25, hdr_mult: float = 2.65) -> void:
-	if not active or _vfx_sparks_mmi == null:
-		return
-	var n_sp: int = clampi(count, 2, 18)
-	var base_ang: float = atan2(dir_2d.y, dir_2d.x) if dir_2d.length_squared() > 0.0001 else 0.0
-	for i in range(n_sp):
-		if _active_sparks.size() >= VFX_SPARKS_CAP:
-			_active_sparks.pop_front()
-		var use_accent: bool = (i % 3 == 1)
-		var ang: float = (float(i) / float(n_sp)) * TAU + randf_range(-0.16, 0.16) if radial else (base_ang + randf_range(-cone_rad, cone_rad))
-		var spd: float = randf_range(spd_lo, spd_hi)
-		_active_sparks.append({
-			"pos": origin3 + Vector3(randf_range(-0.14, 0.14), randf_range(-0.10, 0.14), randf_range(-0.14, 0.14)),
-			"vel": Vector3(cos(ang) * spd, randf_range(vy_lo, vy_hi), sin(ang) * spd),
-			"t": 0.0,
-			"dur": randf_range(dur_lo, dur_hi),
-			"col": col_accent if use_accent else col_primary,
-			"hdr_mult": hdr_mult,
-			"floor_y": floor_y + 0.06,
-			"is_fire": false,
-			"is_water": false,
-			"grav_mult": grav_mult,
-			"scale_mult": scale_mult,
-			"len_mult": len_mult,
-		})
+	if combat_vfx != null:
+		combat_vfx._spawn_callout_sparks_3d(origin3, floor_y, count, col_primary, col_accent, radial, dir_2d, cone_rad, spd_lo, spd_hi, vy_lo, vy_hi, dur_lo, dur_hi, grav_mult, scale_mult, len_mult, hdr_mult)
 
 func spawn_combat_callout_fx_3d(world_pos_2d: Vector2, kind: String, dir_2d: Vector2 = Vector2.RIGHT) -> void:
-	## Crisp, zero-steady-state-GPU-cost 3D combat callout bursts reusing existing shockwave, ribbon, spark & dust primitives.
-	## Supported kinds: "PERFECT_PARRY", "COUNTER", "PUNISH", "VOLLEY_SPIKE", "MOMENTUM".
-	if not active or vfx_root == null or not is_instance_valid(vfx_root) or not vfx_root.is_inside_tree():
-		return
-	var k: String = kind.strip_edges().to_upper()
-	var d2: Vector2 = dir_2d.normalized() if dir_2d.length_squared() > 0.0001 else Vector2.RIGHT
-	var floor_y: float = sample_height_3d(world_pos_2d)
-	var base3 := Vector3(world_pos_2d.x * SCALE_2D_TO_3D, floor_y, world_pos_2d.y * SCALE_2D_TO_3D)
-	var fwd3 := Vector3(d2.x, 0.0, d2.y)
-	var side3 := Vector3(-d2.y, 0.0, d2.x)
-
-	match k:
-		"PERFECT_PARRY":
-			# SF3 / Ultrakill instant warm-gold shockwave ring + tight white-gold radial spark starburst!
-			_spawn_callout_ring_3d(base3 + Vector3(0.0, 0.34, 0.0), 4.5, Color(1.0, 0.86, 0.34), 0.24, 2.35, false, 0.0)
-			_spawn_callout_ring_3d(base3 + Vector3(0.0, 0.96, 0.0), 2.55, Color(1.0, 0.97, 0.80), 0.14, 2.85, false, 0.0)
-			_spawn_callout_sparks_3d(
-				base3 + Vector3(0.0, 1.05, 0.0), floor_y, 14,
-				Color(1.0, 0.92, 0.56), Color(1.0, 0.99, 0.88),
-				true, d2, PI, 6.2, 11.4, 1.2, 4.6, 0.18, 0.28,
-				0.48, 1.05, 1.50, 2.85
-			)
-			spawn_flash_light_3d(base3 + Vector3(0.0, 1.05, 0.0), Color(1.0, 0.90, 0.48), 5.4, 0.18, 12.0)
-
-		"COUNTER":
-			# Sharp directional amber-orange impact flash + tight spark spray along dir_2d!
-			_spawn_callout_ring_3d(base3 + Vector3(0.0, 0.24, 0.0), 3.15, Color(1.0, 0.54, 0.12), 0.20, 2.05, false, 0.0)
-			_spawn_callout_ribbon_3d(
-				base3 + Vector3(0.0, 0.96, 0.0) + fwd3 * 0.55, d2,
-				0.58, 2.25, 1.45, Color(1.0, 0.58, 0.14), 1.05, 0.18, 7.6, 0.0
-			)
-			_spawn_callout_sparks_3d(
-				base3 + Vector3(0.0, 1.02, 0.0) + fwd3 * 0.22, floor_y, 10,
-				Color(1.0, 0.60, 0.14), Color(1.0, 0.86, 0.42),
-				false, d2, 0.48, 6.4, 11.8, 1.8, 5.2, 0.20, 0.34,
-				0.95, 0.95, 1.40, 2.65
-			)
-			spawn_flash_light_3d(base3 + Vector3(0.0, 1.0, 0.0), Color(1.0, 0.56, 0.14), 4.2, 0.16, 10.5)
-
-		"PUNISH":
-			# Heavier crimson-gold double-beat impact ring + directional armor-crack spark spray along dir_2d!
-			_spawn_callout_ring_3d(base3 + Vector3(0.0, 0.20, 0.0), 4.95, Color(0.98, 0.20, 0.16), 0.30, 2.15, false, 0.0)
-			_spawn_callout_ring_3d(base3 + Vector3(0.0, 0.32, 0.0), 3.85, Color(1.0, 0.80, 0.26), 0.25, 2.45, false, 0.055)
-			_spawn_callout_ribbon_3d(
-				base3 + Vector3(0.0, 0.98, 0.0) + fwd3 * 0.68, d2,
-				0.72, 2.75, 1.85, Color(1.0, 0.34, 0.18), 1.10, 0.22, 7.2, 0.0
-			)
-			_spawn_callout_sparks_3d(
-				base3 + Vector3(0.0, 1.04, 0.0) + fwd3 * 0.24, floor_y, 14,
-				Color(1.0, 0.28, 0.18), Color(1.0, 0.84, 0.34),
-				false, d2, 0.66, 5.8, 12.2, 2.2, 6.2, 0.26, 0.44,
-				1.05, 1.20, 1.35, 2.75
-			)
-			spawn_flash_light_3d(base3 + Vector3(0.0, 1.05, 0.0), Color(1.0, 0.34, 0.16), 5.2, 0.24, 13.0)
-
-		"VOLLEY_SPIKE":
-			# Bright cyan-gold directional billiard launch burst + stretched velocity flash along dir_2d!
-			_spawn_callout_ring_3d(base3 + Vector3(0.0, 0.26, 0.0), 4.35, Color(0.24, 0.94, 1.0), 0.24, 2.35, false, 0.0)
-			_spawn_callout_ribbon_3d(
-				base3 + Vector3(0.0, 0.92, 0.0) + fwd3 * 0.95, d2,
-				0.56, 3.55, 2.35, Color(0.28, 0.95, 1.0), 1.12, 0.22, 8.0, 0.0
-			)
-			_spawn_callout_ribbon_3d(
-				base3 + Vector3(0.0, 1.02, 0.0) + fwd3 * 0.85 + side3 * 0.24, d2,
-				0.32, 3.05, 2.15, Color(1.0, 0.88, 0.36), 0.88, 0.20, 8.0, deg_to_rad(10.0)
-			)
-			_spawn_callout_sparks_3d(
-				base3 + Vector3(0.0, 0.98, 0.0) + fwd3 * 0.25, floor_y, 12,
-				Color(0.32, 0.96, 1.0), Color(1.0, 0.90, 0.42),
-				false, d2, 0.38, 8.4, 14.4, 1.0, 3.8, 0.18, 0.30,
-				0.36, 0.95, 1.95, 2.80
-			)
-			spawn_flash_light_3d(base3 + fwd3 * 0.75 + Vector3(0.0, 0.95, 0.0), Color(0.32, 0.95, 1.0), 4.8, 0.20, 12.0)
-
-		"MOMENTUM":
-			# Subtle low ground-level wind-wake gust burst along -dir_2d (tasteful athletic slipstream, never dusty clutter!)
-			var wake_dir2: Vector2 = -d2
-			var wake3: Vector3 = -fwd3
-			_spawn_callout_ribbon_3d(
-				base3 + Vector3(0.0, 0.20, 0.0) + wake3 * 0.35 + side3 * 0.28, wake_dir2,
-				0.28, 1.72, 1.15, Color(0.84, 0.90, 0.96), 0.54, 0.22, 6.2, deg_to_rad(6.0)
-			)
-			_spawn_callout_ribbon_3d(
-				base3 + Vector3(0.0, 0.20, 0.0) + wake3 * 0.35 - side3 * 0.28, wake_dir2,
-				0.28, 1.72, 1.15, Color(0.84, 0.90, 0.96), 0.54, 0.22, 6.2, deg_to_rad(-6.0)
-			)
-			if _skid_dust_mesh != null:
-				for wi in range(3):
-					if _active_skid_dust.size() >= 28:
-						var old_d: Dictionary = _active_skid_dust.pop_front()
-						var odn: Variant = old_d.get("node")
-						if is_instance_valid(odn):
-							(odn as Node).queue_free()
-					var mi := MeshInstance3D.new()
-					mi.mesh = _skid_dust_mesh
-					var dmat := StandardMaterial3D.new()
-					dmat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-					dmat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-					dmat.billboard_mode = BaseMaterial3D.BILLBOARD_ENABLED
-					dmat.depth_draw_mode = BaseMaterial3D.DEPTH_DRAW_DISABLED
-					if m != null and m.light_tex != null:
-						dmat.albedo_texture = m.light_tex
-					dmat.albedo_color = Color(0.82, 0.86, 0.90, 0.26)
-					mi.material_override = dmat
-					mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-					var lat_off: float = (float(wi) - 1.0) * 0.32
-					mi.position = base3 + Vector3(0.0, randf_range(0.10, 0.18), 0.0) + side3 * lat_off + wake3 * randf_range(0.08, 0.26)
-					var bsc: float = randf_range(0.46, 0.68)
-					mi.scale = Vector3(bsc, bsc * 0.72, bsc)
-					vfx_root.add_child(mi)
-					_active_skid_dust.append({
-						"node": mi,
-						"mat": dmat,
-						"vel": wake3 * randf_range(1.9, 3.2) + side3 * (lat_off * 0.65) + Vector3(0.0, randf_range(0.16, 0.34), 0.0),
-						"t": 0.0,
-						"dur": randf_range(0.22, 0.30),
-						"base_sc": bsc,
-						"a0": 0.26,
-					})
+	if combat_vfx != null:
+		combat_vfx.spawn_combat_callout_fx_3d(world_pos_2d, kind, dir_2d)
 
 func _sync_stasis_arrows_3d(_delta: float) -> void:
-	if m == null or reticle_root == null or _stasis_shaft_mesh == null or _stasis_head_mesh == null:
-		return
-	var wanted: Dictionary = {}
-	for e in m.entities:
-		if int(e.get("hp", 0)) <= 0 or float(e.get("stasis_timer", 0.0)) <= 0.0:
-			continue
-		if not (m.intro_pan_active or m.is_entity_in_fov(e)):
-			continue
-		var eid: String = str(e.get("id", ""))
-		if eid != "":
-			wanted[eid] = e
-	if m.realtime != null:
-		for pr_st in m.realtime.projectiles:
-			if float(pr_st.get("stasis_timer", 0.0)) > 0.0:
-				var pid_st: String = "proj_%d" % (hash(pr_st.get("node", pr_st)))
-				wanted[pid_st] = pr_st
-
-	for eid_k in _stasis_arrows_3d.keys().duplicate():
-		if not wanted.has(eid_k):
-			var sd: Dictionary = _stasis_arrows_3d[eid_k]
-			var rn: Variant = sd.get("root")
-			if is_instance_valid(rn):
-				(rn as Node).queue_free()
-			_stasis_arrows_3d.erase(eid_k)
-
-	for eid_k in wanted.keys():
-		var e: Dictionary = wanted[eid_k]
-		if not _stasis_arrows_3d.has(eid_k):
-			var root := Node3D.new()
-			root.name = "StasisArrow3D_%s" % eid_k
-			var am := StandardMaterial3D.new()
-			am.shading_mode = BaseMaterial3D.SHADING_MODE_PER_PIXEL
-			am.metallic = 0.35
-			am.roughness = 0.24
-			am.albedo_color = Color("#fbbf24")
-			am.emission_enabled = true
-			am.emission = Color("#fbbf24")
-			am.emission_energy_multiplier = 2.0
-
-			var arrow_piv := Node3D.new()
-			arrow_piv.name = "ArrowPivot"
-			root.add_child(arrow_piv)
-
-			var shaft := MeshInstance3D.new()
-			shaft.mesh = _stasis_shaft_mesh
-			shaft.material_override = am
-			shaft.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-			shaft.rotation_degrees = Vector3(90.0, 0.0, 0.0)
-			arrow_piv.add_child(shaft)
-
-			var head := MeshInstance3D.new()
-			head.mesh = _stasis_head_mesh
-			head.material_override = am
-			head.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-			head.rotation_degrees = Vector3(90.0, 0.0, 0.0)
-			arrow_piv.add_child(head)
-
-			var aura := MeshInstance3D.new()
-			var aq := QuadMesh.new()
-			aq.size = Vector2(2.15, 2.15)
-			aura.mesh = aq
-			aura.rotation_degrees = Vector3(-90.0, 0.0, 0.0)
-			var amat: ShaderMaterial = null
-			if _mats.get("reticle") != null:
-				amat = (_mats["reticle"] as ShaderMaterial).duplicate() as ShaderMaterial
-				amat.set_shader_parameter("reticle_color", Vector3(0.98, 0.78, 0.18))
-				amat.set_shader_parameter("reticle_alpha", 0.90)
-				amat.set_shader_parameter("spin_speed", 3.2)
-				aura.material_override = amat
-			else:
-				aura.material_override = am
-			aura.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-			root.add_child(aura)
-
-			reticle_root.add_child(root)
-			_stasis_arrows_3d[eid_k] = {
-				"root": root,
-				"pivot": arrow_piv,
-				"shaft": shaft,
-				"head": head,
-				"aura": aura,
-				"mat": am,
-				"aura_mat": amat,
-			}
-
-		var sd: Dictionary = _stasis_arrows_3d[eid_k]
-		var root_n: Node3D = sd["root"] as Node3D
-		var piv_n: Node3D = sd["pivot"] as Node3D
-		var shaft_n: MeshInstance3D = sd["shaft"] as MeshInstance3D
-		var head_n: MeshInstance3D = sd["head"] as MeshInstance3D
-		var aura_n: MeshInstance3D = sd["aura"] as MeshInstance3D
-		var am_n: StandardMaterial3D = sd["mat"] as StandardMaterial3D
-		var amat_n: ShaderMaterial = sd["aura_mat"] as ShaderMaterial
-
-		var w2: Vector2 = e["wpos"] if e.has("wpos") else m._grid_to_world(e.get("pos", Vector2i.ZERO))
-		var gy: float = sample_height_3d(w2)
-		var hz_s: float = maxf(0.0, float(e.get("height_z", 0.0)))
-		root_n.position = Vector3(w2.x * SCALE_2D_TO_3D, gy, w2.y * SCALE_2D_TO_3D)
-		aura_n.position = Vector3(0.0, 0.08, 0.0)
-
-		var st_rem: float = float(e.get("stasis_timer", 0.0))
-		var hits: int = int(e.get("stasis_hits", 0))
-		var stored: Vector2 = e.get("stasis_stored_vel", Vector2.ZERO)
-		var col_s: Color = Color("#fbbf24") if hits <= 1 else (Color("#f97316") if hits == 2 else Color("#ef4444"))
-		var pulse_f: float = 0.70 + 0.30 * sin(_time * (26.0 if st_rem < 0.7 else 11.0))
-		am_n.albedo_color = col_s.lightened(0.18 * pulse_f)
-		am_n.emission = col_s
-		am_n.emission_energy_multiplier = (1.65 + float(mini(hits, 3)) * 0.42) * pulse_f
-		if amat_n != null:
-			amat_n.set_shader_parameter("reticle_color", Vector3(col_s.r, col_s.g, col_s.b))
-			amat_n.set_shader_parameter("spin_speed", 2.8 + float(hits) * 1.4)
-
-		if stored.length() >= 10.0:
-			piv_n.visible = true
-			var dir2: Vector2 = stored.normalized()
-			var shaft_len: float = clampf(stored.length() * 0.0036, 0.85, 3.35)
-			piv_n.position = Vector3(0.0, 1.32 + hz_s, 0.0)
-			piv_n.rotation = Vector3(0.0, atan2(dir2.x, dir2.y), 0.0)
-			shaft_n.scale = Vector3(1.0 + float(mini(hits, 3)) * 0.14, shaft_len, 1.0 + float(mini(hits, 3)) * 0.14)
-			shaft_n.position = Vector3(0.0, 0.0, shaft_len * 0.5 + 0.25)
-			head_n.position = Vector3(0.0, 0.0, shaft_len + 0.55)
-			var hsc: float = 1.0 + float(mini(hits, 3)) * 0.16
-			head_n.scale = Vector3(hsc, hsc, hsc)
-		else:
-			piv_n.visible = false
+	if combat_vfx != null:
+		combat_vfx._sync_stasis_arrows_3d(_delta)
 
 func _update_debris_3d(delta: float) -> void:
-	var mm_st: MultiMesh = _vfx_debris_stone_mmi.multimesh if (_vfx_debris_stone_mmi != null and is_instance_valid(_vfx_debris_stone_mmi)) else null
-	var mm_wd: MultiMesh = _vfx_debris_wood_mmi.multimesh if (_vfx_debris_wood_mmi != null and is_instance_valid(_vfx_debris_wood_mmi)) else null
-	if mm_st == null and mm_wd == null:
-		_active_debris.clear()
-		return
-	if _active_debris.is_empty():
-		if mm_st != null and mm_st.visible_instance_count != 0:
-			mm_st.visible_instance_count = 0
-		if mm_wd != null and mm_wd.visible_instance_count != 0:
-			mm_wd.visible_instance_count = 0
-		return
-	var st_i: int = 0
-	var wd_i: int = 0
-	for i in range(_active_debris.size() - 1, -1, -1):
-		var dd: Dictionary = _active_debris[i]
-		var t_d: float = float(dd["t"]) + delta
-		dd["t"] = t_d
-		var dur: float = maxf(0.1, float(dd["dur"]))
-		if t_d >= dur:
-			_active_debris.remove_at(i)
-			continue
-		var pos: Vector3 = dd["pos"]
-		var rot: Vector3 = dd["rot"]
-		var vel: Vector3 = dd["vel"]
-		var av: Vector3 = dd["ang_vel"]
-		var fy: float = float(dd["floor_y"])
-		vel.y -= 16.5 * delta
-		pos += vel * delta
-		if pos.y <= fy:
-			pos.y = fy
-			if int(dd["bounces"]) < 2 and absf(vel.y) > 0.9:
-				vel.y = absf(vel.y) * 0.34
-				vel.x *= 0.62
-				vel.z *= 0.62
-				av *= 0.55
-				dd["bounces"] = int(dd["bounces"]) + 1
-			else:
-				vel = Vector3(vel.x * maxf(0.0, 1.0 - delta * 8.0), 0.0, vel.z * maxf(0.0, 1.0 - delta * 8.0))
-				av *= maxf(0.0, 1.0 - delta * 10.0)
-		rot += av * delta
-		dd["pos"] = pos
-		dd["rot"] = rot
-		dd["vel"] = vel
-		dd["ang_vel"] = av
-		var frac: float = t_d / dur
-		var sc: Vector3 = dd["base_sc"] as Vector3
-		if frac > 0.68:
-			sc *= clampf(1.0 - (frac - 0.68) / 0.32, 0.01, 1.0)
-		var is_w: bool = bool(dd.get("is_wood", false))
-		var dcol: Color = dd.get("col", Color.WHITE)
-		if is_w:
-			if mm_wd != null and wd_i < VFX_DEBRIS_CAP:
-				mm_wd.set_instance_transform(wd_i, Transform3D(Basis.from_euler(rot).scaled_local(sc), pos))
-				mm_wd.set_instance_color(wd_i, dcol)
-				wd_i += 1
-		else:
-			if mm_st != null and st_i < VFX_DEBRIS_CAP:
-				mm_st.set_instance_transform(st_i, Transform3D(Basis.from_euler(rot).scaled_local(sc), pos))
-				mm_st.set_instance_color(st_i, dcol)
-				st_i += 1
-	if mm_st != null:
-		mm_st.visible_instance_count = st_i
-	if mm_wd != null:
-		mm_wd.visible_instance_count = wd_i
+	if combat_vfx != null:
+		combat_vfx._update_debris_3d(delta)
 
 func _sync_danger_telegraphs_3d() -> void:
-	if not active or m == null or reticle_root == null or _mats.get("reticle") == null:
-		return
-	var wanted: Dictionary = {}
-	for e in m.entities:
-		if int(e.get("hp", 0)) <= 0 or not m.is_entity_in_fov(e):
-			continue
-		# Burning Oil Cask fuse blast-zone danger ring!
-		if str(e.get("prop_kind", "")) == "OIL_CASK" and (int(e.get("fuse_turns", 0)) > 0 or bool(e.get("fuse_lit", false))):
-			var gp: Vector2i = e["pos"]
-			var k: String = "fuse_%s" % str(e.get("id", gp))
-			wanted[k] = {"pos": gp, "sz": 5.6, "col": Vector3(1.0, 0.28, 0.12)}
-	for k in _danger_ring_nodes.keys().duplicate():
-		if not wanted.has(k):
-			var dn: Variant = _danger_ring_nodes[k]
-			if is_instance_valid(dn):
-				(dn as Node).queue_free()
-			_danger_ring_nodes.erase(k)
-	for k in wanted.keys():
-		var wd: Dictionary = wanted[k]
-		var gp: Vector2i = wd["pos"]
-		var p3 := Builder.grid_to_3d_center(gp, int(m.elevation.get(gp, 1))) + Vector3(0.0, 0.07, 0.0)
-		if not _danger_ring_nodes.has(k):
-			var dr := MeshInstance3D.new()
-			var dq := QuadMesh.new()
-			var sz_d: float = float(wd["sz"])
-			dq.size = Vector2(sz_d, sz_d)
-			dr.mesh = dq
-			dr.rotation_degrees = Vector3(-90.0, 0.0, 0.0)
-			var dmat := (_mats["reticle"] as ShaderMaterial).duplicate() as ShaderMaterial
-			dmat.set_shader_parameter("reticle_color", wd["col"])
-			dmat.set_shader_parameter("reticle_alpha", 0.85)
-			dmat.set_shader_parameter("spin_speed", 3.2)
-			dr.material_override = dmat
-			dr.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-			reticle_root.add_child(dr)
-			_danger_ring_nodes[k] = dr
-		var node_d: MeshInstance3D = _danger_ring_nodes[k] as MeshInstance3D
-		if is_instance_valid(node_d):
-			node_d.position = p3
+	if combat_vfx != null:
+		combat_vfx._sync_danger_telegraphs_3d()
 
 func spawn_popup_3d(grid_pos: Vector2i, text: String, col: Color) -> void:
-	if not active or m == null:
-		return
-	var p3 := Builder.grid_to_3d_center(grid_pos, int(m.elevation.get(grid_pos, 1))) + Vector3(randf_range(-0.35, 0.35), 2.15, randf_range(-0.25, 0.25))
-	var near_n: int = 0
-	for epd in _popups_3d:
-		if epd is Dictionary and float((epd as Dictionary).get("t", 1.0)) < 0.8:
-			var ep3: Vector3 = (epd as Dictionary).get("pos3", Vector3.ZERO) as Vector3
-			var dx_p: float = ep3.x - p3.x
-			var dz_p: float = ep3.z - p3.z
-			if dx_p * dx_p + dz_p * dz_p <= 9.0:
-				near_n += 1
-	_popups_3d.append({"pos3": p3, "text": text, "col": col, "t": 0.0, "dur": 0.96, "y_off_px": float(mini(near_n, 6)) * 28.0})
-
-# ==============================================================================
-# Hero Apex Diegetic 3D Timing Halos, Flask Tethers, Convergence Lines & VFX
-# ==============================================================================
+	if combat_vfx != null:
+		combat_vfx.spawn_popup_3d(grid_pos, text, col)
 
 func _make_apex_unshaded_mat() -> StandardMaterial3D:
-	var mat := StandardMaterial3D.new()
-	mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-	mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-	mat.blend_mode = BaseMaterial3D.BLEND_MODE_ADD
-	mat.cull_mode = BaseMaterial3D.CULL_DISABLED
-	mat.depth_draw_mode = BaseMaterial3D.DEPTH_DRAW_DISABLED
-	mat.albedo_color = Color(1.0, 1.0, 1.0, 0.0)
-	return mat
+	return combat_vfx._make_apex_unshaded_mat() if combat_vfx != null else StandardMaterial3D.new()
 
 func _hide_all_apex_indicators() -> void:
-	for entry in _apex_ring_pool:
-		var rn: Variant = entry.get("node")
-		if is_instance_valid(rn):
-			(rn as Node3D).visible = false
-	for entry in _apex_tether_pool:
-		var tn: Variant = entry.get("node")
-		if is_instance_valid(tn):
-			(tn as Node3D).visible = false
-	for entry in _apex_line_pool:
-		var ln: Variant = entry.get("node")
-		if is_instance_valid(ln):
-			(ln as Node3D).visible = false
+	if combat_vfx != null:
+		combat_vfx._hide_all_apex_indicators()
 
 func _acquire_apex_pool_slot(pool: Array, idx: int, shared_mesh: Mesh, node_prefix: String) -> Dictionary:
-	while pool.size() <= idx:
-		var mi := MeshInstance3D.new()
-		mi.name = "%s_%d" % [node_prefix, pool.size()]
-		mi.mesh = shared_mesh
-		var mat: StandardMaterial3D = _make_apex_unshaded_mat()
-		mi.material_override = mat
-		mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-		mi.visible = false
-		apex_fx_root.add_child(mi)
-		pool.append({"node": mi, "mat": mat})
-	var entry: Dictionary = pool[idx]
-	var existing: Variant = entry.get("node")
-	if not is_instance_valid(existing):
-		var mi2 := MeshInstance3D.new()
-		mi2.name = "%s_%d" % [node_prefix, idx]
-		mi2.mesh = shared_mesh
-		var mat2: StandardMaterial3D = _make_apex_unshaded_mat()
-		mi2.material_override = mat2
-		mi2.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-		mi2.visible = false
-		apex_fx_root.add_child(mi2)
-		entry["node"] = mi2
-		entry["mat"] = mat2
-	return entry
+	return combat_vfx._acquire_apex_pool_slot(pool, idx, shared_mesh, node_prefix) if combat_vfx != null else {}
 
-func sync_apex_indicators_3d(indicators: Array) -> void:
-	if not is_instance_valid(apex_fx_root):
-		return
-	if not active or indicators.is_empty():
-		_hide_all_apex_indicators()
-		return
-
-	if _apex_ring_mesh == null:
-		_apex_ring_mesh = TorusMesh.new()
-		_apex_ring_mesh.inner_radius = 0.84
-		_apex_ring_mesh.outer_radius = 1.0
-		_apex_ring_mesh.rings = 28
-		# Keep charge/inertia rings crisp and non-clipping (avoid solid additive blowout when stacked)
-		if _apex_ring_mesh.inner_radius < 0.88:
-			_apex_ring_mesh.inner_radius = 0.90
-	if _apex_tether_mesh == null:
-		_apex_tether_mesh = CylinderMesh.new()
-		_apex_tether_mesh.top_radius = 0.045
-		_apex_tether_mesh.bottom_radius = 0.045
-		_apex_tether_mesh.height = 1.0
-		_apex_tether_mesh.radial_segments = 8
-	if _apex_line_mesh == null:
-		_apex_line_mesh = BoxMesh.new()
-		_apex_line_mesh.size = Vector3(0.11, 0.038, 1.0)
-
-	var used_rings: int = 0
-	var used_tethers: int = 0
-	var used_lines: int = 0
-	var fp_hide_self_ind: bool = _cam_fp_hide_hero
-	var fp_has_pw2: bool = (fp_hide_self_ind and m != null and not m.player_ent.is_empty())
-	var fp_pw2: Vector2 = m.player_ent.get("wpos", Vector2.ZERO) if fp_has_pw2 else Vector2.ZERO
-
-	for raw_ind in indicators:
-		if not (raw_ind is Dictionary):
-			continue
-		var ind: Dictionary = raw_ind
-		var kind: String = str(ind.get("kind", "")).to_upper()
-		if kind == "RING":
-			if used_rings >= APEX_RING_POOL_CAP:
-				continue
-			var wpos_r: Vector2 = ind.get("wpos", Vector2.ZERO)
-			if fp_has_pw2 and wpos_r.distance_squared_to(fp_pw2) <= 256.0:
-				continue
-			var slot_r: Dictionary = _acquire_apex_pool_slot(_apex_ring_pool, used_rings, _apex_ring_mesh, "ApexRing3D")
-			var mi_r: MeshInstance3D = slot_r["node"] as MeshInstance3D
-			var mat_r: StandardMaterial3D = slot_r["mat"] as StandardMaterial3D
-			var hz_r: float = maxf(0.0, float(ind.get("height_z", 0.0)))
-			var rad_px: float = maxf(6.0, float(ind.get("radius_px", 36.0)))
-			var col_r: Color = ind.get("color", Color("#fbbf24"))
-			var alpha_r: float = clampf(float(ind.get("alpha", 0.85)), 0.0, 1.0)
-			var pulse_r: float = clampf(float(ind.get("pulse", 0.0)), 0.0, 2.0)
-			var p_sin: float = sin(_time * 8.5)
-			var r3d: float = rad_px * SCALE_2D_TO_3D * (1.0 + pulse_r * 0.055 * p_sin)
-			var hdr_r: float = 0.85 if fp_hide_self_ind else (1.55 + pulse_r * 0.65 * (0.5 + 0.5 * p_sin))
-			if fp_hide_self_ind:
-				alpha_r = minf(alpha_r, 0.35)
-			mi_r.position = Vector3(wpos_r.x * SCALE_2D_TO_3D, sample_height_3d(wpos_r) + hz_r + 0.08, wpos_r.y * SCALE_2D_TO_3D)
-			mi_r.rotation = Vector3.ZERO
-			mi_r.scale = Vector3(r3d, 0.22, r3d)
-			mat_r.albedo_color = Color(col_r.r * hdr_r, col_r.g * hdr_r, col_r.b * hdr_r, alpha_r)
-			mi_r.visible = alpha_r > 0.01
-			used_rings += 1
-		elif kind == "TETHER":
-			if used_tethers >= APEX_TETHER_POOL_CAP:
-				continue
-			var slot_t: Dictionary = _acquire_apex_pool_slot(_apex_tether_pool, used_tethers, _apex_tether_mesh, "ApexTether3D")
-			var mi_t: MeshInstance3D = slot_t["node"] as MeshInstance3D
-			var mat_t: StandardMaterial3D = slot_t["mat"] as StandardMaterial3D
-			var wpos_t: Vector2 = ind.get("wpos", Vector2.ZERO)
-			var hz_t: float = maxf(0.05, float(ind.get("height_z", 1.0)))
-			var col_t: Color = ind.get("color", Color("#38bdf8"))
-			var alpha_t: float = clampf(float(ind.get("alpha", 0.78)), 0.0, 1.0)
-			var y_bot: float = sample_height_3d(wpos_t) + 0.04
-			var span_t: float = maxf(0.06, hz_t - 0.04)
-			mi_t.position = Vector3(wpos_t.x * SCALE_2D_TO_3D, y_bot + span_t * 0.5, wpos_t.y * SCALE_2D_TO_3D)
-			mi_t.rotation = Vector3.ZERO
-			mi_t.scale = Vector3(1.0, span_t, 1.0)
-			mat_t.albedo_color = Color(col_t.r * 1.65, col_t.g * 1.65, col_t.b * 1.65, alpha_t)
-			mi_t.visible = alpha_t > 0.01
-			used_tethers += 1
-		elif kind == "LINE":
-			if used_lines >= APEX_LINE_POOL_CAP:
-				continue
-			var from_w: Vector2 = ind.get("from_w", Vector2.ZERO)
-			if fp_has_pw2 and from_w.distance_squared_to(fp_pw2) <= 256.0:
-				continue
-			var slot_l: Dictionary = _acquire_apex_pool_slot(_apex_line_pool, used_lines, _apex_line_mesh, "ApexLine3D")
-			var mi_l: MeshInstance3D = slot_l["node"] as MeshInstance3D
-			var mat_l: StandardMaterial3D = slot_l["mat"] as StandardMaterial3D
-			var to_w: Vector2 = ind.get("to_w", Vector2.ZERO)
-			var col_l: Color = ind.get("color", Color("#38bdf8"))
-			var alpha_l: float = clampf(float(ind.get("alpha", 0.85)), 0.0, 1.0)
-			var hdr_l: float = 0.85 if fp_hide_self_ind else 1.75
-			if fp_hide_self_ind:
-				alpha_l = minf(alpha_l, 0.35)
-			var a3 := Vector3(from_w.x * SCALE_2D_TO_3D, sample_height_3d(from_w) + 0.35, from_w.y * SCALE_2D_TO_3D)
-			var b3 := Vector3(to_w.x * SCALE_2D_TO_3D, sample_height_3d(to_w) + 0.35, to_w.y * SCALE_2D_TO_3D)
-			var diff_l: Vector3 = b3 - a3
-			var dlen_l: float = diff_l.length()
-			if dlen_l < 0.05 or alpha_l <= 0.01:
-				mi_l.visible = false
-			else:
-				var mid3 := (a3 + b3) * 0.5
-				var horiz_sq: float = diff_l.x * diff_l.x + diff_l.z * diff_l.z
-				if horiz_sq > 0.0004:
-					mi_l.look_at_from_position(mid3, b3, Vector3.UP)
-				else:
-					mi_l.position = mid3
-					mi_l.rotation = Vector3.ZERO
-				mi_l.scale = Vector3(1.0, 1.0, dlen_l)
-				mat_l.albedo_color = Color(col_l.r * hdr_l, col_l.g * hdr_l, col_l.b * hdr_l, alpha_l)
-				mi_l.visible = true
-			used_lines += 1
-
-	for ri in range(used_rings, _apex_ring_pool.size()):
-		var rn: Variant = _apex_ring_pool[ri].get("node")
-		if is_instance_valid(rn):
-			(rn as Node3D).visible = false
-	for ti in range(used_tethers, _apex_tether_pool.size()):
-		var tn: Variant = _apex_tether_pool[ti].get("node")
-		if is_instance_valid(tn):
-			(tn as Node3D).visible = false
-	for li in range(used_lines, _apex_line_pool.size()):
-		var ln: Variant = _apex_line_pool[li].get("node")
-		if is_instance_valid(ln):
-			(ln as Node3D).visible = false
+func sync_apex_indicators_3d(indicators: Variant = null) -> void:
+	if combat_vfx != null:
+		combat_vfx.sync_apex_indicators_3d(indicators)
 
 func spawn_paradox_implosion_3d(grid_pos: Vector2i) -> void:
-	if not active or vfx_root == null or m == null:
-		return
-	var p3 := Builder.grid_to_3d_center(grid_pos, int(m.elevation.get(grid_pos, 1))) + Vector3(0.0, 0.24, 0.0)
-	var holder := Node3D.new()
-	holder.name = "ParadoxImplosion3D"
-	holder.position = p3
-	vfx_root.add_child(holder)
-
-	# Stage 1: Outer sapphire torus + inner gold-cyan chronometer ring rapidly contracting inward (0.20s)
-	var outer_mesh := TorusMesh.new()
-	outer_mesh.inner_radius = 0.80
-	outer_mesh.outer_radius = 1.0
-	outer_mesh.rings = 28
-	outer_mesh.ring_segments = 10
-
-	var outer_mat: StandardMaterial3D = _make_apex_unshaded_mat()
-	outer_mat.albedo_color = Color(0.45, 1.45, 2.30, 0.96)
-	var outer_ring := MeshInstance3D.new()
-	outer_ring.mesh = outer_mesh
-	outer_ring.material_override = outer_mat
-	outer_ring.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	outer_ring.scale = Vector3(4.2, 0.36, 4.2)
-	holder.add_child(outer_ring)
-
-	var inner_mat: StandardMaterial3D = _make_apex_unshaded_mat()
-	inner_mat.albedo_color = Color(2.10, 1.85, 0.65, 0.92)
-	var inner_ring := MeshInstance3D.new()
-	inner_ring.mesh = outer_mesh
-	inner_ring.material_override = inner_mat
-	inner_ring.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	inner_ring.position = Vector3(0.0, 0.28, 0.0)
-	inner_ring.scale = Vector3(2.6, 0.26, 2.6)
-	holder.add_child(inner_ring)
-
-	# Stage 2 core burst sphere (revealed at exact 0.20s collapse!)
-	var core_sphere := MeshInstance3D.new()
-	var sm := SphereMesh.new()
-	sm.radius = 0.85
-	sm.height = 1.70
-	sm.radial_segments = 16
-	sm.rings = 8
-	core_sphere.mesh = sm
-	var core_mat: StandardMaterial3D = _make_apex_unshaded_mat()
-	core_mat.albedo_color = Color(1.65, 2.25, 2.45, 0.95)
-	core_sphere.material_override = core_mat
-	core_sphere.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	core_sphere.position = Vector3(0.0, 0.65, 0.0)
-	core_sphere.scale = Vector3(0.18, 0.18, 0.18)
-	core_sphere.visible = false
-	holder.add_child(core_sphere)
-
-	spawn_flash_light_3d(p3 + Vector3(0.0, 0.90, 0.0), Color("#38bdf8"), 4.6, 0.22)
-
-	var tw := holder.create_tween()
-	tw.set_parallel(true)
-	tw.tween_property(outer_ring, "scale", Vector3(0.16, 0.92, 0.16), 0.20).set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_IN)
-	tw.tween_property(outer_ring, "rotation:y", PI * 0.85, 0.20)
-	tw.tween_property(inner_ring, "scale", Vector3(0.10, 0.72, 0.10), 0.20).set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_IN)
-	tw.tween_property(inner_ring, "rotation:y", -PI * 1.25, 0.20)
-
-	tw.chain().tween_callback(func() -> void:
-		if is_instance_valid(outer_ring):
-			outer_ring.visible = false
-		if is_instance_valid(inner_ring):
-			inner_ring.visible = false
-		if is_instance_valid(core_sphere):
-			core_sphere.visible = true
-		if is_instance_valid(self) and active and is_instance_valid(vfx_root):
-			spawn_shockwave_3d(grid_pos, 195.0, Color("#38bdf8"))
-			spawn_shockwave_3d(grid_pos, 128.0, Color("#fde047"))
-			spawn_flash_light_3d(p3 + Vector3(0.0, 1.15, 0.0), Color("#7dd3fc"), 6.8, 0.36)
-			spawn_hit_sparks_3d(grid_pos, Color("#38bdf8"), 14)
-			spawn_hit_sparks_3d(grid_pos, Color("#fde047"), 8)
-	)
-	tw.chain().tween_property(core_sphere, "scale", Vector3(2.15, 1.45, 2.15), 0.20).set_trans(Tween.TRANS_CUBIC).set_ease(Tween.EASE_OUT)
-	tw.tween_method(func(a: float) -> void:
-		if is_instance_valid(core_sphere):
-			core_mat.albedo_color = Color(1.65, 2.25, 2.45, a)
-	, 0.95, 0.0, 0.22)
-	tw.chain().tween_callback(holder.queue_free)
+	if combat_vfx != null:
+		combat_vfx.spawn_paradox_implosion_3d(grid_pos)
 
 func spawn_atomizer_cone_3d(origin_w: Vector2, dir: Vector2, col: Color, length_px: float = 288.0) -> void:
-	if not active or vfx_root == null:
-		return
-	var d2: Vector2 = dir.normalized() if dir.length_squared() > 0.0001 else Vector2.RIGHT
-	var base_y: float = sample_height_3d(origin_w) + 0.56
-	var orig3 := Vector3(origin_w.x * SCALE_2D_TO_3D, base_y, origin_w.y * SCALE_2D_TO_3D)
-	var len_3d: float = clampf(length_px * SCALE_2D_TO_3D, 2.2, 16.0)
-	var yaw: float = atan2(d2.x, d2.y)
-
-	var holder := Node3D.new()
-	holder.name = "AtomizerCone3D"
-	holder.position = orig3
-	holder.rotation = Vector3(0.0, yaw, 0.0)
-	vfx_root.add_child(holder)
-
-	var fwd3 := Vector3(d2.x, 0.0, d2.y)
-	spawn_flash_light_3d(orig3 + fwd3 * (len_3d * 0.35) + Vector3(0.0, 0.65, 0.0), col, 4.6, 0.32)
-
-	var tw := holder.create_tween()
-	tw.set_parallel(true)
-
-	# 3 layered pressurized translucent mist/deluge fan cones sweeping outward over 0.36s!
-	var cone_mesh := CylinderMesh.new()
-	cone_mesh.top_radius = 1.65
-	cone_mesh.bottom_radius = 0.14
-	cone_mesh.height = 1.0
-	cone_mesh.radial_segments = 14
-	cone_mesh.cap_top = false
-	cone_mesh.cap_bottom = false
-
-	var layer_y: Array[float] = [-0.08, 0.18, 0.44]
-	var layer_yaw_deg: Array[float] = [0.0, -11.0, 11.0]
-	var layer_w_scale: Array[float] = [1.05, 1.28, 1.28]
-	var layer_alpha: Array[float] = [0.68, 0.50, 0.44]
-	var layer_len_mult: Array[float] = [1.0, 0.92, 0.84]
-
-	for li in range(3):
-		var c_mi := MeshInstance3D.new()
-		c_mi.mesh = cone_mesh
-		var c_mat: StandardMaterial3D = _make_apex_unshaded_mat()
-		var hdr_c: float = 1.65 if li == 0 else 1.35
-		c_mat.albedo_color = Color(col.r * hdr_c, col.g * hdr_c, col.b * hdr_c, layer_alpha[li])
-		c_mi.material_override = c_mat
-		c_mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-		c_mi.rotation_degrees = Vector3(90.0, layer_yaw_deg[li], 0.0)
-		var l_target: float = len_3d * layer_len_mult[li]
-		var w_target: float = layer_w_scale[li] * clampf(len_3d / 7.5, 0.72, 1.65)
-		var lay_rad: float = deg_to_rad(layer_yaw_deg[li])
-		var lay_dir := Vector3(sin(lay_rad), 0.0, cos(lay_rad))
-		c_mi.position = lay_dir * 0.35 + Vector3(0.0, layer_y[li], 0.0)
-		c_mi.scale = Vector3(w_target * 0.35, 0.60, 0.24)
-		holder.add_child(c_mi)
-
-		var a0: float = layer_alpha[li]
-		tw.tween_property(c_mi, "position", lay_dir * (l_target * 0.50) + Vector3(0.0, layer_y[li] + 0.16, 0.0), 0.34).set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_OUT)
-		tw.tween_property(c_mi, "scale", Vector3(w_target, l_target, 0.34), 0.34).set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_OUT)
-		tw.tween_method(func(a: float) -> void:
-			if is_instance_valid(c_mi):
-				c_mat.albedo_color = Color(col.r * hdr_c, col.g * hdr_c, col.b * hdr_c, a)
-		, a0, 0.0, 0.36)
-
-	# Rising glowing mist/droplet particles distributed across the pressurized 38-deg cone!
-	var drop_mesh := QuadMesh.new()
-	drop_mesh.size = Vector2(0.46, 0.46)
-	var drop_mat: StandardMaterial3D = _make_apex_unshaded_mat()
-	drop_mat.billboard_mode = BaseMaterial3D.BILLBOARD_ENABLED
-	if m != null and m.light_tex != null:
-		drop_mat.albedo_texture = m.light_tex
-	drop_mat.albedo_color = Color(col.r * 1.80, col.g * 1.80, col.b * 1.80, 0.85)
-	tw.tween_method(func(a: float) -> void:
-		drop_mat.albedo_color = Color(col.r * 1.80, col.g * 1.80, col.b * 1.80, a)
-	, 0.85, 0.0, 0.36)
-
-	for pi in range(10):
-		var p_mi := MeshInstance3D.new()
-		p_mi.mesh = drop_mesh
-		p_mi.material_override = drop_mat
-		p_mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-		var cone_ang: float = deg_to_rad(randf_range(-34.0, 34.0))
-		var dist_start: float = randf_range(0.35, len_3d * 0.32)
-		var dist_end: float = randf_range(len_3d * 0.55, len_3d * 1.04)
-		var p_start := Vector3(sin(cone_ang) * dist_start, randf_range(-0.10, 0.35), cos(cone_ang) * dist_start)
-		var p_end := Vector3(sin(cone_ang) * dist_end, randf_range(0.55, 1.38), cos(cone_ang) * dist_end)
-		var sc0: float = randf_range(0.65, 1.15)
-		p_mi.position = p_start
-		p_mi.scale = Vector3(sc0, sc0, sc0)
-		holder.add_child(p_mi)
-		tw.tween_property(p_mi, "position", p_end, 0.36).set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_OUT)
-		tw.tween_property(p_mi, "scale", Vector3(sc0 * 1.75, sc0 * 1.75, sc0 * 1.75), 0.36)
-
-	tw.chain().tween_callback(holder.queue_free)
+	if combat_vfx != null:
+		combat_vfx.spawn_atomizer_cone_3d(origin_w, dir, col, length_px)
 
 func spawn_combo_weapon_glint_3d(world_pos_2d: Vector2, height_z: float, col: Color, is_finisher: bool) -> void:
-	## Zero-OmniLight3D 3D weapon glint & finisher spark burst using pooled MultiMesh sparks + unshaded HDR callout ring.
-	if not active or vfx_root == null or not is_instance_valid(vfx_root):
-		return
-	var floor_y: float = sample_height_3d(world_pos_2d)
-	var pos3 := Vector3(world_pos_2d.x * SCALE_2D_TO_3D, floor_y + maxf(0.25, height_z), world_pos_2d.y * SCALE_2D_TO_3D)
-	if vfx_root.is_inside_tree():
-		_spawn_callout_ring_3d(pos3, 2.55 if is_finisher else 1.55, col, 0.28 if is_finisher else 0.22, 2.85 if is_finisher else 2.45)
-	_spawn_callout_sparks_3d(
-		pos3, floor_y,
-		16 if is_finisher else 8,
-		col, Color("#ffffff"),
-		true, Vector2.RIGHT, 0.0,
-		2.4, 5.2 if is_finisher else 3.8,
-		1.4, 3.4,
-		0.22, 0.38,
-		0.85, 1.15 if is_finisher else 0.95, 1.35, 2.85
-	)
+	if combat_vfx != null:
+		combat_vfx.spawn_combo_weapon_glint_3d(world_pos_2d, height_z, col, is_finisher)
 
 # ==============================================================================
 # Phase V2-V6: GI, Battlefield History, ReflectionProbe, 6-Way VFX & Cinematics
@@ -15481,11 +9700,8 @@ func _get_history_texture() -> Texture2D:
 	return null
 
 func mark_gi_dirty(smooth_spill: bool = false) -> void:
-	_gi_dirty = true
-	if smooth_spill:
-		_gi_smooth_spill = true
-	if diorama_gi != null and diorama_gi.has_method("mark_dirty"):
-		diorama_gi.call("mark_dirty", smooth_spill)
+	if lighting_rig != null:
+		lighting_rig.mark_gi_dirty(smooth_spill)
 
 func stamp_history_scorch(wpos_2d: Vector2, radius_tiles: float, intensity: float = 0.85, magma_glow: float = 0.0) -> void:
 	if diorama_history != null and diorama_history.has_method("stamp_scorch"):
@@ -15529,270 +9745,21 @@ func _step_gi_and_history(delta: float) -> void:
 		diorama_history.call("step", dt)
 
 func _get_key_light_dir() -> Vector3:
-	if key_light != null and is_instance_valid(key_light) and key_light.is_inside_tree():
-		return key_light.global_basis.z.normalized()
-	return Vector3(-0.42, 0.78, -0.46).normalized()
+	return lighting_rig._get_key_light_dir() if lighting_rig != null else Vector3(-0.42, 0.78, -0.46).normalized()
 
 func _get_gobo_tex() -> Texture2D:
-	if _gobo_tex_loaded:
-		return _gobo_tex
-	_gobo_tex_loaded = true
-	var gpath: String = "res://art/pbr3d/gobo_atlas.png"
-	if ResourceLoader.exists(gpath):
-		_gobo_tex = ResourceLoader.load(gpath) as Texture2D
-	if _gobo_tex == null and FileAccess.file_exists(gpath):
-		var img := Image.new()
-		if img.load(ProjectSettings.globalize_path(gpath)) == OK:
-			if img.get_format() != Image.FORMAT_RGBA8:
-				img.convert(Image.FORMAT_RGBA8)
-			img.generate_mipmaps()
-			_gobo_tex = ImageTexture.create_from_image(img)
-	return _gobo_tex
+	return lighting_rig._get_gobo_tex() if lighting_rig != null else null
 
 func _get_chapter_env_hdr(chap: int) -> Texture2D:
-	var c_idx: int = clampi(chap, 1, 6)
-	var candidates := PackedStringArray([
-		"res://art/env/env_ch%d.hdr" % c_idx,
-		"res://art/env/cathedral_hdri_1k.hdr",
-	])
-	for hp in candidates:
-		if _env_hdr_cache.has(hp):
-			return _env_hdr_cache[hp] as Texture2D
-		var tex: Texture2D = null
-		if ResourceLoader.exists(hp):
-			tex = ResourceLoader.load(hp) as Texture2D
-		elif FileAccess.file_exists(hp):
-			var img := Image.load_from_file(ProjectSettings.globalize_path(hp))
-			if img != null and not img.is_empty():
-				img.generate_mipmaps()
-				tex = ImageTexture.create_from_image(img)
-		if tex != null:
-			_env_hdr_cache[hp] = tex
-			return tex
-	return null
+	return lighting_rig._get_chapter_env_hdr(chap) if lighting_rig != null else null
 
 func _sync_chapter_pbr_textures(chap: int) -> void:
-	var want_ch5_wf: bool = (chap == 5)
-	var want_foundry_rock: bool = (chap >= 5)
-	var has_fw: bool = want_ch5_wf and _asset_exists("res://art/pbr3d/foundry_wall_albedo.png")
-	var has_ff: bool = want_ch5_wf and _asset_exists("res://art/pbr3d/foundry_floor_albedo.png")
-	var has_frs: bool = want_foundry_rock and (
-		ResourceLoader.exists("res://art/pbr3d/foundry_rock_skirt_albedo.png")
-		and ResourceLoader.exists("res://art/pbr3d/foundry_rock_skirt_normal.png")
-		and ResourceLoader.exists("res://art/pbr3d/foundry_rock_skirt_orm.png")
-	)
-	var restore_map := {
-		"wall_cathedral": "wall_cathedral",
-		"trim_stone": "wall_cathedral",
-		"wall_cap": "cliff_basalt",
-		"cliff_basalt": "cliff_basalt",
-		"floor_mid": "floor_mid",
-		"floor_high": "floor_high",
-		"floor_sunken": "floor_sunken",
-		"fractured_floor": "floor_mid",
-		"fractured_floor_high": "floor_high",
-	}
-	if has_fw or has_ff or has_frs:
-		if has_fw:
-			var has_fdn: bool = _asset_exists("res://art/pbr3d/foundry_stone_detail_normal.png")
-			var fdn_tex: Texture2D = _load_pbr_tex("res://art/pbr3d/foundry_stone_detail_normal.png", false) if has_fdn else null
-			for wk in ["wall_cathedral", "trim_stone", "wall_cap"]:
-				var wm: ShaderMaterial = _mats.get(wk) as ShaderMaterial
-				if wm != null:
-					wm.set_shader_parameter("albedo_tex", _load_pbr_tex("res://art/pbr3d/foundry_wall_albedo.png", true))
-					wm.set_shader_parameter("normal_tex", _load_pbr_tex("res://art/pbr3d/foundry_wall_normal.png", false))
-					wm.set_shader_parameter("orm_tex", _load_pbr_tex("res://art/pbr3d/foundry_wall_orm.png", false))
-					if wk in ["wall_cathedral", "trim_stone"]:
-						wm.set_shader_parameter("detail_normal_tex", fdn_tex)
-						wm.set_shader_parameter("has_detail_normal", has_fdn and fdn_tex != null)
-					else:
-						wm.set_shader_parameter("detail_normal_tex", null)
-						wm.set_shader_parameter("has_detail_normal", false)
-		elif _foundry_pbr_bound and not want_ch5_wf:
-			for wk_r in ["wall_cathedral", "trim_stone", "wall_cap"]:
-				var wm_r: ShaderMaterial = _mats.get(wk_r) as ShaderMaterial
-				if wm_r != null:
-					var bnw: String = str(restore_map[wk_r])
-					wm_r.set_shader_parameter("albedo_tex", _load_pbr_tex("res://art/pbr3d/%s_albedo.png" % bnw, true))
-					wm_r.set_shader_parameter("normal_tex", _load_pbr_tex("res://art/pbr3d/%s_normal.png" % bnw, false))
-					wm_r.set_shader_parameter("orm_tex", _load_pbr_tex("res://art/pbr3d/%s_orm.png" % bnw, false))
-					if wk_r in ["wall_cathedral", "trim_stone"]:
-						wm_r.set_shader_parameter("detail_normal_tex", null)
-						wm_r.set_shader_parameter("has_detail_normal", false)
-		if has_ff:
-			for fk in ["floor_mid", "floor_high", "floor_sunken", "fractured_floor", "fractured_floor_high"]:
-				var fm: ShaderMaterial = _mats.get(fk) as ShaderMaterial
-				if fm != null:
-					fm.set_shader_parameter("albedo_tex", _load_pbr_tex("res://art/pbr3d/foundry_floor_albedo.png", true))
-					fm.set_shader_parameter("normal_tex", _load_pbr_tex("res://art/pbr3d/foundry_floor_normal.png", false))
-					fm.set_shader_parameter("orm_tex", _load_pbr_tex("res://art/pbr3d/foundry_floor_orm.png", false))
-		elif _foundry_pbr_bound and not want_ch5_wf:
-			for fk_r in ["floor_mid", "floor_high", "floor_sunken", "fractured_floor", "fractured_floor_high"]:
-				var fm_r: ShaderMaterial = _mats.get(fk_r) as ShaderMaterial
-				if fm_r != null:
-					var bnf: String = str(restore_map[fk_r])
-					fm_r.set_shader_parameter("albedo_tex", _load_pbr_tex("res://art/pbr3d/%s_albedo.png" % bnf, true))
-					fm_r.set_shader_parameter("normal_tex", _load_pbr_tex("res://art/pbr3d/%s_normal.png" % bnf, false))
-					fm_r.set_shader_parameter("orm_tex", _load_pbr_tex("res://art/pbr3d/%s_orm.png" % bnf, false))
-		if has_frs:
-			var cbm: ShaderMaterial = _mats.get("cliff_basalt") as ShaderMaterial
-			if cbm != null:
-				cbm.set_shader_parameter("albedo_tex", _load_pbr_tex("res://art/pbr3d/foundry_rock_skirt_albedo.png", true))
-				cbm.set_shader_parameter("normal_tex", _load_pbr_tex("res://art/pbr3d/foundry_rock_skirt_normal.png", false))
-				cbm.set_shader_parameter("orm_tex", _load_pbr_tex("res://art/pbr3d/foundry_rock_skirt_orm.png", false))
-		_foundry_pbr_bound = true
-		return
-	if _foundry_pbr_bound:
-		for mk in restore_map.keys():
-			var sm: ShaderMaterial = _mats.get(mk) as ShaderMaterial
-			if sm != null:
-				var bn: String = str(restore_map[mk])
-				sm.set_shader_parameter("albedo_tex", _load_pbr_tex("res://art/pbr3d/%s_albedo.png" % bn, true))
-				sm.set_shader_parameter("normal_tex", _load_pbr_tex("res://art/pbr3d/%s_normal.png" % bn, false))
-				sm.set_shader_parameter("orm_tex", _load_pbr_tex("res://art/pbr3d/%s_orm.png" % bn, false))
-				if mk in ["wall_cathedral", "trim_stone"]:
-					sm.set_shader_parameter("detail_normal_tex", null)
-					sm.set_shader_parameter("has_detail_normal", false)
-		_foundry_pbr_bound = false
+	if lighting_rig != null:
+		lighting_rig.sync_chapter_pbr_textures(chap)
 
 func _sync_world_visual_uniforms(chap_override: int = -1) -> void:
-	var chap: int = chap_override if chap_override > 0 else _current_chapter()
-	var gi_tex: Texture2D = _get_gi_texture()
-	var hist_tex: Texture2D = _get_history_texture()
-	var gobo_tex: Texture2D = _get_gobo_tex()
-	var is_perf: bool = (atmosphere_preset == "PERFORMANCE")
-	var micro_str: float = 0.42 if atmosphere_preset == "CINEMATIC" else (0.28 if atmosphere_preset == "CRISP" else 0.0)
-	var kd: Vector3 = _get_key_light_dir()
-	var g_weights := Vector4(0.0, 1.0, 0.0, 0.0)
-	var g_str: float = 0.28
-	var g_scale: float = 0.060
-	var g_scroll := Vector2(0.003, 0.002)
-	match chap:
-		2:
-			g_weights = Vector4(0.526, 0.474, 0.0, 0.0) # R*0.20 + G*0.18 normalized ratio at gobo_strength=0.22
-			g_str = 0.22
-			g_scale = 0.062
-			g_scroll = Vector2(0.004, 0.002)
-		3:
-			g_weights = Vector4(0.0, 0.0, 1.0, 0.0) # Caustics
-			g_str = 0.34
-			g_scale = 0.075
-			g_scroll = Vector2(0.032, 0.022)
-		4:
-			g_weights = Vector4(0.0, 0.0, 0.0, 1.0) # Catacomb lattice
-			g_str = 0.26
-			g_scale = 0.068
-			g_scroll = Vector2(0.005, 0.004)
-		5:
-			g_weights = Vector4(1.0, 0.0, 0.0, 0.0) # Foundry overhead grating
-			g_str = 0.38
-			g_scale = 0.060
-			g_scroll = Vector2(0.008, 0.004)
-		_:
-			g_weights = Vector4(0.0, 1.0, 0.0, 0.0) # Ch. 1/6 Gothic ribbed vault
-			g_str = 0.28
-			g_scale = 0.060
-			g_scroll = Vector2(0.003, 0.002)
-	if is_perf or gobo_tex == null:
-		g_str = 0.0
-		if gobo_tex == null:
-			g_weights = Vector4.ZERO
-
-	var m_wcap: ShaderMaterial = _mats.get("wall_cap") as ShaderMaterial
-	var map_sz_3d := Vector2(float(maxi(1, _fov_w)) * TILE_3D, float(maxi(1, _fov_h)) * TILE_3D)
-	var is_foundry: bool = (chap >= 5) if chap_override > 0 else (
-		chap >= 5 or (m != null and is_instance_valid(m) and m.has_method("is_foundry_chapter") and bool(m.call("is_foundry_chapter")))
-	)
-	var gi_world_str: float = 1.15 if is_foundry else 1.0
-	var caust_str: float = 0.92 if (is_foundry and not is_perf) else 0.0
-	var gantry_str: float = 0.52 if is_foundry else 0.0
-	var g0: Vector4 = _cat_gantry_0 if is_foundry else Vector4.ZERO
-	var g1: Vector4 = _cat_gantry_1 if is_foundry else Vector4.ZERO
-	for sm in _world_shader_mats:
-		sm.set_shader_parameter("map_size_3d", map_sz_3d)
-		if gi_tex != null:
-			sm.set_shader_parameter("gi_tex", gi_tex)
-			sm.set_shader_parameter("gi_strength", gi_world_str)
-		else:
-			sm.set_shader_parameter("gi_strength", 0.0)
-		if hist_tex != null:
-			sm.set_shader_parameter("history_tex", hist_tex)
-			sm.set_shader_parameter("history_strength", 1.0)
-		else:
-			sm.set_shader_parameter("history_strength", 0.0)
-		if gobo_tex != null:
-			sm.set_shader_parameter("gobo_tex", gobo_tex)
-		sm.set_shader_parameter("gobo_weights", Vector4.ZERO if sm == m_wcap else g_weights)
-		sm.set_shader_parameter("gobo_strength", 0.0 if sm == m_wcap else g_str)
-		sm.set_shader_parameter("gobo_scale", g_scale)
-		sm.set_shader_parameter("gobo_scroll", g_scroll)
-		sm.set_shader_parameter("micro_shadow_strength", 0.0 if sm == m_wcap else micro_str)
-		sm.set_shader_parameter("key_light_dir", kd)
-		if sm.shader != null and sm.shader.resource_path.ends_with("diorama_3d_world.gdshader"):
-			sm.set_shader_parameter("cauldron_caustics_strength", caust_str)
-			sm.set_shader_parameter("water_caustic_max_y", 0.65)
-			sm.set_shader_parameter("lava_caustic_max_y", -0.25)
-			sm.set_shader_parameter("gantry_shadow_0", g0)
-			sm.set_shader_parameter("gantry_shadow_1", g1)
-			sm.set_shader_parameter("gantry_shadow_strength", gantry_str)
-
-	var va_v: Variant = _cat_data.get("vault_arch_mats")
-	if va_v is Array:
-		var f_mode_va: float = 1.0 if is_foundry else 0.0
-		var gi_arch_str: float = 1.05 if is_foundry else 0.85
-		for vam_item in va_v as Array:
-			if vam_item is ShaderMaterial and is_instance_valid(vam_item):
-				var vam := vam_item as ShaderMaterial
-				vam.set_shader_parameter("map_size_3d", map_sz_3d)
-				vam.set_shader_parameter("foundry_mode", f_mode_va)
-				vam.set_shader_parameter("fade_radius", 3.4)
-				if gi_tex != null:
-					vam.set_shader_parameter("gi_tex", gi_tex)
-					vam.set_shader_parameter("gi_strength", gi_arch_str)
-				else:
-					vam.set_shader_parameter("gi_tex", null)
-					vam.set_shader_parameter("gi_strength", 0.0)
-
-	var pc_v: Variant = _cat_data.get("parallax_chains_mmi")
-	if is_instance_valid(pc_v) and pc_v is Node3D:
-		(pc_v as Node3D).visible = not is_perf
-	if is_instance_valid(level_root):
-		var smk_v := level_root.get_node_or_null("AbyssBackdrop3D/FoundryAbyssSmokeStrataMI") as Node3D
-		if smk_v != null:
-			smk_v.visible = not is_perf
-	var m_abyss_u: ShaderMaterial = _mats.get("abyss") as ShaderMaterial
-	if m_abyss_u != null:
-		m_abyss_u.set_shader_parameter("low_quality", is_perf)
-
-	var m_peri_u: ShaderMaterial = _mats.get("_fmat_fp_perimeter_wall") as ShaderMaterial
-	if m_peri_u != null and is_instance_valid(m_peri_u):
-		m_peri_u.set_shader_parameter("map_size_3d", map_sz_3d)
-		m_peri_u.set_shader_parameter("fov_tex", _fov_tex)
-		if gi_tex != null:
-			m_peri_u.set_shader_parameter("gi_tex", gi_tex)
-			m_peri_u.set_shader_parameter("gi_strength", 0.24)
-		else:
-			m_peri_u.set_shader_parameter("gi_tex", null)
-			m_peri_u.set_shader_parameter("gi_strength", 0.0)
-		m_peri_u.set_shader_parameter("bellows_pulse", _bellows_pulse)
-		m_peri_u.set_shader_parameter("pan_reveal", 1.0)
-		m_peri_u.set_shader_parameter("cutaway_enabled", 0.0)
-		if gobo_tex != null:
-			m_peri_u.set_shader_parameter("gobo_tex", gobo_tex)
-		if hist_tex != null:
-			m_peri_u.set_shader_parameter("history_tex", hist_tex)
-
-	var m_water: ShaderMaterial = _mats.get("water") as ShaderMaterial
-	if m_water != null:
-		m_water.set_shader_parameter("map_size_3d", map_sz_3d)
-		if gi_tex != null:
-			m_water.set_shader_parameter("gi_tex", gi_tex)
-			m_water.set_shader_parameter("gi_strength", 0.90)
-		else:
-			m_water.set_shader_parameter("gi_strength", 0.0)
-	var m_water_e_u: ShaderMaterial = _mats.get("water_electrified") as ShaderMaterial
-	if m_water_e_u != null:
-		m_water_e_u.set_shader_parameter("map_size_3d", map_sz_3d)
+	if lighting_rig != null:
+		lighting_rig.sync_world_visual_uniforms(0.0, chap_override)
 
 func _apply_gi_to_character_mat(mat: Material, gi_tex: Texture2D, map_sz_3d: Vector2) -> void:
 	if not (mat is ShaderMaterial):
@@ -15883,7 +9850,7 @@ func _rebind_gi_on_mounted_actors_and_props(force: bool = false) -> void:
 			sm_fg.set_shader_parameter("map_size_3d", map_sz_3d)
 			if gi_tex != null:
 				sm_fg.set_shader_parameter("gi_tex", gi_tex)
-				sm_fg.set_shader_parameter("gi_strength", float(sm_fg.get_meta("_d3_foundry_gi_str")))
+				sm_fg.set_shader_parameter("gi_strength", float(sm_fg.get_meta("_d3_foundry_gi_str", 0.0)))
 			else:
 				sm_fg.set_shader_parameter("gi_tex", null)
 				sm_fg.set_shader_parameter("gi_strength", 0.0)
@@ -15934,176 +9901,44 @@ func _is_world_point_occluded_from_cam(target_3d: Vector3) -> bool:
 	return false
 
 func _update_floor_reflection_probe() -> void:
-	if _reflection_probe == null or not is_instance_valid(_reflection_probe) or m == null:
-		return
-	var mw: float = float(maxi(1, m.map_w)) * TILE_3D
-	var mh: float = float(maxi(1, m.map_h)) * TILE_3D
-	_reflection_probe.position = Vector3(mw * 0.5, 4.0, mh * 0.5)
-	_reflection_probe.size = Vector3(mw + 8.0, 20.0, mh + 8.0)
-	_reflection_probe.update_mode = ReflectionProbe.UPDATE_ALWAYS
-	_reflection_probe.update_mode = ReflectionProbe.UPDATE_ONCE
-	var is_foundry: bool = (_current_chapter() >= 5)
-	if _foundry_aqueduct_probe != null and is_instance_valid(_foundry_aqueduct_probe):
-		_foundry_aqueduct_probe.visible = is_foundry
-		if is_foundry:
-			var wet_sum := Vector2.ZERO
-			var wet_n: int = 0
-			for sk in m.surfaces.keys():
-				if str(m.surfaces[sk]) == "WET" and sk is Vector2i:
-					var wt: Vector2i = sk as Vector2i
-					wet_sum += Vector2((float(wt.x) + 0.5) * TILE_3D, (float(wt.y) + 0.5) * TILE_3D)
-					wet_n += 1
-			var aq_ctr: Vector3 = Vector3(wet_sum.x / float(wet_n), 3.0, wet_sum.y / float(wet_n)) if wet_n > 0 else Vector3(mw * 0.56, 3.0, mh * 0.44)
-			_foundry_aqueduct_probe.position = aq_ctr
-			_foundry_aqueduct_probe.size = Vector3(24.0, 14.0, 26.0)
-			_foundry_aqueduct_probe.update_mode = ReflectionProbe.UPDATE_ALWAYS
-			_foundry_aqueduct_probe.update_mode = ReflectionProbe.UPDATE_ONCE
-	if _foundry_overlook_probe != null and is_instance_valid(_foundry_overlook_probe):
-		_foundry_overlook_probe.visible = is_foundry
-		if is_foundry:
-			_foundry_overlook_probe.position = Vector3(mw * 0.50, 5.5, mh * 0.18)
-			_foundry_overlook_probe.size = Vector3(mw * 0.85, 16.0, 20.0)
-			_foundry_overlook_probe.update_mode = ReflectionProbe.UPDATE_ALWAYS
-			_foundry_overlook_probe.update_mode = ReflectionProbe.UPDATE_ONCE
+	if lighting_rig != null:
+		lighting_rig.update_floor_reflection_probe()
 
 func _load_optional_vfx_tex(res_path: String) -> Texture2D:
-	if ResourceLoader.exists(res_path):
-		return ResourceLoader.load(res_path) as Texture2D
-	if FileAccess.file_exists(res_path):
-		var img := Image.load_from_file(ProjectSettings.globalize_path(res_path))
-		if img != null and not img.is_empty():
-			if img.get_format() != Image.FORMAT_RGBA8 and img.get_format() != Image.FORMAT_RGB8:
-				img.convert(Image.FORMAT_RGBA8)
-			img.generate_mipmaps()
-			return ImageTexture.create_from_image(img)
-	return null
+	return combat_vfx._load_optional_vfx_tex(res_path) if combat_vfx != null else null
 
 func _get_flipbook_6way_maps(kind: String) -> Dictionary:
-	if _flipbook_6way_cache.has(kind):
-		return _flipbook_6way_cache[kind] as Dictionary
-	var base: String = ""
-	match kind:
-		"SMOKE":
-			if bool(_flipbook_is_6x6.get("SMOKE", _asset_exists("res://art/vfx/vfx_smoke_plume_6x6.png"))):
-				base = "res://art/vfx/vfx_smoke_plume_6x6"
-		"BLAST_SMOKE":
-			base = "res://art/vfx/vfx_blast_smoke_6x6"
-		"SHOCK_DUST":
-			if bool(_flipbook_is_6x6.get("SHOCK_DUST", _asset_exists("res://art/vfx/vfx_shock_dust_6x6.png"))):
-				base = "res://art/vfx/vfx_shock_dust_6x6"
-	var out: Dictionary = {"lpos": null, "lneg": null}
-	if base != "":
-		var lp_p: String = base + "_lpos.png"
-		var ln_p: String = base + "_lneg.png"
-		if _asset_exists(lp_p) and _asset_exists(ln_p):
-			out["lpos"] = _load_optional_vfx_tex(lp_p)
-			out["lneg"] = _load_optional_vfx_tex(ln_p)
-	_flipbook_6way_cache[kind] = out
-	return out
+	return combat_vfx._get_flipbook_6way_maps(kind) if combat_vfx != null else {"lpos": null, "lneg": null}
 
 func _bind_6way_smoke_params(mat: ShaderMaterial, kind: String) -> void:
-	if mat == null:
-		return
-	var map_sz_3d := Vector2(float(maxi(1, _fov_w)) * TILE_3D, float(maxi(1, _fov_h)) * TILE_3D)
-	mat.set_shader_parameter("map_size_3d", map_sz_3d)
-	var gi_tex: Texture2D = _get_gi_texture()
-	if gi_tex != null:
-		mat.set_shader_parameter("gi_tex", gi_tex)
-		mat.set_shader_parameter("gi_smoke_strength", 0.65)
-	else:
-		mat.set_shader_parameter("gi_smoke_strength", 0.0)
-	var maps: Dictionary = _get_flipbook_6way_maps(kind)
-	var lpos: Texture2D = maps.get("lpos") as Texture2D
-	var lneg: Texture2D = maps.get("lneg") as Texture2D
-	if lpos != null and lneg != null:
-		mat.set_shader_parameter("light_pos_tex", lpos)
-		mat.set_shader_parameter("light_neg_tex", lneg)
-		mat.set_shader_parameter("use_6way_light", true)
-		mat.set_shader_parameter("smoke_key_dir", _get_key_light_dir())
-		mat.set_shader_parameter("smoke_key_col", key_light.light_color if key_light != null else Color(0.72, 0.84, 1.0))
-	else:
-		mat.set_shader_parameter("use_6way_light", false)
+	if combat_vfx != null:
+		combat_vfx._bind_6way_smoke_params(mat, kind)
 
 func _get_music_beat_phase() -> float:
-	if m == null or m.sfx == null:
-		return -1.0
-	if not bool(m.sfx.music_enabled):
-		return -1.0
-	var md: Variant = m.sfx.music_director
-	if md != null and is_instance_valid(md) and md.has_method("is_playing") and bool(md.call("is_playing")) and md.has_method("get_beat_phase"):
-		return clampf(float(md.call("get_beat_phase")), 0.0, 1.0)
-	return -1.0
+	return combat_vfx._get_music_beat_phase() if combat_vfx != null else -1.0
 
 func set_impact_flash_enabled(on: bool) -> void:
-	impact_flash_enabled = on
-	if not on:
-		_impact_flash_t = 0.0
-		_impact_flash_strength = 0.0
-		if m != null and m.vig_mat != null:
-			m.vig_mat.set_shader_parameter("impact_flash", 0.0)
+	if combat_vfx != null:
+		combat_vfx.set_impact_flash_enabled(on)
 
 func set_fore_frame_enabled(on: bool) -> void:
-	fore_frame_enabled = on
-	_update_fore_frame_visibility()
+	if combat_vfx != null:
+		combat_vfx.set_fore_frame_enabled(on)
 
 func trigger_pre_impact_dip(dur_sec: float = 0.016) -> void:
-	if m != null and bool(m.get("reduced_motion_enabled")):
-		return
-	_pre_impact_dip_dur = maxf(0.008, dur_sec)
-	_pre_impact_dip_t = _pre_impact_dip_dur
-	if m != null and m.vig_mat != null:
-		m.vig_mat.set_shader_parameter("pre_impact_dip", 1.0)
+	if combat_vfx != null:
+		combat_vfx.trigger_pre_impact_dip(dur_sec)
 
 func get_visual_fatigue_level() -> float:
-	return _visual_fatigue
+	return combat_vfx.get_visual_fatigue_level() if combat_vfx != null else _visual_fatigue
 
 func reset_visual_neuro_state() -> void:
-	_cam_spring_pos_3d = Vector3.ZERO
-	_cam_spring_vel_3d = Vector3.ZERO
-	_cam_platform_dist = 0.0
-	_cam_platform_pitch = 0.0
-	_pre_impact_dip_t = 0.0
-	_visual_fatigue = 0.0
-	_last_flash_ms = -1
-	_action_focus_env = 0.0
-	_hero_uv_smooth = Vector2(0.5, 0.5)
-	_threat_arc_dir_smooth = Vector2.ZERO
-	_threat_arc_amt_smooth = 0.0
-	_impact_flash_t = 0.0
-	_impact_flash_strength = 0.0
-	if m != null and m.vig_mat != null:
-		m.vig_mat.set_shader_parameter("impact_flash", 0.0)
-		m.vig_mat.set_shader_parameter("pre_impact_dip", 0.0)
-		m.vig_mat.set_shader_parameter("action_focus", 0.0)
-		m.vig_mat.set_shader_parameter("hero_uv", Vector2(0.5, 0.5))
-		m.vig_mat.set_shader_parameter("threat_arc_dir", Vector2.ZERO)
-		m.vig_mat.set_shader_parameter("threat_arc_amt", 0.0)
+	if combat_vfx != null:
+		combat_vfx.reset_visual_neuro_state()
 
 func trigger_impact_flash(strength: float = 1.0, zoom_punch: float = 0.075) -> void:
-	var rm_on: bool = (m != null and bool(m.get("reduced_motion_enabled")))
-	if impact_flash_enabled:
-		var now_ms: int = Time.get_ticks_msec()
-		if _last_flash_ms >= 0 and now_ms > _last_flash_ms:
-			var dt_wall: float = float(now_ms - _last_flash_ms) * 0.001
-			if dt_wall > 0.05:
-				_visual_fatigue *= exp(-dt_wall / 20.0)
-				if _visual_fatigue < 0.002:
-					_visual_fatigue = 0.0
-		_last_flash_ms = now_ms
-		var eff_fat: float = clampf((_visual_fatigue - 0.25) / 0.75, 0.0, 1.0)
-		var fat_scale: float = lerpf(1.0, 0.60, eff_fat)
-		var rm_scale: float = 0.45 if rm_on else 1.0
-		_impact_flash_dur = 0.033
-		_impact_flash_t = _impact_flash_dur
-		_impact_flash_strength = clampf(strength * fat_scale * rm_scale, 0.0, 1.0)
-		if m != null and m.vig_mat != null:
-			m.vig_mat.set_shader_parameter("impact_flash", _impact_flash_strength)
-		_visual_fatigue = clampf(_visual_fatigue + 0.22 * clampf(strength, 0.0, 1.0), 0.0, 1.0)
-	if zoom_punch > 0.001:
-		var zp_scale: float = 0.30 if rm_on else 1.0
-		_zoom_punch_dur = 0.160
-		_zoom_punch_t = _zoom_punch_dur
-		_zoom_punch_amt = clampf(zoom_punch * zp_scale, 0.0, 0.14)
+	if combat_vfx != null:
+		combat_vfx.trigger_impact_flash(strength, zoom_punch)
 
 # ==============================================================================
 # Foundry Wow-Factor (All 24) Public Hooks & VFX3D Bridge (CONTRACT.md Section 5)
@@ -16193,61 +10028,16 @@ func _step_wow_vfx_3d(delta: float, hero_3d: Vector3) -> void:
 	wow_vfx.step(delta, player_world_3d, player_fast, is_perf_mode)
 
 func _release_cathedral_vault_arch_gi() -> void:
-	var va_v: Variant = _cat_data.get("vault_arch_mats")
-	if va_v is Array:
-		for vam_item in va_v as Array:
-			if vam_item is ShaderMaterial and is_instance_valid(vam_item):
-				var vam := vam_item as ShaderMaterial
-				vam.set_shader_parameter("gi_tex", null)
-				vam.set_shader_parameter("gi_strength", 0.0)
+	if lighting_rig != null:
+		lighting_rig._release_cathedral_vault_arch_gi()
 
 func _clear_cathedral_data() -> void:
-	_release_cathedral_vault_arch_gi()
-	_cat_data.clear()
-	_exit_iris_open = 0.0
-	_exit_iris_override = -1.0
-	_exit_iris_applied = -1.0
-	_exit_iris_open_sfx_played = false
-	_cat_gantry_0 = Vector4.ZERO
-	_cat_gantry_1 = Vector4.ZERO
-	if is_instance_valid(wow_vfx) and wow_vfx is Node:
-		if wow_vfx.has_method("set_smokestack_tips"):
-			wow_vfx.call("set_smokestack_tips", [])
-		if wow_vfx.has_method("set_tempered_maul_emitter"):
-			wow_vfx.call("set_tempered_maul_emitter", false, Vector3.ZERO)
+	if lighting_rig != null:
+		lighting_rig.clear_cathedral_data()
 
 func _ingest_cathedral_data() -> void:
-	_release_cathedral_vault_arch_gi()
-	var cd_v: Variant = _level_data.get("cathedral_data", {})
-	_cat_data = (cd_v as Dictionary) if (cd_v is Dictionary) else {}
-	_cat_gantry_0 = Vector4.ZERO
-	_cat_gantry_1 = Vector4.ZERO
-	var gs_v: Variant = _cat_data.get("gantry_shadows", [])
-	if gs_v is Array:
-		var gs_a: Array = gs_v as Array
-		if gs_a.size() >= 1 and gs_a[0] is Vector4:
-			_cat_gantry_0 = gs_a[0] as Vector4
-		if gs_a.size() >= 2 and gs_a[1] is Vector4:
-			_cat_gantry_1 = gs_a[1] as Vector4
-	var tips_v: Variant = _cat_data.get("smokestack_tips", [])
-	var tips_a: Array = (tips_v as Array) if (tips_v is Array) else []
-	if is_instance_valid(wow_vfx) and wow_vfx is Node and wow_vfx.has_method("set_smokestack_tips"):
-		wow_vfx.call("set_smokestack_tips", tips_a)
-	_exit_iris_applied = -1.0
-	var hero_init: Vector3 = _cam_focus_3d
-	if m != null and is_instance_valid(m):
-		var pe_iv: Variant = m.get("player_ent")
-		if pe_iv is Dictionary:
-			var hw2_v: Variant = (pe_iv as Dictionary).get("wpos")
-			if hw2_v is Vector2:
-				var hw2: Vector2 = hw2_v as Vector2
-				hero_init = Vector3(hw2.x * SCALE_2D_TO_3D, sample_height_3d(hw2), hw2.y * SCALE_2D_TO_3D)
-	var va_iv: Variant = _cat_data.get("vault_arch_mats")
-	if va_iv is Array:
-		for vam_iv in va_iv as Array:
-			if vam_iv is ShaderMaterial and is_instance_valid(vam_iv):
-				(vam_iv as ShaderMaterial).set_shader_parameter("hero_world_pos", hero_init)
-	_sync_world_visual_uniforms()
+	if lighting_rig != null:
+		lighting_rig.ingest_cathedral_data()
 
 func set_exit_iris_open(open_01: float, instant: bool = false) -> void:
 	if not is_finite(open_01) or open_01 < 0.0:
@@ -16917,73 +10707,19 @@ func get_outer_siege_state() -> Dictionary:
 	return {}
 
 func add_camera_nudge(dir_2d: Vector2, strength_px: float = 5.0) -> void:
-	if not active or not dir_2d.is_finite() or not is_finite(strength_px):
-		return
-	var px: float = clampf(strength_px, 0.0, 24.0)
-	if px <= 0.001:
-		return
-	var d2: Vector2 = dir_2d.normalized() if dir_2d.length_squared() > 0.0001 else Vector2(0.0, 1.0)
-	var meters: float = px * SCALE_2D_TO_3D
-	_cam_nudge_3d = (_cam_nudge_3d + Vector3(d2.x * meters, 0.0, d2.y * meters)).limit_length(0.65)
+	if camera_rig != null:
+		camera_rig.add_camera_nudge(dir_2d, strength_px)
 
 func trigger_act3_breath() -> void:
-	if not active:
-		return
-	_act3_breath_t = ACT3_BREATH_DUR
+	if camera_rig != null:
+		camera_rig.trigger_act3_breath()
 
 func _get_act3_breath_weight() -> float:
-	if _act3_breath_t <= 0.0:
-		return 0.0
-	var u: float = clampf(1.0 - _act3_breath_t / ACT3_BREATH_DUR, 0.0, 1.0)
-	return clampf(0.5 - 0.5 * cos(u * TAU), 0.0, 1.0)
+	return camera_rig.get_act3_breath_weight() if camera_rig != null else 0.0
 
 func _apply_living_env_mood() -> void:
-	if not _living_env_base_valid or not (is_instance_valid(m) and m is Node):
-		return
-	var we := m.get_node_or_null("WorldEnvironment") as WorldEnvironment
-	if we == null or we.environment == null:
-		return
-	var env: Environment = we.environment
-	var bw: float = _get_act3_breath_weight()
-	var b2: float = clampf(_living_act_blend_2, 0.0, 1.0)
-	var b3: float = clampf(_living_act_blend_3, 0.0, 1.0)
-	var fp_k: float = maxf(0.0, _last_fp_vis_ots) if (_current_chapter() >= 5) else 0.0
-	if b2 <= 0.0005 and b3 <= 0.0005 and bw <= 0.0005 and fp_k <= 0.0005:
-		if _living_env_mood_applied:
-			env.fog_light_color = _living_env_base_fog_col
-			env.volumetric_fog_emission = _living_env_base_vfog_em
-			env.volumetric_fog_emission_energy = _living_env_base_vfog_en
-			env.ambient_light_color = _living_env_base_amb_col
-			env.tonemap_exposure = _living_env_base_exp
-			_living_env_mood_applied = false
-		return
-	var pulse2: float = 0.72 + 0.28 * sin(_time * 2.1)
-	var w2: float = b2 * pulse2
-	var fog_c: Color = _living_env_base_fog_col
-	var vfog_em: Color = _living_env_base_vfog_em
-	var vfog_en: float = _living_env_base_vfog_en
-	var amb_c: Color = _living_env_base_amb_col
-	if w2 > 0.0005:
-		fog_c = fog_c.lerp(Color(0.26, 0.11, 0.05), 0.22 * w2)
-		vfog_em = vfog_em.lerp(Color(0.38, 0.13, 0.025), 0.38 * w2)
-		vfog_en = clampf(vfog_en + 0.045 * w2, 0.0, 0.22)
-		amb_c = amb_c.lerp(Color(0.34, 0.22, 0.16), 0.10 * w2)
-	if b3 > 0.0005:
-		fog_c = fog_c.lerp(Color(0.24, 0.19, 0.11), 0.20 * b3)
-		vfog_em = vfog_em.lerp(Color(0.30, 0.22, 0.09), 0.30 * b3)
-		vfog_en = clampf(vfog_en + 0.020 * b3, 0.0, 0.20)
-		amb_c = amb_c.lerp(Color(0.32, 0.28, 0.20), 0.12 * b3)
-	if bw > 0.0005:
-		fog_c = fog_c.lerp(Color(0.32, 0.25, 0.13), 0.12 * bw)
-	if fp_k > 0.0005:
-		fog_c = fog_c.lerp(Color(0.055, 0.048, 0.052), 0.72 * fp_k)
-		vfog_en *= lerpf(1.0, 0.20, fp_k)
-	env.fog_light_color = fog_c
-	env.volumetric_fog_emission = vfog_em
-	env.volumetric_fog_emission_energy = vfog_en
-	env.ambient_light_color = amb_c
-	env.tonemap_exposure = clampf(_living_env_base_exp + ACT3_BREATH_EXP_ADD * bw, 0.85, 1.30)
-	_living_env_mood_applied = true
+	if lighting_rig != null:
+		lighting_rig.apply_living_env_mood(0.0)
 
 func _step_living_fx(delta: float) -> void:
 	var dt: float = maxf(0.0, delta)
@@ -17034,257 +10770,34 @@ func wpos_to_world_3d(wpos: Vector2, elev_y: float = 0.0) -> Vector3:
 	return Vector3(wpos.x * SCALE_2D_TO_3D, elev_y, wpos.y * SCALE_2D_TO_3D)
 
 func trigger_visual_warp(duration: float = 0.55) -> void:
-	_warp_pulse_dur = maxf(0.08, duration)
-	_warp_pulse_t = _warp_pulse_dur
-	if m != null and m.vig_mat != null:
-		m.vig_mat.set_shader_parameter("warp_pulse", 1.0)
+	if combat_vfx != null:
+		combat_vfx.trigger_visual_warp(duration)
 
 func _sync_vignette_static_uniforms() -> void:
-	if m == null or m.vig_mat == null:
-		return
-	var streak_v: float = 0.44 if atmosphere_preset == "CINEMATIC" else (0.24 if atmosphere_preset == "CRISP" else 0.0)
-	var cas_v: float = (0.48 if _cinematic_use_taa else 0.42) if atmosphere_preset == "CINEMATIC" else (0.36 if atmosphere_preset == "CRISP" else 0.0)
-	var cp_v: float = 0.145 if atmosphere_preset == "CINEMATIC" else (0.125 if atmosphere_preset == "CRISP" else 0.10)
-	m.vig_mat.set_shader_parameter("anamorphic_streak", streak_v)
-	m.vig_mat.set_shader_parameter("cas_sharpness", cas_v)
-	m.vig_mat.set_shader_parameter("contrast_punch", cp_v)
+	if lighting_rig != null:
+		lighting_rig.sync_vignette_static_uniforms()
 
 func _step_cinematic_fx(delta: float) -> void:
-	var dt: float = maxf(0.0, delta)
-	if _impact_flash_t > 0.0:
-		_impact_flash_t = maxf(0.0, _impact_flash_t - dt)
-	if _zoom_punch_t > 0.0:
-		_zoom_punch_t = maxf(0.0, _zoom_punch_t - dt)
-	if _warp_pulse_t > 0.0:
-		_warp_pulse_t = maxf(0.0, _warp_pulse_t - dt)
-	if _pre_impact_dip_t > 0.0:
-		_pre_impact_dip_t = maxf(0.0, _pre_impact_dip_t - dt)
-	var fl_v: float = (_impact_flash_strength * clampf(_impact_flash_t / _impact_flash_dur, 0.0, 1.0)) if (_impact_flash_t > 0.0 and impact_flash_enabled) else 0.0
-	var wu: float = clampf(_warp_pulse_t / _warp_pulse_dur, 0.0, 1.0) if _warp_pulse_t > 0.0 else 0.0
-	var wp_v: float = wu * wu * (3.0 - 2.0 * wu)
-	var dip_v: float = clampf(_pre_impact_dip_t / maxf(0.008, _pre_impact_dip_dur), 0.0, 1.0) if _pre_impact_dip_t > 0.0 else 0.0
-	if fl_v > 0.05 or wp_v > 0.1:
-		_visual_fatigue = clampf(_visual_fatigue + (1.0 - _visual_fatigue) * (1.0 - exp(-dt / 30.0)), 0.0, 1.0)
-	elif _visual_fatigue > 0.0:
-		_visual_fatigue *= exp(-dt / 20.0)
-		if _visual_fatigue < 0.0001:
-			_visual_fatigue = 0.0
-	var uv_goal: Vector2 = Vector2(0.5, 0.5)
-	if m != null and not m.player_ent.is_empty() and cam3d != null and is_instance_valid(cam3d) and cam3d.is_inside_tree():
-		var vp_c: Viewport = cam3d.get_viewport()
-		if vp_c != null:
-			var vp_sz: Vector2 = vp_c.get_visible_rect().size
-			if vp_sz.x > 1.0 and vp_sz.y > 1.0:
-				var pw_c: Vector2 = m.player_ent.get("wpos", Vector2.ZERO)
-				var h_pos3 := Vector3(pw_c.x * SCALE_2D_TO_3D, sample_height_3d(pw_c) + 0.9, pw_c.y * SCALE_2D_TO_3D)
-				if not cam3d.is_position_behind(h_pos3):
-					var sp_c: Vector2 = cam3d.unproject_position(h_pos3)
-					uv_goal = Vector2(clampf(sp_c.x / vp_sz.x, 0.15, 0.85), clampf(sp_c.y / vp_sz.y, 0.15, 0.85))
-	_hero_uv_smooth = _hero_uv_smooth.lerp(uv_goal, minf(1.0, dt * 10.0)) if dt > 0.0 else uv_goal
-	var has_active_threat: bool = false
-	var best_urg: float = 0.0
-	var best_dir: Vector2 = Vector2.ZERO
-	if m != null and not m.player_ent.is_empty():
-		var p_w2: Vector2 = m.player_ent.get("wpos", Vector2.ZERO)
-		var min_de_sq: float = 0.36 if _cam_ots_snap_active else 2.25
-		var yr_ta: float = deg_to_rad(_cam_yaw_deg)
-		var cam_r := Vector2(cos(yr_ta), -sin(yr_ta))
-		var cam_b := Vector2(sin(yr_ta), cos(yr_ta))
-		for e_t in m.entities:
-			if e_t.get("kind") != "MONSTER" or int(e_t.get("hp", 0)) <= 0:
-				continue
-			if str(e_t.get("alert", "UNWARY")) == "HOSTILE":
-				has_active_threat = true
-			var wt_t: float = float(e_t.get("windup_timer", 0.0))
-			if wt_t <= 0.001:
-				continue
-			has_active_threat = true
-			var wtot_t: float = maxf(0.1, float(e_t.get("windup_total", 0.7)))
-			var urg_t: float = clampf(1.0 - (wt_t / wtot_t), 0.0, 1.0)
-			var ew_t: Vector2 = e_t.get("wpos", Vector2.ZERO)
-			var dx_t: float = (ew_t.x - p_w2.x) * SCALE_2D_TO_3D
-			var dz_t: float = (ew_t.y - p_w2.y) * SCALE_2D_TO_3D
-			var de_sq: float = dx_t * dx_t + dz_t * dz_t
-			if de_sq > min_de_sq and urg_t > best_urg:
-				best_urg = urg_t
-				var inv_l: float = 1.0 / sqrt(de_sq)
-				var world_d := Vector2(dx_t * inv_l, dz_t * inv_l)
-				best_dir = Vector2(world_d.dot(cam_r), world_d.dot(cam_b))
-	var focus_goal: float = 1.0 if ((m != null and m.realtime != null and m.realtime.focus_blend > 0.05) or has_active_threat) else 0.0
-	_action_focus_env = lerpf(_action_focus_env, focus_goal, minf(1.0, dt * (5.0 if focus_goal > _action_focus_env else 3.0)))
-	if _action_focus_env < 0.001 and focus_goal == 0.0:
-		_action_focus_env = 0.0
-	if best_urg > 0.0:
-		if _threat_arc_amt_smooth < 0.01:
-			_threat_arc_dir_smooth = best_dir
-		else:
-			var bl_d: Vector2 = _threat_arc_dir_smooth.lerp(best_dir, minf(1.0, dt * 12.0))
-			_threat_arc_dir_smooth = bl_d.normalized() if bl_d.length_squared() > 0.0001 else best_dir
-		_threat_arc_amt_smooth = lerpf(_threat_arc_amt_smooth, best_urg, minf(1.0, dt * 10.0))
-	else:
-		_threat_arc_amt_smooth = lerpf(_threat_arc_amt_smooth, 0.0, minf(1.0, dt * 8.0))
-		if _threat_arc_amt_smooth < 0.002:
-			_threat_arc_amt_smooth = 0.0
-			_threat_arc_dir_smooth = Vector2.ZERO
-	if m != null and m.vig_mat != null:
-		var base_streak: float = (0.44 if atmosphere_preset == "CINEMATIC" else (0.24 if atmosphere_preset == "CRISP" else 0.0)) * lerpf(1.0, 0.65, _visual_fatigue)
-		m.vig_mat.set_shader_parameter("impact_flash", fl_v)
-		m.vig_mat.set_shader_parameter("warp_pulse", wp_v)
-		m.vig_mat.set_shader_parameter("beat_phase", _get_music_beat_phase())
-		m.vig_mat.set_shader_parameter("anamorphic_streak", base_streak)
-		m.vig_mat.set_shader_parameter("hero_uv", _hero_uv_smooth)
-		m.vig_mat.set_shader_parameter("action_focus", _action_focus_env)
-		m.vig_mat.set_shader_parameter("threat_arc_dir", _threat_arc_dir_smooth)
-		m.vig_mat.set_shader_parameter("threat_arc_amt", _threat_arc_amt_smooth)
-		m.vig_mat.set_shader_parameter("pre_impact_dip", dip_v)
-		m.vig_mat.set_shader_parameter("high_vis_ui", 1.0 if bool(m.get("high_vis_telegraphs_enabled")) else 0.0)
-	_update_fore_frame_visibility()
-	if _fore_frame_layer != null and _fore_frame_layer.visible and not _fore_frame_rects.is_empty():
-		var map_cx: float = float(maxi(1, _fov_w)) * TILE_3D * 0.5
-		var map_cz: float = float(maxi(1, _fov_h)) * TILE_3D * 0.5
-		var px_shift: float = clampf(-(_cam_focus_3d.x - map_cx) * TILE_SIZE * 0.5 * 0.12, -38.0, 38.0)
-		var py_shift: float = clampf(-(_cam_focus_3d.z - map_cz) * TILE_SIZE * 0.5 * 0.04, -5.0, 5.0)
-		for fd in _fore_frame_rects:
-			var tr: TextureRect = fd["ctrl"] as TextureRect
-			if tr == null or not is_instance_valid(tr):
-				continue
-			var sway: float = sin(_time * 1.15 + float(fd["phase"])) * float(fd["sway"])
-			var sx_off: float = (px_shift + sway) * float(fd["mult"])
-			tr.offset_left = float(fd["bl"]) + sx_off
-			tr.offset_right = float(fd["br"]) + sx_off
-			if bool(fd["is_bot"]):
-				tr.offset_top = minf(0.0, py_shift * 0.5)
-				tr.offset_bottom = 8.0
-			else:
-				tr.offset_top = -8.0
-				tr.offset_bottom = maxf(0.0, py_shift * 0.5)
+	if combat_vfx != null:
+		combat_vfx._step_cinematic_fx(delta)
 
 func _make_blurred_frame_silhouette(is_bottom: bool) -> ImageTexture:
-	const W: int = 192
-	const H: int = 48
-	var a := PackedFloat32Array()
-	a.resize(W * H)
-	a.fill(0.0)
-	for y in range(H):
-		var ny: float = float(y) / float(H - 1) # 0 = outer edge, 1 = inner edge (flipped if bottom)
-		var ey: float = (1.0 - ny) if is_bottom else ny
-		var edge_fade: float = 1.0 - smoothstep(0.68, 0.98, ey)
-		for x in range(W):
-			var nx: float = float(x) / float(W - 1) # 0 = screen corner, 1 = toward center
-			var corner_fade: float = 1.0 - smoothstep(0.55, 0.98, nx)
-			var val: float = 0.0
-			# Diagonal overhead iron rafter / corner girder
-			var beam_y: float = 0.62 - nx * 0.58 if not is_bottom else 0.44 - nx * 0.42
-			if ey < beam_y:
-				val = maxf(val, 0.85)
-			# Ribbed flange / bracket notch
-			if not is_bottom and nx > 0.14 and nx < 0.24 and ey < 0.78:
-				var link_w: float = absf(sin(ey * 24.0))
-				val = maxf(val, 0.72 * (0.45 + 0.55 * link_w))
-			if not is_bottom and nx > 0.42 and nx < 0.49 and ey < 0.56:
-				var link_w2: float = absf(sin(ey * 26.0 + 1.1))
-				val = maxf(val, 0.64 * (0.45 + 0.55 * link_w2))
-			if is_bottom and nx > 0.08 and nx < 0.34 and ey < 0.58:
-				var grate: float = absf(sin((nx * 18.0 + ey * 8.0) * PI))
-				val = maxf(val, 0.58 * grate)
-			a[y * W + x] = val * edge_fade * corner_fade
-	# 2-pass separable soft box blur (radius 3) for shallow out-of-focus foreground depth
-	var tmp := PackedFloat32Array()
-	tmp.resize(W * H)
-	for _pass in range(2):
-		for y in range(H):
-			var ro: int = y * W
-			for x in range(W):
-				var s: float = 0.0
-				for k in range(-3, 4):
-					s += a[ro + clampi(x + k, 0, W - 1)]
-				tmp[ro + x] = s / 7.0
-		for y in range(H):
-			var ro2: int = y * W
-			for x in range(W):
-				var s2: float = 0.0
-				for k2 in range(-3, 4):
-					s2 += tmp[clampi(y + k2, 0, H - 1) * W + x]
-				a[ro2 + x] = s2 / 7.0
-	var bytes := PackedByteArray()
-	bytes.resize(W * H * 4)
-	for i in range(W * H):
-		var o: int = i * 4
-		bytes[o] = 10
-		bytes[o + 1] = 12
-		bytes[o + 2] = 18
-		bytes[o + 3] = clampi(int(round(a[i] * 255.0)), 0, 255)
-	var img := Image.create_from_data(W, H, false, Image.FORMAT_RGBA8, bytes)
-	return ImageTexture.create_from_image(img)
+	return combat_vfx._make_blurred_frame_silhouette(is_bottom) if combat_vfx != null else ImageTexture.new()
 
 func _build_fore_frame() -> void:
-	_fore_frame_layer = CanvasLayer.new()
-	_fore_frame_layer.name = "ForegroundFrameLayer"
-	_fore_frame_layer.layer = 0
-	add_child(_fore_frame_layer)
-
-	_fore_frame_ctrl = Control.new()
-	_fore_frame_ctrl.name = "ForegroundFrameRoot"
-	_fore_frame_ctrl.set_anchors_preset(Control.PRESET_FULL_RECT)
-	_fore_frame_ctrl.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	_fore_frame_ctrl.clip_contents = true
-	_fore_frame_layer.add_child(_fore_frame_ctrl)
-
-	var top_tex: ImageTexture = _make_blurred_frame_silhouette(false)
-	var bot_tex: ImageTexture = _make_blurred_frame_silhouette(true)
-	_fore_frame_textures = [top_tex, bot_tex]
-	_fore_frame_rects.clear()
-
-	# Strictly confined to outer top/bottom 8% margins (0% center obstruction!)
-	var specs := [
-		{"name": "ForeTopLeft", "tex": top_tex, "flip": false, "al": 0.0, "ar": 0.34, "at": 0.0, "ab": 0.08, "bl": -52.0, "br": 12.0, "bot": false, "phase": 0.0, "sway": 3.5, "mult": 1.0},
-		{"name": "ForeTopRight", "tex": top_tex, "flip": true, "al": 0.66, "ar": 1.0, "at": 0.0, "ab": 0.08, "bl": -12.0, "br": 52.0, "bot": false, "phase": 2.1, "sway": 3.5, "mult": 1.0},
-		{"name": "ForeBotLeft", "tex": bot_tex, "flip": false, "al": 0.0, "ar": 0.30, "at": 0.92, "ab": 1.0, "bl": -48.0, "br": 8.0, "bot": true, "phase": 0.9, "sway": 1.5, "mult": 0.85},
-		{"name": "ForeBotRight", "tex": bot_tex, "flip": true, "al": 0.70, "ar": 1.0, "at": 0.92, "ab": 1.0, "bl": -8.0, "br": 48.0, "bot": true, "phase": 3.4, "sway": 1.5, "mult": 0.85},
-	]
-	for sp in specs:
-		var tr := TextureRect.new()
-		tr.name = str(sp["name"])
-		tr.texture = sp["tex"] as Texture2D
-		tr.flip_h = bool(sp["flip"])
-		tr.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
-		tr.stretch_mode = TextureRect.STRETCH_SCALE
-		tr.mouse_filter = Control.MOUSE_FILTER_IGNORE
-		tr.anchor_left = float(sp["al"])
-		tr.anchor_right = float(sp["ar"])
-		tr.anchor_top = float(sp["at"])
-		tr.anchor_bottom = float(sp["ab"])
-		tr.offset_left = float(sp["bl"])
-		tr.offset_right = float(sp["br"])
-		tr.offset_top = 0.0
-		tr.offset_bottom = 0.0
-		_fore_frame_ctrl.add_child(tr)
-		_fore_frame_rects.append({
-			"ctrl": tr,
-			"bl": float(sp["bl"]),
-			"br": float(sp["br"]),
-			"is_bot": bool(sp["bot"]),
-			"phase": float(sp["phase"]),
-			"sway": float(sp["sway"]),
-			"mult": float(sp["mult"]),
-		})
+	if combat_vfx != null:
+		combat_vfx._build_fore_frame()
 
 func _update_fore_frame_visibility() -> void:
-	if _fore_frame_layer == null or not is_instance_valid(_fore_frame_layer):
-		return
-	var modal_up: bool = (m != null and m.modal_overlay != null and m.modal_overlay.visible)
-	var intro_up: bool = (m != null and bool(m.intro_pan_active))
-	var show_ff: bool = active and fore_frame_enabled and atmosphere_preset != "PERFORMANCE" and not modal_up and not intro_up
-	_fore_frame_layer.visible = show_ff
-	if show_ff and _fore_frame_ctrl != null and is_instance_valid(_fore_frame_ctrl):
-		_fore_frame_ctrl.modulate.a = 0.40 if atmosphere_preset == "CINEMATIC" else 0.26
+	if combat_vfx != null:
+		combat_vfx._update_fore_frame_visibility()
 
 # ==============================================================================
 # Foundry Campaign 4: The Awakening Colossus (Vista-Rail, Titan Pulse & Shudders)
 # ==============================================================================
 
 func is_overlook_lean_active() -> bool:
-	return _overlook_active
+	return camera_rig.is_overlook_lean_active() if camera_rig != null else false
 
 func _sync_overlook_banner_visibility() -> void:
 	if is_instance_valid(_abyss_vista_banner_mi):
@@ -17301,55 +10814,23 @@ func _get_foundry_act_heat() -> float:
 	return 0.0
 
 func _duck_overlook_machinery(duck_on: bool) -> void:
-	if duck_on == _overlook_audio_ducked:
-		return
-	var mach_idx: int = AudioServer.get_bus_index("Machinery")
-	if duck_on:
-		if mach_idx >= 0:
-			_overlook_saved_mach_db = AudioServer.get_bus_volume_db(mach_idx)
-			AudioServer.set_bus_volume_db(mach_idx, _overlook_saved_mach_db - 3.5)
-		_overlook_audio_ducked = true
-	else:
-		if mach_idx >= 0:
-			var cur_db: float = AudioServer.get_bus_volume_db(mach_idx)
-			if absf(cur_db - (_overlook_saved_mach_db - 3.5)) <= 0.35:
-				AudioServer.set_bus_volume_db(mach_idx, _overlook_saved_mach_db)
-		_overlook_audio_ducked = false
+	if camera_rig != null:
+		camera_rig._duck_overlook_machinery(duck_on)
 
 func _reset_campaign4_overlook_state() -> void:
-	_duck_overlook_machinery(false)
+	if camera_rig != null:
+		camera_rig.reset_overlook_camera_state()
 	if is_instance_valid(_abyss_titan_node):
 		_abyss_titan_node.position = _abyss_titan_base_pos
 	if _abyss_titan_molten_mat != null and is_instance_valid(_abyss_titan_molten_mat):
 		_abyss_titan_molten_mat.emission_energy_multiplier = 2.6
-	_overlook_vista_root = null
 	_chasm_omen_mat = null
 	_abyss_vista_banner_mi = null
-	_overlook_rail_tiles.clear()
-	_overlook_rail_set.clear()
-	_overlook_vista_center = Vector3.ZERO
 	_abyss_titan_node = null
 	_abyss_titan_base_pos = TITAN_BASE_POS_DEFAULT
 	_abyss_titan_molten_mat = null
 	_abyss_titan_pulse_01 = 0.0
 	_abyss_titan_pulse_cd = 0.0
-	_cam_ots_shoulder_x = 0.0
-	_cam_ots_snap_active = false
-	_cam_ots_glide_settled = false
-	_cam_ots_snap_yaw_deg = 0.0
-	_cam_ots_pitch_offset_deg = 0.0
-	_cam_ots_capture_guard_t = 0.0
-	_cam_ots_arm_dist = CAM_OTS_DIST_M
-	_reset_fp_camera_state()
-	_set_ots_mouse_captured(false)
-	if is_instance_valid(_cam_ots_reticle):
-		_cam_ots_reticle.visible = false
-	_overlook_pause_t = 0.0
-	_overlook_lean_01 = 0.0
-	_overlook_active = false
-	_overlook_last_player_2d = Vector2.ZERO
-	_overlook_has_last_pos = false
-	_overlook_whisper_fired_on_pause = false
 	_c4_is_foundry = false
 	_c4_in_build_snap = false
 	_c4_foundry_elapsed = 0.0
@@ -17406,119 +10887,14 @@ func _cache_campaign4_overlook_refs(is_foundry: bool) -> void:
 		_outer_siege.call("set_quality_flags", atmosphere_preset == "PERFORMANCE", rm_f)
 
 func _is_player_on_overlook_rail(hp: Vector2i) -> bool:
-	if not _c4_is_foundry or _overlook_rail_set.is_empty() or m == null:
-		return false
-	if hp.x < 0 or hp.y < 0 or m.chasms.has(hp):
-		return false
-	if _overlook_rail_set.has(hp):
-		return true
-	var borders_chasm: bool = false
-	for off_c in [Vector2i(0, -1), Vector2i(0, 1), Vector2i(-1, 0), Vector2i(1, 0)]:
-		var nc: Vector2i = hp + off_c
-		if nc.x >= 0 and nc.y >= 0 and nc.x < m.map_w and nc.y < m.map_h and m.chasms.has(nc):
-			borders_chasm = true
-			break
-	if not borders_chasm:
-		return false
-	for dy in [-1, 0, 1]:
-		for dx in [-1, 0, 1]:
-			if dx == 0 and dy == 0:
-				continue
-			if _overlook_rail_set.has(Vector2i(hp.x + dx, hp.y + dy)):
-				return true
-	return false
+	return camera_rig._is_player_on_overlook_rail(hp) if camera_rig != null else false
 
 func _is_player_in_combat_for_overlook() -> bool:
-	if m == null or not is_instance_valid(m):
-		return false
-	if m.sfx != null and bool(m.sfx.get("_was_in_combat")):
-		return true
-	if m.realtime != null:
-		var rt_ic: Variant = m.realtime.get("in_combat")
-		if rt_ic is bool and bool(rt_ic):
-			return true
-	var pw: Vector2 = m.player_ent.get("wpos", Vector2.ZERO)
-	const ALERT_R2: float = (7.5 * TILE_SIZE) * (7.5 * TILE_SIZE)
-	var has_eng_fn: bool = m.has_method("is_monster_player_engaged")
-	for e_ov in m.entities:
-		if not (e_ov is Dictionary):
-			continue
-		var ed := e_ov as Dictionary
-		if str(ed.get("kind", "")) != "MONSTER" or int(ed.get("hp", 0)) <= 0:
-			continue
-		var is_eng: bool = has_eng_fn and bool(m.call("is_monster_player_engaged", ed))
-		if str(ed.get("alert", "")) == "HOSTILE" or is_eng:
-			var ew: Vector2 = ed["wpos"] if ed.has("wpos") else m._grid_to_world(ed.get("pos", Vector2i.ZERO))
-			if is_eng or ew.distance_squared_to(pw) <= ALERT_R2:
-				return true
-	return false
+	return camera_rig._is_player_in_combat_for_overlook() if camera_rig != null else false
 
 func _step_overlook_rail_lean(delta: float, is_mm_edit: bool, modal_up: bool, rm_on: bool, crane_override: bool, focus_y: float) -> void:
-	if _c4_in_build_snap:
-		return
-	var eligible: bool = (
-		_c4_is_foundry
-		and not is_mm_edit
-		and not modal_up
-		and not rm_on
-		and not crane_override
-		and m != null
-		and not bool(m.intro_pan_active)
-		and not _cam_peek_active
-		and not bool(m.get("clip_mode"))
-		and not m.player_ent.is_empty()
-		and not _overlook_rail_set.is_empty()
-	)
-	var moved: bool = false
-	var on_rail: bool = false
-	var in_combat: bool = false
-	var cur_pw_ov: Vector2 = Vector2.ZERO
-	if eligible:
-		cur_pw_ov = m.player_ent.get("wpos", Vector2.ZERO)
-		var pv_ov: Vector2 = m.player_ent.get("vel", Vector2.ZERO)
-		if _overlook_has_last_pos and cur_pw_ov.distance_squared_to(_overlook_last_player_2d) > 4.0:
-			moved = true
-		if pv_ov.length_squared() > 16.0:
-			moved = true
-		_overlook_last_player_2d = cur_pw_ov
-		_overlook_has_last_pos = true
-		var hp_ov: Vector2i = m.player_ent.get("pos", Vector2i(-1, -1))
-		on_rail = _is_player_on_overlook_rail(hp_ov)
-		if on_rail and not moved:
-			in_combat = _is_player_in_combat_for_overlook()
-	else:
-		_overlook_has_last_pos = false
-
-	if eligible and on_rail and not moved and not in_combat:
-		_overlook_pause_t += maxf(0.0, delta)
-		if _overlook_pause_t >= OVERLOOK_PAUSE_SEC:
-			if not _overlook_active:
-				_overlook_active = true
-				_duck_overlook_machinery(true)
-			if not _overlook_whisper_fired_on_pause:
-				_overlook_whisper_fired_on_pause = true
-				var lv: Variant = m.get("living")
-				if lv != null and lv.has_method("on_overlook_vista_enter"):
-					var hid: String = ""
-					var hd_v: Variant = m.get("hero_data")
-					if hd_v is Dictionary:
-						hid = str((hd_v as Dictionary).get("id", ""))
-					if hid == "":
-						hid = str(m.player_ent.get("hero_id", ""))
-					var pw3 := Vector3(cur_pw_ov.x * SCALE_2D_TO_3D, focus_y, cur_pw_ov.y * SCALE_2D_TO_3D)
-					lv.call("on_overlook_vista_enter", hid, pw3)
-	else:
-		if _overlook_active:
-			_overlook_active = false
-			_duck_overlook_machinery(false)
-		_overlook_pause_t = 0.0
-		_overlook_whisper_fired_on_pause = false
-
-	if rm_on or not _c4_is_foundry or is_mm_edit or (m != null and bool(m.intro_pan_active)):
-		_overlook_lean_01 = 0.0
-	else:
-		var dt_l: float = maxf(0.0, delta)
-		_overlook_lean_01 = move_toward(_overlook_lean_01, 1.0 if _overlook_active else 0.0, dt_l * (2.1 if _overlook_active else 4.8))
+	if camera_rig != null:
+		camera_rig.step_overlook_rail_lean_ex(delta, is_mm_edit, modal_up, rm_on, crane_override, focus_y)
 
 func _get_c4_shudder_sway() -> float:
 	if not _c4_is_foundry or not (is_instance_valid(wow_vfx) and wow_vfx is Node):

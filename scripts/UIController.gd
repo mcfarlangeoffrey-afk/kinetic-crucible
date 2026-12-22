@@ -11,6 +11,7 @@ const IconBank = preload("res://scripts/IconBank.gd")
 const LivePortraitScript = preload("res://scripts/LivePortrait3D.gd")
 const MapSchemaScript = preload("res://scripts/MapSchema.gd")
 const ProgressionSys = preload("res://scripts/ProgressionSystem.gd")
+const FoundryHUDControllerScript = preload("res://scripts/vertical_slice/FoundryHUDController.gd")
 
 const PORTRAIT_BEZEL_PATH: String = "res://art/ui/hud_portrait_bezel.png"
 const SLOT_9SLICE_PATH: String = "res://art/ui/hud_slot_frame_9slice.png"
@@ -60,6 +61,7 @@ func _attach_slot_frame_9slice(btn: Control, tint: Color = Color(0.92, 0.86, 0.7
 	btn.add_child(np)
 
 var m: Node2D
+var foundry_hud: FoundryHUDController = null
 var _intro_pan_root: Control = null
 var _intro_title_lbl: Label = null
 var _intro_sub_lbl: Label = null
@@ -107,6 +109,55 @@ var _title_hud_hidden: bool = false
 
 func _init(host: Node2D) -> void:
 	m = host
+	_ensure_foundry_hud()
+
+func _ensure_foundry_hud() -> FoundryHUDController:
+	if foundry_hud == null:
+		foundry_hud = FoundryHUDControllerScript.new()
+	foundry_hud.setup(self, m)
+	return foundry_hud
+
+func cleanup() -> void:
+	if foundry_hud != null:
+		if foundry_hud.has_method("dispose"):
+			foundry_hud.dispose()
+		else:
+			foundry_hud.setup(null, null)
+		foundry_hud = null
+	if _intro_pan_tween != null and _intro_pan_tween.is_valid():
+		_intro_pan_tween.kill()
+	_intro_pan_tween = null
+	_painted_portrait_mat = null
+	_hp_gauge_mat = null
+	_focus_gauge_mat = null
+	_dash_gauge_mat = null
+	_boss_gauge_mat = null
+	_portrait_frame_sb = null
+	_btn_level_up_sb = null
+	_verb_chips.clear()
+	_hp_trail_fill = null
+	_hp_ward_fill = null
+	_dash_bar_fill = null
+	_boss_trail_fill = null
+	_boss_rim = null
+	_boss_bg = null
+	_passive_icon_rect = null
+	_btn_level_up = null
+	_hero_portrait_rect = null
+	live_portrait = null
+	_portrait_frame_panel = null
+	_portrait_combo_lbl = null
+	lbl_footing_status = null
+	lbl_high_ground = null
+	lbl_flume_flash = null
+	_tactical_status_row = null
+	_flume_flash_panel = null
+	_intro_pan_root = null
+	_intro_title_lbl = null
+	_intro_sub_lbl = null
+	_title_scrim = null
+	_pause_muffle_active = false
+	m = null
 
 func clear_pause_muffle(play_close_sfx: bool = false) -> void:
 	if not _pause_muffle_active:
@@ -353,7 +404,7 @@ func _set_util_btn_icon(btn: Button, icon_id: String, tint: Color = Color.WHITE)
 		return
 	btn.text = ""
 	var tex: Texture2D = IconBank.get_icon(icon_id)
-	var tr: TextureRect = (btn.get_meta("icon_rect") as TextureRect) if btn.has_meta("icon_rect") else null
+	var tr: TextureRect = (btn.get_meta("icon_rect", null) as TextureRect) if btn.has_meta("icon_rect") else null
 	if tr == null or not is_instance_valid(tr):
 		var cc := CenterContainer.new()
 		cc.set_anchors_preset(Control.PRESET_FULL_RECT)
@@ -418,6 +469,7 @@ func show_challenge_toast(title: String, reward_slag: int) -> void:
 	tw.tween_callback(toast.queue_free)
 
 func build_hud() -> void:
+	_ensure_foundry_hud()
 	var aaa_theme := make_aaa_theme()
 	if m.vignette_shader != null:
 		var vig := ColorRect.new()
@@ -1151,6 +1203,9 @@ func build_hud() -> void:
 	m.lbl_subtitle.offset_bottom = -210
 	m.lbl_subtitle.offset_left = -300
 	m.lbl_subtitle.offset_right = 300
+	m.lbl_subtitle.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	m.lbl_subtitle.custom_minimum_size = Vector2(600.0, 0.0)
+	m.lbl_subtitle.size = Vector2(600.0, 28.0)
 	m.lbl_subtitle.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	m.lbl_subtitle.add_theme_color_override("font_color", Color("#fef08a"))
 	m._style_outlined_label(m.lbl_subtitle, 3)
@@ -1250,185 +1305,19 @@ func build_hud() -> void:
 	m.modal_overlay.visibility_changed.connect(_on_modal_overlay_visibility_changed)
 
 func layout_boss_bar(vp_w_override: float = -1.0) -> void:
-	if m == null or m.boss_bar_panel == null or not is_instance_valid(m.boss_bar_panel):
-		return
-	var vp_w: float = vp_w_override
-	if vp_w <= 64.0 and m.is_inside_tree():
-		vp_w = m.get_viewport_rect().size.x
-	if vp_w <= 64.0:
-		vp_w = 1280.0
-	var top_y: float = 12.0
-	var hide_for_mm_edit: bool = (bool(m.get("is_map_maker_mode")) and m.map_maker != null and bool(m.map_maker.is_editing))
-	if bool(m.get("is_map_maker_mode")) and not hide_for_mm_edit and m.map_maker_ui != null and is_instance_valid(m.map_maker_ui):
-		var mm_root: Control = m.map_maker_ui.root_ctrl as Control
-		var mm_tb: Control = m.map_maker_ui.top_bar as Control
-		if mm_tb != null and is_instance_valid(mm_tb) and mm_tb.visible and (mm_root == null or mm_root.visible):
-			top_y = maxf(top_y, mm_tb.offset_bottom + 6.0)
-	if vp_w < 1440.0:
-		var bar_w: float = 420.0
-		var inner_rim_w: float = 392.0
-		_boss_bar_fill_max_w = inner_rim_w - 4.0
-		if _boss_rim != null and is_instance_valid(_boss_rim):
-			_boss_rim.custom_minimum_size = Vector2(inner_rim_w, 15.0)
-			_boss_rim.size.x = inner_rim_w
-		if _boss_bg != null and is_instance_valid(_boss_bg):
-			_boss_bg.size.x = inner_rim_w - 2.0
-		var cx: float = maxf(vp_w * 0.5, 504.0 + bar_w * 0.5)
-		var max_cx: float = maxf(504.0 + bar_w * 0.5, vp_w - 276.0 - bar_w * 0.5)
-		cx = minf(cx, max_cx)
-		m.boss_bar_panel.set_anchors_preset(Control.PRESET_TOP_LEFT)
-		m.boss_bar_panel.offset_left = roundf(cx - bar_w * 0.5)
-		m.boss_bar_panel.offset_right = roundf(cx + bar_w * 0.5)
-		m.boss_bar_panel.offset_top = top_y
-		m.boss_bar_panel.offset_bottom = top_y + 56.0
-		m.boss_bar_panel.size = Vector2(bar_w, 56.0)
-	else:
-		var inner_rim_w_w: float = 420.0
-		_boss_bar_fill_max_w = 416.0
-		if _boss_rim != null and is_instance_valid(_boss_rim):
-			_boss_rim.custom_minimum_size = Vector2(inner_rim_w_w, 15.0)
-			_boss_rim.size.x = inner_rim_w_w
-		if _boss_bg != null and is_instance_valid(_boss_bg):
-			_boss_bg.size.x = 418.0
-		m.boss_bar_panel.set_anchors_preset(Control.PRESET_CENTER_TOP)
-		m.boss_bar_panel.offset_left = -224.0
-		m.boss_bar_panel.offset_right = 224.0
-		m.boss_bar_panel.offset_top = top_y
-		m.boss_bar_panel.offset_bottom = top_y + 56.0
-		m.boss_bar_panel.size = Vector2(448.0, 56.0)
-	if m.boss_bar_fill != null and is_instance_valid(m.boss_bar_fill):
-		m.boss_bar_fill.size.x = minf(m.boss_bar_fill.size.x, _boss_bar_fill_max_w)
-	if _boss_trail_fill != null and is_instance_valid(_boss_trail_fill):
-		_boss_trail_fill.size.x = minf(_boss_trail_fill.size.x, _boss_bar_fill_max_w)
-	layout_chain_status_panel(vp_w)
+	_ensure_foundry_hud().layout_boss_bar(vp_w_override)
 
 func layout_chain_status_panel(vp_w_override: float = -1.0) -> void:
-	if m == null or m.chain_status_panel == null or not is_instance_valid(m.chain_status_panel):
-		return
-	var vp_w: float = vp_w_override
-	if vp_w <= 64.0 and m.is_inside_tree():
-		vp_w = m.get_viewport_rect().size.x
-	if vp_w <= 64.0:
-		vp_w = 1280.0
-	var top_y: float = 16.0
-	var hide_for_mm_edit: bool = (bool(m.get("is_map_maker_mode")) and m.map_maker != null and bool(m.map_maker.is_editing))
-	if bool(m.get("is_map_maker_mode")) and not hide_for_mm_edit and m.map_maker_ui != null and is_instance_valid(m.map_maker_ui):
-		var mm_root: Control = m.map_maker_ui.root_ctrl as Control
-		var mm_tb: Control = m.map_maker_ui.top_bar as Control
-		if mm_tb != null and is_instance_valid(mm_tb) and mm_tb.visible and (mm_root == null or mm_root.visible):
-			top_y = maxf(top_y, mm_tb.offset_bottom + 8.0)
-	if m.boss_bar_panel != null and is_instance_valid(m.boss_bar_panel) and m.boss_bar_panel.visible:
-		var bb: Control = m.boss_bar_panel as Control
-		var bb_top: float = bb.offset_top if is_zero_approx(bb.anchor_top) else bb.position.y
-		var bb_min_h: float = bb.get_combined_minimum_size().y
-		var bb_h: float = maxf(bb.offset_bottom - bb.offset_top, maxf(bb.size.y, bb_min_h))
-		top_y = maxf(top_y, bb_top + bb_h + 10.0)
-	var desired_w: float = 420.0 if vp_w < 1440.0 else 480.0
-	if m.chain_status_label != null and is_instance_valid(m.chain_status_label):
-		var lbl_txt: String = m.chain_status_label.text
-		var lbl_font: Font = m.chain_status_label.get_theme_font("font")
-		if lbl_font != null and not lbl_txt.is_empty():
-			var txt_w: float = lbl_font.get_string_size(lbl_txt, HORIZONTAL_ALIGNMENT_CENTER, -1, 12).x
-			desired_w = maxf(desired_w, ceilf(txt_w) + 32.0)
-	var panel_h: float = maxf(32.0, m.chain_status_panel.get_combined_minimum_size().y)
-	if vp_w < 1440.0:
-		var clear_left: float = 504.0
-		var clear_right: float = vp_w - 276.0
-		if m.relic_bar != null and is_instance_valid(m.relic_bar):
-			var tl_c := m.relic_bar.get_parent() as Control
-			if tl_c != null and is_instance_valid(tl_c) and tl_c.visible and tl_c.offset_right > 100.0:
-				clear_left = maxf(clear_left, tl_c.offset_right + 8.0)
-		if m.obj_panel != null and is_instance_valid(m.obj_panel) and m.obj_panel.visible and is_equal_approx(m.obj_panel.anchor_right, 1.0):
-			clear_right = minf(clear_right, vp_w + m.obj_panel.offset_left - 8.0)
-		var gap_w: float = maxf(240.0, clear_right - clear_left)
-		var panel_w: float = clampf(desired_w, 240.0, gap_w)
-		var min_cx: float = clear_left + panel_w * 0.5
-		var max_cx: float = maxf(min_cx, clear_right - panel_w * 0.5)
-		var cx: float = clampf(vp_w * 0.5, min_cx, max_cx)
-		m.chain_status_panel.set_anchors_preset(Control.PRESET_TOP_LEFT)
-		m.chain_status_panel.offset_left = roundf(cx - panel_w * 0.5)
-		m.chain_status_panel.offset_right = roundf(cx + panel_w * 0.5)
-		m.chain_status_panel.offset_top = top_y
-		m.chain_status_panel.offset_bottom = top_y + panel_h
-		m.chain_status_panel.size = Vector2(panel_w, panel_h)
-	else:
-		var panel_w_w: float = clampf(desired_w, 448.0, minf(680.0, maxf(448.0, vp_w - 780.0)))
-		m.chain_status_panel.set_anchors_preset(Control.PRESET_CENTER_TOP)
-		m.chain_status_panel.offset_left = -roundf(panel_w_w * 0.5)
-		m.chain_status_panel.offset_right = roundf(panel_w_w * 0.5)
-		m.chain_status_panel.offset_top = top_y
-		m.chain_status_panel.offset_bottom = top_y + panel_h
-		m.chain_status_panel.size = Vector2(panel_w_w, panel_h)
+	_ensure_foundry_hud().layout_chain_status_panel(vp_w_override)
 
 func _pick_boss_bar_entity(include_unengaged_fallback: bool = false) -> Dictionary:
-	if m == null:
-		return {}
-	var raw_ents: Variant = m.get("entities")
-	if not (raw_ents is Array):
-		return {}
-	var engaged_ov: Dictionary = {}
-	var fallback_boss: Dictionary = {}
-	var fallback_ov: Dictionary = {}
-	for raw_e in raw_ents as Array:
-		if not (raw_e is Dictionary):
-			continue
-		var e: Dictionary = raw_e as Dictionary
-		var hp: int = int(e.get("hp", 0))
-		if hp <= 0:
-			continue
-		var is_boss: bool = (str(e.get("archetype", "")) == "BOSS")
-		var is_ov: bool = bool(e.get("is_overseer", false))
-		if not is_boss and not is_ov:
-			continue
-		var in_fov: bool = m.has_method("is_entity_in_fov") and bool(m.is_entity_in_fov(e))
-		if is_boss and in_fov:
-			return e
-		if is_ov and in_fov and engaged_ov.is_empty():
-			var max_hp: int = maxi(1, int(e.get("max_hp", hp)))
-			var is_engaged: bool = (str(e.get("alert", "UNWARY")) == "HOSTILE") or (hp < max_hp)
-			if is_engaged:
-				engaged_ov = e
-		if include_unengaged_fallback:
-			if is_boss and fallback_boss.is_empty():
-				fallback_boss = e
-			elif is_ov and fallback_ov.is_empty():
-				fallback_ov = e
-	if not engaged_ov.is_empty():
-		return engaged_ov
-	if include_unengaged_fallback:
-		if not fallback_boss.is_empty():
-			return fallback_boss
-		return fallback_ov
-	return {}
+	return _ensure_foundry_hud()._pick_boss_bar_entity(include_unengaged_fallback)
 
 static func _format_boss_bar_title(ent: Dictionary) -> String:
-	var raw_name: String = str(ent.get("name", "")).strip_edges()
-	if raw_name.is_empty():
-		raw_name = "OVERSEER" if bool(ent.get("is_overseer", false)) else "BOSS"
-	var bhp: int = int(ent.get("hp", 0))
-	var bmax: int = maxi(1, int(ent.get("max_hp", maxi(1, bhp))))
-	return "%s  —  %d / %d HP" % [raw_name.to_upper(), bhp, bmax]
+	return FoundryHUDControllerScript._format_boss_bar_title(ent)
 
 func _apply_boss_bar_entity(ent: Dictionary, snap_trail: bool = false) -> void:
-	if m == null or m.boss_bar_label == null or not is_instance_valid(m.boss_bar_label):
-		return
-	if ent.is_empty():
-		if m.boss_bar_label.text.strip_edges().is_empty():
-			m.boss_bar_label.text = "OVERSEER"
-		return
-	var bhp: int = int(ent.get("hp", 0))
-	var bmax: int = maxi(1, int(ent.get("max_hp", maxi(1, bhp))))
-	var bratio: float = clampf(float(bhp) / float(bmax), 0.0, 1.0)
-	var bw_now: float = _boss_bar_fill_max_w * bratio
-	m.boss_bar_label.text = _format_boss_bar_title(ent)
-	if m.boss_bar_fill != null and is_instance_valid(m.boss_bar_fill):
-		m.boss_bar_fill.size.x = bw_now
-	if _boss_trail_fill != null and is_instance_valid(_boss_trail_fill):
-		var cur_tw: float = minf(_boss_trail_fill.size.x, _boss_bar_fill_max_w)
-		if snap_trail or cur_tw < bw_now:
-			_boss_trail_fill.size.x = bw_now
-		else:
-			_boss_trail_fill.size.x = minf(lerpf(cur_tw, bw_now, 0.22), _boss_bar_fill_max_w)
+	_ensure_foundry_hud()._apply_boss_bar_entity(ent, snap_trail)
 
 func _on_boss_bar_visibility_changed() -> void:
 	if _updating_boss_bar or m == null or m.boss_bar_panel == null or not is_instance_valid(m.boss_bar_panel):
@@ -1443,29 +1332,13 @@ func _on_boss_bar_visibility_changed() -> void:
 		layout_chain_status_panel()
 
 func refresh_boss_bar() -> void:
-	if m == null or m.boss_bar_panel == null or not is_instance_valid(m.boss_bar_panel):
-		return
-	var hide_for_mm_edit: bool = (bool(m.get("is_map_maker_mode")) and m.map_maker != null and bool(m.map_maker.is_editing))
-	var allow_show: bool = (not hide_for_mm_edit) and (not bool(m.get("clip_mode"))) and (not bool(m.get("intro_pan_active")))
-	var visible_boss: Dictionary = _pick_boss_bar_entity(false) if allow_show else {}
-	var was_visible: bool = m.boss_bar_panel.visible
-	var want_visible: bool = allow_show and (not visible_boss.is_empty())
-	_updating_boss_bar = true
-	m.boss_bar_panel.visible = want_visible
-	_updating_boss_bar = false
-	if want_visible:
-		layout_boss_bar()
-		_apply_boss_bar_entity(visible_boss, not was_visible)
-		if m.chain_status_panel != null and is_instance_valid(m.chain_status_panel) and m.chain_status_panel.visible:
-			layout_chain_status_panel()
-	else:
-		var fallback_ent: Dictionary = _pick_boss_bar_entity(true)
-		if not fallback_ent.is_empty():
-			_apply_boss_bar_entity(fallback_ent, true)
-		elif m.boss_bar_label != null and is_instance_valid(m.boss_bar_label):
-			m.boss_bar_label.text = ""
-		if was_visible and m.chain_status_panel != null and is_instance_valid(m.chain_status_panel) and m.chain_status_panel.visible:
-			layout_chain_status_panel()
+	_ensure_foundry_hud().refresh_boss_bar()
+
+func mediate_subtitle_and_whisper_rects(vp_size: Vector2) -> void:
+	_ensure_foundry_hud().mediate_subtitle_and_whisper_rects(vp_size)
+
+func get_hud_rects_1280x720() -> Dictionary:
+	return _ensure_foundry_hud().get_hud_rects_1280x720()
 
 func _make_verb_chip(vd: Dictionary) -> Button:
 	var col: Color = vd["col"]
@@ -1529,432 +1402,70 @@ func _make_verb_chip(vd: Dictionary) -> Button:
 	return btn
 
 func sync_realtime_hud() -> void:
-	if not m.realtime_mode or m.realtime == null:
-		return
-	var cur_hp: int = int(m.player_ent.get("hp", 0))
-	var max_hp: int = maxi(1, int(m.player_ent.get("max_hp", 1)))
-	var cur_ward: int = int(m.player_ent.get("ward", 0))
-	var hp_ratio: float = clampf(float(cur_hp) / float(max_hp), 0.0, 1.0)
-	var hp_w: float = _HP_BAR_INNER_W * hp_ratio
-	if m.hp_bar_fill != null:
-		m.hp_bar_fill.size.x = hp_w
-	if _hp_trail_fill != null and is_instance_valid(_hp_trail_fill):
-		if _hp_trail_fill.size.x < hp_w:
-			_hp_trail_fill.size.x = hp_w
-		else:
-			_hp_trail_fill.size.x = lerpf(_hp_trail_fill.size.x, hp_w, 0.24)
-	if _hp_gauge_mat != null:
-		_hp_gauge_mat.set_shader_parameter("pulse_amp", clampf((0.34 - hp_ratio) / 0.34, 0.0, 1.0) if hp_ratio <= 0.34 else 0.0)
-	if _hp_ward_fill != null:
-		_hp_ward_fill.size.x = _HP_BAR_INNER_W * clampf(float(cur_ward) / float(max_hp), 0.0, 1.0)
-	if m.hp_bar_lbl != null:
-		m.hp_bar_lbl.text = "%d / %d HP%s" % [cur_hp, max_hp, ("  ·  +%d WARD" % cur_ward) if cur_ward > 0 else ""]
-	if m.focus_bar_fill != null:
-		var fpct: float = clampf(m.realtime.focus_energy / maxf(1.0, m.realtime.focus_max), 0.0, 1.0)
-		m.focus_bar_fill.size.x = _FOCUS_BAR_INNER_W * fpct
-		if _focus_gauge_mat != null:
-			_focus_gauge_mat.set_shader_parameter("fill_color", Color("#275680") if m.realtime.focus_active else Color("#1a3a58"))
-			_focus_gauge_mat.set_shader_parameter("flow_speed", 6.0 if m.realtime.focus_active else 2.8)
-			_focus_gauge_mat.set_shader_parameter("shimmer_amp", 0.30 if m.realtime.focus_active else 0.15)
-		else:
-			m.focus_bar_fill.color = Color("#2e6291") if m.realtime.focus_active else Color("#1e4466")
-	if m.focus_bar_lbl != null:
-		m.focus_bar_lbl.text = "✦ BULLET-TIME ✦" if m.realtime.focus_active else "FOCUS  [Shift]"
-	if m.dash_pip_lbl != null:
-		var j_rem: float = m.realtime.jump_cd
-		var max_jcd: float = maxf(0.20, float(m.hero_profile.get("jump_cd", 0.35)))
-		var is_air_hud: bool = m.realtime.is_player_airborne()
-		var bar_col: Color = Color("#366c74") if is_air_hud else (Color("#22464f") if j_rem <= 0.04 else Color("#263038"))
-		if _dash_bar_fill != null:
-			var dpct: float = 1.0 if is_air_hud else clampf(1.0 - (j_rem / max_jcd), 0.0, 1.0)
-			_dash_bar_fill.size.x = _DASH_BAR_INNER_W * dpct
-			if _dash_gauge_mat != null:
-				_dash_gauge_mat.set_shader_parameter("fill_color", bar_col)
-				_dash_gauge_mat.set_shader_parameter("shimmer_amp", 0.24 if is_air_hud else (0.14 if j_rem <= 0.04 else 0.05))
-			else:
-				_dash_bar_fill.color = bar_col
-		if is_air_hud:
-			m.dash_pip_lbl.text = "AIRBORNE"
-			m.dash_pip_lbl.add_theme_color_override("font_color", Color("#d8e6e8"))
-		elif j_rem > 0.04:
-			m.dash_pip_lbl.text = "JUMP %.1fs" % j_rem
-			m.dash_pip_lbl.add_theme_color_override("font_color", Color("#94a3b8"))
-		else:
-			m.dash_pip_lbl.text = "JUMP [Spc]"
-			m.dash_pip_lbl.add_theme_color_override("font_color", Color("#d8e6e8"))
-	# Adaptive Hero-Specific Signature Resource Readout on Vitality Plate!
-	var in_raw_hud: float = _get_current_inertia_val()
-	var in_cap_hud: float = _get_inertia_cap_val()
-	var in_pct_hud: int = int(round(clampf((in_raw_hud / in_cap_hud) * 100.0, 0.0, 100.0)))
-	var in_super_hud: bool = (in_raw_hud >= 65.0 or in_pct_hud >= 65)
-	if m.lbl_dread != null:
-		var q_hud: String = str(m.hero_profile.get("quirk_id", ""))
-		if q_hud == "EARTHBREAKER":
-			var combo_txt: String = "Pure Steel Maul"
-			if m.realtime.get("martial_combos") != null:
-				var snap_c: Dictionary = m.realtime.martial_combos.get_hud_snapshot()
-				if bool(snap_c.get("active", false)):
-					combo_txt = str(snap_c.get("step_display", combo_txt))
-			m.lbl_dread.text = ("INERTIA %d%% ★  ·  %s" if in_super_hud else "INERTIA %d%%  ·  %s") % [in_pct_hud, combo_txt]
-			var in_col: Color = Color("#fef08a") if (in_super_hud or combo_txt.contains("★")) else (Color("#fb923c") if in_pct_hud >= 30 else Color("#d6c7a8"))
-			m.lbl_dread.add_theme_color_override("font_color", in_col)
-		elif q_hud == "VEIL_STEP":
-			m.lbl_dread.text = "PHANTOM ECLIPSE  ·  Smoke Ambush & 3× Crits"
-			m.lbl_dread.add_theme_color_override("font_color", Color("#d8b4fe"))
-		elif q_hud == "ALCHEMIST_SAPPER":
-			m.lbl_dread.text = "ALCHEMIST  ·  Brass Bellows & 2× Burn"
-			m.lbl_dread.add_theme_color_override("font_color", Color("#fb923c"))
-		elif q_hud == "CHRONOS_ARCHITECT":
-			m.lbl_dread.text = "DEEP CHRONOS %d/%d  ·  Prisms & 0.24× Slow-Mo" % [int(round(m.realtime.focus_energy)), int(round(m.realtime.focus_max))]
-			m.lbl_dread.add_theme_color_override("font_color", Color("#7dd3fc"))
-	# Tactical Surface Footing & High-Ground Advantage Readouts on Vitality Plate
-	var show_foot: bool = false
-	if lbl_footing_status != null and is_instance_valid(lbl_footing_status):
-		if m.realtime.has_method("get_footing_modifiers") and not m.player_ent.is_empty():
-			var fm_d: Dictionary = m.realtime.call("get_footing_modifiers", m.player_ent) as Dictionary
-			var flbl: String = str(fm_d.get("hud_label", ""))
-			if not flbl.is_empty():
-				lbl_footing_status.text = flbl
-				var fcol_v: Variant = fm_d.get("hud_col", Color("#7dd3fc"))
-				lbl_footing_status.add_theme_color_override("font_color", fcol_v if fcol_v is Color else Color("#7dd3fc"))
-				lbl_footing_status.visible = true
-				show_foot = true
-			else:
-				lbl_footing_status.visible = false
-		else:
-			lbl_footing_status.visible = false
-	var show_hg: bool = false
-	if lbl_high_ground != null and is_instance_valid(lbl_high_ground):
-		var hg_tiers_v: Variant = m.realtime.get("aim_high_ground_tiers")
-		var hg_lbl_v: Variant = m.realtime.get("aim_high_ground_label")
-		var hg_tiers: int = int(hg_tiers_v) if hg_tiers_v != null else 0
-		var hg_lbl: String = str(hg_lbl_v) if hg_lbl_v != null else ""
-		if hg_tiers >= 1 and not hg_lbl.is_empty():
-			lbl_high_ground.text = hg_lbl
-			lbl_high_ground.add_theme_color_override("font_color", Color("#fb923c") if hg_tiers >= 2 else Color("#fde047"))
-			lbl_high_ground.visible = true
-			show_hg = true
-		else:
-			lbl_high_ground.visible = false
-	if _tactical_status_row != null and is_instance_valid(_tactical_status_row):
-		_tactical_status_row.visible = show_foot or show_hg
-	# Dramatic Waterfall Flash [E] Grotto Catch Banner
-	if lbl_flume_flash != null and is_instance_valid(lbl_flume_flash):
-		var fl_act_v: Variant = m.realtime.get("flume_catch_window_active")
-		var fl_act: bool = bool(fl_act_v) if fl_act_v != null else false
-		if fl_act:
-			var fl_txt_v: Variant = m.realtime.get("flume_catch_prompt")
-			var fl_txt: String = str(fl_txt_v) if fl_txt_v != null else ""
-			if fl_txt.is_empty():
-				fl_txt = "⚡ [E] CATCH GROTTO LEDGE!"
-			lbl_flume_flash.text = fl_txt
-			lbl_flume_flash.visible = true
-			if _flume_flash_panel != null and is_instance_valid(_flume_flash_panel):
-				_flume_flash_panel.visible = true
-				var fl_pulse: float = 0.5 + 0.5 * sin(float(Time.get_ticks_msec()) * 0.015)
-				_flume_flash_panel.pivot_offset = _flume_flash_panel.size * 0.5
-				var sc_f: float = lerpf(1.0, 1.045, fl_pulse)
-				_flume_flash_panel.scale = Vector2(sc_f, sc_f)
-				_flume_flash_panel.modulate = Color(1.0, lerpf(0.92, 1.08, fl_pulse), lerpf(0.86, 1.04, fl_pulse), 1.0)
-		else:
-			lbl_flume_flash.visible = false
-			if _flume_flash_panel != null and is_instance_valid(_flume_flash_panel):
-				_flume_flash_panel.visible = false
-				_flume_flash_panel.scale = Vector2.ONE
-				_flume_flash_panel.modulate = Color.WHITE
-	# Adaptive LMB / E / Q labels for our 4 Heroes!
-	if _verb_chips.has("melee") and is_instance_valid(_verb_chips["melee"].get("name_lbl")):
-		(_verb_chips["melee"]["name_lbl"] as Label).text = str(m.hero_profile.get("lmb_label", "Cleave"))
-		(_verb_chips["melee"]["btn"] as Button).tooltip_text = "Left-Click (%s):\n%s" % [str(m.hero_profile.get("lmb_label", "Cleave")), str(m.hero_profile.get("lmb_desc", ""))]
-	if _verb_chips.has("kick") and is_instance_valid(_verb_chips["kick"].get("name_lbl")):
-		var cur_hid_rt: String = str(m.hero_data.get("id", "crag_forge"))
-		if cur_hid_rt == "crag_forge":
-			(_verb_chips["kick"]["name_lbl"] as Label).text = "Titan Kick"
-			(_verb_chips["kick"]["btn"] as Button).tooltip_text = "E (Titan Kick / Act):\nSmart Interact & Titan Kick (STR 6) — kick Boulders, Casks, Braziers & foes, or use Doors/Shrines/Valves."
-		else:
-			(_verb_chips["kick"]["name_lbl"] as Label).text = str(m.hero_profile.get("rmb_label", "Kick / Act"))
-			(_verb_chips["kick"]["btn"] as Button).tooltip_text = "E (%s):\n%s" % [str(m.hero_profile.get("rmb_label", "Kick / Act")), str(m.hero_profile.get("rmb_desc", ""))]
-	if _verb_chips.has("lure") and is_instance_valid(_verb_chips["lure"].get("name_lbl")):
-		(_verb_chips["lure"]["name_lbl"] as Label).text = str(m.hero_profile.get("q_label", "Lure"))
-		(_verb_chips["lure"]["btn"] as Button).tooltip_text = "Q / Middle-Click: Hitman Slag Coin Lure!\nPulls the nearest UNWARY patrol right into your traps."
-	# Smooth cooldown wipes on physical verb chips
-	var v_cds: Dictionary = {"melee": m.realtime.melee_cd, "kick": m.realtime.kick_cd, "lure": m.realtime.lure_cd}
-	var v_maxs: Dictionary = {
-		"melee": float(m.hero_profile.get("melee_cd", 0.30)),
-		"kick": float(m.hero_profile.get("kick_cd", 0.38)),
-		"lure": 1.60,
-	}
-	for vk in v_cds.keys():
-		if _verb_chips.has(vk):
-			var vc: Dictionary = _verb_chips[vk]
-			var rem_v: float = float(v_cds[vk])
-			var max_v: float = maxf(0.1, float(v_maxs.get(vk, vc["max_cd"])))
-			var curt: ColorRect = vc["curtain"]
-			var blbl: Label = vc["cd_lbl"]
-			if is_instance_valid(curt):
-				curt.color = Color(0.01, 0.01, 0.02, 0.66)
-				curt.size.y = 58.0 * clampf(rem_v / max_v, 0.0, 1.0)
-			if is_instance_valid(blbl):
-				blbl.text = ("%.1fs" % rem_v) if rem_v > 0.08 else str(vc["bind"])
-	# Smooth cooldown curtains, countdown labels & Inertia Supercharge border pulse on active cards
-	if m.ability_bar != null:
-		var super_pulse: float = 0.5 + 0.5 * sin(float(Time.get_ticks_msec()) * 0.012)
-		for ch in m.ability_bar.get_children():
-			if ch is Button and ch.has_meta("ab_id") and ch.has_meta("cd_lbl"):
-				var aid_b: String = str(ch.get_meta("ab_id"))
-				var cl_n: Label = ch.get_meta("cd_lbl")
-				var rem_s: float = m.realtime.get_ability_cd_sec(aid_b)
-				var max_s: float = maxf(0.8, float(ch.get_meta("cd_max", 2.0)))
-				if ch.has_meta("cd_curtain"):
-					var curt_s: ColorRect = ch.get_meta("cd_curtain")
-					if is_instance_valid(curt_s):
-						curt_s.size.y = 60.0 * clampf(rem_s / max_s, 0.0, 1.0)
-				if is_instance_valid(cl_n):
-					if rem_s > 0.05:
-						cl_n.text = "%.1fs" % rem_s
-						cl_n.add_theme_color_override("font_color", Color("#fbbf24"))
-					else:
-						cl_n.text = ""
-				if bool(ch.get_meta("is_torv_active", false)) and ch.has_meta("slot_normal_sb"):
-					var nsb: StyleBoxFlat = ch.get_meta("slot_normal_sb") as StyleBoxFlat
-					if nsb != null:
-						var base_acol: Color = ch.get_meta("ab_color", Color("#fb923c"))
-						if rem_s <= 0.05 and in_super_hud:
-							nsb.border_color = Color("#fb923c").lerp(Color("#fef08a"), super_pulse)
-							nsb.set_border_width_all(3)
-							nsb.border_width_bottom = 4
-							nsb.shadow_color = Color(0.99, 0.88, 0.35, lerpf(0.36, 0.72, super_pulse))
-							nsb.shadow_size = 11
-						else:
-							nsb.border_color = base_acol.lerp(Color("#c89b44"), 0.35) if rem_s <= 0.05 else Color("#3a363c")
-							nsb.set_border_width_all(2)
-							nsb.border_width_bottom = 3
-							nsb.shadow_color = Color(0.0, 0.0, 0.01, 0.78)
-							nsb.shadow_size = 9
-	_sync_level_up_pill()
+	_ensure_foundry_hud().sync_realtime_hud()
 
 func _is_painted_portrait_active() -> bool:
-	return true if m == null else (bool(m.get("painted_portraits_enabled")) or not _live_portrait_mounted)
+	return _ensure_foundry_hud()._is_painted_portrait_active()
 
 func sync_portrait_display_mode() -> void:
-	var use_painted: bool = true if m == null else bool(m.get("painted_portraits_enabled"))
-	if use_painted or live_portrait == null or not is_instance_valid(live_portrait) or not _live_portrait_mounted:
-		if _hero_portrait_rect != null and is_instance_valid(_hero_portrait_rect):
-			_hero_portrait_rect.visible = true
-		if live_portrait != null and is_instance_valid(live_portrait):
-			live_portrait.visible = false
-			live_portrait.set_process(false)
-			var lp_vp: SubViewport = live_portrait.get_subviewport()
-			if lp_vp != null:
-				lp_vp.render_target_update_mode = SubViewport.UPDATE_DISABLED
-	else:
-		live_portrait.visible = true
-		if _hero_portrait_rect != null and is_instance_valid(_hero_portrait_rect):
-			_hero_portrait_rect.visible = false
-		live_portrait.set_process(true)
-		live_portrait.set_vitality(_pp_vitality)
-		live_portrait.set_arena_state(_pp_fire_glow, 0.0, 0.0, _pp_slow_mo)
-		var lp_vp: SubViewport = live_portrait.get_subviewport()
-		if lp_vp != null:
-			lp_vp.render_target_update_mode = SubViewport.UPDATE_ALWAYS
+	_ensure_foundry_hud().sync_portrait_display_mode()
 
 func step_hud_fx(delta: float) -> void:
-	var dt: float = clampf(delta, 0.0, 0.10)
-	var rm_on: bool = m != null and bool(m.get("reduced_motion_enabled"))
-	if not rm_on:
-		_pp_time += dt
-	_pp_hit_flash = maxf(0.0, _pp_hit_flash - dt * 4.2)
-	var smooth_a: float = clampf(dt * 10.0, 0.0, 1.0)
-	_pp_cur_vitality = lerpf(_pp_cur_vitality, _pp_vitality, smooth_a)
-	_pp_cur_fire_glow = lerpf(_pp_cur_fire_glow, _pp_fire_glow, smooth_a)
-	_pp_cur_slow_mo = lerpf(_pp_cur_slow_mo, _pp_slow_mo, smooth_a)
-	_pp_cur_stealth = lerpf(_pp_cur_stealth, _pp_stealth, smooth_a)
-	if _painted_portrait_mat != null:
-		_painted_portrait_mat.set_shader_parameter("u_time", _pp_time)
-		_painted_portrait_mat.set_shader_parameter("u_vitality", _pp_cur_vitality)
-		_painted_portrait_mat.set_shader_parameter("u_fire_glow", _pp_cur_fire_glow)
-		_painted_portrait_mat.set_shader_parameter("u_slow_mo", _pp_cur_slow_mo)
-		_painted_portrait_mat.set_shader_parameter("u_stealth", _pp_cur_stealth)
-		_painted_portrait_mat.set_shader_parameter("u_hit_flash", _pp_hit_flash)
-		_painted_portrait_mat.set_shader_parameter("u_reduced_motion", 1.0 if rm_on else 0.0)
+	_ensure_foundry_hud().step_hud_fx(delta)
 
 func trigger_portrait_expression(kind: String, intensity: float = 1.0, dir_x: float = 0.0) -> void:
-	if kind in ["HIT", "HEAVY_HIT", "FLINCH"]:
-		_pp_hit_flash = maxf(_pp_hit_flash, clampf(intensity, 0.35, 1.0))
-	elif kind in ["PARRY", "APEX", "CRIT"]:
-		_pp_hit_flash = maxf(_pp_hit_flash, clampf(0.45 * intensity, 0.0, 1.0))
-	if live_portrait != null and is_instance_valid(live_portrait) and not _is_painted_portrait_active():
-		live_portrait.trigger_expression(kind, intensity, dir_x)
+	_ensure_foundry_hud().trigger_portrait_expression(kind, intensity, dir_x)
 
 func trigger_portrait_hair_gust(strength: float = 1.0, dir_x: float = 0.0) -> void:
-	if live_portrait != null and is_instance_valid(live_portrait) and not _is_painted_portrait_active():
-		live_portrait.trigger_hair_gust(strength, dir_x)
+	_ensure_foundry_hud().trigger_portrait_hair_gust(strength, dir_x)
 
 func glance_portrait_toward(dir_x: float, dir_y: float = 0.0, duration: float = 0.42) -> void:
-	if live_portrait != null and is_instance_valid(live_portrait) and not _is_painted_portrait_active():
-		live_portrait.glance_toward(dir_x, dir_y, duration)
+	_ensure_foundry_hud().glance_portrait_toward(dir_x, dir_y, duration)
 
 func set_portrait_arena_state(fire_glow: float, wet_level: float, soot_level: float, slow_mo: float) -> void:
-	_pp_fire_glow = clampf(fire_glow, 0.0, 1.0)
-	_pp_slow_mo = clampf(slow_mo, 0.0, 1.0)
-	if live_portrait != null and is_instance_valid(live_portrait) and not _is_painted_portrait_active():
-		live_portrait.set_arena_state(fire_glow, wet_level, soot_level, slow_mo)
+	_ensure_foundry_hud().set_portrait_arena_state(fire_glow, wet_level, soot_level, slow_mo)
 
 func sync_portrait_state(vitality: float, fire_glow: float, wet_level: float, soot_level: float, slow_mo: float, aim_yaw: float, aim_pitch: float, cold_breath: float = 0.0, combat_intensity: float = 0.0) -> void:
-	_pp_vitality = clampf(vitality, 0.0, 1.0)
-	_pp_fire_glow = clampf(fire_glow, 0.0, 1.0)
-	_pp_slow_mo = clampf(slow_mo, 0.0, 1.0)
-	if live_portrait != null and is_instance_valid(live_portrait) and not _is_painted_portrait_active():
-		live_portrait.set_vitality(vitality)
-		live_portrait.set_arena_state(fire_glow, wet_level, soot_level, slow_mo)
-		live_portrait.set_aim_look(aim_yaw, aim_pitch)
-		live_portrait.set_cold_breath(cold_breath)
-		live_portrait.set_combat_intensity(combat_intensity)
+	_ensure_foundry_hud().sync_portrait_state(vitality, fire_glow, wet_level, soot_level, slow_mo, aim_yaw, aim_pitch, cold_breath, combat_intensity)
 
 func set_portrait_world_backdrop(tex: Texture2D, blend: float = 1.0) -> void:
-	if live_portrait != null and is_instance_valid(live_portrait) and not _is_painted_portrait_active():
-		live_portrait.set_live_world_backdrop(tex, blend)
+	_ensure_foundry_hud().set_portrait_world_backdrop(tex, blend)
 
 func set_portrait_world_backdrop_sync(updated_this_frame: bool, active_60hz: bool) -> void:
-	if live_portrait != null and is_instance_valid(live_portrait) and not _is_painted_portrait_active() and live_portrait.has_method("set_live_world_backdrop_sync"):
-		live_portrait.set_live_world_backdrop_sync(updated_this_frame, active_60hz)
+	_ensure_foundry_hud().set_portrait_world_backdrop_sync(updated_this_frame, active_60hz)
 
 func sync_portrait_world_lighting(data: Dictionary) -> void:
-	_pp_stealth = clampf(float(data.get("stealth_conceal", 0.0)), 0.0, 1.0)
-	if live_portrait != null and is_instance_valid(live_portrait) and not _is_painted_portrait_active() and live_portrait.has_method("set_world_lighting"):
-		live_portrait.set_world_lighting(data)
-	if _combo_border_timer <= 0.0 and _combo_border_phase.is_empty():
-		var want_stealth_border: bool = float(data.get("stealth_conceal", 0.0)) > 0.45
-		if want_stealth_border and not _portrait_stealth_border_active:
-			_portrait_stealth_border_active = true
-			_apply_portrait_border_style(Color("#4a6694"), 3, 0.38, 7)
-		elif (not want_stealth_border) and _portrait_stealth_border_active:
-			_portrait_stealth_border_active = false
-			_apply_portrait_border_style(Color("#d4a44a"), 2, 0.0, 0)
+	_ensure_foundry_hud().sync_portrait_world_lighting(data)
 
 func trigger_portrait_spell_flash(col: Color, dir_x: float = 0.0, intensity: float = 1.0) -> void:
-	if live_portrait != null and is_instance_valid(live_portrait) and not _is_painted_portrait_active() and live_portrait.has_method("trigger_spell_flash"):
-		live_portrait.trigger_spell_flash(col, dir_x, intensity)
+	_ensure_foundry_hud().trigger_portrait_spell_flash(col, dir_x, intensity)
 
 func set_portrait_anticipation(charge_ratio: float) -> void:
-	if live_portrait != null and is_instance_valid(live_portrait) and not _is_painted_portrait_active() and live_portrait.has_method("set_anticipation"):
-		live_portrait.set_anticipation(charge_ratio)
+	_ensure_foundry_hud().set_portrait_anticipation(charge_ratio)
 
 func _apply_portrait_frame_scale() -> void:
-	if _portrait_frame_panel == null or not is_instance_valid(_portrait_frame_panel):
-		return
-	if _portrait_frame_panel.size.x > 0.0 and _portrait_frame_panel.size.y > 0.0:
-		_portrait_frame_panel.pivot_offset = _portrait_frame_panel.size * 0.5
-	_portrait_frame_panel.scale = Vector2(_portrait_frame_pop, _portrait_frame_pop)
+	_ensure_foundry_hud()._apply_portrait_frame_scale()
 
 func _apply_portrait_border_style(col: Color, width_px: int, glow_alpha: float = 0.0, glow_size: int = 0) -> void:
-	if _portrait_frame_sb == null:
-		return
-	_portrait_frame_sb.border_color = col
-	_portrait_frame_sb.border_width_left = width_px
-	_portrait_frame_sb.border_width_right = width_px
-	_portrait_frame_sb.border_width_top = width_px
-	_portrait_frame_sb.border_width_bottom = width_px
-	if glow_alpha > 0.01 and glow_size > 0:
-		_portrait_frame_sb.shadow_color = Color(col.r, col.g, col.b, glow_alpha)
-		_portrait_frame_sb.shadow_size = glow_size
-		_portrait_frame_sb.shadow_offset = Vector2.ZERO
-	else:
-		_portrait_frame_sb.shadow_color = Color(0.0, 0.0, 0.02, 0.85)
-		_portrait_frame_sb.shadow_size = 8
-		_portrait_frame_sb.shadow_offset = Vector2(2, 3)
+	_ensure_foundry_hud()._apply_portrait_border_style(col, width_px, glow_alpha, glow_size)
 
 func clear_combo_glint_border() -> void:
-	_combo_border_phase = ""
-	_combo_border_timer = 0.0
-	_portrait_frame_pop = 1.0
-	_apply_portrait_frame_scale()
-	var still_stealth: bool = false
-	if live_portrait != null and is_instance_valid(live_portrait) and live_portrait.has_method("get_diegetic_state"):
-		still_stealth = float(live_portrait.get_diegetic_state().get("stealth_conceal", 0.0)) > 0.45
-	if still_stealth:
-		_portrait_stealth_border_active = true
-		_apply_portrait_border_style(Color("#4a6694"), 3, 0.38, 7)
-	else:
-		_portrait_stealth_border_active = false
-		_apply_portrait_border_style(Color("#d4a44a"), 2, 0.0, 0)
-	if _portrait_combo_lbl != null and is_instance_valid(_portrait_combo_lbl) and _combo_lbl_timer <= 0.0:
-		_portrait_combo_lbl.visible = false
+	_ensure_foundry_hud().clear_combo_glint_border()
 
 func get_portrait_combo_border_width() -> int:
-	return _portrait_frame_sb.border_width_left if _portrait_frame_sb != null else 2
+	return _ensure_foundry_hud().get_portrait_combo_border_width()
 
 func get_portrait_combo_phase() -> String:
-	return _combo_border_phase
+	return _ensure_foundry_hud().get_portrait_combo_phase()
 
 func notify_combo_beat(phase: String, combo_name: String, grade: String, accent_col: Color, dir_v: Vector2 = Vector2.RIGHT) -> void:
-	## Synchronized Peripheral Vision Ring + Spectator/Replay 3D Portrait FACS Choreography!
-	## Zero edits to LivePortrait3D.gd — uses existing outer PanelContainer StyleBoxFlat + FACS hooks.
-	_combo_border_phase = phase
-	match phase:
-		"STEP":
-			_combo_border_timer = 0.52
-			_apply_portrait_border_style(Color("#e59838"), 3, 0.42, 6)
-			glance_portrait_toward(dir_v.x, dir_v.y, 0.34)
-			set_portrait_anticipation(0.55)
-		"GLINT_OPEN":
-			_combo_border_timer = 0.44
-			_apply_portrait_border_style(Color("#fef08a"), 5, 0.95, 15)
-			_portrait_frame_pop = 1.045
-			_apply_portrait_frame_scale()
-			set_portrait_anticipation(1.0)
-			trigger_portrait_spell_flash(Color("#fde047"), dir_v.x, 1.22)
-			if _portrait_combo_lbl != null and is_instance_valid(_portrait_combo_lbl):
-				_portrait_combo_lbl.text = "★ GLINT!"
-				_portrait_combo_lbl.add_theme_color_override("font_color", Color("#fef08a"))
-				_portrait_combo_lbl.visible = true
-				_combo_lbl_timer = 0.38
-		"FINISHER":
-			_combo_border_timer = 0.72
-			_apply_portrait_border_style(accent_col, 5, 0.92, 14)
-			_portrait_frame_pop = 1.055
-			_apply_portrait_frame_scale()
-			set_portrait_anticipation(0.0)
-			trigger_portrait_expression("APEX" if grade == "PERFECT" else "COMBO", 1.25, dir_v.x)
-			trigger_portrait_hair_gust(1.15, dir_v.x)
-			trigger_portrait_spell_flash(accent_col, dir_v.x, 1.35)
-			if _portrait_combo_lbl != null and is_instance_valid(_portrait_combo_lbl):
-				_portrait_combo_lbl.text = "★ PERFECT!" if grade == "PERFECT" else ("✦ %s" % combo_name.left(13))
-				_portrait_combo_lbl.add_theme_color_override("font_color", Color("#fef08a") if grade == "PERFECT" else accent_col.lightened(0.22))
-				_portrait_combo_lbl.visible = true
-				_combo_lbl_timer = 0.95
-		"DROP":
-			_combo_border_timer = 0.32
-			_portrait_frame_pop = 1.0
-			_apply_portrait_frame_scale()
-			_apply_portrait_border_style(Color("#991b1b"), 2, 0.0, 0)
-			set_portrait_anticipation(0.0)
-			trigger_portrait_expression("FLINCH", 0.72, dir_v.x)
-			if _portrait_combo_lbl != null and is_instance_valid(_portrait_combo_lbl):
-				_portrait_combo_lbl.visible = false
-				_combo_lbl_timer = 0.0
+	_ensure_foundry_hud().notify_combo_beat(phase, combo_name, grade, accent_col, dir_v)
 
 func tick_combo_portrait_chrome(real_dt: float) -> void:
-	if absf(_portrait_frame_pop - 1.0) > 0.0005:
-		var dt_pop: float = maxf(0.0, real_dt)
-		_portrait_frame_pop = lerpf(_portrait_frame_pop, 1.0, clampf(1.0 - exp(-dt_pop * 14.0), 0.0, 1.0))
-		if absf(_portrait_frame_pop - 1.0) < 0.001:
-			_portrait_frame_pop = 1.0
-		_apply_portrait_frame_scale()
-	if _combo_lbl_timer > 0.0:
-		_combo_lbl_timer = maxf(0.0, _combo_lbl_timer - real_dt)
-		if _combo_lbl_timer <= 0.0 and _portrait_combo_lbl != null and is_instance_valid(_portrait_combo_lbl):
-			_portrait_combo_lbl.visible = false
-	if _combo_border_timer > 0.0:
-		_combo_border_timer = maxf(0.0, _combo_border_timer - real_dt)
-		if _combo_border_timer <= 0.0 and _combo_border_phase != "GLINT_OPEN":
-			clear_combo_glint_border()
+	_ensure_foundry_hud().tick_combo_portrait_chrome(real_dt)
 
 func _get_pending_level_ups() -> int:
-	if m == null:
-		return 0
-	var v: Variant = m.get("pending_level_ups")
-	return int(v) if v != null else 0
+	return _ensure_foundry_hud()._get_pending_level_ups()
 
 func _get_hero_level() -> int:
 	if m == null:
@@ -1976,29 +1487,13 @@ func _get_ability_cd_max_rt(ab: Dictionary) -> float:
 	return maxf(0.75, float(int(ab.get("cooldown", 1))) * 1.45 * float(m.hero_profile.get("spell_cd_mult", 1.0)))
 
 func _get_current_inertia_val() -> float:
-	if m == null or m.realtime == null:
-		return 0.0
-	return maxf(0.0, float(m.realtime.torvald_momentum))
+	return _ensure_foundry_hud()._get_current_inertia_val()
 
 func _get_inertia_cap_val() -> float:
-	if m == null:
-		return 100.0
-	var base_cap: float = float(m.hero_profile.get("inertia_cap", 100.0))
-	var bonus_cap: float = float(m.player_ent.get("inertia_cap_bonus", 0.0)) if (m.player_ent is Dictionary) else 0.0
-	return maxf(1.0, base_cap + bonus_cap)
+	return _ensure_foundry_hud()._get_inertia_cap_val()
 
 func _sync_level_up_pill() -> void:
-	if _btn_level_up == null or not is_instance_valid(_btn_level_up):
-		return
-	var pend: int = _get_pending_level_ups()
-	_btn_level_up.visible = (pend > 0)
-	if pend <= 0:
-		return
-	_btn_level_up.text = "▲ LEVEL UP! (+%d) [U]" % pend
-	if _btn_level_up_sb != null:
-		var pulse: float = 0.5 + 0.5 * sin(float(Time.get_ticks_msec()) * 0.008)
-		_btn_level_up_sb.border_color = Color("#f59e0b").lerp(Color("#fef08a"), pulse)
-		_btn_level_up_sb.shadow_color = Color(0.98, 0.80, 0.08, lerpf(0.36, 0.78, pulse))
+	_ensure_foundry_hud()._sync_level_up_pill()
 
 func _make_core_action_badge(key_txt: String, action_txt: String, accent: Color, tip_txt: String) -> PanelContainer:
 	var badge := PanelContainer.new()

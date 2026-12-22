@@ -67,6 +67,7 @@ func setup(host: Node2D, controller, hud_layer: CanvasLayer) -> void:
 	root_ctrl.name = "MapMakerUIRoot"
 	root_ctrl.set_anchors_preset(Control.PRESET_FULL_RECT)
 	root_ctrl.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	root_ctrl.visible = false
 	hud_layer.add_child(root_ctrl)
 	root_ctrl.resized.connect(_on_root_resized)
 
@@ -111,13 +112,31 @@ func cleanup() -> void:
 	_timeline_val_lbl = null
 
 func set_visible_all(on: bool) -> void:
+	var allow: bool = on and (m != null) and bool(m.is_map_maker_mode)
+	if not allow:
+		if root_ctrl != null and is_instance_valid(root_ctrl):
+			root_ctrl.visible = false
+		for p_node in [top_bar, drawer_panel, collapsed_btn, status_bar]:
+			if p_node != null and is_instance_valid(p_node):
+				(p_node as CanvasItem).visible = false
+		return
 	if root_ctrl == null or not is_instance_valid(root_ctrl):
 		return
-	root_ctrl.visible = on
-	if on:
-		refresh_all()
+	root_ctrl.visible = true
+	if top_bar != null and is_instance_valid(top_bar):
+		top_bar.visible = true
+	refresh_all()
+
+func is_any_visible() -> bool:
+	for p_node in [root_ctrl, top_bar, drawer_panel, collapsed_btn, status_bar]:
+		if p_node != null and is_instance_valid(p_node) and (p_node as CanvasItem).visible:
+			return true
+	return false
 
 func toggle_drawer() -> bool:
+	if m == null or not bool(m.is_map_maker_mode):
+		set_visible_all(false)
+		return drawer_open
 	drawer_open = not drawer_open
 	if drawer_panel != null and is_instance_valid(drawer_panel):
 		drawer_panel.visible = drawer_open and (mm != null and mm.is_editing)
@@ -231,8 +250,13 @@ func set_tab(tab_id: String) -> void:
 	_style_tab_buttons()
 
 func refresh_all() -> void:
+	if m == null or not bool(m.is_map_maker_mode):
+		set_visible_all(false)
+		return
 	if root_ctrl == null or not is_instance_valid(root_ctrl) or mm == null:
 		return
+	if top_bar != null and is_instance_valid(top_bar):
+		top_bar.visible = root_ctrl.visible
 	var editing: bool = bool(mm.is_editing)
 	if drawer_panel != null and is_instance_valid(drawer_panel):
 		drawer_panel.visible = editing and drawer_open
@@ -375,6 +399,7 @@ func _build_top_bar() -> void:
 	top_bar.offset_top = 8
 	top_bar.offset_bottom = 52
 	top_bar.mouse_filter = Control.MOUSE_FILTER_STOP
+	top_bar.visible = false
 	root_ctrl.add_child(top_bar)
 
 	top_bar_vb = VBoxContainer.new()
@@ -710,6 +735,7 @@ func _build_status_bar() -> void:
 	status_bar.offset_top = -44
 	status_bar.offset_bottom = -8
 	status_bar.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	status_bar.visible = false
 	root_ctrl.add_child(status_bar)
 
 	status_lbl = Label.new()
@@ -742,6 +768,7 @@ func _build_drawer() -> void:
 	drawer_panel.offset_top = 58
 	drawer_panel.offset_bottom = -52
 	drawer_panel.mouse_filter = Control.MOUSE_FILTER_STOP
+	drawer_panel.visible = false
 	root_ctrl.add_child(drawer_panel)
 
 	var main_vb := VBoxContainer.new()

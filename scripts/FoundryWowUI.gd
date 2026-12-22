@@ -388,6 +388,7 @@ func show_overlook_whisper(text: String) -> void:
 	_sync_clip_visibility()
 	if is_instance_valid(_whisper_root) and _whisper_root is Control:
 		_whisper_root.visible = true
+	_notify_subtitle_whisper_mediation()
 	_update_whisper_visuals()
 
 
@@ -407,6 +408,7 @@ func show_tether_whisper(text: String, duration: float = 4.8) -> void:
 	_sync_clip_visibility()
 	if is_instance_valid(_whisper_root) and _whisper_root is Control:
 		_whisper_root.visible = true
+	_notify_subtitle_whisper_mediation()
 	_update_whisper_visuals()
 
 
@@ -416,6 +418,7 @@ func hide_overlook_whisper() -> void:
 	if is_instance_valid(_whisper_root) and _whisper_root is Control:
 		_whisper_root.visible = false
 		_whisper_root.modulate = Color(1.0, 1.0, 1.0, 0.0)
+	_notify_subtitle_whisper_mediation()
 
 
 func is_overlook_whisper_open() -> bool:
@@ -1280,9 +1283,17 @@ func _sync_whisper_layout() -> void:
 		return
 	var vp_sz: Vector2 = _get_viewport_size()
 	var w: float = minf(WHISPER_MAX_W, maxf(260.0, vp_sz.x - 160.0))
-	var h: float = 54.0
+	var safe_top_y: float = _get_safe_top_margin() + 90.0
+	if is_instance_valid(_whisper_lbl) and _whisper_lbl is Control:
+		_whisper_lbl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		_whisper_lbl.set_anchors_preset(Control.PRESET_TOP_LEFT)
+		_whisper_lbl.custom_minimum_size = Vector2(w - 32.0, 0.0)
+		_whisper_lbl.size = Vector2(w - 32.0, 0.0)
+	var min_lbl_h: float = _whisper_lbl.get_combined_minimum_size().y if (is_instance_valid(_whisper_lbl) and _whisper_lbl is Control) else 0.0
+	var max_h: float = maxf(54.0, vp_sz.y - WHISPER_BOTTOM_CLEAR_PX - safe_top_y)
+	var h: float = clampf(maxf(54.0, min_lbl_h + 14.0), 54.0, max_h)
 	var x: float = (vp_sz.x - w) * 0.5
-	var y: float = maxf(_get_safe_top_margin() + 90.0, vp_sz.y - WHISPER_BOTTOM_CLEAR_PX - h)
+	var y: float = maxf(safe_top_y, vp_sz.y - WHISPER_BOTTOM_CLEAR_PX - h)
 	_whisper_root.set_anchors_preset(Control.PRESET_TOP_LEFT, true)
 	_whisper_root.size = Vector2(w, h)
 	_whisper_root.position = Vector2(x, y)
@@ -1294,6 +1305,22 @@ func _sync_whisper_layout() -> void:
 		_whisper_lbl.offset_right = -16
 		_whisper_lbl.offset_top = 6
 		_whisper_lbl.offset_bottom = -6
+	_notify_subtitle_whisper_mediation()
+
+
+func _notify_subtitle_whisper_mediation() -> void:
+	if not (is_instance_valid(_m) and _m is Node):
+		return
+	var ui_ref: Variant = _m.get("ui")
+	if ui_ref == null:
+		return
+	var vp_sz: Vector2 = _get_viewport_size()
+	if ui_ref.has_method("mediate_subtitle_and_whisper_rects"):
+		ui_ref.call("mediate_subtitle_and_whisper_rects", vp_sz)
+	else:
+		var fhud: Variant = ui_ref.get("foundry_hud")
+		if fhud != null and fhud.has_method("mediate_subtitle_and_whisper_rects"):
+			fhud.call("mediate_subtitle_and_whisper_rects", vp_sz)
 
 
 func _update_whisper_visuals() -> void:

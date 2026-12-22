@@ -48,6 +48,7 @@ const AudioAuditionUIScript = preload("res://scripts/AudioAuditionUI.gd")
 const FoundryWowSystemScript = preload("res://scripts/FoundryWowSystem.gd")
 const FoundryWowUIScript = preload("res://scripts/FoundryWowUI.gd")
 const FoundryLivingSystemScript = preload("res://scripts/FoundryLivingSystem.gd")
+const FoundrySliceDirectorScript = preload("res://scripts/vertical_slice/FoundrySliceDirector.gd")
 
 @onready var floor_layer: Node2D = $WorldLayer/FloorLayer
 @onready var surface_layer: Node2D = $WorldLayer/SurfaceLayer
@@ -80,6 +81,12 @@ var realtime: RealTimeControllerScript
 var realtime_mode: bool = true
 var diorama_3d_enabled: bool = true
 var diorama_3d: Node3D = null
+var slice_director: FoundrySliceDirector = null
+var _fov_2d_needs_resync: bool = false
+var _exit_unsealed_stinger_timer: float = -1.0
+var _unwind_stack_timer: float = -1.0
+var _pending_chasm_splash_sfx: Array = []
+var _subtitle_hide_timer: float = -1.0
 var director = null
 var spell_stack := SpellStack.new()
 var combo := ComboEngine.new()
@@ -401,6 +408,8 @@ func _ready() -> void:
 		voice_player.volume_db = -12.0
 	director = KineticDirectorScript.new()
 	add_child(director)
+	slice_director = FoundrySliceDirectorScript.new()
+	slice_director.setup(self)
 	light_tex = _make_radial_light_texture(256)
 	surface_shader = load("res://shaders/surface_element.gdshader") as Shader
 	surface_opaque_shader = load("res://shaders/surface_element_no_refract.gdshader") as Shader
@@ -488,10 +497,44 @@ func _exit_tree() -> void:
 		map_maker_ui.cleanup()
 	if audio_audition_ui != null and is_instance_valid(audio_audition_ui):
 		audio_audition_ui.cleanup()
+	if ui != null and ui.has_method("cleanup"):
+		ui.cleanup()
+	if slice_director != null and slice_director.has_method("dispose"):
+		slice_director.dispose()
+	slice_director = null
 	IconBank.clear_cache()
 
 func _process(delta: float) -> void:
 	flicker_time += delta
+	if _exit_unsealed_stinger_timer > 0.0:
+		_exit_unsealed_stinger_timer -= delta
+		if _exit_unsealed_stinger_timer <= 0.0:
+			_exit_unsealed_stinger_timer = -1.0
+			if sfx != null and is_instance_valid(sfx):
+				sfx.play_stinger("exit_unsealed", -1.5)
+	if _unwind_stack_timer > 0.0:
+		var unscaled_dt: float = delta / maxf(0.05, Engine.time_scale)
+		_unwind_stack_timer -= unscaled_dt
+		if _unwind_stack_timer <= 0.0:
+			_unwind_stack_timer = -1.0
+			_unwind_next_beat()
+	if not _pending_chasm_splash_sfx.is_empty():
+		for csi in range(_pending_chasm_splash_sfx.size() - 1, -1, -1):
+			var cs_d: Dictionary = _pending_chasm_splash_sfx[csi]
+			var rem_t: float = float(cs_d.get("t", 0.0)) - delta
+			if rem_t <= 0.0:
+				var spl_pos: Vector2 = cs_d.get("pos", Vector2.ZERO) as Vector2
+				_pending_chasm_splash_sfx.remove_at(csi)
+				if sfx != null and is_instance_valid(sfx):
+					sfx.play_at("chasm_splash", spl_pos, -10.5, 0.96, false)
+			else:
+				cs_d["t"] = rem_t
+	if _subtitle_hide_timer > 0.0:
+		_subtitle_hide_timer -= delta
+		if _subtitle_hide_timer <= 0.0:
+			_subtitle_hide_timer = -1.0
+			if lbl_subtitle != null:
+				lbl_subtitle.visible = false
 	_sync_map_maker_music_state()
 	if ui != null and ui._pause_muffle_active and (modal_overlay == null or not modal_overlay.visible):
 		ui.clear_pause_muffle()
@@ -538,12 +581,13 @@ func _process(delta: float) -> void:
 			sandbox.step(delta)
 		if is_map_maker_mode and map_maker != null:
 			map_maker.step(delta)
-		if hover_rect != null and is_instance_valid(hover_rect):
-			hover_rect.visible = false
-		if preview_line != null and is_instance_valid(preview_line):
-			preview_line.visible = false
-		if preview_badge != null and is_instance_valid(preview_badge):
-			preview_badge.visible = false
+		if diorama_3d == null or not diorama_3d.active:
+			if hover_rect != null and is_instance_valid(hover_rect):
+				hover_rect.visible = false
+			if preview_line != null and is_instance_valid(preview_line):
+				preview_line.visible = false
+			if preview_badge != null and is_instance_valid(preview_badge):
+				preview_badge.visible = false
 		# Restore silky 60 FPS cursor look-ahead parallax + dynamic Shift Crucible Focus zoom breathe!
 		var ots_on_m: bool = (diorama_3d != null and diorama_3d.active and bool(diorama_3d.get("_cam_ots_snap_active")))
 		cam_look_offset = cam_look_offset.lerp(Vector2.ZERO if ots_on_m else (m_rel * 1.35), minf(1.0, delta * (14.0 if ots_on_m else 6.8)))
@@ -595,35 +639,36 @@ func _process(delta: float) -> void:
 			sfx.play("heartbeat", -13.0)
 	else:
 		_heartbeat_accum = 0.0
-	if biome_motes != null and is_instance_valid(biome_motes):
-		biome_motes.position = cam.position
+	if diorama_3d == null or not diorama_3d.active:
+		if biome_motes != null and is_instance_valid(biome_motes):
+			biome_motes.position = cam.position
 
-	# Subtle pendulum sway on undropped Hanging Iron Chandeliers!
-	for ci_s in range(chandeliers.size()):
-		var ch_s: Dictionary = chandeliers[ci_s]
-		if bool(ch_s.get("dropped", false)):
-			continue
-		var raw_rn: Variant = ch_s.get("ring_node")
-		if is_instance_valid(raw_rn):
-			var rn: Node2D = raw_rn
-			var bpos: Vector2 = ch_s.get("base_ring_pos", rn.position)
-			var sway_x: float = sin(flicker_time * 1.9 + float(ci_s) * 1.7) * 3.2
-			var sway_y: float = cos(flicker_time * 3.8 + float(ci_s) * 1.7) * 0.9
-			rn.position = bpos + Vector2(sway_x, sway_y)
-			var raw_rl: Variant = ch_s.get("rope_line")
-			if is_instance_valid(raw_rl):
-				var rl: Line2D = raw_rl
-				if rl.points.size() >= 2:
-					rl.set_point_position(1, rn.position)
+		# Subtle pendulum sway on undropped Hanging Iron Chandeliers!
+		for ci_s in range(chandeliers.size()):
+			var ch_s: Dictionary = chandeliers[ci_s]
+			if bool(ch_s.get("dropped", false)):
+				continue
+			var raw_rn: Variant = ch_s.get("ring_node")
+			if is_instance_valid(raw_rn):
+				var rn: Node2D = raw_rn
+				var bpos: Vector2 = ch_s.get("base_ring_pos", rn.position)
+				var sway_x: float = sin(flicker_time * 1.9 + float(ci_s) * 1.7) * 3.2
+				var sway_y: float = cos(flicker_time * 3.8 + float(ci_s) * 1.7) * 0.9
+				rn.position = bpos + Vector2(sway_x, sway_y)
+				var raw_rl: Variant = ch_s.get("rope_line")
+				if is_instance_valid(raw_rl):
+					var rl: Line2D = raw_rl
+					if rl.points.size() >= 2:
+						rl.set_point_position(1, rn.position)
 
-	# Gentle subterranean draft sway on hanging gothic banners & iron chains!
-	for sp_item in sway_props:
-		var raw_sn: Variant = sp_item.get("node")
-		if is_instance_valid(raw_sn):
-			var ph: float = float(sp_item.get("phase", 0.0))
-			var amp: float = float(sp_item.get("amp", 0.045))
-			var spd: float = float(sp_item.get("speed", 1.55))
-			(raw_sn as Node2D).rotation = sin(flicker_time * spd + ph) * amp + sin(flicker_time * (spd * 2.1) + ph * 1.7) * (amp * 0.28)
+		# Gentle subterranean draft sway on hanging gothic banners & iron chains!
+		for sp_item in sway_props:
+			var raw_sn: Variant = sp_item.get("node")
+			if is_instance_valid(raw_sn):
+				var ph: float = float(sp_item.get("phase", 0.0))
+				var amp: float = float(sp_item.get("amp", 0.045))
+				var spd: float = float(sp_item.get("speed", 1.55))
+				(raw_sn as Node2D).rotation = sin(flicker_time * spd + ph) * amp + sin(flicker_time * (spd * 2.1) + ph * 1.7) * (amp * 0.28)
 
 	# Smooth auto-walk along mouse-clicked BFS path (turn-based fallback only)
 	if not realtime_mode:
@@ -644,112 +689,115 @@ func _process(delta: float) -> void:
 				else:
 					auto_walk_path.clear()
 
-		_update_hover_reticle()
+		if diorama_3d == null or not diorama_3d.active:
+			_update_hover_reticle()
 
 	if ui != null and ui.has_method("step_hud_fx"):
 		ui.step_hud_fx(delta)
 
+	if slice_director != null:
+		slice_director.step_slice(delta)
+
 	if diorama_3d != null and diorama_3d.active:
 		diorama_3d.step(delta)
-		return
+	elif diorama_3d == null or not diorama_3d.active:
+		var frame_idx: int = int(Engine.get_process_frames())
+		var frame_lights: Array = vfx.collect_directional_light_sources() if vfx != null else []
+		# Decoupled round-robin 3D SubViewport scheduler strictly for IN-FOV rigs (never Blueprint-Memory off-FOV props!):
+		# - Player ALWAYS renders at silky 60 Hz (UPDATE_ALWAYS)
+		# - In-FOV Monsters/Allies share 1 dedicated GPU slot/frame (+ up to 1 urgent slot on attack/hit/FOV wake) -> smooth 15-30+ Hz even in Boss crowds!
+		# - In-FOV Prisms/Pylons animate on a gentle ~10 Hz cadence (every 6 frames, or immediate on rotate/power!) so they never steal combat rig slots!
+		var rr_unit_rigs: Array = []
+		var rr_prop_rigs: Array = []
+		if not intro_pan_active:
+			for e_rr in entities:
+				var rn_rr: Variant = e_rr.get("node")
+				if not is_instance_valid(rn_rr) or not (rn_rr as CanvasItem).visible:
+					continue
+				if not is_entity_in_fov(e_rr):
+					continue
+				if e_rr.get("kind") in ["MONSTER", "ALLY"] and e_rr.get("rig3d") != null and is_instance_valid(e_rr["rig3d"]):
+					rr_unit_rigs.append(e_rr["rig3d"])
+				elif e_rr.get("prop_rig3d") != null and is_instance_valid(e_rr["prop_rig3d"]) and str(e_rr.get("prop_kind", "")) in ["PRISM", "ARC_PYLON"]:
+					rr_prop_rigs.append(e_rr["prop_rig3d"])
+		var scheduled_unit_vp: SubViewport = null
+		if not rr_unit_rigs.is_empty():
+			scheduled_unit_vp = rr_unit_rigs[frame_idx % rr_unit_rigs.size()] as SubViewport
+		var scheduled_prop_vp: SubViewport = null
+		if not rr_prop_rigs.is_empty() and (frame_idx % 6 == 0):
+			scheduled_prop_vp = rr_prop_rigs[int(frame_idx / 6) % rr_prop_rigs.size()] as SubViewport
+		var urgent_slots_left: int = 1
+		var ent_idx: int = 0
 
-	var frame_idx: int = int(Engine.get_process_frames())
-	var frame_lights: Array = vfx.collect_directional_light_sources() if vfx != null else []
-	# Decoupled round-robin 3D SubViewport scheduler strictly for IN-FOV rigs (never Blueprint-Memory off-FOV props!):
-	# - Player ALWAYS renders at silky 60 Hz (UPDATE_ALWAYS)
-	# - In-FOV Monsters/Allies share 1 dedicated GPU slot/frame (+ up to 1 urgent slot on attack/hit/FOV wake) -> smooth 15-30+ Hz even in Boss crowds!
-	# - In-FOV Prisms/Pylons animate on a gentle ~10 Hz cadence (every 6 frames, or immediate on rotate/power!) so they never steal combat rig slots!
-	var rr_unit_rigs: Array = []
-	var rr_prop_rigs: Array = []
-	if not intro_pan_active:
-		for e_rr in entities:
-			var rn_rr: Variant = e_rr.get("node")
-			if not is_instance_valid(rn_rr) or not (rn_rr as CanvasItem).visible:
+		for e in entities:
+			ent_idx += 1
+			var raw_en_p: Variant = e.get("node")
+			var en_vis_p: bool = is_instance_valid(raw_en_p) and (raw_en_p as CanvasItem).visible
+			var in_fov_p: bool = intro_pan_active or (en_vis_p and (e.get("kind") == "PLAYER" or is_entity_in_fov(e)))
+			var phase: float = float(str(e["id"]).hash() % 17)
+			if e.get("light") != null and is_instance_valid(e["light"]):
+				var l: PointLight2D = e["light"]
+				if l.enabled and en_vis_p:
+					var base_e: float = float(e.get("base_light_energy", 1.35))
+					var base_s: float = float(e.get("base_light_scale", l.texture_scale))
+					# Organic multi-frequency firelight flicker + subtle shadow-dancing position jitter!
+					var flk: float = sin(flicker_time * 8.3 + phase) * 0.55 + sin(flicker_time * 19.7 + phase * 2.1) * 0.30 + cos(flicker_time * 31.1 + phase) * 0.15
+					l.energy = base_e + flk * 0.16
+					l.texture_scale = base_s * (1.0 + flk * 0.035)
+					if e.get("kind") == "PROP" and str(e.get("prop_kind", "")) == "BRAZIER":
+						l.position = Vector2(sin(flicker_time * 13.0 + phase) * 1.6, -12.0 + cos(flicker_time * 17.0 + phase) * 1.2)
+			if not en_vis_p or not in_fov_p:
 				continue
-			if not is_entity_in_fov(e_rr):
-				continue
-			if e_rr.get("kind") in ["MONSTER", "ALLY"] and e_rr.get("rig3d") != null and is_instance_valid(e_rr["rig3d"]):
-				rr_unit_rigs.append(e_rr["rig3d"])
-			elif e_rr.get("prop_rig3d") != null and is_instance_valid(e_rr["prop_rig3d"]) and str(e_rr.get("prop_kind", "")) in ["PRISM", "ARC_PYLON"]:
-				rr_prop_rigs.append(e_rr["prop_rig3d"])
-	var scheduled_unit_vp: SubViewport = null
-	if not rr_unit_rigs.is_empty():
-		scheduled_unit_vp = rr_unit_rigs[frame_idx % rr_unit_rigs.size()] as SubViewport
-	var scheduled_prop_vp: SubViewport = null
-	if not rr_prop_rigs.is_empty() and (frame_idx % 6 == 0):
-		scheduled_prop_vp = rr_prop_rigs[int(frame_idx / 6) % rr_prop_rigs.size()] as SubViewport
-	var urgent_slots_left: int = 1
-	var ent_idx: int = 0
-
-	for e in entities:
-		ent_idx += 1
-		var raw_en_p: Variant = e.get("node")
-		var en_vis_p: bool = is_instance_valid(raw_en_p) and (raw_en_p as CanvasItem).visible
-		var in_fov_p: bool = intro_pan_active or (en_vis_p and (e.get("kind") == "PLAYER" or is_entity_in_fov(e)))
-		var phase: float = float(str(e["id"]).hash() % 17)
-		if e.get("light") != null and is_instance_valid(e["light"]):
-			var l: PointLight2D = e["light"]
-			if l.enabled and en_vis_p:
-				var base_e: float = float(e.get("base_light_energy", 1.35))
-				var base_s: float = float(e.get("base_light_scale", l.texture_scale))
-				# Organic multi-frequency firelight flicker + subtle shadow-dancing position jitter!
-				var flk: float = sin(flicker_time * 8.3 + phase) * 0.55 + sin(flicker_time * 19.7 + phase * 2.1) * 0.30 + cos(flicker_time * 31.1 + phase) * 0.15
-				l.energy = base_e + flk * 0.16
-				l.texture_scale = base_s * (1.0 + flk * 0.035)
-				if e.get("kind") == "PROP" and str(e.get("prop_kind", "")) == "BRAZIER":
-					l.position = Vector2(sin(flicker_time * 13.0 + phase) * 1.6, -12.0 + cos(flicker_time * 17.0 + phase) * 1.2)
-		if not en_vis_p or not in_fov_p:
-			continue
-		if e.get("rig3d") != null and is_instance_valid(e["rig3d"]):
-			var r3: CharacterRig3D = e["rig3d"]
-			if not intro_pan_active and e.get("kind") in ["MONSTER", "ALLY"]:
-				var is_sched: bool = (r3 == scheduled_unit_vp)
-				if is_sched:
-					r3.consume_urgent_render()
-					r3.render_target_update_mode = SubViewport.UPDATE_ONCE
-				elif urgent_slots_left > 0 and r3.consume_urgent_render():
-					urgent_slots_left -= 1
-					r3.render_target_update_mode = SubViewport.UPDATE_ONCE
-				else:
-					r3.render_target_update_mode = SubViewport.UPDATE_DISABLED
-			if r3.render_target_update_mode != SubViewport.UPDATE_DISABLED:
-				var warm_val: float = 0.85 if (e.get("kind") == "PLAYER" and lantern_lit) else 0.35
-				var flk3: float = sin(flicker_time * 11.0 + phase) * 0.6 + sin(flicker_time * 23.0 + phase) * 0.4
-				var b_info: Dictionary = _sample_bounce_light(e["pos"])
-				r3.sync_ambient_light(warm_val, flk3, b_info["col"], float(b_info["str"]))
-		if not intro_pan_active and e.get("prop_rig3d") != null and is_instance_valid(e["prop_rig3d"]):
-			var pk_p: String = str(e.get("prop_kind", ""))
-			if pk_p in ["PRISM", "ARC_PYLON"]:
-				var pr3_p = e["prop_rig3d"]
-				var pr_urgent: bool = pr3_p.has_method("consume_urgent_render") and pr3_p.consume_urgent_render()
-				pr3_p.render_target_update_mode = SubViewport.UPDATE_ONCE if (pr3_p == scheduled_prop_vp or pr_urgent) else SubViewport.UPDATE_DISABLED
-		if e.get("cast_shadow") != null and is_instance_valid(e["cast_shadow"]):
-			var is_moving_ent: bool = (e.get("kind") != "PROP") or ((e.get("vel", Vector2.ZERO) as Vector2).length_squared() > 4.0)
-			if is_moving_ent or ((ent_idx + frame_idx) % 4 == 0):
-				var sh_dt: float = delta if is_moving_ent else (delta * 4.0)
-				vfx.update_directional_shadow(e, sh_dt, frame_lights)
-		if e.get("glow_halo") != null and is_instance_valid(e["glow_halo"]):
-			var gh: Sprite2D = e["glow_halo"]
-			var pulse: float = 1.0 + sin(flicker_time * 6.0 + phase) * 0.12
-			gh.scale = Vector2(pulse, pulse) * float(e.get("glow_base_scale", 0.45))
-		if e.get("sprite") != null and is_instance_valid(e["sprite"]):
-			var spr: Sprite2D = e["sprite"]
-			if e.get("kind") in ["PLAYER", "MONSTER", "ALLY"] and e.get("rig3d") == null:
-				# Anchor-locked chest breathing for 2D-only units
-				var breath: float = 1.0 + sin(flicker_time * 3.4 + phase) * 0.024
-				spr.scale.y = breath
-			elif e.get("kind") == "PROP" and str(e.get("prop_kind", "")) in ["PRISM", "SHRINE", "CROWN"] and e.get("prop_rig3d") == null:
-				# Levitating magical hover for 2D-only arcane crystals & Crown!
-				spr.position.y = 11.0 + sin(flicker_time * 2.8 + phase) * 3.2
-			elif e.get("kind") == "PROP" and str(e.get("prop_kind", "")) == "OIL_CASK" and bool(e.get("floating", false)) and e.get("prop_rig3d") == null:
-				# Buoyant bobbing & gentle rocking for 2D-only Oil Casks!
-				spr.position.y = 12.5 + sin(flicker_time * 3.8 + phase) * 3.4
-				spr.rotation_degrees = sin(flicker_time * 2.4 + phase) * 7.5
-			elif e.has("kinetic") and int(e["kinetic"].get("momentum", 0)) > 0:
-				# Subtle kinetic tension vibration for boulders/props actively mid-roll across turns!
-				spr.position.x = sin(flicker_time * 24.0 + phase) * 1.4
-			elif spr.position.x != 0.0 and e.get("kind") == "PROP":
-				spr.position.x = 0.0
+			if e.get("rig3d") != null and is_instance_valid(e["rig3d"]):
+				var r3: CharacterRig3D = e["rig3d"]
+				if not intro_pan_active and e.get("kind") in ["MONSTER", "ALLY"]:
+					var is_sched: bool = (r3 == scheduled_unit_vp)
+					if is_sched:
+						r3.consume_urgent_render()
+						r3.render_target_update_mode = SubViewport.UPDATE_ONCE
+					elif urgent_slots_left > 0 and r3.consume_urgent_render():
+						urgent_slots_left -= 1
+						r3.render_target_update_mode = SubViewport.UPDATE_ONCE
+					else:
+						r3.render_target_update_mode = SubViewport.UPDATE_DISABLED
+				if r3.render_target_update_mode != SubViewport.UPDATE_DISABLED:
+					var warm_val: float = 0.85 if (e.get("kind") == "PLAYER" and lantern_lit) else 0.35
+					var flk3: float = sin(flicker_time * 11.0 + phase) * 0.6 + sin(flicker_time * 23.0 + phase) * 0.4
+					var b_info: Dictionary = _sample_bounce_light(e["pos"])
+					r3.sync_ambient_light(warm_val, flk3, b_info["col"], float(b_info["str"]))
+			if not intro_pan_active and e.get("prop_rig3d") != null and is_instance_valid(e["prop_rig3d"]):
+				var pk_p: String = str(e.get("prop_kind", ""))
+				if pk_p in ["PRISM", "ARC_PYLON"]:
+					var pr3_p = e["prop_rig3d"]
+					var pr_urgent: bool = pr3_p.has_method("consume_urgent_render") and pr3_p.consume_urgent_render()
+					pr3_p.render_target_update_mode = SubViewport.UPDATE_ONCE if (pr3_p == scheduled_prop_vp or pr_urgent) else SubViewport.UPDATE_DISABLED
+			if e.get("cast_shadow") != null and is_instance_valid(e["cast_shadow"]):
+				var is_moving_ent: bool = (e.get("kind") != "PROP") or ((e.get("vel", Vector2.ZERO) as Vector2).length_squared() > 4.0)
+				if is_moving_ent or ((ent_idx + frame_idx) % 4 == 0):
+					var sh_dt: float = delta if is_moving_ent else (delta * 4.0)
+					vfx.update_directional_shadow(e, sh_dt, frame_lights)
+			if e.get("glow_halo") != null and is_instance_valid(e["glow_halo"]):
+				var gh: Sprite2D = e["glow_halo"]
+				var pulse: float = 1.0 + sin(flicker_time * 6.0 + phase) * 0.12
+				gh.scale = Vector2(pulse, pulse) * float(e.get("glow_base_scale", 0.45))
+			if e.get("sprite") != null and is_instance_valid(e["sprite"]):
+				var spr: Sprite2D = e["sprite"]
+				if e.get("kind") in ["PLAYER", "MONSTER", "ALLY"] and e.get("rig3d") == null:
+					# Anchor-locked chest breathing for 2D-only units
+					var breath: float = 1.0 + sin(flicker_time * 3.4 + phase) * 0.024
+					spr.scale.y = breath
+				elif e.get("kind") == "PROP" and str(e.get("prop_kind", "")) in ["PRISM", "SHRINE", "CROWN"] and e.get("prop_rig3d") == null:
+					# Levitating magical hover for 2D-only arcane crystals & Crown!
+					spr.position.y = 11.0 + sin(flicker_time * 2.8 + phase) * 3.2
+				elif e.get("kind") == "PROP" and str(e.get("prop_kind", "")) == "OIL_CASK" and bool(e.get("floating", false)) and e.get("prop_rig3d") == null:
+					# Buoyant bobbing & gentle rocking for 2D-only Oil Casks!
+					spr.position.y = 12.5 + sin(flicker_time * 3.8 + phase) * 3.4
+					spr.rotation_degrees = sin(flicker_time * 2.4 + phase) * 7.5
+				elif e.has("kinetic") and int(e["kinetic"].get("momentum", 0)) > 0:
+					# Subtle kinetic tension vibration for boulders/props actively mid-roll across turns!
+					spr.position.x = sin(flicker_time * 24.0 + phase) * 1.4
+				elif spr.position.x != 0.0 and e.get("kind") == "PROP":
+					spr.position.x = 0.0
 
 func _input(event: InputEvent) -> void:
 	if not (event is InputEventKey):
@@ -1759,8 +1807,13 @@ func _update_combo_preview(gp: Vector2i, ent: Dictionary) -> void:
 func _update_hover_inspector(gp: Vector2i, ent: Dictionary, surf: String) -> void: ui.update_hover_inspector(gp, ent, surf)
 func _get_all_heroes() -> Array: return DataDB.all_heroes
 
-func start_crucible_descent() -> void:
-	_start_new_run(CAMPAIGN_OPENING_MAP_SLUG)
+func start_crucible_descent(hero_id: String = "") -> void:
+	if slice_director != null:
+		slice_director.enforce_play_mode_chrome()
+		slice_director.start_foundry_slice(hero_id)
+		slice_director.enforce_play_mode_chrome()
+	else:
+		_start_new_run(CAMPAIGN_OPENING_MAP_SLUG)
 
 func _start_new_run(campaign_map_slug: String = "") -> void:
 	if ui != null:
@@ -1770,6 +1823,8 @@ func _start_new_run(campaign_map_slug: String = "") -> void:
 	is_puzzle_mode = false
 	is_sandbox_mode = false
 	is_map_maker_mode = false
+	if slice_director != null:
+		slice_director.enforce_play_mode_chrome()
 	active_campaign_map_slug = campaign_map_slug.strip_edges()
 	active_difficulty = 1
 	if map_maker_ui != null:
@@ -1875,6 +1930,8 @@ func _start_new_run(campaign_map_slug: String = "") -> void:
 		_log("⚔ %s [%s] — Pure Steel Start! LMB Cleave/Hold · RMB Guard/Parry · E Kick · [U] on Level-Up!" % [player_ent["name"], str(hero_profile.get("quirk_name", "Crucible Hero"))])
 	else:
 		_log("⚔ %s [%s] — 1–%d Starting Spells · Draft new spells at Leyline Shrines & Floor Clears!" % [player_ent["name"], str(hero_profile.get("quirk_name", "Crucible Hero")), active_spell_bar.size()])
+	if slice_director != null:
+		slice_director.enforce_play_mode_chrome()
 
 func _start_puzzle_trial(trial_num: int = 1) -> void:
 	if ui != null:
@@ -2619,10 +2676,7 @@ func _on_overseer_slain(ent: Dictionary) -> void:
 		if sfx != null:
 			sfx.play_stinger("overseer_slain")
 			if is_inside_tree():
-				get_tree().create_timer(1.15).timeout.connect(func():
-					if is_instance_valid(self) and sfx != null and is_instance_valid(sfx):
-						sfx.play_stinger("exit_unsealed", -1.5)
-				)
+				_exit_unsealed_stinger_timer = 1.15
 		_spawn_popup(stairs_pos, "🔓 EXIT UNSEALED!", Color("#4ade80"))
 		_spawn_popup(ent["pos"], "👑 OVERSEER SLAIN — EXIT UNSEALED!", Color("#fde047"))
 		_log("🔓 All Floor Overseers eliminated! The Descending Stairs are UNSEALED!")
@@ -2772,6 +2826,12 @@ func _descend_stairs() -> void:
 			after_lvl.call()
 
 func _generate_and_build_floor() -> void:
+	_fov_2d_needs_resync = false
+	_exit_unsealed_stinger_timer = -1.0
+	_unwind_stack_timer = -1.0
+	_pending_chasm_splash_sfx.clear()
+	if slice_director != null:
+		slice_director.on_before_floor_build()
 	rime_ice_timers.clear()
 	_cleanup_intro_pan_fx()
 	if intro_pan_active:
@@ -2779,6 +2839,10 @@ func _generate_and_build_floor() -> void:
 		if ui != null:
 			ui.hide_intro_pan_overlay(true)
 	blueprint_tiles.clear()
+	if is_inside_tree() and get_tree() != null:
+		for tw in get_tree().get_processed_tweens():
+			if tw != null and is_instance_valid(tw) and tw.is_valid():
+				tw.kill()
 	for layer in [floor_layer, surface_layer, wall_layer, entity_layer, fx_layer]:
 		for ch in layer.get_children():
 			ch.queue_free()
@@ -3535,6 +3599,8 @@ func _generate_and_build_floor() -> void:
 	if not realtime_mode:
 		_rebuild_active_telegraphs()
 	_refresh_hud()
+	if slice_director != null:
+		slice_director.on_after_floor_build()
 
 func get_chasm_rim_material(chp: Vector2i) -> ShaderMaterial:
 	if chasm_mat == null:
@@ -4624,6 +4690,18 @@ func finish_floor_intro_pan(was_skipped: bool = false) -> void:
 		ui.hide_intro_pan_overlay(was_skipped)
 	_recompute_fov_and_minimap()
 	_refresh_hud()
+	var is_3d_fin: bool = (diorama_3d != null and diorama_3d.active)
+	if slice_director != null:
+		slice_director.sync_2d_bypass_state(is_3d_fin)
+	if not player_ent.is_empty():
+		if is_instance_valid(player_ent.get("light")):
+			(player_ent["light"] as PointLight2D).enabled = lantern_lit
+		if is_instance_valid(player_ent.get("rig3d")):
+			var p_r3_fin: CharacterRig3D = player_ent["rig3d"]
+			p_r3_fin.set_rig_sleeping(false)
+			p_r3_fin.render_target_update_mode = SubViewport.UPDATE_ALWAYS
+	if slice_director != null:
+		slice_director.enforce_play_mode_chrome()
 	if sfx != null:
 		sfx.play("ui_arm", -12.5)
 
@@ -4658,10 +4736,14 @@ func _recompute_fov_and_minimap(force_2d_sync: bool = false) -> void:
 			break
 
 	var pan_reveal: bool = intro_pan_active
-	var is_3d_act_fov: bool = (diorama_3d_enabled and diorama_3d != null and diorama_3d.active)
+	var is_3d_act_fov: bool = (diorama_3d != null and diorama_3d.active)
 	# Skip massive hidden 2D WorldLayer sweeps (wall_nodes/floor_nodes/surfaces/sconces) while 3D Diorama is active,
-	# except on initial floor sync, intro-pan state transitions, manual explored_tiles clears, or F9 2D switch!
+	# except on initial floor sync, intro-pan state transitions, manual explored_tiles clears, or F8 2D switch!
 	var need_2d_sweep: bool = force_2d_sync or (not is_3d_act_fov) or (not _fov_2d_synced_for_floor) or (pan_reveal != _last_pan_reveal_2d) or (explored_tiles.size() <= visible_tiles.size())
+	if is_3d_act_fov and not force_2d_sync:
+		_fov_2d_needs_resync = true
+	else:
+		_fov_2d_needs_resync = false
 	if need_2d_sweep:
 		_fov_2d_synced_for_floor = true
 		_last_pan_reveal_2d = pan_reveal
@@ -4727,9 +4809,10 @@ func _recompute_fov_and_minimap(force_2d_sync: bool = false) -> void:
 				var is_exp: bool = pan_reveal or is_tile_known(p)
 				wn.visible = is_exp
 				wn.modulate = Color.WHITE if is_vis else dim_col
-				var raw_occ: Variant = wn.get_meta("occluder", null)
-				if is_instance_valid(raw_occ):
-					(raw_occ as LightOccluder2D).visible = is_vis
+				if wn.has_meta("occluder"):
+					var raw_occ: Variant = wn.get_meta("occluder")
+					if is_instance_valid(raw_occ):
+						(raw_occ as LightOccluder2D).visible = is_vis
 
 		for dp in doors.keys():
 			var raw_dn: Variant = doors[dp].get("node")
@@ -4866,7 +4949,8 @@ func _recompute_fov_and_minimap(force_2d_sync: bool = false) -> void:
 				if e.get("rig3d") != null and is_instance_valid(e["rig3d"]):
 					var p_r3: CharacterRig3D = e["rig3d"]
 					p_r3.set_rig_sleeping(false)
-					p_r3.render_target_update_mode = SubViewport.UPDATE_ALWAYS
+					if not is_3d_act:
+						p_r3.render_target_update_mode = SubViewport.UPDATE_ALWAYS
 				var raw_pl_p: Variant = e.get("light")
 				if is_instance_valid(raw_pl_p):
 					(raw_pl_p as PointLight2D).enabled = lantern_lit
@@ -4914,7 +4998,7 @@ func _recompute_fov_and_minimap(force_2d_sync: bool = false) -> void:
 				if e.get("prop_rig3d") != null and is_instance_valid(e["prop_rig3d"]):
 					if str(e.get("prop_kind", "")) in ["PRISM", "ARC_PYLON"]:
 						var pr3_v: SubViewport = e["prop_rig3d"]
-						pr3_v.set_process(p_vis_e)
+						pr3_v.set_process(p_vis_e and not is_3d_act)
 						pr3_v.render_target_update_mode = SubViewport.UPDATE_DISABLED if is_3d_act else (SubViewport.UPDATE_ONCE if p_vis_e else SubViewport.UPDATE_DISABLED)
 
 	if pan_reveal:
@@ -4936,7 +5020,11 @@ func toggle_diorama_3d() -> void:
 			diorama_3d.sync_fov_texture()
 	if arch != null and arch.has_method("sync_chandeliers_for_visual_mode"):
 		arch.sync_chandeliers_for_visual_mode(diorama_3d_enabled)
-	if not diorama_3d_enabled:
+	if slice_director != null:
+		slice_director.on_toggle_diorama_3d(diorama_3d_enabled)
+		if not diorama_3d_enabled:
+			_fov_2d_needs_resync = false
+	elif not diorama_3d_enabled:
 		# Switching to HD-2D Classic: hydrate any lightweight 3D-created BURNING tiles & perform 1 full 2D FOV visibility sync!
 		if elemental != null:
 			for bp_2d in surfaces.keys():
@@ -4945,8 +5033,9 @@ func toggle_diorama_3d() -> void:
 					if is_instance_valid(raw_bs) and (raw_bs as Node).get_child_count() == 0:
 						elemental.set_surface(bp_2d, "BURNING")
 		_fov_2d_synced_for_floor = false
+		_fov_2d_needs_resync = false
 		_recompute_fov_and_minimap(true)
-	_log("Visual Mode: %s (Press F9 to switch anytime)" % ("TRUE 3D DIORAMA" if diorama_3d_enabled else "HD-2D CLASSIC"))
+	_log("Visual Mode: %s (Press F8 to switch anytime)" % ("TRUE 3D DIORAMA" if diorama_3d_enabled else "HD-2D CLASSIC"))
 
 func _update_minimap() -> void:
 	if minimap_rect == null or map_w <= 0 or map_h <= 0:
@@ -6359,8 +6448,9 @@ func _unwind_next_beat() -> void:
 		return
 	_resolve_top_of_stack()
 	if not spell_stack.is_empty():
-		get_tree().create_timer(0.34, true, false, true).timeout.connect(_unwind_next_beat)
+		_unwind_stack_timer = 0.34
 	else:
+		_unwind_stack_timer = -1.0
 		unwinding_stack = false
 
 func _resolve_top_of_stack() -> void:
@@ -8604,11 +8694,7 @@ func _damage_entity(ent: Dictionary, dmg: int, color: Color, label_txt: String, 
 			if is_chasm_drop:
 				sfx.play_at("chasm_fall", dead_wpos, -5.5, 1.0, true)
 				if not wow_chasm_handled and is_inside_tree() and (was_monster or was_prop):
-					var spl_pos: Vector2 = dead_wpos
-					get_tree().create_timer(0.55).timeout.connect(func():
-						if is_instance_valid(self) and sfx != null and is_instance_valid(sfx):
-							sfx.play_at("chasm_splash", spl_pos, -10.5, 0.96, false)
-					)
+					_pending_chasm_splash_sfx.append({"t": 0.55, "pos": dead_wpos})
 			elif was_monster:
 				var is_rt_melee: bool = realtime_mode and (label_txt.begins_with("-") or label_txt.contains("BACKSTAB") or label_txt.contains("FLANK CRIT") or label_txt.contains("AIR EXECUTION"))
 				var is_major_foe: bool = bool(ent.get("is_overseer", false)) or arch == "BOSS"
@@ -8854,6 +8940,7 @@ func _play_hero_voice(line_id_or_suffix: String, subtitle: String) -> void:
 			_last_sfx_dialogue = sfx_dlg
 			voices_enabled = sfx_dlg
 	if not voices_enabled:
+		_subtitle_hide_timer = -1.0
 		if lbl_subtitle != null:
 			lbl_subtitle.visible = false
 		if voice_player != null and voice_player.playing:
@@ -8904,10 +8991,7 @@ func _play_hero_voice(line_id_or_suffix: String, subtitle: String) -> void:
 		lbl_subtitle.text = "“%s”" % shown_sub
 		lbl_subtitle.visible = true
 		if is_inside_tree():
-			get_tree().create_timer(3.2).timeout.connect(func():
-				if is_instance_valid(self) and lbl_subtitle != null:
-					lbl_subtitle.visible = false
-			)
+			_subtitle_hide_timer = 3.2
 	_voice_last_ms[line_id_or_suffix] = now_ms
 	if voice_player != null and ResourceLoader.exists(path) and (sfx == null or sfx.enabled):
 		voice_player.stream = load(path)
