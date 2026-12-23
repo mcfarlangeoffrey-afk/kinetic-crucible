@@ -599,10 +599,17 @@ const OVERLOOK_MAX_YAW_DEG: float = 16.0
 const OVERLOOK_MIN_CAM_HEIGHT_ABOVE_PLAYER_M: float = 2.6
 const TITAN_PULSE_PERIOD_SEC: float = 11.5
 const TITAN_BASE_POS_DEFAULT := Vector3(7.0, -19.4, -41.0)
+const VISTA_VIDEO_PATH: String = "res://art/pbr3d/foundry_abyss_vista_loop.ogv"
+static var _vista_video_stream: VideoStream = null
+static var _vista_video_loaded: bool = false
 var _overlook_vista_root: Node3D = null
 var _outer_siege: Node3D = null
 var _chasm_omen_mat: ShaderMaterial = null
 var _abyss_vista_banner_mi: MeshInstance3D = null
+var _abyss_vista_banner_mat: ShaderMaterial = null
+var _vista_video_player: VideoStreamPlayer = null
+var _vista_video_bound: bool = false
+var _vista_video_last_rm: bool = false
 var _overlook_rail_tiles: Array[Vector2i] = []
 var _overlook_rail_set: Dictionary = {}
 var _overlook_vista_center: Vector3 = Vector3.ZERO
@@ -696,6 +703,7 @@ func _exit_tree() -> void:
 	_active_interact_prompt_rect = Rect2()
 	_active_overseer_plate_rects.clear()
 	_hud_avoid_rects_scratch.clear()
+	_teardown_vista_video()
 	if _outer_siege != null and is_instance_valid(_outer_siege):
 		if _outer_siege.has_method("cleanup"):
 			_outer_siege.call("cleanup")
@@ -2740,6 +2748,8 @@ func rebuild_for_current_floor() -> void:
 		level_root.add_child(os_n)
 		var rm_init: bool = bool(m.get("reduced_motion_enabled")) if (m != null and is_instance_valid(m)) else false
 		os_n.setup(m, self, m.map_w, m.map_h, atmosphere_preset == "PERFORMANCE", rm_init)
+		if os_n.has_method("set_vista_video_active"):
+			os_n.call("set_vista_video_active", _vista_video_bound)
 		_outer_siege = os_n
 	if m.obstacles_sys != null and obstacles_root != null:
 		_seed_obstacle_pbr_mats()
@@ -4450,6 +4460,12 @@ func step(delta: float) -> void:
 	if not active or m == null:
 		return
 	_time += delta
+	if _c4_is_foundry and m != null and is_instance_valid(m):
+		var rm_now: bool = bool(m.get("reduced_motion_enabled"))
+		if rm_now != _vista_video_last_rm or (_vista_video_player != null and not _vista_video_bound):
+			_sync_vista_video_state()
+		if _outer_siege != null and is_instance_valid(_outer_siege) and _outer_siege.has_method("set_vista_video_active"):
+			_outer_siege.call("set_vista_video_active", _vista_video_bound)
 	if _overstoke_fx_timer > 0.0:
 		_overstoke_fx_timer = maxf(0.0, _overstoke_fx_timer - delta)
 	_step_wow_brazier_flare(delta)
@@ -11006,9 +11022,85 @@ func _update_fore_frame_visibility() -> void:
 func is_overlook_lean_active() -> bool:
 	return camera_rig.is_overlook_lean_active() if camera_rig != null else false
 
+static func _get_vista_video_stream() -> VideoStream:
+	if _vista_video_loaded:
+		return _vista_video_stream
+	_vista_video_loaded = true
+	if ResourceLoader.exists(VISTA_VIDEO_PATH):
+		var res: Resource = ResourceLoader.load(VISTA_VIDEO_PATH)
+		if res is VideoStream:
+			_vista_video_stream = res as VideoStream
+	return _vista_video_stream
+
+func _teardown_vista_video() -> void:
+	if _abyss_vista_banner_mat != null and is_instance_valid(_abyss_vista_banner_mat):
+		_abyss_vista_banner_mat.set_shader_parameter("use_video", false)
+		_abyss_vista_banner_mat.set_shader_parameter("vista_video_tex", null)
+	if _vista_video_player != null and is_instance_valid(_vista_video_player):
+		_vista_video_player.stop()
+		_vista_video_player.stream = null
+		if _vista_video_player.get_parent() != null:
+			_vista_video_player.get_parent().remove_child(_vista_video_player)
+		_vista_video_player.queue_free()
+	_vista_video_player = null
+	_vista_video_bound = false
+	if _outer_siege != null and is_instance_valid(_outer_siege) and _outer_siege.has_method("set_vista_video_active"):
+		_outer_siege.call("set_vista_video_active", false)
+
+func _sync_vista_video_state() -> void:
+	var rm_on: bool = bool(m.get("reduced_motion_enabled")) if (m != null and is_instance_valid(m)) else false
+	_vista_video_last_rm = rm_on
+	var want_video: bool = (
+		_c4_is_foundry
+		and _abyss_vista_banner_mat != null
+		and is_instance_valid(_abyss_vista_banner_mat)
+		and DisplayServer.get_name() != "headless"
+		and atmosphere_preset != "PERFORMANCE"
+		and (not rm_on)
+		and _get_vista_video_stream() != null
+	)
+	if not want_video:
+		if _abyss_vista_banner_mat != null and is_instance_valid(_abyss_vista_banner_mat):
+			_abyss_vista_banner_mat.set_shader_parameter("use_video", false)
+			_abyss_vista_banner_mat.set_shader_parameter("vista_video_tex", null)
+		if _vista_video_player != null and is_instance_valid(_vista_video_player):
+			_vista_video_player.stop()
+		_vista_video_bound = false
+		if _outer_siege != null and is_instance_valid(_outer_siege) and _outer_siege.has_method("set_vista_video_active"):
+			_outer_siege.call("set_vista_video_active", false)
+		return
+	if _vista_video_player == null or not is_instance_valid(_vista_video_player):
+		var vsp := VideoStreamPlayer.new()
+		vsp.name = "FoundryVistaLoopVideo"
+		vsp.stream = _get_vista_video_stream()
+		vsp.loop = true
+		vsp.expand = true
+		vsp.volume_db = -80.0
+		vsp.visible = false
+		vsp.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		vsp.autoplay = true
+		add_child(vsp)
+		_vista_video_player = vsp
+		_vista_video_bound = false
+	elif not _vista_video_player.is_playing() and _vista_video_player.is_inside_tree():
+		_vista_video_player.paused = false
+		_vista_video_player.play()
+	var vtex: Texture2D = _vista_video_player.get_video_texture()
+	if vtex != null:
+		if not _vista_video_bound:
+			_abyss_vista_banner_mat.set_shader_parameter("vista_video_tex", vtex)
+			_abyss_vista_banner_mat.set_shader_parameter("use_video", true)
+			_vista_video_bound = true
+		if _outer_siege != null and is_instance_valid(_outer_siege) and _outer_siege.has_method("set_vista_video_active"):
+			_outer_siege.call("set_vista_video_active", true)
+	else:
+		_abyss_vista_banner_mat.set_shader_parameter("use_video", false)
+		_vista_video_bound = false
+
 func _sync_overlook_banner_visibility() -> void:
 	if is_instance_valid(_abyss_vista_banner_mi):
 		_abyss_vista_banner_mi.visible = (_c4_is_foundry and atmosphere_preset != "PERFORMANCE")
+	_sync_vista_video_state()
 
 func _get_foundry_act_heat() -> float:
 	if not _c4_is_foundry or m == null or not is_instance_valid(m):
@@ -11031,8 +11123,10 @@ func _reset_campaign4_overlook_state() -> void:
 		_abyss_titan_node.position = _abyss_titan_base_pos
 	if _abyss_titan_molten_mat != null and is_instance_valid(_abyss_titan_molten_mat):
 		_abyss_titan_molten_mat.emission_energy_multiplier = 2.6
+	_teardown_vista_video()
 	_chasm_omen_mat = null
 	_abyss_vista_banner_mi = null
+	_abyss_vista_banner_mat = null
 	_abyss_titan_node = null
 	_abyss_titan_base_pos = TITAN_BASE_POS_DEFAULT
 	_abyss_titan_molten_mat = null
@@ -11059,6 +11153,9 @@ func _cache_campaign4_overlook_refs(is_foundry: bool) -> void:
 	var bm_v: Variant = _level_data.get("abyss_vista_banner_mi")
 	if is_instance_valid(bm_v) and bm_v is MeshInstance3D:
 		_abyss_vista_banner_mi = bm_v as MeshInstance3D
+	var bmat_v: Variant = _level_data.get("abyss_vista_banner_mat")
+	if bmat_v is ShaderMaterial and is_instance_valid(bmat_v):
+		_abyss_vista_banner_mat = bmat_v as ShaderMaterial
 	var rt_v: Variant = _level_data.get("overlook_rail_tiles", [])
 	if rt_v is Array:
 		for raw_t in rt_v as Array:

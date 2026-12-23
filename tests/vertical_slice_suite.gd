@@ -1748,6 +1748,77 @@ func _run_suite() -> void:
 		"ideck=%s ots=%s gi_us=%d samples=%s leak_ok=%s" % [str(ideck_bound_ok), str(has_ots_uniform), gi_med_us_9f5, str(gi_ts), str(gi_leak_ok)]
 	)
 
+	# 9g.1. Pilot 1 Vista Video Banner shader hygiene, MI count == 2, OGV load & fallback gating
+	var v_sh_path: String = "res://shaders/diorama_3d_vista_banner.gdshader"
+	var v_sh_ok: bool = FileAccess.file_exists(v_sh_path)
+	if v_sh_ok:
+		var v_re := RegEx.new()
+		v_re.compile("//[^\\r\\n]*")
+		var v_src: String = v_re.sub(FileAccess.get_file_as_string(v_sh_path), "", true)
+		if v_src.contains("discard") or v_src.contains("hint_screen_texture") or v_src.contains("pow(") or v_src.contains("exp("):
+			v_sh_ok = false
+	var v_ov: Node = d3.level_root.get_node_or_null("FoundryOverlookVista3D") if (d3 != null and d3.level_root != null) else null
+	var v_mi_cnt: int = 0
+	var v_ban_mi: MeshInstance3D = null
+	if v_ov != null:
+		for v_ch in v_ov.get_children():
+			if v_ch is MeshInstance3D and not v_ch.is_queued_for_deletion():
+				v_mi_cnt += 1
+				if v_ch.name == "FoundryAbyssVistaBannerMI":
+					v_ban_mi = v_ch as MeshInstance3D
+	var v_mat: ShaderMaterial = (v_ban_mi.material_override as ShaderMaterial) if (v_ban_mi != null and v_ban_mi.material_override is ShaderMaterial) else null
+	var v_mat_ok: bool = v_mat != null and d3._abyss_vista_banner_mat == v_mat and v_mat.shader != null and v_mat.shader.resource_path == v_sh_path and (v_mat.get_shader_parameter("static_vista_tex") is Texture2D)
+	var v_ogv_ok: bool = ResourceLoader.exists("res://art/pbr3d/foundry_abyss_vista_loop.ogv") and (ResourceLoader.load("res://art/pbr3d/foundry_abyss_vista_loop.ogv") is VideoStream)
+	d3.set_atmosphere_preset("PERFORMANCE")
+	var v_perf_off: bool = v_mat != null and (not bool(v_mat.get_shader_parameter("use_video")))
+	d3.set_atmosphere_preset("CINEMATIC")
+	var v_rm_bak: bool = bool(ma.reduced_motion_enabled)
+	ma.reduced_motion_enabled = true
+	d3._sync_vista_video_state()
+	var v_rm_off: bool = v_mat != null and (not bool(v_mat.get_shader_parameter("use_video")))
+	ma.reduced_motion_enabled = v_rm_bak
+	d3._sync_vista_video_state()
+	var v_hl_off: bool = v_mat != null and (not bool(v_mat.get_shader_parameter("use_video")))
+	_check(
+		v_sh_ok and v_mi_cnt == 2 and v_mat_ok and v_ogv_ok and v_perf_off and v_rm_off and v_hl_off,
+		"9g.1. Pilot 1 Vista Video Banner shader hygiene, MI==2, OGV load & PERF/RM/headless fallback",
+		"sh=%s mi=%d mat=%s ogv=%s perf_off=%s rm_off=%s hl_off=%s" % [str(v_sh_ok), v_mi_cnt, str(v_mat_ok), str(v_ogv_ok), str(v_perf_off), str(v_rm_off), str(v_hl_off)]
+	)
+
+	# 9g.2. Pilot 1 Blast Furnace 6x6 BC7+mip flipbook contract & non-furnace isolation
+	var fb_png_p: String = "res://art/vfx/vfx_furnace_hearth_6x6.png"
+	var fb_imp_p: String = "res://art/vfx/vfx_furnace_hearth_6x6.png.import"
+	var fb_dim_ok: bool = false
+	var fb_imp_ok: bool = false
+	if FileAccess.file_exists(fb_png_p):
+		var fb_im := Image.load_from_file(ProjectSettings.globalize_path(fb_png_p))
+		fb_dim_ok = fb_im != null and fb_im.get_width() == 1536 and fb_im.get_height() == 1536
+	if FileAccess.file_exists(fb_imp_p):
+		var fb_it: String = FileAccess.get_file_as_string(fb_imp_p)
+		fb_imp_ok = fb_it.contains("compress/mode=2") and fb_it.contains("compress/high_quality=true") and fb_it.contains("mipmaps/generate=true") and fb_it.contains("process/fix_alpha_border=false")
+	var fb_bfs: Array = d3._level_data.get("blast_furnaces", [])
+	var fb_bound_ok: bool = false
+	if not fb_bfs.is_empty():
+		var bf0: Dictionary = fb_bfs[0] as Dictionary
+		var bf_hm: ShaderMaterial = bf0.get("hearth_mat") as ShaderMaterial
+		if bf_hm != null:
+			var fb_t: Variant = bf_hm.get_shader_parameter("furnace_flipbook_tex")
+			var fb_wv: Variant = bf_hm.get_shader_parameter("furnace_flipbook_weight")
+			var fb_w: float = float(fb_wv) if (fb_wv is float or fb_wv is int) else 0.0
+			fb_bound_ok = (fb_t is Texture2D) and fb_w > 0.5
+	var iso_ok: bool = true
+	for mk_iso in ["molten_hearth_core", "casting_bed_mat", "iron_deck_plate", "_cached_slag_channel_molten"]:
+		var m_iso: ShaderMaterial = d3._mats.get(mk_iso) as ShaderMaterial
+		if m_iso != null:
+			var w_iso_v: Variant = m_iso.get_shader_parameter("furnace_flipbook_weight")
+			if (w_iso_v is float or w_iso_v is int) and float(w_iso_v) > 0.01:
+				iso_ok = false
+	_check(
+		fb_dim_ok and fb_imp_ok and fb_bound_ok and iso_ok,
+		"9g.2. Pilot 1 Blast Furnace 6x6 BC7+mip flipbook (1536x1536), bound & non-furnace isolated",
+		"dim=%s imp=%s bound=%s iso=%s" % [str(fb_dim_ok), str(fb_imp_ok), str(fb_bound_ok), str(iso_ok)]
+	)
+
 	var elapsed_s: float = float(Time.get_ticks_usec() - _t0_usec) / 1000000.0
 	_check(elapsed_s < 60.0, "7c. Timing budget (< 60.0 s): %.3f s" % elapsed_s)
 

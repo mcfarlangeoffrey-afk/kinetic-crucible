@@ -4032,6 +4032,7 @@ static func build_dungeon(m: Node2D, root: Node3D, mats: Dictionary, build_clutt
 		"overlook_vista_root": null,
 		"chasm_omen_mat": null,
 		"abyss_vista_banner_mi": null,
+		"abyss_vista_banner_mat": null,
 		"overlook_rail_tiles": [],
 		"overlook_vista_center": Vector3.ZERO,
 		"arch_chunks_root": null,
@@ -6851,6 +6852,7 @@ static func build_dungeon(m: Node2D, root: Node3D, mats: Dictionary, build_clutt
 		result["overlook_vista_root"] = ov_data.get("overlook_vista_root")
 		result["chasm_omen_mat"] = ov_data.get("chasm_omen_mat")
 		result["abyss_vista_banner_mi"] = ov_data.get("abyss_vista_banner_mi")
+		result["abyss_vista_banner_mat"] = ov_data.get("abyss_vista_banner_mat")
 		result["overlook_rail_tiles"] = ov_data.get("overlook_rail_tiles", [])
 		result["overlook_vista_center"] = ov_data.get("overlook_vista_center", Vector3.ZERO)
 		meshes_added += int(ov_data.get("mi_count", 0))
@@ -9292,6 +9294,14 @@ static func _build_blast_furnace_3d(m: Node2D, wp: Vector2i, scale_f: float, mat
 		hearth_mat = (raw_hearth as ShaderMaterial).duplicate() as ShaderMaterial
 		hearth_mat.set_shader_parameter("bellows_pulse", 0.5)
 		hearth_mat.set_shader_parameter("coal_hearth_mode", 1.0)
+		var fb_tex: Texture2D = mats.get("_tex_furnace_hearth_6x6") as Texture2D
+		if fb_tex == null and ResourceLoader.exists("res://art/vfx/vfx_furnace_hearth_6x6.png"):
+			fb_tex = ResourceLoader.load("res://art/vfx/vfx_furnace_hearth_6x6.png") as Texture2D
+			if fb_tex != null:
+				mats["_tex_furnace_hearth_6x6"] = fb_tex
+		if fb_tex != null:
+			hearth_mat.set_shader_parameter("furnace_flipbook_tex", fb_tex)
+			hearth_mat.set_shader_parameter("furnace_flipbook_weight", 0.90)
 		hearth_override = hearth_mat
 	elif raw_hearth is Material:
 		hearth_override = raw_hearth as Material
@@ -12619,22 +12629,42 @@ static func _build_foundry_overlook_vista_3d(
 		st_arc.set_normal(n0_a); st_arc.set_uv(Vector2(u0, 0.0)); st_arc.add_vertex(Vector3(x0_a, Y_TOP, z0_a))
 		st_arc.set_normal(n0_a); st_arc.set_uv(Vector2(u0, 1.0)); st_arc.add_vertex(Vector3(x0_a, Y_BOT, z0_a))
 		st_arc.set_normal(n1_a); st_arc.set_uv(Vector2(u1, 1.0)); st_arc.add_vertex(Vector3(x1_a, Y_BOT, z1_a))
-	var vista_mat := StandardMaterial3D.new()
-	vista_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-	vista_mat.cull_mode = BaseMaterial3D.CULL_DISABLED
-	vista_mat.disable_fog = true
-	vista_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-	vista_mat.albedo_color = Color(0.88, 0.86, 0.84, 0.92)
-	vista_mat.vertex_color_use_as_albedo = false
+	var vista_sm: ShaderMaterial = null
+	var vista_mat_out: Material = null
+	var vtex_static: Texture2D = null
 	if ResourceLoader.exists("res://art/pbr3d/foundry_abyss_vista.png"):
 		var vtex_r: Resource = ResourceLoader.load("res://art/pbr3d/foundry_abyss_vista.png")
 		if vtex_r is Texture2D:
-			vista_mat.albedo_texture = vtex_r as Texture2D
+			vtex_static = vtex_r as Texture2D
+	if ResourceLoader.exists("res://shaders/diorama_3d_vista_banner.gdshader"):
+		var sh_vista := ResourceLoader.load("res://shaders/diorama_3d_vista_banner.gdshader") as Shader
+		if sh_vista != null:
+			vista_sm = ShaderMaterial.new()
+			vista_sm.shader = sh_vista
+			if vtex_static != null:
+				vista_sm.set_shader_parameter("static_vista_tex", vtex_static)
+			vista_sm.set_shader_parameter("use_video", false)
+			vista_sm.set_shader_parameter("crop_u_range", Vector2(0.1796875, 0.8203125))
+			vista_sm.set_shader_parameter("tint", Color(0.88, 0.86, 0.84, 0.92))
+			vista_sm.set_shader_parameter("siege_flash", 0.0)
+			vista_sm.set_shader_parameter("act_heat", 0.0)
+			vista_mat_out = vista_sm
+	if vista_mat_out == null:
+		var vista_mat := StandardMaterial3D.new()
+		vista_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+		vista_mat.cull_mode = BaseMaterial3D.CULL_DISABLED
+		vista_mat.disable_fog = true
+		vista_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+		vista_mat.albedo_color = Color(0.88, 0.86, 0.84, 0.92)
+		vista_mat.vertex_color_use_as_albedo = false
+		if vtex_static != null:
+			vista_mat.albedo_texture = vtex_static
+		vista_mat_out = vista_mat
 	var banner_mi := MeshInstance3D.new()
 	banner_mi.name = "FoundryAbyssVistaBannerMI"
 	banner_mi.mesh = st_arc.commit()
 	banner_mi.position = Vector3(arc_cx, 0.0, arc_cz)
-	banner_mi.material_override = vista_mat
+	banner_mi.material_override = vista_mat_out
 	banner_mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	banner_mi.layers = 2
 	banner_mi.extra_cull_margin = 8.0
@@ -12646,6 +12676,7 @@ static func _build_foundry_overlook_vista_3d(
 		"overlook_vista_root": vista_root,
 		"chasm_omen_mat": omen_mat_out,
 		"abyss_vista_banner_mi": banner_mi,
+		"abyss_vista_banner_mat": vista_sm,
 		"overlook_rail_tiles": rail_tiles,
 		"overlook_vista_center": vista_center,
 		"mi_count": mi_cnt,

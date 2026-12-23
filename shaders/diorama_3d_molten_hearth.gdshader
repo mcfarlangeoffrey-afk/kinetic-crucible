@@ -10,6 +10,8 @@ uniform int mode = 0; // 0 = FURNACE_CORE, 1 = HOT_CASTING_BED, 2 = IRON_DECK_PL
 uniform float cool_blend : hint_range(0.0, 1.0) = 0.0; // 0=molten hot, 1=quenched dark obsidian steel
 uniform float bellows_pulse : hint_range(0.0, 1.5) = 0.5; // rhythmic furnace blast flare
 uniform float coal_hearth_mode : hint_range(0.0, 1.0) = 0.0; // 1=dark soot kiln backwall + glowing heaped coal bed (pairs with live 3D furnace flames)
+uniform sampler2D furnace_flipbook_tex : source_color, filter_linear_mipmap, repeat_disable;
+uniform float furnace_flipbook_weight : hint_range(0.0, 1.0) = 0.0;
 
 // Optional world-space traveling molten slag surge wave (mode 0 only; default OFF -> zero visual change at rest!)
 uniform float slag_wave_active : hint_range(0.0, 1.0) = 0.0;
@@ -291,6 +293,26 @@ void fragment() {
 			vec3 ch_emit = mix(wall_emit, bed_emit, bed_mask);
 			float ch_rough = mix(0.93, 0.95, bed_mask);
 			float ch_ao = mix(wall_ao, bed_ao, bed_mask);
+			if (furnace_flipbook_weight > 0.01) {
+				float fb_rate = 10.0 + clamp(pulse, 0.0, 1.5) * 3.0;
+				float f_pos = mod(TIME * fb_rate + seed_off * 2.13, 36.0);
+				float f0 = floor(f_pos);
+				float f1 = mod(f0 + 1.0, 36.0);
+				float f_frac = fract(f_pos);
+				vec2 cell_uv = clamp(UV, vec2(0.015), vec2(0.985));
+				vec2 uv0 = (vec2(mod(f0, 6.0), floor(f0 / 6.0)) + cell_uv) / 6.0;
+				vec2 uv1 = (vec2(mod(f1, 6.0), floor(f1 / 6.0)) + cell_uv) / 6.0;
+				vec3 fb_col = mix(texture(furnace_flipbook_tex, uv0).rgb, texture(furnace_flipbook_tex, uv1).rgb, f_frac);
+				float fb_luma = dot(fb_col, vec3(0.2126, 0.7152, 0.0722));
+				vec3 fb_alb = fb_col * 0.22 * (1.0 - cool * 0.65);
+				vec3 fb_em_raw = fb_col * (0.85 + 0.72 * clamp(pulse, 0.0, 1.5)) * flicker * smoothstep(0.03, 0.22, fb_luma) * (1.0 - cool);
+				vec3 fb_emit = min((fb_em_raw / (vec3(1.0) + fb_em_raw * vec3(0.32, 0.42, 0.55))) * 1.48, vec3(1.36, 0.54, 0.07));
+				float fw = clamp(furnace_flipbook_weight, 0.0, 1.0);
+				ch_alb = mix(ch_alb, fb_alb, fw);
+				ch_emit = mix(ch_emit, fb_emit, fw);
+				ch_rough = mix(ch_rough, 0.92, fw);
+				ch_ao = mix(ch_ao, 0.85, fw);
+			}
 			alb = mix(alb, ch_alb, coal_hearth_mode);
 			emit = mix(emit, ch_emit, coal_hearth_mode);
 			rough = mix(rough, ch_rough, coal_hearth_mode);

@@ -67,6 +67,7 @@ var _act_stage_cur: float = 0.0
 var _act_stage_tgt: float = 0.0
 var _perf_mode: bool = false
 var _reduced_motion: bool = false
+var _vista_video_active: bool = false
 var _sim_t: float = 0.0
 var _blast_intensity: float = 0.0
 var _last_siege_flash: float = -1.0
@@ -298,6 +299,13 @@ func set_quality_flags(perf_mode: bool, reduced_motion: bool) -> void:
 	_sync_visibility()
 
 
+func set_vista_video_active(active: bool) -> void:
+	if _vista_video_active == active:
+		return
+	_vista_video_active = active
+	_sync_visibility()
+
+
 func get_debug_state() -> Dictionary:
 	return {
 		"act": _act_idx,
@@ -325,6 +333,7 @@ func get_debug_state() -> Dictionary:
 		"blade_sparks": _blade_sparks.size(),
 		"marker_count": _fx_markers.size(),
 		"bed_playing": _bed_player != null and is_instance_valid(_bed_player) and _bed_player.playing,
+		"vista_video_active": _vista_video_active,
 		"subtle_mode": true,
 	}
 
@@ -341,12 +350,16 @@ func step(dt: float, player_elev: int = 4, acoustic_zone: String = "OPEN_CALDERA
 		_blast_spark_t += dt
 
 	var show_fx: bool = (not _perf_mode) and (not _reduced_motion)
+	var show_synth_bridge: bool = show_fx and (not _vista_video_active)
 
-	# 1. Soft atmospheric bridge battle glows & Great Door furnace pulse
+	# 1. Soft atmospheric bridge battle glows & Great Door furnace pulse (suppressed while live video drives the painted bridge)
 	if _glow_mmi != null and _glow_mmi.multimesh != null:
 		_glow_mmi.visible = not _perf_mode
 		if not _perf_mode:
 			for g in _glow_nodes:
+				if _vista_video_active:
+					_hide_glow_instance(int(g["mm_idx"]))
+					continue
 				var base_i: float = float(g["base_int"])
 				var act_add: float = float(g["act_boost"]) * _act_stage_cur
 				var pulse: float = 0.84 + 0.16 * sin(_sim_t * float(g["pulse_spd"]) + float(g["phase"]))
@@ -388,15 +401,21 @@ func step(dt: float, player_elev: int = 4, acoustic_zone: String = "OPEN_CALDERA
 				var sm_f: ShaderMaterial = dm.get(mk) as ShaderMaterial
 				if sm_f != null:
 					sm_f.set_shader_parameter("siege_flash", sf_val)
-			_last_siege_flash = sf_val
+		var vbm_v: Variant = _d3.get("_abyss_vista_banner_mat")
+		if vbm_v is ShaderMaterial:
+			(vbm_v as ShaderMaterial).set_shader_parameter("siege_flash", sf_val)
+		_last_siege_flash = sf_val
+	if _d3 != null and is_instance_valid(_d3):
+		var vbm_h: Variant = _d3.get("_abyss_vista_banner_mat")
+		if vbm_h is ShaderMaterial:
+			(vbm_h as ShaderMaterial).set_shader_parameter("act_heat", _act_stage_cur)
 
 	# 3. Tight bridge-hugging fire-arrow salvos with STONE-PILLAR OCCLUSION!
-	#    Arrows vanish behind the painted stone piers (u in [0.408..0.448] & [0.622..0.658])
-	#    and emerge cleanly into the open archways right over the painted soldiers!
+	#    Hidden cleanly when live Gemini Omni video drives the bridge battle (saves draw calls!).
 	if _arrows_royal_mmi != null and _arrows_sev_mmi != null:
-		_arrows_royal_mmi.visible = show_fx
-		_arrows_sev_mmi.visible = show_fx
-		if show_fx:
+		_arrows_royal_mmi.visible = show_synth_bridge
+		_arrows_sev_mmi.visible = show_synth_bridge
+		if show_synth_bridge:
 			var mm_ar_r: MultiMesh = _arrows_royal_mmi.multimesh
 			var mm_ar_s: MultiMesh = _arrows_sev_mmi.multimesh
 			for ar in _arrows:
@@ -425,8 +444,8 @@ func step(dt: float, player_elev: int = 4, acoustic_zone: String = "OPEN_CALDERA
 
 	# 4. Catapult fireballs arcing tightly onto the painted bridge deck & Great Doors
 	if _fireballs_mmi != null and _fireballs_mmi.multimesh != null:
-		_fireballs_mmi.visible = show_fx
-		if show_fx:
+		_fireballs_mmi.visible = show_synth_bridge
+		if show_synth_bridge:
 			var mm_fb: MultiMesh = _fireballs_mmi.multimesh
 			for bd in _boulders:
 				var b_idx: int = int(bd["mm_idx"])
@@ -452,7 +471,7 @@ func step(dt: float, player_elev: int = 4, acoustic_zone: String = "OPEN_CALDERA
 
 	# 5. Rising impact spark shower directly off the painted bridge stones
 	if _impact_sparks_mmi != null and _impact_sparks_mmi.multimesh != null:
-		var sp_vis: bool = show_fx and _blast_spark_t <= 1.15
+		var sp_vis: bool = show_synth_bridge and _blast_spark_t <= 1.15
 		_impact_sparks_mmi.visible = sp_vis
 		if sp_vis:
 			var mm_isp: MultiMesh = _impact_sparks_mmi.multimesh
@@ -466,8 +485,8 @@ func step(dt: float, player_elev: int = 4, acoustic_zone: String = "OPEN_CALDERA
 
 	# 6. Pinpoint steel-on-steel clash glints twinkling right on the painted soldier ranks
 	if _glints_mmi != null and _glints_mmi.multimesh != null:
-		_glints_mmi.visible = show_fx
-		if show_fx:
+		_glints_mmi.visible = show_synth_bridge
+		if show_synth_bridge:
 			var mm_gl: MultiMesh = _glints_mmi.multimesh
 			for gl in _glints:
 				var gl_idx: int = int(gl["mm_idx"])
@@ -482,8 +501,8 @@ func step(dt: float, player_elev: int = 4, acoustic_zone: String = "OPEN_CALDERA
 
 	# 7. Glowing embers dripping directly off the painted bridge arches
 	if _embers_mmi != null and _embers_mmi.multimesh != null:
-		_embers_mmi.visible = show_fx
-		if show_fx:
+		_embers_mmi.visible = show_synth_bridge
+		if show_synth_bridge:
 			var mm_em: MultiMesh = _embers_mmi.multimesh
 			for em in _embers:
 				var t_e: float = fposmod(_sim_t * float(em["speed"]) + float(em["phase"]), 1.0)
@@ -509,19 +528,29 @@ func _sync_visibility() -> void:
 		_titan_node.visible = false
 	var show_glow: bool = not _perf_mode
 	var show_fx: bool = (not _perf_mode) and (not _reduced_motion)
+	var show_synth_bridge: bool = show_fx and (not _vista_video_active)
 	if _glow_mmi != null and is_instance_valid(_glow_mmi):
 		_glow_mmi.visible = show_glow
 		if not show_glow:
 			_hide_all_mmi_instances(_glow_mmi)
-		elif not show_fx:
-			_hide_glow_instance(_blast_mm_idx)
-			for wa in _weld_arcs:
-				_hide_glow_instance(int(wa["mm_idx"]))
+		else:
+			if _vista_video_active:
+				for g in _glow_nodes:
+					_hide_glow_instance(int(g["mm_idx"]))
+			if not show_fx:
+				_hide_glow_instance(_blast_mm_idx)
+				for wa in _weld_arcs:
+					_hide_glow_instance(int(wa["mm_idx"]))
 	if _smoke_mmi != null and is_instance_valid(_smoke_mmi):
 		_smoke_mmi.visible = show_fx
 		if not show_fx:
 			_hide_all_mmi_instances(_smoke_mmi)
-	for mmi in [_arrows_royal_mmi, _arrows_sev_mmi, _fireballs_mmi, _glints_mmi, _impact_sparks_mmi, _embers_mmi, _blade_sparks_mmi, _weld_sparks_mmi]:
+	for mmi in [_arrows_royal_mmi, _arrows_sev_mmi, _fireballs_mmi, _glints_mmi, _impact_sparks_mmi, _embers_mmi]:
+		if mmi != null and is_instance_valid(mmi):
+			mmi.visible = show_synth_bridge
+			if not show_synth_bridge:
+				_hide_all_mmi_instances(mmi)
+	for mmi in [_blade_sparks_mmi, _weld_sparks_mmi]:
 		if mmi != null and is_instance_valid(mmi):
 			mmi.visible = show_fx
 			if not show_fx:

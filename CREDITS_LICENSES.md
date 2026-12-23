@@ -222,3 +222,7 @@ All adaptive score stems (`audio/music/*.ogg`), musical stingers (`audio/stinger
 
 ## Engine & Rendering
 - **Godot Engine 4.7.2** — MIT License.
+
+## Opt-In AI Video Assets (Pilot 1 — Google `gemini-omni-1.2-flash`)
+- **`art/pbr3d/foundry_abyss_vista_loop.ogv`** (`1024×400`, `191` frames, `24 FPS`, silent `OGG/THEORA`) — Locked-camera seamless looping distant bridge siege matte derived from `art/pbr3d/foundry_abyss_vista.png` (`x ∈ [368..1680]`, letterboxed to `1280×720`, `8s` `720p` generation via Google `gemini-omni-1.2-flash` Interactions API, cropped/encoded in Blender 5.3 `Standard` sRGB). Raw MP4 (`vista_raw_t1.mp4`) and prep/QA scripts archived strictly off-repo at `scratch/pilot1_gemini_omni/`.
+- **`art/vfx/vfx_furnace_hearth_6x6.png`** (`1536×1536`, `6×6` BC7+mip GPU flipbook) — Locked-camera seamless roaring obsidian-brick blast furnace firebox loop generated from a grimdark oil-painted keyframe (Nano Banana built-in image generator, pillarboxed `720×720` in `1280×720`, `4s` `720p` generation via Google `gemini-omni-1.2-flash`, exact linear→sRGB OETF recovery & `256×256` cell packing). Raw MP4 (`furnace_raw_t1.mp4`), source keyframe, and QA sheets archived strictly off-repo at `scratch/pilot1_gemini_omni/`.
