@@ -793,6 +793,10 @@ func _exit_tree() -> void:
 	living_vfx = null
 	_reset_living_state()
 	_reset_campaign4_overlook_state()
+	for wf_k_c in ["waterfall_molten", "_fmat_abyss_molten_cascade"]:
+		var m_wf_c: Variant = _mats.get(wf_k_c)
+		if m_wf_c is ShaderMaterial:
+			(m_wf_c as ShaderMaterial).set_shader_parameter("molten_flipbook_tex", null)
 	_mats.clear()
 	_world_shader_mats.clear()
 	_cutaway_shader_mats.clear()
@@ -2000,6 +2004,7 @@ void fragment() {
 	_mats["fire_smoke"] = m_fire_smk
 
 	if sh_wf != null or sh_molten_wf != null:
+		var molten_fb_tex: Texture2D = load("res://art/vfx/vfx_molten_cascade_6x6.png") as Texture2D if ResourceLoader.exists("res://art/vfx/vfx_molten_cascade_6x6.png") else null
 		for wf_spec in [["waterfall_water", 0, 2.6], ["waterfall_oil", 1, 2.0], ["waterfall_fire_oil", 2, 2.8], ["waterfall_molten", 3, 1.65]]:
 			var wf_mode_i: int = int(wf_spec[1])
 			var chosen_wf_sh: Shader = sh_molten_wf if (wf_mode_i >= 1 and sh_molten_wf != null) else sh_wf
@@ -2012,6 +2017,9 @@ void fragment() {
 			m_wfi.set_shader_parameter("fall_speed", float(wf_spec[2]))
 			if water_ns_tex != null:
 				m_wfi.set_shader_parameter("water_ns_tex", water_ns_tex)
+			if wf_mode_i == 3 and molten_fb_tex != null:
+				m_wfi.set_shader_parameter("molten_flipbook_tex", molten_fb_tex)
+				m_wfi.set_shader_parameter("molten_flipbook_weight", 0.68)
 			_mats[str(wf_spec[0])] = m_wfi
 		if _mats.has("waterfall_molten"):
 			_mats["molten_cascade"] = _mats["waterfall_molten"]

@@ -1819,6 +1819,168 @@ func _run_suite() -> void:
 		"dim=%s imp=%s bound=%s iso=%s" % [str(fb_dim_ok), str(fb_imp_ok), str(fb_bound_ok), str(iso_ok)]
 	)
 
+	# 9h.1. Deliverable A: Living Portrait .ogv load, PERF/RM gate, _portrait_loop_mat uniform mirroring & cleanup
+	var p2_ogv_p: String = "res://art/portraits/loops/crag_forge_loop.ogv"
+	var p2_ogv_ok: bool = (FileAccess.file_exists(p2_ogv_p) or ResourceLoader.exists(p2_ogv_p)) and (ResourceLoader.load(p2_ogv_p) is VideoStream)
+	d3.set_atmosphere_preset("CINEMATIC")
+	var p2_rm_bak: bool = bool(ma.reduced_motion_enabled)
+	ma.reduced_motion_enabled = false
+	var p2_en_cin: bool = fh._should_enable_portrait_loop(true, "crag_forge", false, true)
+	d3.set_atmosphere_preset("PERFORMANCE")
+	var p2_en_perf: bool = fh._should_enable_portrait_loop(true, "crag_forge", false, true)
+	d3.set_atmosphere_preset("CINEMATIC")
+	var p2_en_rm: bool = fh._should_enable_portrait_loop(true, "crag_forge", true, true)
+	var p2_loop_mat: ShaderMaterial = fh._ensure_portrait_loop_mat()
+	var p2_mat_ok: bool = (
+		p2_loop_mat != null
+		and p2_loop_mat != ma.ui._painted_portrait_mat
+		and is_equal_approx(float(p2_loop_mat.get_shader_parameter("has_depth_mask")), 0.0)
+		and is_equal_approx(float(p2_loop_mat.get_shader_parameter("u_reduced_motion")), 1.0)
+	)
+	var p2_pp_bak: Array[float] = [
+		float(ma.ui._pp_vitality), float(ma.ui._pp_fire_glow), float(ma.ui._pp_slow_mo),
+		float(ma.ui._pp_stealth), float(ma.ui._pp_hit_flash),
+		float(ma.ui._pp_cur_vitality), float(ma.ui._pp_cur_fire_glow), float(ma.ui._pp_cur_slow_mo),
+		float(ma.ui._pp_cur_stealth),
+	]
+	ma.ui._pp_vitality = 0.42
+	ma.ui._pp_fire_glow = 0.77
+	ma.ui._pp_slow_mo = 0.65
+	ma.ui._pp_stealth = 0.35
+	ma.ui._pp_hit_flash = 0.88
+	fh.step_hud_fx(0.05)
+	var p2_mirror_ok: bool = (
+		fh._portrait_loop_mat != null
+		and absf(float(p2_loop_mat.get_shader_parameter("u_vitality")) - float(ma.ui._pp_cur_vitality)) < 0.001
+		and absf(float(p2_loop_mat.get_shader_parameter("u_fire_glow")) - float(ma.ui._pp_cur_fire_glow)) < 0.001
+		and absf(float(p2_loop_mat.get_shader_parameter("u_slow_mo")) - float(ma.ui._pp_cur_slow_mo)) < 0.001
+		and absf(float(p2_loop_mat.get_shader_parameter("u_stealth")) - float(ma.ui._pp_cur_stealth)) < 0.001
+		and absf(float(p2_loop_mat.get_shader_parameter("u_hit_flash")) - float(ma.ui._pp_hit_flash)) < 0.001
+		and is_equal_approx(float(p2_loop_mat.get_shader_parameter("has_depth_mask")), 0.0)
+		and is_equal_approx(float(p2_loop_mat.get_shader_parameter("u_reduced_motion")), 1.0)
+	)
+	ma.ui._pp_vitality = p2_pp_bak[0]
+	ma.ui._pp_fire_glow = p2_pp_bak[1]
+	ma.ui._pp_slow_mo = p2_pp_bak[2]
+	ma.ui._pp_stealth = p2_pp_bak[3]
+	ma.ui._pp_hit_flash = p2_pp_bak[4]
+	ma.ui._pp_cur_vitality = p2_pp_bak[5]
+	ma.ui._pp_cur_fire_glow = p2_pp_bak[6]
+	ma.ui._pp_cur_slow_mo = p2_pp_bak[7]
+	ma.ui._pp_cur_stealth = p2_pp_bak[8]
+	ma.reduced_motion_enabled = p2_rm_bak
+	fh._cleanup_portrait_loop_video()
+	var p2_clean_ok: bool = (fh._portrait_loop_mat == null and fh._portrait_loop_player == null and _count_live_video_players(ma) == 0)
+	_check(
+		p2_ogv_ok and p2_en_cin and (not p2_en_perf) and (not p2_en_rm) and p2_mat_ok and p2_mirror_ok and p2_clean_ok,
+		"9h.1. Deliverable A portrait .ogv load, PERF/RM gate, _portrait_loop_mat mirror & cleanup",
+		"ogv=%s cin=%s perf=%s rm=%s mat=%s mir=%s cln=%s" % [str(p2_ogv_ok), str(p2_en_cin), str(p2_en_perf), str(p2_en_rm), str(p2_mat_ok), str(p2_mirror_ok), str(p2_clean_ok)]
+	)
+
+	# 9h.2. Deliverable B: Cavern Arch 6x6 BC7+mip flipbook, shader hygiene & arch-only binding
+	var ca_png_p: String = "res://art/vfx/vfx_cavern_arch_6x6.png"
+	var ca_imp_p: String = ca_png_p + ".import"
+	var ca_sh_p: String = "res://shaders/diorama_3d_abyss_cavern.gdshader"
+	var ca_dim_ok: bool = false
+	if FileAccess.file_exists(ca_png_p):
+		var ca_im := Image.load_from_file(ProjectSettings.globalize_path(ca_png_p))
+		ca_dim_ok = ca_im != null and ca_im.get_width() == 1536 and ca_im.get_height() == 1536
+	var ca_imp_ok: bool = false
+	var ca_bptc_ok: bool = false
+	if FileAccess.file_exists(ca_imp_p):
+		var ca_it: String = FileAccess.get_file_as_string(ca_imp_p)
+		ca_imp_ok = (
+			ca_it.contains("compress/mode=2")
+			and ca_it.contains("compress/high_quality=true")
+			and ca_it.contains("mipmaps/generate=true")
+			and ca_it.contains("process/fix_alpha_border=false")
+			and ca_it.contains("\"vram_texture\": true")
+			and ca_it.contains("s3tc_bptc")
+		)
+		var re_ca_bptc := RegEx.new()
+		re_ca_bptc.compile("path\\.bptc=\"([^\"]+\\.bptc\\.ctex)\"")
+		var m_ca_bptc: RegExMatch = re_ca_bptc.search(ca_it)
+		ca_bptc_ok = m_ca_bptc != null and FileAccess.file_exists(m_ca_bptc.get_string(1))
+	var ca_sh_ok: bool = FileAccess.file_exists(ca_sh_p)
+	if ca_sh_ok:
+		var ca_src: String = FileAccess.get_file_as_string(ca_sh_p)
+		if ca_src.contains("discard") or ca_src.contains("pow(") or ca_src.contains("exp("):
+			ca_sh_ok = false
+	var ca_mat_arch: ShaderMaterial = d3._mats.get("_fmat_abyss_cavern_arch") as ShaderMaterial
+	var ca_arch_bound: bool = false
+	if ca_mat_arch != null:
+		var ca_wv: Variant = ca_mat_arch.get_shader_parameter("arch_flipbook_weight")
+		ca_arch_bound = (ca_mat_arch.get_shader_parameter("arch_flipbook_tex") is Texture2D) and (ca_wv is float or ca_wv is int) and float(ca_wv) > 0.5
+	var ca_mat_basalt: ShaderMaterial = d3._mats.get("_fmat_abyss_cavern_basalt") as ShaderMaterial
+	var ca_basalt_w: Variant = ca_mat_basalt.get_shader_parameter("arch_flipbook_weight") if ca_mat_basalt != null else null
+	var ca_basalt_unbound: bool = ca_mat_basalt != null and (not (ca_basalt_w is float or ca_basalt_w is int) or float(ca_basalt_w) <= 0.01)
+	var ca_mat_dome: ShaderMaterial = d3._mats.get("_fmat_fp_caldera_dome") as ShaderMaterial
+	var ca_dome_unbound: bool = true
+	if ca_mat_dome != null:
+		var ca_dome_w: Variant = ca_mat_dome.get_shader_parameter("arch_flipbook_weight")
+		if (ca_dome_w is float or ca_dome_w is int) and float(ca_dome_w) > 0.01:
+			ca_dome_unbound = false
+	_check(
+		ca_dim_ok and ca_imp_ok and ca_bptc_ok and ca_sh_ok and ca_arch_bound and ca_basalt_unbound and ca_dome_unbound,
+		"9h.2. Deliverable B Cavern Arch 6x6 BC7+mip flipbook (1536x1536), shader hygiene & arch-only binding",
+		"dim=%s imp=%s bptc=%s sh=%s arch=%s bas=%s dome=%s" % [str(ca_dim_ok), str(ca_imp_ok), str(ca_bptc_ok), str(ca_sh_ok), str(ca_arch_bound), str(ca_basalt_unbound), str(ca_dome_unbound)]
+	)
+
+	# 9h.3. Deliverable C: Molten Cascade 6x6 BC7+mip flipbook, token hygiene & molten-only binding
+	var mc_png_p: String = "res://art/vfx/vfx_molten_cascade_6x6.png"
+	var mc_imp_p: String = mc_png_p + ".import"
+	var mc_sh_p: String = "res://shaders/diorama_3d_molten_cascade.gdshader"
+	var mc_dim_ok: bool = false
+	if FileAccess.file_exists(mc_png_p):
+		var mc_im := Image.load_from_file(ProjectSettings.globalize_path(mc_png_p))
+		mc_dim_ok = mc_im != null and mc_im.get_width() == 1536 and mc_im.get_height() == 1536
+	var mc_imp_ok: bool = false
+	var mc_bptc_ok: bool = false
+	if FileAccess.file_exists(mc_imp_p):
+		var mc_it: String = FileAccess.get_file_as_string(mc_imp_p)
+		mc_imp_ok = (
+			mc_it.contains("compress/mode=2")
+			and mc_it.contains("compress/high_quality=true")
+			and mc_it.contains("mipmaps/generate=true")
+			and mc_it.contains("process/fix_alpha_border=false")
+			and mc_it.contains("\"vram_texture\": true")
+			and mc_it.contains("s3tc_bptc")
+		)
+		var re_mc_bptc := RegEx.new()
+		re_mc_bptc.compile("path\\.bptc=\"([^\"]+\\.bptc\\.ctex)\"")
+		var m_mc_bptc: RegExMatch = re_mc_bptc.search(mc_it)
+		mc_bptc_ok = m_mc_bptc != null and FileAccess.file_exists(m_mc_bptc.get_string(1))
+	var mc_sh_ok: bool = FileAccess.file_exists(mc_sh_p)
+	if mc_sh_ok:
+		var mc_src: String = FileAccess.get_file_as_string(mc_sh_p)
+		var re_mc_unsh := RegEx.new()
+		re_mc_unsh.compile("\\bunshaded\\b")
+		if mc_src.count("render_mode blend_mix,") != 1 or mc_src.count("blend_mix") != 1 or mc_src.contains("fog_disabled") or re_mc_unsh.search(mc_src) != null:
+			mc_sh_ok = false
+	var mc_bound_ok: bool = true
+	for mc_k in ["waterfall_molten", "_fmat_abyss_molten_cascade"]:
+		var mc_m: ShaderMaterial = d3._mats.get(mc_k) as ShaderMaterial
+		if mc_m == null:
+			mc_bound_ok = false
+		else:
+			var mc_wv: Variant = mc_m.get_shader_parameter("molten_flipbook_weight")
+			if not (mc_m.get_shader_parameter("molten_flipbook_tex") is Texture2D) or not ((mc_wv is float or mc_wv is int) and float(mc_wv) > 0.5):
+				mc_bound_ok = false
+	var mc_iso_ok: bool = true
+	for wf_iso_k in ["waterfall_water", "waterfall_oil", "waterfall_fire_oil"]:
+		var wf_m: ShaderMaterial = d3._mats.get(wf_iso_k) as ShaderMaterial
+		if wf_m == null:
+			mc_iso_ok = false
+		else:
+			var w_v: Variant = wf_m.get_shader_parameter("molten_flipbook_weight")
+			if (w_v is float or w_v is int) and float(w_v) > 0.01:
+				mc_iso_ok = false
+	_check(
+		mc_dim_ok and mc_imp_ok and mc_bptc_ok and mc_sh_ok and mc_bound_ok and mc_iso_ok,
+		"9h.3. Deliverable C Molten Cascade 6x6 BC7+mip flipbook (1536x1536), token hygiene & molten-only binding",
+		"dim=%s imp=%s bptc=%s sh=%s bound=%s iso=%s" % [str(mc_dim_ok), str(mc_imp_ok), str(mc_bptc_ok), str(mc_sh_ok), str(mc_bound_ok), str(mc_iso_ok)]
+	)
+
 	var elapsed_s: float = float(Time.get_ticks_usec() - _t0_usec) / 1000000.0
 	_check(elapsed_s < 60.0, "7c. Timing budget (< 60.0 s): %.3f s" % elapsed_s)
 

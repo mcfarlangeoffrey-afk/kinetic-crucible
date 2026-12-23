@@ -48,6 +48,7 @@ var _env_strength_cur: float = 0.32
 var _env_world_lit_active: bool = false
 var _parallax_cur: Vector2 = Vector2.ZERO
 var _portrait_loop_player: VideoStreamPlayer = null
+var _portrait_loop_mat: ShaderMaterial = null
 var _portrait_loop_checked_hid: String = ""
 var _portrait_loop_exists_cache: bool = false
 var _phase4_chain_panel: Label = null
@@ -131,29 +132,53 @@ func _cleanup_portrait_loop_video() -> void:
 		if is_instance_valid(_portrait_loop_player):
 			_portrait_loop_player.stop()
 			_portrait_loop_player.stream = null
+			_portrait_loop_player.material = null
 			var par: Node = _portrait_loop_player.get_parent()
 			if par != null:
 				par.remove_child(_portrait_loop_player)
 			_portrait_loop_player.queue_free()
 		_portrait_loop_player = null
+	_portrait_loop_mat = null
+
+
+func _is_perf_atmosphere() -> bool:
+	if m == null:
+		return false
+	var d3: Node3D = m.get("diorama_3d") as Node3D
+	return d3 != null and is_instance_valid(d3) and str(d3.get("atmosphere_preset")) == "PERFORMANCE"
+
+
+func _should_enable_portrait_loop(use_painted: bool, hid: String, rm_on: bool, ignore_headless: bool = false) -> bool:
+	return use_painted and hid == "crag_forge" and (not rm_on) and (ignore_headless or DisplayServer.get_name() != "headless") and (not _is_perf_atmosphere())
+
+
+func _ensure_portrait_loop_mat() -> ShaderMaterial:
+	if _portrait_loop_mat == null and ui != null and ui._painted_portrait_mat is ShaderMaterial:
+		_portrait_loop_mat = (ui._painted_portrait_mat as ShaderMaterial).duplicate() as ShaderMaterial
+	if _portrait_loop_mat != null:
+		_portrait_loop_mat.set_shader_parameter("has_depth_mask", 0.0)
+		_portrait_loop_mat.set_shader_parameter("u_reduced_motion", 1.0)
+	return _portrait_loop_mat
 
 
 func _sync_portrait_loop_video(use_painted: bool, hid: String, rm_on: bool) -> void:
-	var can_headless_skip: bool = (DisplayServer.get_name() == "headless")
-	var want_loop: bool = use_painted and hid == "crag_forge" and (not rm_on) and (not can_headless_skip)
+	var want_loop: bool = _should_enable_portrait_loop(use_painted, hid, rm_on)
 	if not want_loop:
-		_cleanup_portrait_loop_video()
+		if _portrait_loop_player != null:
+			_cleanup_portrait_loop_video()
 		return
 	if _portrait_loop_checked_hid != hid:
 		_portrait_loop_checked_hid = hid
 		_portrait_loop_exists_cache = ResourceLoader.exists(CRAG_LOOP_PATH) or FileAccess.file_exists(CRAG_LOOP_PATH)
 	if not _portrait_loop_exists_cache:
-		_cleanup_portrait_loop_video()
+		if _portrait_loop_player != null:
+			_cleanup_portrait_loop_video()
 		return
 	var want_loop_visible: bool = (_portrait_active_variant == "base")
 	if _portrait_loop_player != null and is_instance_valid(_portrait_loop_player):
 		_portrait_loop_player.visible = want_loop_visible
-		if not _portrait_loop_player.is_playing():
+		_portrait_loop_player.paused = not want_loop_visible
+		if want_loop_visible and not _portrait_loop_player.is_playing() and _portrait_loop_player.is_inside_tree():
 			_portrait_loop_player.play()
 		return
 	if ui == null:
@@ -174,13 +199,18 @@ func _sync_portrait_loop_video(use_painted: bool, hid: String, rm_on: bool) -> v
 	vsp.expand = true
 	vsp.loop = true
 	vsp.volume_db = -80.0
-	vsp.autoplay = true
+	vsp.autoplay = want_loop_visible
 	vsp.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	vsp.stream = stream
+	var loop_mat: ShaderMaterial = _ensure_portrait_loop_mat()
+	if loop_mat != null:
+		vsp.material = loop_mat
 	vsp.visible = want_loop_visible
+	vsp.paused = not want_loop_visible
 	port_stack.add_child(vsp)
 	port_stack.move_child(vsp, mini(hero_rect.get_index() + 1, port_stack.get_child_count() - 1))
-	vsp.play()
+	if want_loop_visible and vsp.is_inside_tree():
+		vsp.play()
 	_portrait_loop_player = vsp
 
 
@@ -240,12 +270,15 @@ func _update_portrait_variant(hid: String) -> void:
 	var hero_rect: TextureRect = ui._hero_portrait_rect as TextureRect
 	if hero_rect == null or not is_instance_valid(hero_rect):
 		if _portrait_loop_player != null and is_instance_valid(_portrait_loop_player):
-			_portrait_loop_player.visible = (_portrait_active_variant == "base")
+			var want_vis_0: bool = (_portrait_active_variant == "base")
+			_portrait_loop_player.visible = want_vis_0
+			_portrait_loop_player.paused = not want_vis_0
 		return
 	if hid != "crag_forge":
 		_portrait_active_variant = "base"
 		if _portrait_loop_player != null and is_instance_valid(_portrait_loop_player):
 			_portrait_loop_player.visible = true
+			_portrait_loop_player.paused = false
 		return
 	var hp_ratio: float = clampf(float(ui._pp_vitality), 0.0, 1.0)
 	if m != null and m.get("player_ent") is Dictionary and not (m.player_ent as Dictionary).is_empty():
@@ -268,7 +301,9 @@ func _update_portrait_variant(hid: String) -> void:
 			want_var = "wounded"
 	if want_var == _portrait_active_variant:
 		if _portrait_loop_player != null and is_instance_valid(_portrait_loop_player):
-			_portrait_loop_player.visible = (_portrait_active_variant == "base")
+			var want_vis_1: bool = (_portrait_active_variant == "base")
+			_portrait_loop_player.visible = want_vis_1
+			_portrait_loop_player.paused = not want_vis_1
 		return
 	if want_var == "base":
 		chosen_tex = IconBank.get_hero_portrait("crag_forge")
@@ -276,7 +311,11 @@ func _update_portrait_variant(hid: String) -> void:
 		hero_rect.texture = chosen_tex
 		_portrait_active_variant = want_var
 	if _portrait_loop_player != null and is_instance_valid(_portrait_loop_player):
-		_portrait_loop_player.visible = (_portrait_active_variant == "base")
+		var want_vis_2: bool = (_portrait_active_variant == "base")
+		_portrait_loop_player.visible = want_vis_2
+		_portrait_loop_player.paused = not want_vis_2
+		if want_vis_2 and not _portrait_loop_player.is_playing() and _portrait_loop_player.is_inside_tree():
+			_portrait_loop_player.play()
 
 
 func _compute_parallax_target(rm_on: bool) -> Vector2:
@@ -433,6 +472,15 @@ func step_hud_fx(delta: float) -> void:
 		mat.set_shader_parameter("u_env_tint", _env_tint_cur)
 		mat.set_shader_parameter("u_env_strength", _env_strength_cur)
 		mat.set_shader_parameter("u_parallax_offset", _parallax_cur)
+	if _portrait_loop_mat != null:
+		_portrait_loop_mat.set_shader_parameter("u_time", float(ui._pp_time))
+		_portrait_loop_mat.set_shader_parameter("u_vitality", float(ui._pp_cur_vitality))
+		_portrait_loop_mat.set_shader_parameter("u_fire_glow", float(ui._pp_cur_fire_glow))
+		_portrait_loop_mat.set_shader_parameter("u_slow_mo", float(ui._pp_cur_slow_mo))
+		_portrait_loop_mat.set_shader_parameter("u_stealth", float(ui._pp_cur_stealth))
+		_portrait_loop_mat.set_shader_parameter("u_hit_flash", float(ui._pp_hit_flash))
+		_portrait_loop_mat.set_shader_parameter("has_depth_mask", 0.0)
+		_portrait_loop_mat.set_shader_parameter("u_reduced_motion", 1.0)
 
 	# Keep LivePortrait3D & PortraitBackdropWorldVP asleep if painted portraits are enabled
 	if m != null and bool(m.get("painted_portraits_enabled")):

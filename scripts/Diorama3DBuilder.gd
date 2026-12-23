@@ -11712,6 +11712,12 @@ static func _get_abyss_molten_cascade_mat(mats: Dictionary) -> Material:
 		var src_wt: Variant = src_sm.get_shader_parameter("water_ns_tex")
 		if src_wt is Texture2D:
 			dst_sm.set_shader_parameter("water_ns_tex", src_wt)
+		var src_fb_t: Variant = src_sm.get_shader_parameter("molten_flipbook_tex")
+		if src_fb_t is Texture2D:
+			dst_sm.set_shader_parameter("molten_flipbook_tex", src_fb_t)
+		var src_fb_w: Variant = src_sm.get_shader_parameter("molten_flipbook_weight")
+		if src_fb_w is float or src_fb_w is int:
+			dst_sm.set_shader_parameter("molten_flipbook_weight", float(src_fb_w))
 		dst_sm.render_priority = 4
 		dst_sm.set_shader_parameter("fluid_mode", 3)
 		dst_sm.set_shader_parameter("abyss_unshaded", true)
@@ -12040,6 +12046,14 @@ static func build_abyss_backdrop_3d(m: Node2D, root: Node3D, mats: Dictionary, a
 					ca_sm.set_shader_parameter("has_emission_tex", true)
 				ca_sm.set_shader_parameter("arch_glow_color", Color(1.0, 0.28, 0.03))
 				ca_sm.set_shader_parameter("arch_glow_energy", 1.25)
+				var arch_fb_tex: Texture2D = mats.get("_tex_cavern_arch_6x6") as Texture2D
+				if arch_fb_tex == null and ResourceLoader.exists("res://art/vfx/vfx_cavern_arch_6x6.png"):
+					arch_fb_tex = ResourceLoader.load("res://art/vfx/vfx_cavern_arch_6x6.png") as Texture2D
+					if arch_fb_tex != null:
+						mats["_tex_cavern_arch_6x6"] = arch_fb_tex
+				if arch_fb_tex != null:
+					ca_sm.set_shader_parameter("arch_flipbook_tex", arch_fb_tex)
+					ca_sm.set_shader_parameter("arch_flipbook_weight", 0.85)
 				mats["_fmat_abyss_cavern_arch"] = ca_sm
 				cav_arch_mat = ca_sm
 			if cav_basalt_mat is ShaderMaterial:

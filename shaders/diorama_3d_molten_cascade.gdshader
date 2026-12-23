@@ -4,10 +4,12 @@ render_mode blend_mix, depth_draw_never, cull_disabled, diffuse_burley, specular
 // Kinetic Crucible v2.3 — Zero-Screen-Blit Turbulent Molten-Iron, Fire-Oil & Crude-Oil Cascade Shader
 // Dedicated non-refractive cascade shader (zero screen-copy blit, zero cutout, SFU-light).
 // Exact drop-in uniform contract matching diorama_3d_waterfall.gdshader (fluid_mode 1=OIL, 2=FIRE_OIL, 3=MOLTEN_SLAG).
-// IMPORTANT: keep the blend_mix render_mode token ONLY on line 2 and NEVER write fog/shading mode keywords in comments
+// IMPORTANT: keep the render_mode line ONLY on line 2 and NEVER write fog/shading mode keywords in comments
 // because Diorama3DBuilder._get_abyss_molten_cascade_mat() inspects raw shader source via .contains()/.replace()!
 
 uniform sampler2D water_ns_tex : filter_linear_mipmap_anisotropic, repeat_enable;
+uniform sampler2D molten_flipbook_tex : source_color, hint_default_black, filter_linear_mipmap, repeat_disable;
+uniform float molten_flipbook_weight : hint_range(0.0, 1.0) = 0.0;
 
 uniform int fluid_mode = 3; // 1 = OIL, 2 = FIRE_OIL, 3 = MOLTEN_SLAG
 uniform float fall_speed : hint_range(0.5, 6.0) = 1.65;
@@ -141,6 +143,60 @@ void fragment() {
 		vec3 crust_bleed = (abyss_unshaded ? vec3(0.072, 0.009, 0.002) : vec3(0.11, 0.014, 0.003)) * (1.0 - edge_cool * 0.35);
 		float breathe = 1.02 + 0.10 * sin(TIME * 3.4 + flow_y * 2.2);
 		emit = mix(crust_bleed, col, emit_mask) * (breathe + spout_crest * 0.12 + impact_flare * 0.32);
+
+		// Uniform-control-flow unwrapped derivatives BEFORE branching on molten_flipbook_weight
+		float u_c = clamp(UV.x, 0.02, 0.98);
+		float v_tile = y * 2.6;
+		vec2 fb_duv_dx = dFdx(vec2(u_c, abyss_unshaded ? v_tile : clamp(y, 0.02, 0.98))) / 6.0;
+		vec2 fb_duv_dy = dFdy(vec2(u_c, abyss_unshaded ? v_tile : clamp(y, 0.02, 0.98))) / 6.0;
+		float magma_eff = magma;
+
+		if (molten_flipbook_weight > 0.01) {
+			float fb_fpos = mod(TIME * 9.0 + v_inst_seed * 36.0, 36.0);
+			float f0 = floor(fb_fpos);
+			float f1 = mod(f0 + 1.0, 36.0);
+			float f_frac = fract(fb_fpos);
+			vec2 cell0 = vec2(mod(f0, 6.0), floor(f0 / 6.0));
+			vec2 cell1 = vec2(mod(f1, 6.0), floor(f1 / 6.0));
+
+			vec3 fb_col;
+			if (abyss_unshaded) {
+				// 2-phase soft-feathered vertical tiling eliminates mip seam bands on tall 18m abyss waterfalls
+				float va = mix(0.03, 0.97, fract(v_tile));
+				float vb = mix(0.03, 0.97, fract(v_tile + 0.5));
+				float w_ab = smoothstep(0.20, 0.80, abs(fract(v_tile) - 0.5) * 2.0);
+				vec2 uva = vec2(u_c, va);
+				vec2 uvb = vec2(u_c, vb);
+				vec3 fba = mix(
+					textureGrad(molten_flipbook_tex, (cell0 + uva) / 6.0, fb_duv_dx, fb_duv_dy).rgb,
+					textureGrad(molten_flipbook_tex, (cell1 + uva) / 6.0, fb_duv_dx, fb_duv_dy).rgb,
+					f_frac
+				);
+				vec3 fbb = mix(
+					textureGrad(molten_flipbook_tex, (cell0 + uvb) / 6.0, fb_duv_dx, fb_duv_dy).rgb,
+					textureGrad(molten_flipbook_tex, (cell1 + uvb) / 6.0, fb_duv_dx, fb_duv_dy).rgb,
+					f_frac
+				);
+				fb_col = mix(fba, fbb, w_ab);
+			} else {
+				vec2 c_uv = vec2(u_c, clamp(y, 0.02, 0.98));
+				vec3 fb0 = textureGrad(molten_flipbook_tex, (cell0 + c_uv) / 6.0, fb_duv_dx, fb_duv_dy).rgb;
+				vec3 fb1 = textureGrad(molten_flipbook_tex, (cell1 + c_uv) / 6.0, fb_duv_dx, fb_duv_dy).rgb;
+				fb_col = mix(fb0, fb1, f_frac);
+			}
+
+			// Linear-space luma calibration (: source_color decoded to linear ~0.01 slag vs ~0.20+ molten core)
+			float fb_luma = dot(fb_col, vec3(0.2126, 0.7152, 0.0722));
+			float fb_heat = smoothstep(0.015, 0.18, fb_luma);
+			float fw = clamp(molten_flipbook_weight, 0.0, 1.0);
+			vec3 fb_core = fb_col * mix(0.80, abyss_unshaded ? 2.25 : 2.60, fb_heat) * (1.0 - edge_cool * 0.32) + c_orange * (spout_hot * 0.35);
+			vec3 fb_base = mix(c_obsidian, fb_core, smoothstep(0.008, 0.045, fb_luma) * 0.85 + 0.15);
+			col = mix(col, fb_base, fw);
+			vec3 fb_emit = mix(crust_bleed, fb_core, fb_heat) * (breathe + spout_crest * 0.12 + impact_flare * 0.32);
+			emit = mix(emit, fb_emit, fw);
+			magma_eff = mix(magma, fb_heat, fw * 0.75);
+		}
+
 		// Luminous glowing churning impact splash mist blending smoothly into the -18.5 m lava sea (alpha -> 0 at y = 1.0)
 		float bot_dissolve = 1.0 - smoothstep(0.82 + churn * 0.10, 0.995, y);
 		vec3 splash_col = abyss_unshaded ? vec3(1.24, 0.27, 0.018) : vec3(1.55, 0.38, 0.028);
@@ -148,7 +204,7 @@ void fragment() {
 		// Strictly clamp peak HDR output -> bw <= 0.05% under AgX (zero pale butter-cream!)
 		emit = min(emit, abyss_unshaded ? vec3(1.58, 0.46, 0.036) : vec3(2.05, 0.72, 0.080));
 
-		rough = mix(0.86, 0.18, smoothstep(0.22, 0.80, magma));
+		rough = mix(0.86, 0.18, smoothstep(0.22, 0.80, magma_eff));
 		float mist_skirt = impact_t * (0.34 + 0.66 * churn) * (1.0 - smoothstep(0.46, 1.0, x)) * 0.72;
 		alpha = clamp(max(molten_side * (0.90 + magma * 0.10), mist_skirt) * molten_top * bot_dissolve, 0.0, 0.98);
 	}

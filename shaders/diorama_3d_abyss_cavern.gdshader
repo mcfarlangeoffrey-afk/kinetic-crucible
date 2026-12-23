@@ -26,6 +26,8 @@ uniform sampler2D emission_tex : source_color, hint_default_black, filter_linear
 uniform bool has_emission_tex = false;
 uniform vec3 arch_glow_color : source_color = vec3(1.0, 0.28, 0.03);
 uniform float arch_glow_energy : hint_range(0.0, 6.0) = 1.25;
+uniform sampler2D arch_flipbook_tex : source_color, hint_default_black, filter_linear_mipmap, repeat_disable;
+uniform float arch_flipbook_weight : hint_range(0.0, 1.0) = 0.0;
 
 // Distance, lava-line & upper caldera volcanic-smoke haze (matches diorama_3d_abyss.gdshader)
 uniform vec2 cavern_center_xz = vec2(50.0, 32.0);
@@ -189,12 +191,45 @@ void fragment() {
 	vec3 rim_cool = base_alb * vec3(0.65, 0.78, 1.05) * g3 * (0.14 + 0.28 * h_norm) * ao;
 
 	vec3 col = cool_amb + under_lit + rim_warm + rim_cool;
+	vec3 arch_emit_keep = vec3(0.0);
 
 	// Distant recessed subterranean furnace-arch glow: modulated unevenly per-bay (some nearly sealed dark,
 	// some dim smoldering cherry, some pulsing hotter ember — never identical uniform bright windows!)
 	if (is_furnace_arch || has_emission_tex) {
+		vec2 n_xz = normalize(n_base.xz + vec2(1e-5, 0.0));
+		float bay_w = 17.2;
+		float bay_h = 13.3;
+		float bay_y_mid = -9.35;
+		float bay_phase = 0.85;
+		if (dot(n_xz, vec2(-0.777, 0.629)) > 0.90) {
+			bay_w = 24.0; bay_h = 7.9; bay_y_mid = -11.55; bay_phase = 0.00;
+		} else if (dot(n_xz, vec2(-0.156, 0.988)) > 0.90) {
+			bay_w = 5.0; bay_h = 29.4; bay_y_mid = 1.20; bay_phase = 0.17;
+		} else if (dot(n_xz, vec2(0.500, 0.866)) > 0.90) {
+			bay_w = 13.6; bay_h = 15.9; bay_y_mid = -3.55; bay_phase = 0.34;
+		} else if (dot(n_xz, vec2(0.966, 0.259)) > 0.90) {
+			bay_w = 18.4; bay_h = 6.9; bay_y_mid = 6.45; bay_phase = 0.51;
+		} else if (dot(n_xz, vec2(0.242, -0.970)) > 0.90) {
+			bay_w = 5.6; bay_h = 23.8; bay_y_mid = -4.10; bay_phase = 0.68;
+		}
+		vec2 rel_b = v_world_pos.xz - cavern_center_xz;
+		vec2 tang = vec2(-n_xz.y, n_xz.x);
+		float tang_m = dot(rel_b, tang);
+		float bay_u = clamp(0.5 + tang_m / bay_w, 0.0, 1.0);
+		float bay_v = clamp(0.5 + (bay_y_mid - v_world_pos.y) / bay_h, 0.0, 1.0);
+		float bay_span = max(bay_w, bay_h);
+		float arch_u = clamp(0.5 + tang_m / bay_span, 0.015, 0.985);
+		float arch_v = clamp(0.5 + (bay_y_mid - v_world_pos.y) / bay_span, 0.015, 0.985);
+		vec2 arch_duv_dx = dFdx(vec2(arch_u, arch_v)) / 6.0;
+		vec2 arch_duv_dy = dFdy(vec2(arch_u, arch_v)) / 6.0;
+
 		float arch_mask = 0.0;
-		if (has_emission_tex) {
+		if (is_furnace_arch && arch_flipbook_weight > 0.01) {
+			vec2 ap_b = vec2(bay_u, bay_v) * 2.0 - 1.0;
+			float edge_b = (1.0 - smoothstep(0.68, 0.98, abs(ap_b.x))) * (1.0 - smoothstep(0.74, 0.99, abs(ap_b.y)));
+			float heat_b = 0.62 + 0.38 * smoothstep(-0.70, 0.75, ap_b.y);
+			arch_mask = clamp(edge_b * heat_b, 0.0, 1.0);
+		} else if (has_emission_tex) {
 			float raw_e = clamp(texture(emission_tex, UV).r, 0.0, 1.0);
 			arch_mask = sqrt(raw_e);
 		} else {
@@ -218,7 +253,31 @@ void fragment() {
 			float a_flick = 0.84 + 0.16 * sin(TIME * (1.2 + bay_n1 * 1.6) + bay_n1 * 12.5 + v_world_pos.y * 0.08);
 			vec3 c_deep = vec3(0.42, 0.032, 0.006);
 			vec3 a_col = mix(c_deep, arch_glow_color, smoothstep(0.18, 0.88, arch_mask * (0.55 + 0.45 * bay_heat)));
-			col += a_col * smoothstep(0.015, 0.18, arch_mask) * bay_heat * arch_smoke * arch_h_fade * arch_glow_energy * a_flick;
+			float bay_h_fb = bay_heat;
+			float arch_hf_fb = arch_h_fade;
+			if (is_furnace_arch && arch_flipbook_weight > 0.01) {
+				float f_pos = mod(TIME * 8.0 + bay_phase * 36.0, 36.0);
+				float f0 = floor(f_pos);
+				float f1 = mod(f0 + 1.0, 36.0);
+				float f_frac = fract(f_pos);
+				vec2 cell_uv = clamp(vec2(arch_u, arch_v), vec2(0.015), vec2(0.985));
+				vec2 uv0 = (vec2(mod(f0, 6.0), floor(f0 / 6.0)) + cell_uv) / 6.0;
+				vec2 uv1 = (vec2(mod(f1, 6.0), floor(f1 / 6.0)) + cell_uv) / 6.0;
+				vec3 fb_col = mix(
+					textureGrad(arch_flipbook_tex, uv0, arch_duv_dx, arch_duv_dy).rgb,
+					textureGrad(arch_flipbook_tex, uv1, arch_duv_dx, arch_duv_dy).rgb,
+					f_frac
+				);
+				vec3 fb_lifted = min(fb_col * 4.8, vec3(1.12, 0.44, 0.10));
+				a_col = mix(a_col, fb_lifted, clamp(arch_flipbook_weight, 0.0, 1.0));
+				bay_h_fb = max(bay_heat, 0.68);
+				arch_hf_fb = max(arch_h_fade, 0.62);
+			}
+			vec3 arch_add = a_col * smoothstep(0.015, 0.18, arch_mask) * bay_h_fb * arch_smoke * arch_hf_fb * arch_glow_energy * a_flick;
+			if (is_furnace_arch && arch_flipbook_weight > 0.01) {
+				arch_emit_keep = arch_add;
+			}
+			col += arch_add;
 		}
 	}
 
@@ -279,6 +338,9 @@ void fragment() {
 	float base_seam = 1.0 - smoothstep(-1.5, 12.5, (v_world_pos.y - lava_y) + (macro_n - 0.5) * 3.8);
 	float seam_mix = clamp(max(dist_haze, base_seam * 0.86), 0.0, 0.94);
 	col = mix(col, cavern_haze_color, seam_mix);
+	if (is_furnace_arch && arch_flipbook_weight > 0.01) {
+		col += arch_emit_keep * (1.0 - seam_mix * 0.45);
+	}
 
 	// Open northern caldera sky-breach (Depth 1 outer kilns only; sky_oculus_strength = 0.0 on sealed depths)
 	float sky_mask_out = 0.0;
