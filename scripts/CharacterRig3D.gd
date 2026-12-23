@@ -614,6 +614,12 @@ func setup(arch: String, px_size: int = 192, model_override: String = "", p_hero
 					_rest_toes_l_y = glb_skeleton.get_bone_global_rest(glb_toes_l_bone).origin.y
 				if glb_toes_r_bone >= 0:
 					_rest_toes_r_y = glb_skeleton.get_bone_global_rest(glb_toes_r_bone).origin.y
+				if arch in ["GOBLIN", "POWDER_BEARER", "MARKSMAN"] or model_key == "goblin":
+					# Empirical skinned-sole calibration for goblin.glb (compensates GROUND_SEAT_BIAS_M + crouched/sneak ankle pitch)
+					_rest_foot_l_y += 0.017
+					_rest_foot_r_y += 0.017
+					_rest_toes_l_y += 0.017
+					_rest_toes_r_y += 0.017
 			_sanitize_glb_attachments(inst, arch, active_profile)
 			_apply_grimdark_materials(inst, arch, active_profile)
 			# Artist-sculpted CC0 characters already carry natural heroic human proportions (no chibi KayKit vertical stretching!)
@@ -648,6 +654,11 @@ func setup(arch: String, px_size: int = 192, model_override: String = "", p_hero
 			_model_cache_key = model_key
 			_mount_aaa_animation_library(model_key)
 			_configure_glb_loops()
+			if arch in ["GOBLIN", "POWDER_BEARER", "MARKSMAN"] or model_key == "goblin":
+				if glb_anim_player != null:
+					_play_glb_anim_if_exists(_pick_idle_candidates(), 0.88, 0.0)
+					glb_anim_player.advance(0.0)
+				_update_foot_grounding(0.0)
 			return
 
 	# 2. Fallback: sculpted organic dark-fantasy figurine (capsules, domes & tapered blades)
@@ -2235,6 +2246,10 @@ func enable_showcase_dais() -> void:
 	if showcase_dais_built:
 		return
 	showcase_dais_built = true
+	current_yaw = deg_to_rad(18.0)
+	target_yaw = deg_to_rad(18.0)
+	if rig_root != null:
+		rig_root.rotation.y = current_yaw
 	if cam_3d != null and is_instance_valid(cam_3d):
 		cam_3d.projection = Camera3D.PROJECTION_PERSPECTIVE
 		cam_3d.fov = 35.5
@@ -4571,14 +4586,26 @@ func _update_foot_grounding(delta: float) -> void:
 	if glb_foot_l_bone < 0 and glb_foot_r_bone < 0:
 		return
 	var sole_gap_skel: float = 99.0
-	if glb_foot_l_bone >= 0:
-		sole_gap_skel = minf(sole_gap_skel, glb_skeleton.get_bone_global_pose(glb_foot_l_bone).origin.y - _rest_foot_l_y)
-	if glb_foot_r_bone >= 0:
-		sole_gap_skel = minf(sole_gap_skel, glb_skeleton.get_bone_global_pose(glb_foot_r_bone).origin.y - _rest_foot_r_y)
-	if glb_toes_l_bone >= 0:
-		sole_gap_skel = minf(sole_gap_skel, glb_skeleton.get_bone_global_pose(glb_toes_l_bone).origin.y - _rest_toes_l_y)
-	if glb_toes_r_bone >= 0:
-		sole_gap_skel = minf(sole_gap_skel, glb_skeleton.get_bone_global_pose(glb_toes_r_bone).origin.y - _rest_toes_r_y)
+	if _model_cache_key == "goblin" or archetype in ["GOBLIN", "POWDER_BEARER", "MARKSMAN"]:
+		# goblin.glb weights all boot sole vertices to foot.l/foot.r (zero on toes.*), so evaluate the exact
+		# rest-calibrated heel & toe sole points in foot.l/foot.r bone space to handle any ankle pitch cleanly.
+		if glb_foot_l_bone >= 0:
+			var xf_fl: Transform3D = glb_skeleton.get_bone_global_pose(glb_foot_l_bone)
+			sole_gap_skel = minf(sole_gap_skel, (xf_fl * Vector3(-0.0048, 0.1717, -0.0628)).y)
+			sole_gap_skel = minf(sole_gap_skel, (xf_fl * Vector3(-0.0157, 0.0205, 0.0945)).y)
+		if glb_foot_r_bone >= 0:
+			var xf_fr: Transform3D = glb_skeleton.get_bone_global_pose(glb_foot_r_bone)
+			sole_gap_skel = minf(sole_gap_skel, (xf_fr * Vector3(0.0048, 0.1717, -0.0628)).y)
+			sole_gap_skel = minf(sole_gap_skel, (xf_fr * Vector3(0.0157, 0.0205, 0.0945)).y)
+	else:
+		if glb_foot_l_bone >= 0:
+			sole_gap_skel = minf(sole_gap_skel, glb_skeleton.get_bone_global_pose(glb_foot_l_bone).origin.y - _rest_foot_l_y)
+		if glb_foot_r_bone >= 0:
+			sole_gap_skel = minf(sole_gap_skel, glb_skeleton.get_bone_global_pose(glb_foot_r_bone).origin.y - _rest_foot_r_y)
+		if glb_toes_l_bone >= 0:
+			sole_gap_skel = minf(sole_gap_skel, glb_skeleton.get_bone_global_pose(glb_toes_l_bone).origin.y - _rest_toes_l_y)
+		if glb_toes_r_bone >= 0:
+			sole_gap_skel = minf(sole_gap_skel, glb_skeleton.get_bone_global_pose(glb_toes_r_bone).origin.y - _rest_toes_r_y)
 	if sole_gap_skel > 50.0:
 		return
 	var target_sink: float = clampf(sole_gap_skel * glb_model_inst.scale.y, -0.05, 0.55)
@@ -4783,7 +4810,7 @@ func _process(delta: float) -> void:
 	if attack_timer > 0.0 or dash_timer > 0.0 or kick_timer > 0.0 or cast_timer > 0.0:
 		turn_rate = 24.0
 	if showcase_spin:
-		current_yaw = fmod(current_yaw + delta * 0.55, TAU)
+		current_yaw = deg_to_rad(18.0) + sin(anim_time * 0.52) * deg_to_rad(22.0)
 	else:
 		current_yaw = lerp_angle(current_yaw, target_yaw, clampf(delta * turn_rate, 0.0, 1.0))
 

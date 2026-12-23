@@ -951,6 +951,26 @@ func sync_world_visual_uniforms(_delta: float = 0.0, chap_override: int = -1) ->
 	if m_water_e_u != null:
 		m_water_e_u.set_shader_parameter("map_size_3d", map_sz_3d)
 
+	var m_ideck: Variant = mats.get("iron_deck_plate")
+	if m_ideck is ShaderMaterial and is_instance_valid(m_ideck):
+		var sm_id := m_ideck as ShaderMaterial
+		sm_id.set_shader_parameter("map_size_3d", map_sz_3d)
+		if gi_tex != null:
+			sm_id.set_shader_parameter("gi_tex", gi_tex)
+			sm_id.set_shader_parameter("gi_strength", 0.95)
+		else:
+			sm_id.set_shader_parameter("gi_tex", null)
+			sm_id.set_shader_parameter("gi_strength", 0.0)
+		if hist_tex != null:
+			sm_id.set_shader_parameter("history_tex", hist_tex)
+			sm_id.set_shader_parameter("history_strength", 0.85)
+		else:
+			sm_id.set_shader_parameter("history_tex", null)
+			sm_id.set_shader_parameter("history_strength", 0.0)
+		var nlut_id: Texture2D = d3.call("_get_noise_lut") as Texture2D if d3.has_method("_get_noise_lut") else null
+		if nlut_id != null:
+			sm_id.set_shader_parameter("noise_lut", nlut_id)
+
 func set_foundry_act(act_idx: int, delta: float = 0.0, immediate: bool = false) -> void:
 	if d3 == null or not is_instance_valid(d3):
 		return
@@ -1606,6 +1626,14 @@ func dispose() -> void:
 			m_peri_c.set_shader_parameter("detail_normal_tex", null)
 			m_peri_c.set_shader_parameter("gobo_tex", null)
 			m_peri_c.set_shader_parameter("history_tex", null)
+		var m_ideck_c: Variant = d3._mats.get("iron_deck_plate")
+		if m_ideck_c is ShaderMaterial and is_instance_valid(m_ideck_c):
+			var sm_idc := m_ideck_c as ShaderMaterial
+			sm_idc.set_shader_parameter("gi_tex", null)
+			sm_idc.set_shader_parameter("gi_strength", 0.0)
+			sm_idc.set_shader_parameter("history_tex", null)
+			sm_idc.set_shader_parameter("history_strength", 0.0)
+			sm_idc.set_shader_parameter("noise_lut", null)
 
 		clear_cathedral_data()
 

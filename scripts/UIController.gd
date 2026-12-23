@@ -1159,18 +1159,27 @@ func build_hud() -> void:
 	m.inspect_panel.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	m.inspect_panel.set_anchors_preset(Control.PRESET_BOTTOM_LEFT)
 	m.inspect_panel.grow_vertical = Control.GROW_DIRECTION_BEGIN
-	m.inspect_panel.custom_minimum_size = Vector2(272, 0)
+	m.inspect_panel.custom_minimum_size = Vector2(264, 0)
 	m.inspect_panel.offset_left = 14
-	m.inspect_panel.offset_right = 294
+	m.inspect_panel.offset_right = 278
 	m.inspect_panel.offset_top = -148
 	m.inspect_panel.offset_bottom = -104
-	m.inspect_panel.add_theme_stylebox_override("panel", make_accent_card_style(Color("#c89336"), Color(0.055, 0.048, 0.058, 0.94)))
+	var ins_sb: StyleBoxFlat = make_accent_card_style(Color("#c89336"), Color(0.055, 0.048, 0.058, 0.94))
+	ins_sb.content_margin_left = 10
+	ins_sb.content_margin_right = 10
+	ins_sb.content_margin_top = 12
+	ins_sb.content_margin_bottom = 12
+	m.inspect_panel.add_theme_stylebox_override("panel", ins_sb)
 	_attach_filigree(m.inspect_panel, Color("#b88a3c"), false, 9.0)
 	m.inspect_panel.visible = false
 	var ins_vb := VBoxContainer.new()
 	ins_vb.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	ins_vb.add_theme_constant_override("separation", 4)
 	m.inspect_title = Label.new()
+	m.inspect_title.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	m.inspect_title.custom_minimum_size = Vector2(240, 0)
+	m.inspect_title.max_lines_visible = 2
+	m.inspect_title.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
 	m.inspect_title.add_theme_font_size_override("font_size", 13)
 	m.inspect_title.add_theme_color_override("font_color", Color("#f6df9d"))
 	_apply_display_font(m.inspect_title)
@@ -1178,6 +1187,9 @@ func build_hud() -> void:
 	ins_vb.add_child(m.inspect_title)
 	m.inspect_body = Label.new()
 	m.inspect_body.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	m.inspect_body.custom_minimum_size = Vector2(240, 0)
+	m.inspect_body.max_lines_visible = 5
+	m.inspect_body.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
 	m.inspect_body.add_theme_font_size_override("font_size", 11)
 	m.inspect_body.add_theme_color_override("font_color", Color("#e2e8f0"))
 	m.inspect_body.mouse_filter = Control.MOUSE_FILTER_IGNORE
@@ -1977,6 +1989,46 @@ func make_ability_slot_btn(ab: Dictionary, key_txt: String, is_belt: bool) -> Bu
 func update_hover_inspector(gp: Vector2i, ent: Dictionary, surf: String) -> void:
 	if m.inspect_panel == null:
 		return
+	var rt: Variant = m.realtime
+	var rt_combat: bool = false
+	if rt != null:
+		var v_lmb: Variant = rt.get("lmb_charging")
+		var v_fps: Variant = rt.get("_fp_swing_t")
+		var v_swl: Variant = rt.get("_active_swing_lock_t")
+		var v_atk: Variant = rt.get("attack_timer")
+		var v_kck: Variant = rt.get("kick_timer")
+		rt_combat = (
+			(v_lmb != null and bool(v_lmb))
+			or (v_fps != null and float(v_fps) > 0.0)
+			or (v_swl != null and float(v_swl) > 0.0)
+			or (v_atk != null and float(v_atk) > 0.0)
+			or (v_kck != null and float(v_kck) > 0.0)
+		)
+	var p_rig: Variant = m.player_ent.get("rig3d") if (m.player_ent is Dictionary) else null
+	var rig_combat: bool = false
+	if is_instance_valid(p_rig):
+		var v_ratk: Variant = p_rig.get("attack_timer")
+		var v_rkck: Variant = p_rig.get("kick_timer")
+		rig_combat = (v_ratk != null and float(v_ratk) > 0.0) or (v_rkck != null and float(v_rkck) > 0.0)
+	var d3_v: Variant = m.diorama_3d
+	var v_fp_hide: Variant = d3_v.get("_cam_fp_hide_hero") if is_instance_valid(d3_v) else null
+	var fp_hide: bool = (v_fp_hide != null and bool(v_fp_hide))
+	var in_combat_focus: bool = rt_combat or rig_combat or fp_hide
+	var has_explicit_target: bool = (
+		(not ent.is_empty() and (str(ent.get("kind", "")) != "MONSTER" or m.visible_tiles.has(gp)))
+		or (m.wall_hazards.has(gp) and not bool(m.wall_hazards[gp].get("ruptured", false)))
+		or m.walls.has(gp)
+		or (m.doors.has(gp) and not bool(m.doors[gp].get("open", false)))
+		or gp == m.stairs_pos
+		or (m.arch != null and (not m.arch.find_chandelier_at_winch(gp).is_empty() or not m.arch.find_chandelier_at_drop(gp).is_empty()))
+		or m.wooden_bridges.has(gp)
+		or (m.traps.has(gp) and bool(m.traps[gp].get("revealed", false)) and not bool(m.traps[gp].get("disarmed", false)))
+		or (m.destruct != null and not m.destruct.get_living_clutter_at(gp).is_empty())
+		or m.weak_ledges.has(gp)
+	)
+	if in_combat_focus and not has_explicit_target:
+		m.inspect_panel.visible = false
+		return
 	var title_txt: String = ""
 	var accent_col := Color("#d97706")
 	var body_lines := PackedStringArray()
@@ -2003,14 +2055,14 @@ func update_hover_inspector(gp: Vector2i, ent: Dictionary, surf: String) -> void
 				elif idle_act == "LOOKOUT":
 					body_lines.append("Sweeping vision across the abyssal overlook...")
 			if bool(ent.get("is_overseer", false)):
-				body_lines.append("FLOOR OVERSEER — Eliminate to unseal Exit Stairs! (Kill without weapon hits for Clean Accident!)")
+				body_lines.append("OVERSEER · Kill w/o weapon hits for Clean Accident")
 			if str(ent.get("role_desc", "")) != "":
 				body_lines.append(str(ent["role_desc"]))
 			if int(ent.get("brittle_turns", 0)) > 0:
 				accent_col = Color("#38bdf8")
 				body_lines.append("BRITTLE: Next Kick, Boulder, Fall, or Slam deals 2× SHATTER!")
 			if float(ent.get("windup_timer", 0.0)) > 0.0:
-				body_lines.append("ATTACKING — Sidestep, Kick [E] to interrupt, or Parry [LMB]!")
+				body_lines.append("ATTACKING — Sidestep, Kick [E] to interrupt, or Parry [RMB]!")
 		elif kind == "ALLY":
 			accent_col = Color("#38bdf8")
 			title_txt = "%s (%d/%d HP)" % [ent["name"], int(ent["hp"]), int(ent["max_hp"])]
@@ -2239,10 +2291,48 @@ func update_hover_inspector(gp: Vector2i, ent: Dictionary, surf: String) -> void
 		return
 	if title_txt == "":
 		title_txt = "Dungeon Floor"
-	m.inspect_panel.add_theme_stylebox_override("panel", make_accent_card_style(accent_col, Color(0.050, 0.044, 0.054, 0.95)))
+	if body_lines.size() > 3:
+		var kept_lines := PackedStringArray()
+		var crit_lines := PackedStringArray()
+		for bl in body_lines:
+			if bl.contains("BRITTLE") or bl.contains("Parry [RMB]!") or bl.contains("CHRONOS STASIS"):
+				crit_lines.append(bl)
+			else:
+				kept_lines.append(bl)
+		var capped_lines := PackedStringArray()
+		var keep_budget: int = maxi(0, 3 - crit_lines.size())
+		for ki in range(mini(kept_lines.size(), keep_budget)):
+			capped_lines.append(kept_lines[ki])
+		for cl in crit_lines:
+			capped_lines.append(cl)
+		body_lines = capped_lines
+	var ins_sb_u: StyleBoxFlat = make_accent_card_style(accent_col, Color(0.050, 0.044, 0.054, 0.95))
+	ins_sb_u.content_margin_left = 10
+	ins_sb_u.content_margin_right = 10
+	ins_sb_u.content_margin_top = 12
+	ins_sb_u.content_margin_bottom = 12
+	m.inspect_panel.add_theme_stylebox_override("panel", ins_sb_u)
+	m.inspect_title.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	m.inspect_title.custom_minimum_size = Vector2(240, 0)
+	m.inspect_title.max_lines_visible = 2
+	m.inspect_title.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+	m.inspect_body.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	m.inspect_body.custom_minimum_size = Vector2(240, 0)
+	m.inspect_body.max_lines_visible = 5
+	m.inspect_body.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
 	m.inspect_title.text = title_txt
 	m.inspect_body.text = "\n".join(body_lines)
+	m.inspect_panel.custom_minimum_size = Vector2(264, 0)
+	m.inspect_panel.offset_left = 14
 	m.inspect_panel.visible = true
+	var cur_max_lines: int = 5
+	while cur_max_lines > 2 and m.inspect_panel.get_combined_minimum_size().y > 176.0:
+		cur_max_lines -= 1
+		m.inspect_body.max_lines_visible = cur_max_lines
+	m.inspect_panel.size.x = minf(maxf(m.inspect_panel.size.x, 264.0), 268.0)
+	m.inspect_panel.offset_right = minf(m.inspect_panel.offset_right, m.inspect_panel.offset_left + 268.0)
+	if m.inspect_panel.size.y > 176.0:
+		m.inspect_panel.size.y = minf(m.inspect_panel.get_combined_minimum_size().y, 176.0)
 
 func dir_arrow_glyph(d: Vector2i) -> String:
 	if d == Vector2i(1, 0): return "→"
@@ -2550,6 +2640,8 @@ func _set_title_chrome_hidden(hide_chrome: bool) -> void:
 			if m.wow_ui.has_method("hide_overlook_whisper"):
 				m.wow_ui.call("hide_overlook_whisper")
 			m.wow_ui.visible = false
+		if foundry_hud != null:
+			foundry_hud.sync_phase4_chain_panel()
 	else:
 		if not _title_hud_hidden:
 			return
@@ -2563,6 +2655,8 @@ func _set_title_chrome_hidden(hide_chrome: bool) -> void:
 				ctrl.visible = not bool(m.clip_mode)
 		if m.wow_ui != null and is_instance_valid(m.wow_ui):
 			m.wow_ui.visible = true
+		if foundry_hud != null:
+			foundry_hud.sync_phase4_chain_panel()
 
 func _on_modal_overlay_visibility_changed() -> void:
 	if m == null or m.modal_overlay == null or not is_instance_valid(m.modal_overlay):

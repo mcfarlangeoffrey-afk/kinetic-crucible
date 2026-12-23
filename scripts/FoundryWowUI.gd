@@ -2020,8 +2020,13 @@ func _update_barks(anim_dt: float) -> void:
 		ban_rect = get_boss_banner_rect(BOSS_BANNER_BARK_PAD_PX)
 		if ban_rect.size.x > 0.0 and ban_rect.size.y > 0.0:
 			avoid_rects.append(ban_rect)
+	var d3_v: Variant = _m.get("diorama_3d") if (is_instance_valid(_m) and _m is Node) else null
+	if is_instance_valid(d3_v) and d3_v.has_method("get_active_interact_prompt_rect"):
+		var ip_rect: Rect2 = d3_v.call("get_active_interact_prompt_rect") as Rect2
+		if ip_rect.size.x > 0.0 and ip_rect.size.y > 0.0:
+			avoid_rects.append(ip_rect.grow(6.0))
 	var has_avoid: bool = not avoid_rects.is_empty()
-	var prefer_banner_sides: bool = _boss_banner_open and ban_rect.size.x > 0.0 and ban_rect.size.y > 0.0 and _is_chain_status_visible()
+	var prefer_banner_sides: bool = _boss_banner_open and ban_rect.size.x > 0.0 and ban_rect.size.y > 0.0
 	var side_hud_rects: Array[Rect2] = []
 	if prefer_banner_sides:
 		side_hud_rects = _get_hud_side_avoid_rects(vp_sz, BOSS_BANNER_BARK_PAD_PX)

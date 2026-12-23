@@ -529,7 +529,11 @@ func _trigger_rule5_payoffs(
 		hud_ctrl.call("trigger_portrait_roar", 0.95)
 
 	if m.has_method("_log") and not stamp.is_empty():
-		m._log(stamp)
+		var log_stamp: String = stamp.strip_edges()
+		while log_stamp.begins_with("✦") or log_stamp.begins_with("◆"):
+			log_stamp = log_stamp.substr(1).strip_edges()
+		if not log_stamp.is_empty():
+			m._log(log_stamp)
 
 
 func _resolve_foundry_hud() -> Variant:

@@ -222,32 +222,56 @@ void fragment() {
 		}
 	}
 
+	float roof_mix_scale = 0.72;
 	if (ceiling_fissure_strength > 0.01) {
-		// Ominous volcanic caldera vault: deep obsidian shadow pockets under-lit by slow convective
-		// crimson-amber bounce from the tectonic lava sea below, veiled in drifting ash-soot smoke.
+		// Charred-basalt caldera vault: multi-scale radial ribbing, craggy slag-crust stalactite
+		// facets, obsidian rib recesses, and restrained crimson-ember raking on downward ribs.
 		float dome_w = smoothstep(20.0, 44.0, v_world_pos.y);
-		col *= mix(1.0, 0.56, dome_w);
+		col *= mix(1.0, 0.42, dome_w);
+		vec2 dom_rel = v_world_pos.xz - cavern_center_xz;
+		float dom_r = length(dom_rel);
+		vec2 dom_dir = dom_rel / max(dom_r, 0.001);
+		float rib_warp = (vnoise(v_world_pos.xz * 0.032 + vec2(3.1, -4.7)) - 0.5) * 0.34;
+		float az_lo = vnoise(dom_dir * 6.5 + vec2(dom_r * 0.006 + rib_warp, 2.3));
+		float az_hi = vnoise(dom_dir * 15.5 + vec2(-dom_r * 0.009 - rib_warp * 0.8, 7.1));
+		float rib_ridge = smoothstep(0.24, 0.76, az_lo * 0.68 + az_hi * 0.32);
+
+		float fac_1 = vnoise(v_world_pos.xz * 0.068 + vec2(v_world_pos.y * 0.042, -v_world_pos.y * 0.036));
+		float fac_2 = vnoise(v_world_pos.xz * 0.165 - vec2(v_world_pos.y * 0.055, v_world_pos.y * 0.048));
+		float stalactite = clamp(1.0 - abs(fac_1 * 2.0 - 1.0) * 0.68 - abs(fac_2 * 2.0 - 1.0) * 0.32, 0.0, 1.0);
+		float slag_facet = smoothstep(0.22, 0.88, stalactite);
+		float vault_relief = clamp(rib_ridge * 0.64 + slag_facet * 0.36, 0.0, 1.0);
+		float rib_recess = 1.0 - smoothstep(0.08, 0.46, vault_relief);
+
 		vec2 p1 = v_world_pos.xz * 0.014 + vec2(TIME * 0.018, -TIME * 0.012);
 		vec2 p2 = v_world_pos.xz * 0.032 - vec2(TIME * 0.024, TIME * 0.019) + vec2(v_world_pos.y * 0.015, -v_world_pos.y * 0.012);
 		float n1 = vnoise(p1);
 		float n2 = vnoise(p2);
-		float plume = smoothstep(0.18, 0.88, n1 * 0.62 + n2 * 0.38);
-		float breath = 0.78 + 0.22 * sin(TIME * 0.65 + n1 * 5.0);
-		float under_catch = clamp(-wn.y * 1.15 + 0.22, 0.0, 1.0);
-		under_catch *= under_catch;
-		float h_fade = smoothstep(74.0, 22.0, v_world_pos.y);
-		vec3 bounce_col = mix(vec3(0.32, 0.038, 0.008), vec3(0.76, 0.16, 0.022), plume * under_catch);
-		col += bounce_col * (0.28 + 0.72 * base_alb * 4.5) * under_catch * plume * breath * h_fade * ceiling_fissure_strength * (0.35 + 0.65 * ao);
+		float plume = smoothstep(0.22, 0.88, n1 * 0.62 + n2 * 0.38);
+		float breath = 0.80 + 0.20 * sin(TIME * 0.65 + n1 * 5.0);
+		float down_catch = clamp(-wn.y * 1.15 + 0.28, 0.0, 1.0);
+		down_catch *= down_catch;
+		float h_fade = smoothstep(76.0, 22.0, v_world_pos.y);
+
+		// Brooding charcoal-slate basalt ribs vs deep obsidian rib recesses
+		vec3 slate_rib = vec3(0.044, 0.048, 0.062) * (0.50 + 0.78 * slag_facet) * (0.40 + 0.60 * ao);
+		col = mix(col * 0.34, mix(col * 0.75, slate_rib, 0.62), vault_relief);
+		col *= mix(1.0, 0.26, rib_recess);
+
+		// Restrained crimson-ember raking on downward-facing craggy ribs (strictly bounded)
+		vec3 ember_rake = mix(vec3(0.28, 0.032, 0.008), vec3(0.62, 0.13, 0.018), plume * slag_facet);
+		float rake_w = down_catch * plume * breath * h_fade * (0.24 + 0.76 * vault_relief) * (1.0 - rib_recess * 0.82);
+		col += ember_rake * (0.32 + 0.68 * base_alb * 4.2) * rake_w * ceiling_fissure_strength * (0.35 + 0.65 * ao);
+
 		float smk = vnoise(v_world_pos.xz * 0.020 + vec2(TIME * 0.014, TIME * 0.009) + vec2(n1 * 1.2, -n2 * 0.8));
-		float crown_smk = smoothstep(30.0, 68.0, v_world_pos.y) * mix(0.45, 0.92, smk);
-		col = mix(col, vec3(0.014, 0.015, 0.021), crown_smk * clamp(ceiling_fissure_strength, 0.0, 1.0));
-		float under_haze = (1.0 - smoothstep(32.0, 62.0, v_world_pos.y)) * plume * breath;
-		col += vec3(0.032, 0.008, 0.004) * under_haze * ceiling_fissure_strength;
+		float crown_smk = smoothstep(30.0, 68.0, v_world_pos.y) * mix(0.32, 0.74, smk) * mix(0.92, 0.42, vault_relief);
+		col = mix(col, vec3(0.010, 0.011, 0.016), crown_smk * clamp(ceiling_fissure_strength, 0.0, 1.0));
+		roof_mix_scale = mix(0.24, 0.56, rib_recess);
 	}
 
 	// Fade high upper caldera rock into brooding dark charcoal roof smoke (y = +18..+52 m)
 	float roof_t = smoothstep(roof_fade_start, max(roof_fade_end, roof_fade_start + 1.0), v_world_pos.y + (macro_n - 0.5) * 6.0);
-	col = mix(col, roof_rock_color, roof_t * 0.72);
+	col = mix(col, roof_rock_color, roof_t * roof_mix_scale);
 
 	// Distance & widened 12.5 m organic lava-line volcanic-smoke haze matching diorama_3d_abyss.gdshader (zero harsh shoreline curve!)
 	float cam_dist = length(v_world_pos - CAMERA_POSITION_WORLD);

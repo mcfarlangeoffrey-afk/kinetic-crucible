@@ -150,7 +150,9 @@ func _sync_portrait_loop_video(use_painted: bool, hid: String, rm_on: bool) -> v
 	if not _portrait_loop_exists_cache:
 		_cleanup_portrait_loop_video()
 		return
+	var want_loop_visible: bool = (_portrait_active_variant == "base")
 	if _portrait_loop_player != null and is_instance_valid(_portrait_loop_player):
+		_portrait_loop_player.visible = want_loop_visible
 		if not _portrait_loop_player.is_playing():
 			_portrait_loop_player.play()
 		return
@@ -175,6 +177,7 @@ func _sync_portrait_loop_video(use_painted: bool, hid: String, rm_on: bool) -> v
 	vsp.autoplay = true
 	vsp.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	vsp.stream = stream
+	vsp.visible = want_loop_visible
 	port_stack.add_child(vsp)
 	port_stack.move_child(vsp, mini(hero_rect.get_index() + 1, port_stack.get_child_count() - 1))
 	vsp.play()
@@ -236,9 +239,13 @@ func _update_portrait_variant(hid: String) -> void:
 		return
 	var hero_rect: TextureRect = ui._hero_portrait_rect as TextureRect
 	if hero_rect == null or not is_instance_valid(hero_rect):
+		if _portrait_loop_player != null and is_instance_valid(_portrait_loop_player):
+			_portrait_loop_player.visible = (_portrait_active_variant == "base")
 		return
 	if hid != "crag_forge":
 		_portrait_active_variant = "base"
+		if _portrait_loop_player != null and is_instance_valid(_portrait_loop_player):
+			_portrait_loop_player.visible = true
 		return
 	var hp_ratio: float = clampf(float(ui._pp_vitality), 0.0, 1.0)
 	if m != null and m.get("player_ent") is Dictionary and not (m.player_ent as Dictionary).is_empty():
@@ -260,12 +267,16 @@ func _update_portrait_variant(hid: String) -> void:
 		if chosen_tex != null:
 			want_var = "wounded"
 	if want_var == _portrait_active_variant:
+		if _portrait_loop_player != null and is_instance_valid(_portrait_loop_player):
+			_portrait_loop_player.visible = (_portrait_active_variant == "base")
 		return
 	if want_var == "base":
 		chosen_tex = IconBank.get_hero_portrait("crag_forge")
 	if chosen_tex != null:
 		hero_rect.texture = chosen_tex
 		_portrait_active_variant = want_var
+	if _portrait_loop_player != null and is_instance_valid(_portrait_loop_player):
+		_portrait_loop_player.visible = (_portrait_active_variant == "base")
 
 
 func _compute_parallax_target(rm_on: bool) -> Vector2:
@@ -1228,6 +1239,16 @@ func _resolve_whisper_rect(vp_size: Vector2) -> Rect2:
 				h = maxf(h, w_lbl.get_combined_minimum_size().y + 14.0)
 	# Never intersect bottom ability bar (which starts at vp_sz.y - 120.0)
 	y = maxf(90.0, minf(y, ability_top - 16.0 - h))
+	# Clear bottom-left inspect_panel (>= 18 px gap, x >= 300.0 on 1280x720)
+	var min_wx: float = 300.0 if vp_sz.x >= 1200.0 else 16.0
+	if m != null and m.inspect_panel != null and is_instance_valid(m.inspect_panel):
+		var ip_c: Control = m.inspect_panel as Control
+		var ip_w: float = clampf(maxf(ip_c.size.x, ip_c.offset_right - ip_c.offset_left), 0.0, 268.0)
+		if ip_w > 1.0:
+			min_wx = maxf(min_wx, ip_c.offset_left + ip_w + 18.0)
+	if x < min_wx:
+		x = min_wx
+		w = minf(w, maxf(260.0, vp_sz.x - x - 16.0))
 	return Rect2(Vector2(x, y), Vector2(w, h))
 
 
@@ -1315,13 +1336,29 @@ func get_hud_rects_1280x720() -> Dictionary:
 		var bh: float = maxf(bb.size.y, bb.offset_bottom - bb.offset_top)
 		boss_rect = Rect2(Vector2(bx, by), Vector2(bw, bh))
 
+	var inspect_rect := Rect2(Vector2(14.0, 504.0), Vector2(264.0, 112.0))
+	if m != null and m.inspect_panel != null and is_instance_valid(m.inspect_panel):
+		var ip: Control = m.inspect_panel
+		var ix: float = ip.offset_left
+		var iw: float = minf(maxf(ip.size.x, ip.offset_right - ip.offset_left), 268.0)
+		if iw <= 1.0:
+			iw = clampf(ip.get_combined_minimum_size().x, 264.0, 268.0)
+		var ih: float = maxf(ip.size.y, maxf(ip.get_combined_minimum_size().y, ip.offset_bottom - ip.offset_top))
+		if ih <= 1.0:
+			ih = 112.0
+		var ibot: float = vp_sz.y + ip.offset_bottom
+		var iy: float = ibot - ih
+		inspect_rect = Rect2(Vector2(ix, iy), Vector2(iw, ih))
+
 	return {
 		"subtitle_rect": sub_rect,
 		"whisper_rect": whisper_rect,
 		"ability_bar_rect": ability_rect,
 		"boss_bar_rect": boss_rect,
+		"inspect_rect": inspect_rect,
 		"subtitle_whisper_gap_px": whisper_rect.position.y - sub_rect.end.y,
 		"whisper_ability_gap_px": ability_rect.position.y - whisper_rect.end.y,
+		"inspect_whisper_gap_px": whisper_rect.position.x - inspect_rect.end.x,
 	}
 
 
@@ -1498,8 +1535,11 @@ func sync_phase4_chain_panel() -> void:
 		var epitaph_txt: String = _p4_cache_epitaph
 		var panel_txt: String = "%s %s\n◇ CLOCKWORK CHAINS: %d / %d" % [act_glyph, act_badge, disc_cnt, tot_cnt]
 		if not epitaph_txt.is_empty():
-			var pref: String = "" if (epitaph_txt.begins_with("✦") or epitaph_txt.begins_with("◇") or epitaph_txt.begins_with("◆")) else "✦ "
-			panel_txt += "\n%s%s" % [pref, epitaph_txt]
+			var dash_idx: int = epitaph_txt.find(" — ")
+			var compact_epi: String = epitaph_txt.substr(0, dash_idx).strip_edges() if dash_idx >= 0 else epitaph_txt
+			if not compact_epi.is_empty():
+				var pref: String = "" if (compact_epi.begins_with("✦") or compact_epi.begins_with("◇") or compact_epi.begins_with("◆")) else "✦ "
+				panel_txt += "\n%s%s" % [pref, compact_epi]
 		_phase4_chain_panel.text = panel_txt
 		var p4_col: Color = Color("#fef08a") if not epitaph_txt.is_empty() else (
 			Color("#7be098") if disc_cnt >= tot_cnt else (
@@ -1516,9 +1556,20 @@ func sync_phase4_chain_panel() -> void:
 				_phase4_chain_panel.remove_theme_stylebox_override("normal")
 
 	var hide_for_mm_edit: bool = (bool(m.get("is_map_maker_mode")) and m.get("map_maker") != null and bool(m.get("map_maker").get("is_editing")))
+	var title_hidden: bool = (ui != null and (bool(ui.get("_title_hud_hidden")) or bool(ui.get("_title_open"))))
+	var sd_vista: Variant = m.get("slice_director")
+	var vista_or_flyin: bool = (
+		sd_vista != null
+		and (
+			((sd_vista as Object).has_method("is_title_vista_active") and bool((sd_vista as Object).call("is_title_vista_active")))
+			or ((sd_vista as Object).has_method("is_title_fly_in_active") and bool((sd_vista as Object).call("is_title_fly_in_active")))
+		)
+	)
 	var hud_vis: bool = (m.hud != null and is_instance_valid(m.hud) and m.hud.visible)
 	var show_p4: bool = (
 		hud_vis
+		and not title_hidden
+		and not vista_or_flyin
 		and not bool(m.get("clip_mode"))
 		and not bool(m.get("intro_pan_active"))
 		and not bool(m.get("is_puzzle_mode"))

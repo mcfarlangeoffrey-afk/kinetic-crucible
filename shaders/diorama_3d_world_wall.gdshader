@@ -45,6 +45,7 @@ uniform vec2 gobo_scroll = vec2(0.012, 0.007);
 uniform float micro_shadow_strength : hint_range(0.0, 0.85) = 0.0;
 uniform vec3 key_light_dir = vec3(-0.42, 0.78, -0.46);
 uniform float fp_view : hint_range(0.0, 1.0) = 0.0;
+uniform float ots_view : hint_range(0.0, 1.0) = 0.0;
 uniform sampler2D detail_normal_tex : hint_normal, filter_linear_mipmap_anisotropic, repeat_enable;
 uniform bool has_detail_normal = false;
 uniform float detail_normal_strength : hint_range(0.0, 1.0) = 0.44;
@@ -109,7 +110,7 @@ void fragment() {
 				p_dir_1 = vec2(-vd.x, vd.y) / max(abs(vd.z), 0.42);
 				p_dir_pom = vec2(-vd.x, vd.y) / max(abs(vd.z), 0.48);
 			}
-			float pom_w = fp_view * (1.0 - smoothstep(5.5, 12.0, cam_d));
+			float pom_w = max(fp_view, ots_view) * (1.0 - smoothstep(5.5, 12.0, cam_d));
 			float h0 = textureLod(orm_tex, sample_uv, 1.0).a;
 			vec2 uv_1step = sample_uv + p_dir_1 * (parallax_depth * uv_scale * (1.0 - h0));
 			if (pom_w > 0.01) {
@@ -202,8 +203,8 @@ void fragment() {
 	float moss_mask = smoothstep(0.54, 0.84, m2 * 0.65 + (1.0 - m1) * 0.35) * smoothstep(0.08, 0.42, 1.0 - luma);
 	if (is_wall_surface || is_cliff_surface) {
 		float low_band_abbey = 1.0 - smoothstep(0.0, 2.6, max(0.0, v_world_pos.y));
-		float low_band_foundry = 1.0 - smoothstep(0.0, 1.05, d_floor_all);
-		moss_mask = clamp(moss_mask + mix(low_band_abbey * 0.22, low_band_foundry * 0.46, fm), 0.0, 1.0);
+		float low_band_foundry = 1.0 - smoothstep(0.0, 1.18, d_floor_all);
+		moss_mask = clamp(moss_mask + mix(low_band_abbey * 0.22, low_band_foundry * 0.52, fm), 0.0, 1.0);
 	}
 	vec3 crevice_col = mix(moss_tint * (0.65 + luma * 0.85), vec3(0.032, 0.028, 0.028), fm);
 	alb = mix(alb, crevice_col, moss_mask * mix(moss_amount * 0.48, max(moss_amount * 0.55, 0.36), fm));
@@ -247,9 +248,9 @@ void fragment() {
 	float rough = clamp(orm.g + rough_bias, 0.14, 0.98);
 	float metal = orm.b;
 	if (is_wall_surface && abs(v_world_norm.y) < 0.5) {
-		float base_ao = mix(0.44, 1.0, smoothstep(0.0, 0.85, d_floor_all));
+		float base_ao = mix(mix(0.44, 0.34, fm), 1.0, smoothstep(0.0, mix(0.85, 1.08, fm), d_floor_all));
 		ao *= base_ao;
-		alb *= mix(0.66, 1.0, smoothstep(0.0, 0.72, d_floor_all));
+		alb *= mix(mix(0.66, 0.56, fm), 1.0, smoothstep(0.0, mix(0.72, 0.92, fm), d_floor_all));
 	}
 	if (is_cliff_surface && v_world_pos.y < 0.0) {
 		float abyss_fade = clamp(1.0 - smoothstep(-0.1, -8.5, v_world_pos.y), 0.06, 1.0);

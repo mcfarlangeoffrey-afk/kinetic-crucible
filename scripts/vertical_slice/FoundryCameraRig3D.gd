@@ -1000,7 +1000,7 @@ func step_camera(delta: float) -> void:
 				mw_rz.set_shader_parameter("cutaway_rz", want_rz)
 
 	d3._cam_fp_hide_hero = (bool(d3._cam_ots_snap_active) and eff_arm_dist < 0.72 and not is_mm_edit and not m.intro_pan_active)
-	var fp_vis_ots: float = ots_eff if (not is_mm_edit and not m.intro_pan_active and not crane_override) else 0.0
+	var fp_vis_ots: float = ots_eff if (not is_mm_edit and not m.intro_pan_active and not crane_override and not title_cam_override and not bool(d3._crane_glide_active)) else 0.0
 	sync_fp_visual_state_values(fp_vis_ots, float(d3._cam_fp_blend) if fp_vis_ots > 0.001 else 0.0)
 	if bool(d3._cam_ots_snap_active) and not is_mm_edit and not m.intro_pan_active and not crane_override and int(d3._current_chapter()) >= 5 and is_instance_valid(d3.level_root):
 		if not is_instance_valid(d3._fp_ceiling_root):
@@ -1017,12 +1017,14 @@ func step_camera(delta: float) -> void:
 				m_peri_fp.set_shader_parameter("bellows_pulse", d3._bellows_pulse)
 				m_peri_fp.set_shader_parameter("pan_reveal", 1.0)
 				m_peri_fp.set_shader_parameter("fp_view", fp_vis_ots)
+				m_peri_fp.set_shader_parameter("ots_view", fp_vis_ots)
 				m_peri_fp.set_shader_parameter("cutaway_enabled", 0.0)
 				if not d3._fov_shader_mats.has(m_peri_fp):
 					d3._fov_shader_mats.append(m_peri_fp)
 			var m_canopy_fp: ShaderMaterial = d3._mats.get("_fmat_foundry_trim_canopy_dark") as ShaderMaterial
 			if m_canopy_fp != null and is_instance_valid(m_canopy_fp):
 				m_canopy_fp.set_shader_parameter("fp_view", fp_vis_ots)
+				m_canopy_fp.set_shader_parameter("ots_view", fp_vis_ots)
 		d3._fp_ceiling_root.visible = true
 	elif is_instance_valid(d3._fp_ceiling_root):
 		d3._fp_ceiling_root.visible = false
@@ -1087,7 +1089,7 @@ func sync_fp_visual_state(force_reset: bool = false) -> void:
 		return
 	var is_mm_edit: bool = (m.is_map_maker_mode and m.map_maker != null and m.map_maker.is_editing)
 	var ots_u: float = clampf((m.cam.zoom.x - 1.96) / (2.65 - 1.96), 0.0, 1.0)
-	var ots_t: float = 0.0 if (is_mm_edit or m.intro_pan_active) else (ots_u * ots_u * (3.0 - 2.0 * ots_u))
+	var ots_t: float = 0.0 if (is_mm_edit or m.intro_pan_active or bool(d3._crane_glide_active)) else (ots_u * ots_u * (3.0 - 2.0 * ots_u))
 	var fp_vis_ots: float = ots_t if (not is_mm_edit and not m.intro_pan_active and not bool(d3._crane_glide_active)) else 0.0
 	var fp_blend_eff: float = float(d3._cam_fp_blend) if fp_vis_ots > 0.001 else 0.0
 	sync_fp_visual_state_values(fp_vis_ots, fp_blend_eff)
@@ -1104,6 +1106,7 @@ func sync_fp_visual_state_values(ots_eff: float, fp_blend: float) -> void:
 	for sm_fp in d3._world_shader_mats:
 		if sm_fp != null and is_instance_valid(sm_fp):
 			sm_fp.set_shader_parameter("fp_view", oc)
+			sm_fp.set_shader_parameter("ots_view", oc)
 	for gk_fp in ["godray", "godray_cool", "godray_crimson", "godray_slate", "godray_amethyst"]:
 		var gm_fp: ShaderMaterial = d3._mats.get(gk_fp) as ShaderMaterial
 		if gm_fp != null and is_instance_valid(gm_fp):
@@ -1124,6 +1127,7 @@ func sync_fp_visual_state_values(ots_eff: float, fp_blend: float) -> void:
 		var fmm_fp: ShaderMaterial = d3._mats.get(fmk_fp) as ShaderMaterial
 		if fmm_fp != null and is_instance_valid(fmm_fp):
 			fmm_fp.set_shader_parameter("fp_view", oc)
+			fmm_fp.set_shader_parameter("ots_view", oc)
 	var vp_fp: Viewport = d3.get_viewport() if d3.is_inside_tree() else null
 	if vp_fp != null:
 		vp_fp.mesh_lod_threshold = lerpf(3.5, 0.80, oc)
@@ -1180,7 +1184,12 @@ func reset_fp_camera_state() -> void:
 	d3._solid_decor_cache.clear()
 	d3._solid_decor_dirty = true
 	apply_cutaway_enabled_float(1.0)
+	d3._last_fp_vis_ots = -1.0
+	d3._last_fp_vis_blend = -1.0
 	sync_fp_visual_state_values(0.0, 0.0)
+	var m_id_r: Variant = d3._mats.get("iron_deck_plate")
+	if m_id_r is ShaderMaterial and is_instance_valid(m_id_r):
+		(m_id_r as ShaderMaterial).set_shader_parameter("ots_view", 0.0)
 	if d3.cam3d != null and is_instance_valid(d3.cam3d):
 		d3.cam3d.near = 0.60
 

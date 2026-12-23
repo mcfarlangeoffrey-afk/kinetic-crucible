@@ -23,6 +23,12 @@ uniform sampler2D fov_tex : hint_default_white, filter_linear, repeat_disable;
 uniform vec2 map_size_3d = vec2(88.0, 56.0);
 uniform float pan_reveal : hint_range(0.0, 1.0) = 0.0;
 uniform float fp_view : hint_range(0.0, 1.0) = 0.0;
+uniform float ots_view : hint_range(0.0, 1.0) = 0.0;
+uniform sampler2D gi_tex : hint_default_black, filter_linear, repeat_disable;
+uniform float gi_strength : hint_range(0.0, 2.5) = 0.0;
+uniform sampler2D history_tex : hint_default_black, filter_linear, repeat_disable;
+uniform float history_strength : hint_range(0.0, 1.5) = 0.0;
+uniform sampler2D noise_lut : hint_default_white, filter_linear_mipmap, repeat_enable;
 
 varying vec3 v_world_pos;
 varying vec3 v_world_norm;
@@ -166,6 +172,7 @@ void vertex() {
 
 void fragment() {
 	vec2 wp = v_world_pos.xz;
+	vec2 fov_uv = clamp(wp / max(map_size_3d, vec2(1.0)), vec2(0.001), vec2(0.999));
 	vec3 alb = vec3(0.08);
 	vec3 emit = vec3(0.0);
 	float rough = 0.50;
@@ -442,7 +449,8 @@ void fragment() {
 		float edge_d = min(min(d_w, d_e), min(d_n, d_s));
 
 		// Distance-based anti-aliasing fade for fine diamond tread lugs (sharper at OTS/FP grazing angles!)
-		float aa_fade = 1.0 - smoothstep(mix(0.06, 0.10, fp_view), mix(0.20, 0.42, fp_view), length(fwidth(wp)));
+		float close_view = max(fp_view, ots_view);
+		float aa_fade = 1.0 - smoothstep(mix(0.06, 0.10, close_view), mix(0.20, 0.42, close_view), length(fwidth(wp)));
 
 		// Heightfield + central-difference analytic normal for crisp diamond treads, rivets & beveled seams
 		float h_c = iron_deck_height(wp, seam_d, edge_d, aa_fade);
@@ -451,7 +459,7 @@ void fragment() {
 		vec2 dp_z = min(fract(wp + vec2(0.0, dh)), 1.0 - fract(wp + vec2(0.0, dh)));
 		float h_x = iron_deck_height(wp + vec2(dh, 0.0), min(dp_x.x, dp_x.y), edge_d, aa_fade);
 		float h_z = iron_deck_height(wp + vec2(0.0, dh), min(dp_z.x, dp_z.y), edge_d, aa_fade);
-		vec2 grad_h = clamp((vec2(h_x - h_c, h_z - h_c) / dh) * 0.022, vec2(-0.92), vec2(0.92));
+		vec2 grad_h = clamp((vec2(h_x - h_c, h_z - h_c) / dh) * 0.036, vec2(-0.92), vec2(0.92));
 		vec3 n_world = normalize(v_world_norm + vec3(-grad_h.x, 0.0, -grad_h.y));
 		NORMAL = normalize((VIEW_MATRIX * vec4(n_world, 0.0)).xyz);
 
@@ -479,49 +487,138 @@ void fragment() {
 		float outer_shadow = 1.0 - smoothstep(0.0, 0.032, edge_d);
 		float outer_flange = smoothstep(0.026, 0.048, edge_d) * (1.0 - smoothstep(0.068, 0.095, edge_d));
 
-		// Macro foundry soot, grease grime & heavy-boot metallic scuff wear
-		float n_soot = fbm3(wp * 0.68 + vec2(4.1, -9.3));
-		float n_scuff = vnoise(wp * 3.8 + vec2(n_soot * 1.6, -n_soot * 1.2));
-		float soot_patch = smoothstep(0.42, 0.84, n_soot * 0.68 + n_scuff * 0.32);
+		// Macro foundry soot, grease grime, cross-tile ash drifts & heavy-boot metallic scuff wear
+		vec4 wn_d = texture(noise_lut, wp * 0.030);
+		float lut_d_ok = step(wn_d.r + wn_d.b, 1.98);
+		float dm1;
+		float dm2;
+		float dm_crk;
+		float n_soot;
+		float n_scuff;
+		float temper_n;
+		if (lut_d_ok > 0.5) {
+			vec4 wn_hi = texture(noise_lut, wp * 0.145 + vec2(0.17, -0.31));
+			dm1 = wn_d.r;
+			dm2 = wn_d.g;
+			dm_crk = wn_d.b;
+			n_soot = wn_hi.r * 0.62 + wn_d.r * 0.38;
+			n_scuff = wn_hi.g;
+			temper_n = smoothstep(0.34, 0.82, wn_hi.b * 0.65 + dm2 * 0.35);
+		} else {
+			dm1 = fbm3(wp * 0.42 + vec2(4.1, -9.3));
+			dm2 = vnoise(wp * 1.15 + vec2(-2.7, 5.4));
+			dm_crk = 0.5;
+			n_soot = fbm3(wp * 0.68 + vec2(4.1, -9.3));
+			n_scuff = vnoise(wp * 3.8 + vec2(n_soot * 1.6, -n_soot * 1.2));
+			temper_n = smoothstep(0.34, 0.82, fbm3(wp * 0.95 + vec2(plate_var * 7.0, -plate_var * 5.0)) * 0.65 + dm2 * 0.35);
+		}
+		float ash_drift = smoothstep(0.36, 0.78, dm1) * smoothstep(0.24, 0.74, dm2);
+		float ash_pocket = clamp(ash_drift * 0.72 + smoothstep(0.46, 0.86, n_soot) * 0.42, 0.0, 1.0);
+		seam_groove *= (1.0 - ash_pocket * 0.72);
+		seam_bevel *= (1.0 - ash_pocket * 0.52);
+		float soot_patch = clamp(smoothstep(0.40, 0.84, n_soot * 0.54 + n_scuff * 0.24 + ash_drift * 0.34), 0.0, 1.0);
 
-		// Dark gunmetal cast-iron palette + subtle heat-blued temper patina on worn plate ridges (zero neon!)
-		vec3 iron_base = vec3(0.074, 0.082, 0.098) * mix(0.90, 1.09, plate_var);
-		vec3 iron_worn = vec3(0.158, 0.166, 0.184);
-		vec3 iron_soot = vec3(0.038, 0.038, 0.042);
-		float temper_n = smoothstep(0.36, 0.82, fbm3(wp * 1.15 + vec2(plate_var * 7.0, -plate_var * 5.0)));
-		vec3 heat_blue = mix(vec3(0.068, 0.088, 0.132), vec3(0.118, 0.086, 0.112), smoothstep(0.42, 0.85, n_scuff));
+		// Dark gunmetal cast-iron palette + heat-blued & rusted slag patina islands + worn boot-traffic lanes
+		vec3 iron_base = vec3(0.074, 0.082, 0.098) * mix(0.80, 1.16, plate_var);
+		vec3 iron_worn = vec3(0.162, 0.170, 0.188);
+		vec3 iron_soot = vec3(0.036, 0.036, 0.040);
+		vec3 ash_col = vec3(0.056, 0.054, 0.056);
+		float rust_island = smoothstep(0.58, 0.86, dm2 * 0.62 + n_scuff * 0.38) * (1.0 - ash_drift * 0.65);
+		vec3 heat_blue = mix(vec3(0.064, 0.090, 0.144), vec3(0.118, 0.084, 0.114), smoothstep(0.42, 0.85, n_scuff));
+		vec3 rust_slag = mix(vec3(0.128, 0.064, 0.040), vec3(0.088, 0.048, 0.034), n_soot);
+		float worn_lane = smoothstep(0.50, 0.84, 1.0 - dm1) * smoothstep(0.26, 0.74, dm2);
 
-		alb = mix(iron_base, heat_blue, temper_n * 0.26 * (1.0 - soot_patch * 0.70));
-		alb = mix(alb, iron_soot, soot_patch * 0.62);
-		// Boot-polished steel highlights along raised diamond treads, rivet crowns & chamfered plate lips
-		alb = mix(alb, iron_worn, clamp(lug_top * 0.48 + rivet_cap * 0.64 + seam_bevel * 0.30 + outer_flange * 0.36, 0.0, 0.72));
+		alb = mix(iron_base, heat_blue, temper_n * 0.30 * (1.0 - soot_patch * 0.68));
+		alb = mix(alb, rust_slag, rust_island * 0.42);
+		alb = mix(alb, iron_soot, soot_patch * 0.56);
+		alb = mix(alb, ash_col, ash_drift * 0.42);
+		// Boot-polished steel highlights along raised diamond treads, rivet crowns, chamfered plate lips & cross-seam traffic lanes
+		float lane_wear = worn_lane * 0.34 * (1.0 - ash_drift * 0.78) * (1.0 - seam_groove * 0.55);
+		alb = mix(alb, iron_worn, clamp(lug_top * 0.48 + rivet_cap * 0.64 + seam_bevel * 0.30 + outer_flange * 0.36 + lane_wear, 0.0, 0.76));
 		// Deep grime inside plate seam channels, rivet sockets & outer walkway grounding shadow
 		alb *= (1.0 - seam_groove * 0.72 - rivet_ring * 0.42 - outer_shadow * 0.78);
 
-		// Metallic 0.72 & Roughness 0.48 calibrated baseline with physical soot/wear modulation
-		metal = clamp(0.72 + lug_top * 0.10 + rivet_cap * 0.12 - soot_patch * 0.22 - seam_groove * 0.45, 0.18, 0.88);
-		rough = clamp(0.48 + soot_patch * 0.20 + seam_groove * 0.32 - lug_top * 0.10 - rivet_cap * 0.12, 0.30, 0.88);
+		// Metallic 0.72 & Roughness 0.48 calibrated baseline with physical soot/rust/traffic modulation
+		metal = clamp(0.72 + lug_top * 0.10 + rivet_cap * 0.12 + lane_wear * 0.22 - soot_patch * 0.22 - rust_island * 0.32 - ash_drift * 0.24 - seam_groove * 0.45, 0.14, 0.88);
+		rough = clamp(0.48 + soot_patch * 0.20 + rust_island * 0.24 + ash_drift * 0.26 + seam_groove * 0.32 - lug_top * 0.10 - rivet_cap * 0.12 - lane_wear * 0.28, 0.28, 0.92);
 		ao = clamp(1.0 - seam_groove * 0.62 - rivet_ring * 0.36 - outer_shadow * 0.65 - soot_patch * 0.12, 0.26, 1.0);
+
+		// Persistent Battlefield History on horizontal deck plates (R=scorch, G=wet sheen, B=ash scuffs, A=cooling slag cracks)
+		float hist_up = smoothstep(0.55, 0.78, v_world_norm.y);
+		vec3 hist_emit = vec3(0.0);
+		if (history_strength > 0.001 && hist_up > 0.001) {
+			vec4 hist = texture(history_tex, fov_uv);
+			float hs = history_strength * hist_up;
+			float h_scorch = clamp(hist.r * hs, 0.0, 1.0);
+			if (h_scorch > 0.01) {
+				float sc_n = h_scorch * (0.72 + 0.28 * dm2);
+				alb = mix(alb, vec3(0.028, 0.024, 0.022), sc_n * 0.76);
+				rough = mix(rough, 0.94, sc_n * 0.85);
+				metal *= (1.0 - sc_n * 0.65);
+				spec_out = mix(spec_out, 0.16, sc_n * 0.75);
+				ao *= mix(1.0, 0.76, sc_n);
+			}
+			float h_wet = clamp(hist.g * hs, 0.0, 1.0);
+			if (h_wet > 0.01) {
+				alb *= mix(1.0, 0.58, h_wet * 0.82);
+				rough = mix(rough, 0.11, h_wet * 0.88);
+				spec_out = mix(spec_out, 0.90, h_wet * 0.88);
+			}
+			float h_scuff = clamp(hist.b * hs, 0.0, 1.0);
+			if (h_scuff > 0.01) {
+				alb = mix(alb, alb * 0.72 + vec3(0.048, 0.046, 0.048), h_scuff * 0.52);
+				rough = mix(rough, 0.88, h_scuff * 0.64);
+				metal *= (1.0 - h_scuff * 0.45);
+				spec_out = mix(spec_out, 0.24, h_scuff * 0.55);
+			}
+			float h_magma = clamp(hist.a * hs, 0.0, 1.0);
+			if (h_magma > 0.01) {
+				float crack_m = max(1.0 - smoothstep(0.02, 0.18, dm_crk), seam_groove * 0.75);
+				float fissure = clamp(crack_m * (0.68 + 0.32 * (1.0 - dm2)) + smoothstep(0.76, 0.98, h_magma) * 0.16, 0.0, 1.0);
+				vec3 mag_col = mix(vec3(0.84, 0.10, 0.014), vec3(1.58, 0.56, 0.075), h_magma);
+				hist_emit = min(mag_col * fissure * h_magma * 1.15, vec3(1.38, 0.50, 0.07));
+				alb = mix(alb, vec3(0.036, 0.022, 0.018), fissure * h_magma * 0.65);
+			}
+		}
 
 		// Subtle warm bellows-pulsed forge-light grazing sheen kissing oiled beveled iron edges (strictly restrained -> zero neon!)
 		float bp_mod = 0.72 + 0.56 * clamp(bellows_pulse, 0.0, 1.5);
 		float ndv = clamp(abs(dot(normalize(NORMAL), normalize(VIEW))), 0.0, 1.0);
-		float fres = pow(1.0 - ndv, 3.6);
-		if (fp_view > 0.01) {
-			// Suppress silver tinfoil grazing Fresnel blowout on bolted cast-iron decks in OTS/FP (0 change in Iso!)
-			float graze_d = (1.0 - smoothstep(0.08, 0.52, ndv)) * fp_view;
-			rough = clamp(mix(rough, max(rough, 0.78), graze_d * 0.88), 0.34, 0.92);
-			metal = mix(metal, metal * 0.34, graze_d * 0.85);
-			spec_out = mix(0.50, 0.18, graze_d * 0.85);
+		float ndv_inv = 1.0 - ndv;
+		float fres = ndv_inv * ndv_inv * ndv_inv * ndv_inv;
+		if (close_view > 0.01) {
+			// Calm directional & sky specular sheet on bolted cast-iron decks across all OTS/FP viewing angles (0 change in Iso!)
+			float ots_calm = clamp(1.0 - smoothstep(0.05, 0.85, ndv), 0.25, 1.0) * close_view;
+			rough = clamp(mix(rough, max(rough, 0.76), ots_calm * 0.85), 0.46, 0.92);
+			metal = mix(metal, clamp(metal, 0.44, 0.66), ots_calm * 0.78);
+			spec_out = mix(spec_out, 0.18, ots_calm * 0.85);
 		}
 		float edge_catch = clamp(seam_bevel * 0.65 + outer_flange * 0.85 + lug_top * 0.35 + rivet_cap * 0.55, 0.0, 1.0);
 		vec3 warm_forge_sheen = vec3(0.30, 0.12, 0.035) * (fres * 0.12 + edge_catch * 0.042) * (1.0 - soot_patch * 0.55) * bp_mod;
 		alb += warm_forge_sheen * 0.38;
-		emit = warm_forge_sheen * 0.18;
+		emit = warm_forge_sheen * 0.18 + hist_emit;
+
+		// Wall-occluded 2D multi-bounce GI with Diablo IV S-curve & rational shoulder (exact no-op when gi_strength == 0.0)
+		if (gi_strength > 0.001) {
+			vec4 gi_s = texture(gi_tex, fov_uv);
+			vec3 gi_raw = gi_s.rgb * 2.0;
+			vec3 gi_col = gi_raw * gi_strength;
+			float gi_ao = mix(0.45, 1.0, clamp((gi_s.a - 0.25) * 1.333333, 0.0, 1.0));
+			ao *= gi_ao;
+			float gi_l = dot(gi_col, vec3(0.2126, 0.7152, 0.0722));
+			float gi_toe = smoothstep(0.04, 0.42, gi_l);
+			float gi_sat = mix(0.76, 0.98, gi_toe);
+			vec3 gi_mood = max(vec3(gi_l) + (gi_col - vec3(gi_l)) * gi_sat, vec3(0.0));
+			vec3 bounce_alb = max(alb, vec3(0.072) * mix(0.54, 1.0, gi_ao));
+			float gi_pulse = 0.85 + 0.15 * clamp(bellows_pulse, 0.0, 1.5);
+			vec3 gi_emit = gi_mood * bounce_alb * gi_pulse * 0.72;
+			gi_emit *= mix(0.50, 1.05, gi_toe);
+			vec3 gi_cool_trough = vec3(0.008, 0.011, 0.018) * (1.0 - gi_toe) * mix(0.58, 1.0, gi_ao);
+			emit += (gi_emit / (vec3(1.0) + gi_emit * 0.52) + gi_cool_trough);
+		}
 	}
 
 	// Real-time 3D Fog of War + Hitman Blueprint Memory (exact no-op when fov_tex is unbound!)
-	vec2 fov_uv = clamp(wp / max(map_size_3d, vec2(1.0)), vec2(0.001), vec2(0.999));
 	vec3 fov = texture(fov_tex, fov_uv).rgb;
 	float vis = max(fov.r, pan_reveal);
 	float expl = max(fov.g, vis);

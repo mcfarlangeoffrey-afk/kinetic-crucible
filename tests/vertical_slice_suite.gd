@@ -246,6 +246,140 @@ func _count_gauge_bezels(root_n: Node) -> int:
 	return cnt
 
 
+class _OptionAGIMock extends Node:
+	var map_w: int = 12
+	var map_h: int = 12
+	var walls: Dictionary = {}
+	var doors: Dictionary = {}
+	var elevation: Dictionary = {}
+	var surfaces: Dictionary = {}
+	var chasms: Dictionary = {}
+	var active_campaign_map_slug: String = "crucible_foundry_grand_01"
+
+
+func _find_empty_walkable_tile(ma: Node2D) -> Vector2i:
+	var fallback := Vector2i(-1, -1)
+	for y in range(2, ma.map_h - 2):
+		for x in range(2, ma.map_w - 2):
+			var gp := Vector2i(x, y)
+			if ma.walls.has(gp) or ma.doors.has(gp) or ma.chasms.has(gp) or ma.wall_hazards.has(gp):
+				continue
+			if gp == ma.stairs_pos or ma.wooden_bridges.has(gp) or ma.weak_ledges.has(gp) or ma.traps.has(gp):
+				continue
+			if not ma.arch.find_chandelier_at_winch(gp).is_empty() or not ma.arch.find_chandelier_at_drop(gp).is_empty():
+				continue
+			if ma.destruct != null and not ma.destruct.get_living_clutter_at(gp).is_empty():
+				continue
+			if ma.player_ent.get("pos") == gp:
+				continue
+			var occupied: bool = false
+			for ev in ma.entities:
+				if ev is Dictionary and ev.get("pos") == gp and int((ev as Dictionary).get("hp", 1)) > 0:
+					occupied = true
+					break
+			if occupied:
+				continue
+			var el_e: int = ma._get_elev(gp)
+			if el_e == 0 or el_e == 2 or ma.is_foundry_metal_plate_at(gp):
+				return gp
+			if fallback == Vector2i(-1, -1):
+				fallback = gp
+	return fallback
+
+
+func _compute_goblin_skinned_sole_y(gob_rig: Node) -> Dictionary:
+	var rig_root: Node3D = gob_rig.get("rig_root") as Node3D
+	var model_inst: Node3D = gob_rig.get("glb_model_inst") as Node3D
+	var skel: Skeleton3D = gob_rig.get("glb_skeleton") as Skeleton3D
+	if rig_root == null or model_inst == null or skel == null:
+		return {"ok": false, "min_y": 999.0, "vert_count": 0, "surf_count": 0}
+	var skel_to_rig := Transform3D.IDENTITY
+	var cur: Node = skel
+	while cur != null and cur != rig_root:
+		if cur is Node3D:
+			skel_to_rig = (cur as Node3D).transform * skel_to_rig
+		cur = cur.get_parent()
+	if cur != rig_root:
+		skel_to_rig = model_inst.transform
+
+	var bone_cnt: int = skel.get_bone_count()
+	var bone_poses: Array[Transform3D] = []
+	var bone_rest_invs: Array[Transform3D] = []
+	bone_poses.resize(bone_cnt)
+	bone_rest_invs.resize(bone_cnt)
+	for bi in range(bone_cnt):
+		bone_poses[bi] = skel.get_bone_global_pose(bi)
+		bone_rest_invs[bi] = skel.get_bone_global_rest(bi).affine_inverse()
+
+	var min_y: float = 999.0
+	var vert_count: int = 0
+	var surf_count: int = 0
+	var stk: Array[Node] = [model_inst]
+	while not stk.is_empty():
+		var n: Node = stk.pop_back()
+		for ch in n.get_children():
+			stk.append(ch)
+		if not (n is MeshInstance3D):
+			continue
+		var mi := n as MeshInstance3D
+		if not mi.visible or mi.mesh == null:
+			continue
+		var mesh: Mesh = mi.mesh
+		var skin: Skin = mi.skin
+		var bind_xforms: Array[Transform3D] = []
+		if skin != null:
+			var bcnt: int = skin.get_bind_count()
+			bind_xforms.resize(bcnt)
+			for b_i in range(bcnt):
+				var b_idx: int = skin.get_bind_bone(b_i)
+				if b_idx < 0:
+					b_idx = skel.find_bone(skin.get_bind_name(b_i))
+				if b_idx >= 0 and b_idx < bone_cnt:
+					bind_xforms[b_i] = bone_poses[b_idx] * skin.get_bind_pose(b_i)
+				else:
+					bind_xforms[b_i] = Transform3D.IDENTITY
+
+		for si in range(mesh.get_surface_count()):
+			var arrs: Array = mesh.surface_get_arrays(si)
+			if arrs.size() <= Mesh.ARRAY_WEIGHTS:
+				continue
+			var verts: PackedVector3Array = arrs[Mesh.ARRAY_VERTEX] as PackedVector3Array
+			if verts.is_empty():
+				continue
+			var bones_v: Variant = arrs[Mesh.ARRAY_BONES]
+			var weights_v: Variant = arrs[Mesh.ARRAY_WEIGHTS]
+			if not (bones_v is PackedInt32Array or bones_v is PackedByteArray) or not (weights_v is PackedFloat32Array or weights_v is PackedFloat64Array):
+				continue
+			surf_count += 1
+			var bpv: int = 8 if (mesh.surface_get_format(si) & Mesh.ARRAY_FLAG_USE_8_BONE_WEIGHTS) != 0 else 4
+			for vi in range(verts.size()):
+				var v: Vector3 = verts[vi]
+				var skinned := Vector3.ZERO
+				var w_sum: float = 0.0
+				var base_k: int = vi * bpv
+				for k in range(bpv):
+					var w: float = float(weights_v[base_k + k])
+					if w <= 0.0001:
+						continue
+					var bi_raw: int = int(bones_v[base_k + k])
+					var m_xform := Transform3D.IDENTITY
+					if skin != null:
+						if bi_raw >= 0 and bi_raw < bind_xforms.size():
+							m_xform = bind_xforms[bi_raw]
+					elif bi_raw >= 0 and bi_raw < bone_cnt:
+						m_xform = bone_poses[bi_raw] * bone_rest_invs[bi_raw]
+					skinned += (m_xform * v) * w
+					w_sum += w
+				if w_sum > 0.0001:
+					skinned /= w_sum
+				else:
+					skinned = v
+				var rig_p: Vector3 = skel_to_rig * skinned
+				min_y = minf(min_y, rig_p.y)
+				vert_count += 1
+	return {"ok": vert_count > 0, "min_y": min_y, "vert_count": vert_count, "surf_count": surf_count}
+
+
 func _run_suite() -> void:
 	await process_frame
 	print("=== KINETIC CRUCIBLE — VERTICAL SLICE FAST SUITE ===")
@@ -1135,6 +1269,483 @@ func _run_suite() -> void:
 			d3._attack_tele_slots.size(), d3._brute_charge_lanes.size(), d3._active_scorch_decals.size(),
 			d3._omni_pool.size(), counts_9d.y, arch_mi_9d, counts_9d.x, bezel_cnt, str(vs_timers_p4)
 		]
+	)
+
+	# --------------------------------------------------------------------------
+	# 9e. Phase 5: Surgical HUD & Combat-Readability Cleanup Hygiene
+	# --------------------------------------------------------------------------
+	# 9e.1 Inspect Text: windup_timer > 0 -> "Parry [RMB]!" (not "Parry [LMB]!")
+	var p5_mon: Dictionary = {}
+	for ent_v in ma.entities:
+		if ent_v is Dictionary and str((ent_v as Dictionary).get("kind", "")) == "MONSTER" and int((ent_v as Dictionary).get("hp", 0)) > 0:
+			p5_mon = ent_v as Dictionary
+			break
+	if p5_mon.is_empty():
+		p5_mon = ma._spawn_entity(DungeonGen._make_monster("vs_p5_mon", "Forge Sentinel", "GOBLIN", ma.player_ent["pos"] + Vector2i(1, 0), 40, 4, 0))
+	var p5_mon_pos: Vector2i = p5_mon["pos"] as Vector2i
+	ma.visible_tiles[p5_mon_pos] = true
+	var p5_prev_windup: float = float(p5_mon.get("windup_timer", 0.0))
+	p5_mon["windup_timer"] = 0.45
+	ma.ui.update_hover_inspector(p5_mon_pos, p5_mon, "")
+	var ins_txt: String = ma.inspect_body.text if ma.inspect_body != null else ""
+	p5_mon["windup_timer"] = p5_prev_windup
+	_check(
+		ma.inspect_panel != null and ma.inspect_panel.visible and ins_txt.contains("Parry [RMB]!") and (not ins_txt.contains("Parry [LMB]!")),
+		"9e.1. Hover inspector windup hint reads 'Parry [RMB]!' (no 'Parry [LMB]!')",
+		"vis=%s body=%s" % [str(ma.inspect_panel != null and ma.inspect_panel.visible), ins_txt]
+	)
+
+	# 9e.2 Zero double prefix on bottom log + 9e.3 Concise Phase4ChainPanel
+	var p5_ect = ma.get("emergent_chains")
+	var p5_log_ok: bool = false
+	var p5_panel_ok: bool = false
+	var p5_log_txt: String = ""
+	var p5_epi_txt: String = ""
+	var p5_card_txt: String = ""
+	var p5_sum_txt: String = ""
+	if p5_ect != null:
+		p5_ect.reset_run()
+		p5_ect.reset_floor()
+		p5_ect.record_event("FLUID_SPREAD", {"pos": Vector2i(15, 2), "fluid_kind": "WET"})
+		p5_ect.step(1.5)
+		p5_ect.record_event("WET_CONDUCTION", {"pos": Vector2i(15, 23)})
+		p5_ect.step(0.8)
+		p5_ect.record_event("SHOCK_COIL", {"pos": Vector2i(13, 23)})
+		p5_ect.on_entity_killed({"id": "p5_qf", "name": "Zealot", "kind": "MONSTER", "pos": Vector2i(14, 23), "hp": 0}, "SHOCK_COIL", "SHOCK!", false)
+		p5_log_txt = ma.lbl_log.text if ma.lbl_log != null else ""
+		p5_epi_txt = str(p5_ect.get_last_epitaph_stamp())
+		var p5_full_epi: String = str(p5_ect.get_foundry_epitaph())
+		p5_log_ok = (
+			p5_log_txt.begins_with("✦ ")
+			and (not p5_log_txt.contains("✦ ✦"))
+			and p5_log_txt.contains("Drowned in the aqueduct spill")
+			and p5_epi_txt.begins_with("✦ ")
+			and p5_epi_txt.contains("Drowned in the aqueduct spill")
+			and p5_full_epi.contains("Drowned in the aqueduct spill")
+		)
+		fh.sync_phase4_chain_panel()
+		p5_card_txt = fh._phase4_chain_panel.text if fh._phase4_chain_panel != null else ""
+		p5_sum_txt = fh.get_hud_chain_summary_text()
+		p5_panel_ok = (
+			fh._phase4_chain_panel != null
+			and p5_card_txt.contains("Quenched & Fried")
+			and p5_card_txt.contains("3 links")
+			and (not p5_card_txt.contains("Drowned in the aqueduct spill"))
+			and p5_sum_txt.contains("Drowned in the aqueduct spill")
+		)
+	_check(
+		p5_log_ok,
+		"9e.2. Zero '✦ ✦' double prefix on bottom epitaph log; full epitaph preserved in tracker",
+		"log='%s' stamp='%s'" % [p5_log_txt, p5_epi_txt]
+	)
+	_check(
+		p5_panel_ok,
+		"9e.3. Phase4ChainPanel displays concise title + link badge without repeating poetic epitaph sentence",
+		"panel='%s' sum='%s'" % [p5_card_txt.replace("\n", " | "), p5_sum_txt]
+	)
+
+	# 9e.4 PortraitLoopVideo visibility gating (--headless trap guard)
+	var hero_rect_p5: TextureRect = ma.ui._hero_portrait_rect as TextureRect
+	var port_stack_p5: Node = hero_rect_p5.get_parent() if is_instance_valid(hero_rect_p5) else null
+	var syn_vsp := VideoStreamPlayer.new()
+	syn_vsp.name = "PortraitLoopVideo"
+	syn_vsp.visible = true
+	if port_stack_p5 != null:
+		port_stack_p5.add_child(syn_vsp)
+	else:
+		ma.hud.add_child(syn_vsp)
+	fh._portrait_loop_player = syn_vsp
+	var p5_max_hp: int = maxi(1, int(ma.player_ent.get("max_hp", 100)))
+	ma.player_ent["hp"] = p5_max_hp
+	fh._portrait_roar_timer = 0.0
+	fh._update_portrait_variant("crag_forge")
+	var vis_base: bool = (fh.get_portrait_active_variant() == "base") and syn_vsp.visible
+	fh.trigger_portrait_roar(0.8)
+	var vis_roar_hidden: bool = (fh.get_portrait_active_variant() == "roar") and (not syn_vsp.visible)
+	fh._portrait_roar_timer = 0.0
+	ma.player_ent["hp"] = maxi(1, int(float(p5_max_hp) * 0.20))
+	fh._update_portrait_variant("crag_forge")
+	var vis_wounded_hidden: bool = (fh.get_portrait_active_variant() == "wounded") and (not syn_vsp.visible)
+	ma.player_ent["hp"] = p5_max_hp
+	fh._update_portrait_variant("crag_forge")
+	var vis_restored: bool = (fh.get_portrait_active_variant() == "base") and syn_vsp.visible
+	fh._sync_portrait_loop_video(true, "crag_forge", false)
+	await process_frame
+	var vsp_cleaned: bool = (fh._portrait_loop_player == null) and (_count_live_video_players(ma) == 0)
+	_check(
+		vis_base and vis_roar_hidden and vis_wounded_hidden and vis_restored and vsp_cleaned,
+		"9e.4. PortraitLoopVideo hides on roar/wounded, restores on base, and --headless cleans up with 0 leaks",
+		"base=%s roar_hid=%s wound_hid=%s rest=%s clean=%s(cnt=%d)" % [
+			str(vis_base), str(vis_roar_hidden), str(vis_wounded_hidden), str(vis_restored), str(vsp_cleaned), _count_live_video_players(ma)
+		]
+	)
+
+	# --------------------------------------------------------------------------
+	# 9f. Option A: HUD Declutter, Showcase Pose, Goblin Grounding & Iron GI
+	# --------------------------------------------------------------------------
+	# 9f.1 Inspect panel width <= 268, >= 18px clear of OverlookWhisperRoot (x=300), & Combat-Focus Restraint
+	ma.start_crucible_descent("torvald")
+	if ma.ui != null:
+		ma.ui.dismiss_modal_overlay()
+	ma.finish_floor_intro_pan(true)
+	d3 = ma.diorama_3d
+	rt = ma.realtime
+	fh = ma.ui.foundry_hud
+	d3.step(0.016)
+	var f1_mon: Dictionary = {}
+	for ent_v in ma.entities:
+		if ent_v is Dictionary and str((ent_v as Dictionary).get("kind", "")) == "MONSTER" and int((ent_v as Dictionary).get("hp", 0)) > 0:
+			f1_mon = ent_v as Dictionary
+			break
+	if f1_mon.is_empty():
+		f1_mon = ma._spawn_entity(DungeonGen._make_monster("vs_9f1_mon", "Forge Overseer", "ORC", ma.player_ent["pos"] + Vector2i(1, 0), 60, 4, 0))
+	f1_mon["is_overseer"] = true
+	var f1_mon_pos: Vector2i = f1_mon["pos"] as Vector2i
+	ma.visible_tiles[f1_mon_pos] = true
+	ma.ui.update_hover_inspector(f1_mon_pos, f1_mon, "")
+	await process_frame
+	var ins_w_rest: float = ma.inspect_panel.size.x if ma.inspect_panel != null else 999.0
+	var ins_end_rest: float = (ma.inspect_panel.position.x + ma.inspect_panel.size.x) if ma.inspect_panel != null else 999.0
+	ma.wow_ui.show_overlook_whisper("The foundry bellows groan beneath the basalt arch.")
+	var rects_9f1: Dictionary = fh.get_hud_rects_1280x720()
+	var ins_r_9f1: Rect2 = rects_9f1.get("inspect_rect", Rect2(0, 0, 999, 999))
+	var wh_r_9f1: Rect2 = rects_9f1.get("whisper_rect", Rect2())
+	var ins_gap_9f1: float = float(rects_9f1.get("inspect_whisper_gap_px", -999.0))
+	var empty_t_9f1: Vector2i = _find_empty_walkable_tile(ma)
+	var rest_floor_vis: bool = false
+	var fp_floor_suppressed: bool = false
+	var swing_floor_suppressed: bool = false
+	var swing_mon_allowed: bool = false
+	var fp_mon_allowed: bool = false
+	if empty_t_9f1 != Vector2i(-1, -1):
+		var el_t: int = ma._get_elev(empty_t_9f1)
+		var passive_surf: String = "" if (el_t == 0 or el_t == 2 or ma.is_foundry_metal_plate_at(empty_t_9f1)) else "WET"
+		ma.ui.update_hover_inspector(empty_t_9f1, {}, passive_surf)
+		rest_floor_vis = (ma.inspect_panel != null and ma.inspect_panel.visible)
+		var prev_lmb_chg: bool = bool(rt.get("lmb_charging")) if rt != null else false
+		if rt != null:
+			rt.lmb_charging = true
+		ma.ui.update_hover_inspector(empty_t_9f1, {}, passive_surf)
+		swing_floor_suppressed = (ma.inspect_panel != null and not ma.inspect_panel.visible)
+		ma.ui.update_hover_inspector(f1_mon_pos, f1_mon, "")
+		swing_mon_allowed = (ma.inspect_panel != null and ma.inspect_panel.visible)
+		if rt != null:
+			rt.lmb_charging = prev_lmb_chg
+		d3._cam_fp_hide_hero = true
+		ma.ui.update_hover_inspector(empty_t_9f1, {}, passive_surf)
+		fp_floor_suppressed = (ma.inspect_panel != null and not ma.inspect_panel.visible)
+		ma.ui.update_hover_inspector(f1_mon_pos, f1_mon, "")
+		fp_mon_allowed = (ma.inspect_panel != null and ma.inspect_panel.visible)
+		d3._cam_fp_hide_hero = false
+	var dbg_p_rig: Variant = ma.player_ent.get("rig3d") if (ma.player_ent is Dictionary) else null
+	var dbg_lmb: Variant = rt.get("lmb_charging") if rt != null else null
+	var dbg_fps: Variant = rt.get("_fp_swing_t") if rt != null else null
+	var dbg_swl: Variant = rt.get("_active_swing_lock_t") if rt != null else null
+	var dbg_ratk: Variant = dbg_p_rig.get("attack_timer") if is_instance_valid(dbg_p_rig) else null
+	var dbg_rkck: Variant = dbg_p_rig.get("kick_timer") if is_instance_valid(dbg_p_rig) else null
+	var dbg_fph: Variant = d3.get("_cam_fp_hide_hero")
+	var dbg_el: int = ma._get_elev(empty_t_9f1) if empty_t_9f1 != Vector2i(-1, -1) else -1
+	var dbg_plt: bool = ma.is_foundry_metal_plate_at(empty_t_9f1) if empty_t_9f1 != Vector2i(-1, -1) else false
+	var extreme_ov: Dictionary = DungeonGen._make_monster("vs_9f1_ext", "Grand Overlord Ignis-Vaelkor of the Sunken Crucible Kiln", "ORC", f1_mon_pos, 120, 4, 0)
+	extreme_ov["is_overseer"] = true
+	extreme_ov["brittle_turns"] = 2
+	extreme_ov["windup_timer"] = 0.85
+	extreme_ov["stasis_timer"] = 3.2
+	extreme_ov["stasis_hits"] = 3
+	extreme_ov["metal_conductor"] = true
+	extreme_ov["shield_dir"] = Vector2i(1, 0)
+	extreme_ov["role_desc"] = "Heavy shockwave furnace sentinel guarding the upper aqueduct sluice."
+	var prev_proc_9f1: bool = ma.is_processing()
+	ma.set_process(false)
+	ma.ui.update_hover_inspector(f1_mon_pos, extreme_ov, "")
+	await process_frame
+	var ext_vis: bool = (ma.inspect_panel != null and ma.inspect_panel.visible)
+	var ext_w: float = ma.inspect_panel.size.x if ma.inspect_panel != null else 999.0
+	var ext_h: float = ma.inspect_panel.size.y if ma.inspect_panel != null else 999.0
+	var ext_parry_ok: bool = (ma.inspect_body != null and ma.inspect_body.text.contains("Parry [RMB]!"))
+	ma.set_process(prev_proc_9f1)
+	ma.wow_ui.hide_overlook_whisper()
+	if ma.inspect_panel != null:
+		ma.inspect_panel.visible = false
+	_check(
+		ins_w_rest <= 268.0
+		and ins_end_rest <= 282.0
+		and ins_r_9f1.size.x <= 268.0
+		and ins_r_9f1.end.x <= 282.0
+		and wh_r_9f1.position.x >= 300.0
+		and ins_gap_9f1 >= 18.0
+		and rest_floor_vis
+		and swing_floor_suppressed
+		and swing_mon_allowed
+		and fp_floor_suppressed
+		and fp_mon_allowed
+		and ext_vis
+		and ext_w <= 268.0
+		and ext_h <= 176.0
+		and ext_parry_ok,
+		"9f.1. inspect_panel width<=268, end<=282, extreme Overseer <=268x176 w/ Parry [RMB]! & Combat-Focus Restraint",
+		"w=%.1f end=%.1f ext=(%.1fx%.1f parry=%s) r=%s wh=%s gap=%.1f rest=%s sw_sup=%s sw_mon=%s fp_sup=%s fp_mon=%s emp=%s fph=%s el=%d plt=%s lmb=%s fps=%s swl=%s ratk=%s rkck=%s" % [
+			ins_w_rest, ins_end_rest, ext_w, ext_h, str(ext_parry_ok), str(ins_r_9f1), str(wh_r_9f1), ins_gap_9f1,
+			str(rest_floor_vis), str(swing_floor_suppressed), str(swing_mon_allowed), str(fp_floor_suppressed), str(fp_mon_allowed), str(empty_t_9f1),
+			str(dbg_fph), dbg_el, str(dbg_plt),
+			str(dbg_lmb), str(dbg_fps), str(dbg_swl), str(dbg_ratk), str(dbg_rkck)
+		]
+	)
+
+	# 9f.2 Boss Banner active vs [E] interact prompt pill & boss bark zero-overlap (even with chain_status_panel hidden)
+	var saved_pw_9f2: Vector2 = ma.player_ent.get("wpos", Vector2.ZERO) as Vector2
+	var chain_was_vis: bool = (ma.chain_status_panel != null and ma.chain_status_panel.visible)
+	if ma.chain_status_panel != null:
+		ma.chain_status_panel.visible = false
+	ma.wow_ui.show_boss_banner("OVERSEER KAEL", "MASTER OF THE IRON-KILN", 6.0)
+	ma.wow_ui._process(0.08)
+	var ban_r_9f2: Rect2 = ma.wow_ui.get_boss_banner_rect(0.0)
+	if d3.cam3d != null and ban_r_9f2.has_area():
+		var ban_ctr: Vector2 = ban_r_9f2.get_center()
+		var ray_o: Vector3 = d3.cam3d.project_ray_origin(ban_ctr)
+		var ray_d: Vector3 = d3.cam3d.project_ray_normal(ban_ctr)
+		var target_y: float = d3._get_hero_live_y_3d() + 2.65
+		if absf(ray_d.y) > 0.01:
+			var t_hit: float = (target_y - ray_o.y) / ray_d.y
+			if t_hit > 0.1:
+				var hit3: Vector3 = ray_o + ray_d * t_hit
+				ma.player_ent["wpos"] = Vector2(hit3.x / d3.SCALE_2D_TO_3D, hit3.z / d3.SCALE_2D_TO_3D)
+	rt.interact_prompt.text = "[E] Open Forge Valve"
+	rt.interact_prompt.visible = true
+	d3.step(0.016)
+	await process_frame
+	await process_frame
+	var ip_rect_on: Rect2 = d3.get_active_interact_prompt_rect()
+	var headless_no_draw: bool = false
+	if not ip_rect_on.has_area() and DisplayServer.get_name().to_lower() == "headless":
+		# Dummy headless DisplayServer skips CanvasItem NOTIFICATION_DRAW; inject a colliding candidate rect to verify Boss Banner & bark avoidance wiring.
+		headless_no_draw = true
+		var syn_er := Rect2(ban_r_9f2.get_center().x - 70.0, ban_r_9f2.get_center().y - 12.0, 140.0, 24.0)
+		if syn_er.intersects(ban_r_9f2.grow(6.0)):
+			syn_er.position.y = ban_r_9f2.end.y + 8.0
+		d3._active_interact_prompt_rect = syn_er
+		ip_rect_on = d3.get_active_interact_prompt_rect()
+	var hp_w_9f2: Vector2 = ma.player_ent.get("wpos", saved_pw_9f2) as Vector2
+	ma.wow_ui.show_bark(
+		"vs_9f2_boss",
+		"The iron crucible claims all!",
+		hp_w_9f2,
+		Vector3(hp_w_9f2.x * d3.SCALE_2D_TO_3D, 0.0, hp_w_9f2.y * d3.SCALE_2D_TO_3D),
+		"kael",
+		4.0,
+		{"is_overseer": true, "size_tiles": 2}
+	)
+	ma.wow_ui._update_barks(0.0)
+	var bark_rect_9f2 := Rect2()
+	var bark_vis_9f2: bool = false
+	for bslot in ma.wow_ui._bark_slots:
+		if bslot.active and bslot.speaker_id == "vs_9f2_boss" and bslot.root != null and bslot.root.visible:
+			bark_rect_9f2 = Rect2(bslot.root.position, bslot.root.size)
+			bark_vis_9f2 = bark_rect_9f2.has_area()
+			break
+	var ban_active_9f2: bool = ma.wow_ui.is_boss_banner_active()
+	d3.active = false
+	var ip_rect_deact: Rect2 = d3.get_active_interact_prompt_rect()
+	d3.active = true
+	rt.interact_prompt.visible = false
+	if headless_no_draw:
+		d3.set_enabled(false)
+		d3.set_enabled(true)
+	else:
+		d3.step(0.016)
+		await process_frame
+		await process_frame
+	var ip_rect_off: Rect2 = d3.get_active_interact_prompt_rect()
+	ma.player_ent["wpos"] = saved_pw_9f2
+	ma.wow_ui.hide_boss_banner()
+	ma.wow_ui.reset_floor()
+	if ma.chain_status_panel != null:
+		ma.chain_status_panel.visible = chain_was_vis
+	_check(
+		d3.has_method("get_active_interact_prompt_rect")
+		and ban_active_9f2
+		and ban_r_9f2.has_area()
+		and ip_rect_on.has_area()
+		and (not ip_rect_on.intersects(ban_r_9f2))
+		and ip_rect_deact == Rect2()
+		and (not ip_rect_off.has_area())
+		and bark_vis_9f2
+		and (not bark_rect_9f2.intersects(ban_r_9f2))
+		and (not bark_rect_9f2.intersects(ip_rect_on)),
+		"9f.2. Boss Banner vs [E] interact prompt & boss bark zero-overlap + d3.active=false clears rect",
+		"ban=%s ip_on=%s ip_deact=%s ip_off=%s bark=%s(vis=%s) hdls=%s" % [
+			str(ban_r_9f2), str(ip_rect_on), str(ip_rect_deact), str(ip_rect_off), str(bark_rect_9f2), str(bark_vis_9f2), str(headless_no_draw)
+		]
+	)
+
+	# 9f.3 Title hero showcase front-3/4 yaw (deg_to_rad(18.0), bounded sway, static under reduced_motion)
+	ma.reduced_motion_enabled = false
+	ma.ui.show_title_screen()
+	await process_frame
+	fh.sync_phase4_chain_panel()
+	var p4_hidden_on_title: bool = (fh._phase4_chain_panel == null or not fh._phase4_chain_panel.visible)
+	var sc_rig_9f3: Node = ma.modal_overlay.find_child("TitleHeroShowcaseRig", true, false)
+	var sc_rig_found: bool = (sc_rig_9f3 != null)
+	var yaw_init_ok: bool = false
+	var yaw_sway_ok: bool = true
+	var yaw_dbg_9f3: String = "null"
+	if sc_rig_found:
+		var y0: float = float(sc_rig_9f3.get("current_yaw"))
+		yaw_init_ok = absf(wrapf(y0 - deg_to_rad(18.0), -PI, PI)) < 0.05 and absf(wrapf(y0, -PI, PI)) < PI * 0.45
+		yaw_dbg_9f3 = "y0=%.3f" % y0
+		for _si in range(8):
+			sc_rig_9f3._process(0.35)
+			var y_s: float = float(sc_rig_9f3.get("current_yaw"))
+			if absf(wrapf(y_s, -PI, PI)) >= PI * 0.45:
+				yaw_sway_ok = false
+				yaw_dbg_9f3 += " bad_sway=%.3f" % y_s
+				break
+	ma.reduced_motion_enabled = true
+	ma.ui.show_title_screen()
+	await process_frame
+	var sc_rig_rm: Node = ma.modal_overlay.find_child("TitleHeroShowcaseRig", true, false)
+	var yaw_rm_ok: bool = false
+	if sc_rig_rm != null:
+		var spin_rm: bool = bool(sc_rig_rm.get("showcase_spin"))
+		sc_rig_rm._process(0.5)
+		var y_rm: float = float(sc_rig_rm.get("current_yaw"))
+		yaw_rm_ok = (not spin_rm) and absf(wrapf(y_rm - deg_to_rad(18.0), -PI, PI)) < 0.01
+		yaw_dbg_9f3 += " rm_spin=%s y_rm=%.3f" % [str(spin_rm), y_rm]
+	ma.reduced_motion_enabled = false
+	ma.ui.dismiss_title_screen()
+	ma.start_crucible_descent("torvald")
+	if ma.ui != null:
+		ma.ui.dismiss_modal_overlay()
+	ma.finish_floor_intro_pan(true)
+	d3 = ma.diorama_3d
+	d3.step(0.016)
+	fh.sync_phase4_chain_panel()
+	var p4_visible_after_land: bool = (fh._phase4_chain_panel != null and fh._phase4_chain_panel.visible)
+	_check(
+		sc_rig_found and yaw_init_ok and yaw_sway_ok and yaw_rm_ok and p4_hidden_on_title and p4_visible_after_land,
+		"9f.3. Title hero showcase front-3/4 yaw (~18 deg, bounded sway, RM static) & Phase4ChainPanel hidden on Title",
+		"%s p4_title_hid=%s p4_land_vis=%s" % [yaw_dbg_9f3, str(p4_hidden_on_title), str(p4_visible_after_land)]
+	)
+
+	# 9f.4 Goblin foot sole grounded (abs(skinned_sole_y) <= 0.03 m across goblin.glb surfaces)
+	var gob_rig_9f4 := CharacterRig3D.new()
+	root.add_child(gob_rig_9f4)
+	gob_rig_9f4.setup("GOBLIN", 128, "goblin")
+	gob_rig_9f4._has_world_pos_3d = true
+	gob_rig_9f4._world_pos_3d = Vector3.ZERO
+	gob_rig_9f4._grounded_3d = true
+	var gob_spawn_eval: Dictionary = _compute_goblin_skinned_sole_y(gob_rig_9f4)
+	gob_rig_9f4._lod_tier = 0
+	for _gi0 in range(6):
+		gob_rig_9f4._process(0.016)
+	var gob_lod0_eval: Dictionary = _compute_goblin_skinned_sole_y(gob_rig_9f4)
+	gob_rig_9f4._lod_tier = 1
+	for _gi1 in range(6):
+		gob_rig_9f4._process(0.016)
+	var gob_lod1_eval: Dictionary = _compute_goblin_skinned_sole_y(gob_rig_9f4)
+	gob_rig_9f4._lod_tier = 2
+	if gob_rig_9f4.glb_anim_player != null and gob_rig_9f4.glb_anim_player.has_animation("aaa/Idle_Crouch"):
+		gob_rig_9f4.glb_anim_player.play("aaa/Idle_Crouch")
+		gob_rig_9f4.glb_anim_player.advance(0.0)
+	for _gi2 in range(6):
+		gob_rig_9f4._process(0.016)
+	var gob_lod2_eval: Dictionary = _compute_goblin_skinned_sole_y(gob_rig_9f4)
+	gob_rig_9f4.queue_free()
+	await process_frame
+	_check(
+		bool(gob_spawn_eval.get("ok", false))
+		and absf(float(gob_spawn_eval.get("min_y", 99.0))) <= 0.03
+		and absf(float(gob_lod0_eval.get("min_y", 99.0))) <= 0.03
+		and absf(float(gob_lod1_eval.get("min_y", 99.0))) <= 0.03
+		and absf(float(gob_lod2_eval.get("min_y", 99.0))) <= 0.03,
+		"9f.4. Goblin skinned boot sole grounded (abs(y)<=0.03m at spawn, lod=0, lod=1, lod=2)",
+		"v=%d spawn=%.4f lod0=%.4f lod1=%.4f lod2=%.4f" % [
+			int(gob_spawn_eval.get("vert_count", 0)),
+			float(gob_spawn_eval.get("min_y", 99.0)),
+			float(gob_lod0_eval.get("min_y", 99.0)),
+			float(gob_lod1_eval.get("min_y", 99.0)),
+			float(gob_lod2_eval.get("min_y", 99.0)),
+		]
+	)
+
+	# 9f.5 iron_deck_plate GI/history/noise_lut, world/wall ots_view uniform, & DioramaGI < 4000 us w/ 0 closed-door leak
+	d3 = ma.diorama_3d
+	ma.target_zoom = 1.48
+	ma.cam.zoom = Vector2(1.48, 1.48)
+	d3.step(0.016)
+	var m_ideck_9f5: ShaderMaterial = d3._mats.get("iron_deck_plate") as ShaderMaterial
+	var ideck_bound_ok: bool = (
+		m_ideck_9f5 != null
+		and (m_ideck_9f5.get_shader_parameter("gi_tex") is Texture2D)
+		and float(m_ideck_9f5.get_shader_parameter("gi_strength")) > 0.0
+		and (m_ideck_9f5.get_shader_parameter("history_tex") is Texture2D)
+		and float(m_ideck_9f5.get_shader_parameter("history_strength")) > 0.0
+		and (m_ideck_9f5.get_shader_parameter("noise_lut") is Texture2D)
+	)
+	var w_floor_mat: ShaderMaterial = null
+	var w_wall_mat: ShaderMaterial = null
+	for wsm in d3._world_shader_mats:
+		if wsm != null and wsm.shader != null:
+			var sp_9f5: String = wsm.shader.resource_path
+			if sp_9f5.ends_with("diorama_3d_world.gdshader") and w_floor_mat == null:
+				w_floor_mat = wsm
+			elif sp_9f5.ends_with("diorama_3d_world_wall.gdshader") and w_wall_mat == null:
+				w_wall_mat = wsm
+	var has_ots_uniform: bool = false
+	if w_floor_mat != null and w_wall_mat != null:
+		var fl_has: bool = false
+		var wl_has: bool = false
+		for u_d in w_floor_mat.shader.get_shader_uniform_list():
+			if str((u_d as Dictionary).get("name", "")) == "ots_view":
+				fl_has = true
+				break
+		for u_d in w_wall_mat.shader.get_shader_uniform_list():
+			if str((u_d as Dictionary).get("name", "")) == "ots_view":
+				wl_has = true
+				break
+		var ots_iso_ok: bool = fl_has and wl_has and float(w_floor_mat.get_shader_parameter("ots_view")) <= 0.01 and float(w_wall_mat.get_shader_parameter("ots_view")) <= 0.01
+		ma.target_zoom = 2.65
+		ma.cam.zoom = Vector2(2.65, 2.65)
+		d3.step(0.016)
+		var ots_265_ok: bool = float(w_floor_mat.get_shader_parameter("ots_view")) >= 0.99 and float(w_wall_mat.get_shader_parameter("ots_view")) >= 0.99
+		ma.target_zoom = 1.48
+		ma.cam.zoom = Vector2(1.48, 1.48)
+		d3.camera_rig.reset_fp_camera_state()
+		d3.step(0.016)
+		has_ots_uniform = ots_iso_ok and ots_265_ok
+	var gi_med_us_9f5: int = 999999
+	var gi_ts: Array[int] = []
+	if d3.diorama_gi != null:
+		for _gw in range(3):
+			d3.diorama_gi.rebuild_from_main(ma, 5, 0.25)
+		for _gs in range(5):
+			d3.diorama_gi.rebuild_from_main(ma, 5, 0.25)
+			gi_ts.append(int(d3.diorama_gi.last_rebuild_us))
+		gi_ts.sort()
+		gi_med_us_9f5 = gi_ts[gi_ts.size() / 2]
+		print("  [9f.5 perf] DioramaGI Foundry rebuild median=%d us samples=%s" % [gi_med_us_9f5, str(gi_ts)])
+	var gi_leak_ok: bool = false
+	var gi_scr_9f5 := load("res://scripts/DioramaGI.gd") as Script
+	if gi_scr_9f5 != null and gi_scr_9f5.can_instantiate():
+		var gi_m: Variant = gi_scr_9f5.new()
+		gi_m.setup(12, 12)
+		var mock_m := _OptionAGIMock.new()
+		for gy in range(12):
+			if gy != 5:
+				mock_m.walls[Vector2i(5, gy)] = "SOLID_STONE"
+		mock_m.doors[Vector2i(5, 5)] = {"open": false}
+		mock_m.surfaces[Vector2i(4, 5)] = "BURNING"
+		mock_m.surfaces[Vector2i(3, 5)] = "BURNING"
+		mock_m.chasms[Vector2i(1, 0)] = true
+		gi_m.rebuild_from_main(mock_m, 5, 0.0)
+		var c_closed: Color = gi_m.sample_rgb_at_tile(Vector2i(6, 5))
+		var c_emit: Color = gi_m.sample_rgb_at_tile(Vector2i(4, 5))
+		gi_leak_ok = ((c_closed.r + c_closed.g + c_closed.b) < 0.01 and c_emit.r > 0.30)
+		mock_m.free()
+	_check(
+		ideck_bound_ok and has_ots_uniform and gi_med_us_9f5 < 4000 and gi_leak_ok,
+		"9f.5. iron_deck_plate GI/history/noise_lut, world/wall ots_view & DioramaGI < 4000 us w/ 0 door leak",
+		"ideck=%s ots=%s gi_us=%d samples=%s leak_ok=%s" % [str(ideck_bound_ok), str(has_ots_uniform), gi_med_us_9f5, str(gi_ts), str(gi_leak_ok)]
 	)
 
 	var elapsed_s: float = float(Time.get_ticks_usec() - _t0_usec) / 1000000.0

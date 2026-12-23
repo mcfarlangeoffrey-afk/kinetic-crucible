@@ -54,6 +54,7 @@ uniform vec4 gantry_shadow_0 = vec4(0.0, 0.0, 0.0, 0.0);
 uniform vec4 gantry_shadow_1 = vec4(0.0, 0.0, 0.0, 0.0);
 uniform float gantry_shadow_strength : hint_range(0.0, 0.65) = 0.0;
 uniform float fp_view : hint_range(0.0, 1.0) = 0.0;
+uniform float ots_view : hint_range(0.0, 1.0) = 0.0;
 uniform float moon_glaze_strength : hint_range(0.0, 1.0) = 0.0;
 
 varying vec3 v_world_pos;
@@ -126,7 +127,7 @@ void fragment() {
 				p_dir_1 = vec2(-vd.x, vd.y) / max(abs(vd.z), 0.42);
 				p_dir_pom = vec2(-vd.x, vd.y) / max(abs(vd.z), 0.48);
 			}
-			float pom_w = fp_view * (1.0 - smoothstep(5.5, 12.0, cam_d));
+			float pom_w = max(fp_view, ots_view) * (1.0 - smoothstep(5.5, 12.0, cam_d));
 			float h0 = textureLod(orm_tex, sample_uv, 1.0).a;
 			vec2 uv_1step = sample_uv + p_dir_1 * (parallax_depth * uv_scale * (1.0 - h0));
 			if (pom_w > 0.01) {
@@ -247,8 +248,8 @@ void fragment() {
 	float moss_mask = smoothstep(0.54, 0.84, m2 * 0.65 + (1.0 - m1) * 0.35) * smoothstep(0.08, 0.42, 1.0 - luma);
 	if (is_wall_surface || is_cliff_surface) {
 		float low_band_abbey = 1.0 - smoothstep(0.0, 2.6, max(0.0, v_world_pos.y));
-		float low_band_foundry = 1.0 - smoothstep(0.0, 1.05, d_floor_all);
-		moss_mask = clamp(moss_mask + mix(low_band_abbey * 0.22, low_band_foundry * 0.46, fm), 0.0, 1.0);
+		float low_band_foundry = 1.0 - smoothstep(0.0, 1.18, d_floor_all);
+		moss_mask = clamp(moss_mask + mix(low_band_abbey * 0.22, low_band_foundry * 0.52, fm), 0.0, 1.0);
 	}
 	vec3 crevice_col = mix(moss_tint * (0.65 + luma * 0.85), vec3(0.032, 0.028, 0.028), fm);
 	alb = mix(alb, crevice_col, moss_mask * mix(moss_amount * 0.48, max(moss_amount * 0.55, 0.36), fm));
@@ -259,8 +260,8 @@ void fragment() {
 	float h_stone = orm_s.a;
 	float mortar_cav = smoothstep(0.08, 0.48, h_stone);
 	float spec_val = 0.50;
-	float ash_drift = is_open_floor ? smoothstep(0.38, 0.78, m1) * smoothstep(0.20, 0.72, m2) : 0.0;
-	float seam_bury = ash_drift * mix(0.24, 0.50, fm);
+	float ash_drift = is_open_floor ? smoothstep(mix(0.38, 0.30, fm), mix(0.78, 0.82, fm), m1) * smoothstep(mix(0.20, 0.16, fm), mix(0.72, 0.78, fm), m2) : 0.0;
+	float seam_bury = ash_drift * mix(0.24, 0.56, fm);
 	if (foundry_mode > 0.5 && is_open_floor) {
 		// Deepen Ch. V basalt mortar groove cavities (1.0 - mortar_cav) for crisp flagstone relief
 		alb *= mix(1.0, mix(0.56, 1.04, mortar_cav), fm * 0.65);
@@ -300,9 +301,9 @@ void fragment() {
 	float metal = orm.b;
 	if (is_wall_surface && abs(v_world_norm.y) < 0.5) {
 		// Deep damp grime / foundry soot band where vertical masonry roots into ALL 5 floor tiers (z=0..4!)
-		float base_ao = mix(0.44, 1.0, smoothstep(0.0, 0.85, d_floor_all));
+		float base_ao = mix(mix(0.44, 0.34, fm), 1.0, smoothstep(0.0, mix(0.85, 1.08, fm), d_floor_all));
 		ao *= base_ao;
-		alb *= mix(0.66, 1.0, smoothstep(0.0, 0.72, d_floor_all));
+		alb *= mix(mix(0.66, 0.56, fm), 1.0, smoothstep(0.0, mix(0.72, 0.92, fm), d_floor_all));
 	}
 	if (is_cliff_surface && v_world_pos.y < 0.0) {
 		// Deep chasm walls smoothly plunge into subterranean abyss depths!
@@ -325,7 +326,7 @@ void fragment() {
 	}
 	if (is_open_floor) {
 		// Layer 1: Consolidated multi-tile matte charcoal-ash/soot drifts softening straight tile seams
-		float ash_k = ash_drift * mix(0.24, 0.62, fm);
+		float ash_k = ash_drift * mix(0.24, 0.66, fm);
 		alb = mix(alb, alb * vec3(0.56, 0.52, 0.50) + vec3(0.010, 0.009, 0.010), ash_k);
 		rough = mix(rough, 0.92, ash_drift * mix(0.30, 0.68, fm));
 		spec_val = mix(spec_val, 0.16, ash_drift * mix(0.26, 0.62, fm));

@@ -25,7 +25,13 @@ var _shared_sky: Sky = null
 var _shared_sky_mat: Material = null
 
 var m: Node2D = null
-var active: bool = true
+var active: bool = true:
+	set(v):
+		active = v
+		if not active:
+			_active_interact_prompt_rect = Rect2()
+			_active_overseer_plate_rects.clear()
+			_hud_avoid_rects_scratch.clear()
 
 # Vertical Slice Modular Subsystems (owned RefCounted delegators)
 var camera_rig: FoundryCameraRig3D = null
@@ -210,6 +216,9 @@ var _overlay_layer: CanvasLayer = null
 var _overlay_ctrl: Control = null
 var _popups_3d: Array = [] # Array of { pos3: Vector3, text: String, col: Color, t: float, dur: float }
 var _enemy_hp_trails: Dictionary = {} # String eid -> float trail_ratio
+var _active_interact_prompt_rect: Rect2 = Rect2()
+var _active_overseer_plate_rects: Array[Rect2] = []
+var _hud_avoid_rects_scratch: Array[Rect2] = []
 
 # Pre-allocated unit polygons for AAA dark-fantasy overhead enemy bars (zero per-frame allocs!)
 static var _SHIELD_POLY: PackedVector2Array = PackedVector2Array([
@@ -684,6 +693,9 @@ var _fore_frame_rects: Array = []
 var _fore_frame_textures: Array = []
 
 func _exit_tree() -> void:
+	_active_interact_prompt_rect = Rect2()
+	_active_overseer_plate_rects.clear()
+	_hud_avoid_rects_scratch.clear()
 	if _outer_siege != null and is_instance_valid(_outer_siege):
 		if _outer_siege.has_method("cleanup"):
 			_outer_siege.call("cleanup")
@@ -726,6 +738,14 @@ func _exit_tree() -> void:
 			var sm_fc := mv_fc as ShaderMaterial
 			sm_fc.set_shader_parameter("gi_tex", null)
 			sm_fc.set_shader_parameter("gi_strength", 0.0)
+	var m_ideck_c: Variant = _mats.get("iron_deck_plate")
+	if m_ideck_c is ShaderMaterial:
+		var sm_ideck_c := m_ideck_c as ShaderMaterial
+		sm_ideck_c.set_shader_parameter("gi_tex", null)
+		sm_ideck_c.set_shader_parameter("gi_strength", 0.0)
+		sm_ideck_c.set_shader_parameter("history_tex", null)
+		sm_ideck_c.set_shader_parameter("history_strength", 0.0)
+		sm_ideck_c.set_shader_parameter("noise_lut", null)
 	_rebind_gi_on_grounded_tree(clutter_root, null, Vector2(88.0, 56.0))
 	_rebind_gi_on_grounded_tree(props_root, null, Vector2(88.0, 56.0))
 	for eid_c in _mounted_actors.keys():
@@ -2064,6 +2084,10 @@ void fragment() {
 		m_ideck.set_shader_parameter("fov_tex", _fov_tex)
 		m_ideck.set_shader_parameter("map_size_3d", Vector2(float(_fov_w) * TILE_3D, float(_fov_h) * TILE_3D))
 		m_ideck.set_shader_parameter("pan_reveal", 0.0)
+		var nlut_id: Texture2D = _get_noise_lut()
+		if nlut_id != null:
+			m_ideck.set_shader_parameter("noise_lut", nlut_id)
+		m_ideck.set_meta("_d3_foundry_gi_str", 0.95)
 		_mats["iron_deck_plate"] = m_ideck
 		_fov_shader_mats.append(m_ideck)
 	else:
@@ -2532,6 +2556,10 @@ func _register_gas_preset(sh_gas: Shader, smoke_vol_tex: Texture2D, base_key: St
 func set_enabled(on: bool) -> void:
 	active = on
 	visible = on
+	if not on:
+		_active_interact_prompt_rect = Rect2()
+		_active_overseer_plate_rects.clear()
+		_hud_avoid_rects_scratch.clear()
 	if cam3d != null:
 		cam3d.current = on
 	if _overlay_layer != null:
@@ -3108,6 +3136,9 @@ func clear_wall_wear_3d(p: Vector2i) -> void:
 		_static_fov_vis_dirty = true
 
 func _clear_level_nodes() -> void:
+	_active_interact_prompt_rect = Rect2()
+	_active_overseer_plate_rects.clear()
+	_hud_avoid_rects_scratch.clear()
 	if lighting_rig != null:
 		lighting_rig.clear_cathedral_data()
 	if combat_vfx != null:
@@ -8069,7 +8100,87 @@ func _update_popups_3d(delta: float) -> void:
 	if combat_vfx != null:
 		combat_vfx._update_popups_3d(delta)
 
+func _micro_hud_panel_rect(panel: Control) -> Rect2:
+	if panel == null or not is_instance_valid(panel) or not panel.is_visible_in_tree():
+		return Rect2()
+	if m != null and m.get("hud") != null and is_instance_valid(m.get("hud")) and not bool(m.get("hud").get("visible")):
+		return Rect2()
+	var sz: Vector2 = panel.size
+	if sz.x > 1.0 and sz.y > 1.0:
+		return panel.get_global_rect()
+	if _overlay_ctrl == null or not is_instance_valid(_overlay_ctrl):
+		return Rect2()
+	var vp_sz: Vector2 = _overlay_ctrl.get_viewport_rect().size
+	var pos := Vector2(panel.anchor_left, panel.anchor_top) * vp_sz + Vector2(panel.offset_left, panel.offset_top)
+	var end_p := Vector2(panel.anchor_right, panel.anchor_bottom) * vp_sz + Vector2(panel.offset_right, panel.offset_bottom)
+	return Rect2(pos, Vector2(maxf(0.0, end_p.x - pos.x), maxf(0.0, end_p.y - pos.y)))
+
+func get_active_interact_prompt_rect() -> Rect2:
+	if not active:
+		return Rect2()
+	return _active_interact_prompt_rect
+
+func _collect_micro_hud_avoid_rects(vp_w: float) -> void:
+	_hud_avoid_rects_scratch.clear()
+	if m == null:
+		return
+	var hud_ctrl: Variant = m.get("hud")
+	var hud_vis: bool = (hud_ctrl is CanvasLayer and (hud_ctrl as CanvasLayer).visible) or (hud_ctrl is Control and (hud_ctrl as Control).is_visible_in_tree())
+	if not hud_vis or bool(m.get("clip_mode")):
+		return
+	var vit_r := Rect2()
+	var tr_r := Rect2()
+	var chrome_v: Variant = m.get("hud_chrome_nodes")
+	var vit_direct: Rect2 = _micro_hud_panel_rect(m.get("vit_panel") as Control)
+	if vit_direct.has_area():
+		vit_r = vit_direct
+	elif chrome_v is Array and (chrome_v as Array).size() >= 1 and (chrome_v as Array)[0] is Control:
+		var tl_c := (chrome_v as Array)[0] as Control
+		if tl_c.is_visible_in_tree():
+			if tl_c.get_child_count() >= 1 and tl_c.get_child(0) is Control:
+				vit_r = _micro_hud_panel_rect(tl_c.get_child(0) as Control)
+				if vit_r.has_area():
+					var rb_v: Variant = m.get("relic_bar")
+					if rb_v is Control and (rb_v as Control).get_child_count() > 0:
+						var rb_r: Rect2 = _micro_hud_panel_rect(rb_v as Control)
+						if rb_r.has_area():
+							vit_r = vit_r.merge(rb_r)
+					if tl_c.get_child_count() >= 3 and tl_c.get_child(2) is Control:
+						var lv_r: Rect2 = _micro_hud_panel_rect(tl_c.get_child(2) as Control)
+						if lv_r.has_area():
+							vit_r = vit_r.merge(lv_r)
+			if not vit_r.has_area():
+				var tl_min_sz: Vector2 = tl_c.get_combined_minimum_size()
+				var tl_raw: Rect2 = _micro_hud_panel_rect(tl_c)
+				if tl_raw.has_area():
+					vit_r = Rect2(tl_raw.position, Vector2(maxf(tl_min_sz.x, tl_raw.size.x), maxf(tl_min_sz.y, 168.0)))
+	if vit_r.has_area():
+		_hud_avoid_rects_scratch.append(vit_r)
+	tr_r = _micro_hud_panel_rect(m.get("top_bar") as Control)
+	if not tr_r.has_area() and chrome_v is Array and (chrome_v as Array).size() >= 2 and (chrome_v as Array)[1] is Control:
+		tr_r = _micro_hud_panel_rect((chrome_v as Array)[1] as Control)
+	var obj_r: Rect2 = _micro_hud_panel_rect(m.get("obj_panel") as Control)
+	var p4_r := Rect2()
+	var ui_v: Variant = m.get("ui")
+	if ui_v != null:
+		var fhud_v: Variant = ui_v.get("foundry_hud")
+		if fhud_v != null:
+			p4_r = _micro_hud_panel_rect(fhud_v.get("_phase4_chain_panel") as Control)
+	if tr_r.has_area():
+		_hud_avoid_rects_scratch.append(tr_r)
+	if obj_r.has_area():
+		_hud_avoid_rects_scratch.append(obj_r)
+	if p4_r.has_area():
+		_hud_avoid_rects_scratch.append(p4_r)
+	if not tr_r.has_area() and not obj_r.has_area():
+		var hp_ctrl: Variant = m.get("hp_bar_fill")
+		if hp_ctrl is Control and (hp_ctrl as Control).is_visible_in_tree():
+			_hud_avoid_rects_scratch.append(Rect2(vp_w - 300.0, 0.0, 300.0, 225.0))
+
 func _draw_micro_hud() -> void:
+	_active_interact_prompt_rect = Rect2()
+	_active_overseer_plate_rects.clear()
+	_hud_avoid_rects_scratch.clear()
 	if not active or m == null or cam3d == null or not cam3d.is_inside_tree():
 		return
 	var font: Font = m.fantasy_font if m.fantasy_font != null else ThemeDB.fallback_font
@@ -8337,6 +8448,9 @@ func _draw_micro_hud() -> void:
 				sx += 15.0
 			_overlay_ctrl.draw_string(disp_font, Vector2(sx + 1.0, pill_y + 12.0), "OVERSEER", HORIZONTAL_ALIGNMENT_LEFT, -1, 9, Color(0.0, 0.0, 0.0, 0.95))
 			_overlay_ctrl.draw_string(disp_font, Vector2(sx, pill_y + 11.0), "OVERSEER", HORIZONTAL_ALIGNMENT_LEFT, -1, 9, Color(0.99, 0.90, 0.60, 0.98))
+			var ov_x: float = minf(pill_x, bx) - 2.0
+			var ov_end_x: float = maxf(pill_x + pill_w, bx + bar_w) + 2.0
+			_active_overseer_plate_rects.append(Rect2(ov_x, pill_y - 1.0, ov_end_x - ov_x, (by + bar_h + 4.0) - pill_y))
 		if alert_mode > 0:
 			var pip_pos: Vector2 = Vector2(pill_x + pill_w + 6.0, pill_y + pill_h * 0.5) if is_ov else Vector2(sp.x, by - 10.5)
 			var pip_bg: Color = Color(0.58, 0.09, 0.10, 0.96) if alert_mode == 2 else Color(0.52, 0.36, 0.08, 0.96)
@@ -8354,7 +8468,14 @@ func _draw_micro_hud() -> void:
 			_overlay_ctrl.draw_string(disp_font, Vector2(pip_pos.x - gw * 0.5, pip_pos.y + 3.2), pip_glyph, HORIZONTAL_ALIGNMENT_LEFT, -1, 9, pip_glyph_col)
 
 	# 2. Forged Gothic [E] Context Interact Prompt Pill
-	if m.realtime != null and is_instance_valid(m.realtime.interact_prompt) and m.realtime.interact_prompt.visible and not m.intro_pan_active:
+	var vp_sz: Vector2 = _overlay_ctrl.get_viewport_rect().size
+	var vp_w: float = vp_sz.x if vp_sz.x > 1.0 else 1280.0
+	var vp_h: float = vp_sz.y if vp_sz.y > 1.0 else 720.0
+	var has_interact_prompt: bool = (m.realtime != null and is_instance_valid(m.realtime.interact_prompt) and m.realtime.interact_prompt.visible and not m.intro_pan_active)
+	if has_interact_prompt or not _popups_3d.is_empty():
+		_collect_micro_hud_avoid_rects(vp_w)
+	var interact_rect := Rect2()
+	if has_interact_prompt:
 		var ip_txt: String = m.realtime.interact_prompt.text
 		var pw: Vector2 = m.player_ent.get("wpos", Vector2.ZERO)
 		var pp3 := Vector3(pw.x * SCALE_2D_TO_3D, _get_hero_live_y_3d() + 2.65, pw.y * SCALE_2D_TO_3D)
@@ -8362,6 +8483,31 @@ func _draw_micro_hud() -> void:
 			var sp_e: Vector2 = cam3d.unproject_position(pp3)
 			var tw_e: float = font.get_string_size(ip_txt, HORIZONTAL_ALIGNMENT_LEFT, -1, 13).x
 			var er := Rect2(sp_e.x - tw_e * 0.5 - 10.0, sp_e.y - 17.0, tw_e + 20.0, 24.0)
+			er.position.x = clampf(er.position.x, 14.0, maxf(14.0, vp_w - er.size.x - 14.0))
+			if banner_active and banner_rect.has_area() and er.intersects(banner_rect.grow(6.0)):
+				var above_y: float = banner_rect.position.y - er.size.y - 8.0
+				if above_y >= 68.0:
+					er.position.y = above_y
+				else:
+					er.position.y = banner_rect.end.y + 8.0
+			for hr: Rect2 in _hud_avoid_rects_scratch:
+				if er.intersects(hr.grow(6.0)):
+					var below_y: float = hr.end.y + 8.0
+					var hits_ban: bool = (banner_active and banner_rect.has_area() and Rect2(er.position.x, below_y, er.size.x, er.size.y).intersects(banner_rect.grow(6.0)))
+					if below_y + er.size.y <= vp_h - 130.0 and not hits_ban:
+						er.position.y = below_y
+					else:
+						var lat_x: float = (hr.end.x + 8.0) if (hr.position.x < vp_w * 0.5) else (hr.position.x - er.size.x - 8.0)
+						lat_x = clampf(lat_x, 14.0, maxf(14.0, vp_w - er.size.x - 14.0))
+						var lat_er := Rect2(lat_x, er.position.y, er.size.x, er.size.y)
+						if not lat_er.intersects(hr.grow(6.0)):
+							er.position.x = lat_x
+						else:
+							er.position.y = minf(below_y, maxf(68.0, vp_h - 130.0 - er.size.y))
+			sp_e.x = er.position.x + tw_e * 0.5 + 10.0
+			sp_e.y = er.position.y + 17.0
+			interact_rect = er
+			_active_interact_prompt_rect = er
 			_overlay_ctrl.draw_rect(er, Color(0.055, 0.048, 0.060, 0.92))
 			_overlay_ctrl.draw_rect(er, Color(0.84, 0.64, 0.26, 0.92), false, 1.5)
 			_overlay_ctrl.draw_string(font, Vector2(sp_e.x - tw_e * 0.5 + 1.0, sp_e.y + 1.0), ip_txt, HORIZONTAL_ALIGNMENT_LEFT, -1, 13, Color(0, 0, 0, 0.9))
@@ -8370,7 +8516,7 @@ func _draw_micro_hud() -> void:
 	# 3. Forged Kick Preview Callout Pill (DOMINO SLAM! / CHASM KILL! / WALL SHATTER!)
 	if m.realtime != null and is_instance_valid(m.realtime.kick_preview_lbl) and m.realtime.kick_preview_lbl.visible and _kick_tip_visible:
 		var ktxt: String = m.realtime.kick_preview_lbl.text
-		var kp3: Vector3 = _kick_tip_pos + Vector3(0.0, 0.95, 0.0)
+		var kp3: Vector3 = _kick_tip_pos + Vector3(0.0, 1.38 if _cam_fp_hide_hero else 0.95, 0.0)
 		if not cam3d.is_position_behind(kp3):
 			var sp_k: Vector2 = cam3d.unproject_position(kp3)
 			var ktw: float = font.get_string_size(ktxt, HORIZONTAL_ALIGNMENT_LEFT, -1, 13).x
@@ -8381,6 +8527,11 @@ func _draw_micro_hud() -> void:
 			_overlay_ctrl.draw_string(font, Vector2(sp_k.x - ktw * 0.5, sp_k.y), ktxt, HORIZONTAL_ALIGNMENT_LEFT, -1, 13, _kick_col.lightened(0.22))
 
 	# 4. Elastic Spring Floating Combat Popups (CRIT!, PARRIED!, DOMINO SLAM!, Damage & Combos!)
+	var boss_bar_r := Rect2()
+	var chain_bar_r := Rect2()
+	if not _popups_3d.is_empty():
+		boss_bar_r = _micro_hud_panel_rect(m.get("boss_bar_panel") as Control)
+		chain_bar_r = _micro_hud_panel_rect(m.get("chain_status_panel") as Control)
 	for pd in _popups_3d:
 		var p3: Vector3 = pd["pos3"]
 		if cam3d.is_position_behind(p3):
@@ -8396,7 +8547,63 @@ func _draw_micro_hud() -> void:
 		var pop_boost: float = 1.0 + (1.0 - smoothstep(0.0, 0.16, t_p)) * (0.42 if is_big else 0.24)
 		var fsz: int = clampi(int(round((17.0 if is_big else 15.0) * pop_boost)), 14, 24)
 		var tw_p: float = pop_font.get_string_size(txt_p, HORIZONTAL_ALIGNMENT_LEFT, -1, fsz).x
-		var draw_p := Vector2(sp_p.x - tw_p * 0.5, sp_p.y - float(pd.get("y_off_px", 0.0)))
+		var draw_p := Vector2(clampf(sp_p.x - tw_p * 0.5, 14.0, maxf(14.0, vp_w - tw_p - 14.0)), sp_p.y - float(pd.get("y_off_px", 0.0)))
+		var min_popup_y: float = 26.0
+		if boss_bar_r.has_area() and draw_p.x + tw_p >= boss_bar_r.position.x and draw_p.x <= boss_bar_r.end.x:
+			min_popup_y = maxf(min_popup_y, boss_bar_r.end.y + 20.0)
+		if chain_bar_r.has_area() and draw_p.x + tw_p >= chain_bar_r.position.x and draw_p.x <= chain_bar_r.end.x:
+			min_popup_y = maxf(min_popup_y, chain_bar_r.end.y + 16.0)
+		draw_p.y = maxf(draw_p.y, min_popup_y)
+		var pop_asc: float = pop_font.get_ascent(fsz)
+		var pop_h: float = maxf(float(fsz), pop_font.get_height(fsz))
+		var pop_rect := Rect2(draw_p.x - 2.0, draw_p.y - pop_asc, tw_p + 4.0, pop_h)
+		for hr: Rect2 in _hud_avoid_rects_scratch:
+			if pop_rect.intersects(hr.grow(4.0)):
+				var cand_below_y: float = hr.end.y + pop_asc + 8.0
+				if cand_below_y + (pop_h - pop_asc) <= vp_h - 130.0:
+					draw_p.y = maxf(draw_p.y, cand_below_y)
+				else:
+					var cand_hx: float = (hr.end.x + 8.0) if (hr.position.x < vp_w * 0.5) else (hr.position.x - tw_p - 8.0)
+					draw_p.x = clampf(cand_hx, 14.0, maxf(14.0, vp_w - tw_p - 14.0))
+				pop_rect = Rect2(draw_p.x - 2.0, draw_p.y - pop_asc, tw_p + 4.0, pop_h)
+		if interact_rect.has_area() and pop_rect.intersects(interact_rect.grow(4.0)):
+			var cand_above_ip: float = interact_rect.position.y - 8.0 - (pop_h - pop_asc)
+			var above_ip_rect := Rect2(draw_p.x - 2.0, cand_above_ip - pop_asc, tw_p + 4.0, pop_h)
+			var ip_hits_hud: bool = false
+			for hr: Rect2 in _hud_avoid_rects_scratch:
+				if above_ip_rect.intersects(hr.grow(4.0)):
+					ip_hits_hud = true
+					break
+			if cand_above_ip >= min_popup_y and not ip_hits_hud:
+				draw_p.y = cand_above_ip
+			else:
+				draw_p.y = maxf(draw_p.y, interact_rect.end.y + pop_asc + 8.0)
+			pop_rect = Rect2(draw_p.x - 2.0, draw_p.y - pop_asc, tw_p + 4.0, pop_h)
+		for ov_r: Rect2 in _active_overseer_plate_rects:
+			if pop_rect.intersects(ov_r.grow(4.0)):
+				var cand_above_y: float = ov_r.position.y - 10.0 - (pop_h - pop_asc)
+				var above_ov_rect := Rect2(draw_p.x - 2.0, cand_above_y - pop_asc, tw_p + 4.0, pop_h)
+				var ov_hits_hud: bool = false
+				for hr: Rect2 in _hud_avoid_rects_scratch:
+					if above_ov_rect.intersects(hr.grow(4.0)):
+						ov_hits_hud = true
+						break
+				if cand_above_y >= min_popup_y and not ov_hits_hud:
+					draw_p.y = cand_above_y
+				else:
+					var cand_x: float = (ov_r.end.x + 10.0) if (ov_r.end.x + 10.0 + tw_p <= vp_w - 16.0) else (ov_r.position.x - tw_p - 10.0)
+					cand_x = clampf(cand_x, 16.0, maxf(16.0, vp_w - tw_p - 16.0))
+					var lat_rect := Rect2(cand_x - 2.0, draw_p.y - pop_asc, tw_p + 4.0, pop_h)
+					var lat_hits_hud: bool = false
+					for hr: Rect2 in _hud_avoid_rects_scratch:
+						if lat_rect.intersects(hr.grow(4.0)):
+							lat_hits_hud = true
+							break
+					if not lat_rect.intersects(ov_r.grow(4.0)) and not lat_hits_hud:
+						draw_p.x = cand_x
+					else:
+						draw_p.y = maxf(draw_p.y, ov_r.end.y + pop_asc + 10.0)
+				pop_rect = Rect2(draw_p.x - 2.0, draw_p.y - pop_asc, tw_p + 4.0, pop_h)
 		# Crisp 4-way dark outline + bright vibrant popup fill
 		var sh_c := Color(0.0, 0.0, 0.0, alpha_p * 0.94)
 		_overlay_ctrl.draw_string(pop_font, draw_p + Vector2(1.5, 1.5), txt_p, HORIZONTAL_ALIGNMENT_LEFT, -1, fsz, sh_c)

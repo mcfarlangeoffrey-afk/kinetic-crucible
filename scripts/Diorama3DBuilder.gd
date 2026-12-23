@@ -323,6 +323,32 @@ static func _add_beveled_box(
 	if not skip_bottom:
 		_emit_quad_known(st, Vector3(x0, y0, z1), Vector3(x1, y0, z1), Vector3(x1, y0, z0), Vector3(x0, y0, z0), Vector3.DOWN, Plane(1.0, 0.0, 0.0, 1.0), sc, Vector2(x0, z1) * uv_scale, Vector2(x1, z1) * uv_scale, Vector2(x1, z0) * uv_scale, Vector2(x0, z0) * uv_scale)
 
+static func _add_iron_deck_corner_gussets(
+	st_iron: SurfaceTool,
+	x0: float,
+	x1: float,
+	fy: float,
+	z0: float,
+	z1: float,
+	cw_curb: bool,
+	ce_curb: bool,
+	cn_curb: bool,
+	cs_curb: bool
+) -> void:
+	if st_iron == null or (x1 - x0) < 0.25 or (z1 - z0) < 0.25:
+		return
+	var g_sz := Vector3(0.11, 0.058, 0.11)
+	var g_cy: float = fy + 0.025
+	var g_col := Color(0.24, 0.26, 0.31)
+	if not cw_curb and not cn_curb:
+		_add_beveled_box(st_iron, Vector3(x0 - 0.01, g_cy, z0 - 0.01), g_sz, 0.014, g_col, 0.5, true)
+	if not ce_curb and not cn_curb:
+		_add_beveled_box(st_iron, Vector3(x1 + 0.01, g_cy, z0 - 0.01), g_sz, 0.014, g_col, 0.5, true)
+	if not ce_curb and not cs_curb:
+		_add_beveled_box(st_iron, Vector3(x1 + 0.01, g_cy, z1 + 0.01), g_sz, 0.014, g_col, 0.5, true)
+	if not cw_curb and not cs_curb:
+		_add_beveled_box(st_iron, Vector3(x0 - 0.01, g_cy, z1 + 0.01), g_sz, 0.014, g_col, 0.5, true)
+
 static func _add_oriented_beveled_box(
 	st: SurfaceTool,
 	center: Vector3,
@@ -2060,6 +2086,8 @@ static func _compile_foundry_chunk_subquads(m: Node2D, cx_idx: int, cy_idx: int,
 	var walls_d: Dictionary = m.walls
 	var chasms_d: Dictionary = m.chasms
 	var elev_d: Dictionary = m.elevation
+	var ladders_v: Variant = m.get("ladders")
+	var ladders_d: Dictionary = ladders_v as Dictionary if ladders_v is Dictionary else {}
 	var doors_d: Dictionary = m.doors
 	var whaz_d: Dictionary = m.wall_hazards
 	var w_list: Array = []
@@ -2218,6 +2246,8 @@ static func _rebuild_arch_shell_chunk_fast(
 	var walls_d: Dictionary = m.walls
 	var chasms_d: Dictionary = m.chasms
 	var elev_d: Dictionary = m.elevation
+	var ladders_v: Variant = m.get("ladders")
+	var ladders_d: Dictionary = ladders_v as Dictionary if ladders_v is Dictionary else {}
 	var ramps_d: Dictionary = m.ramps
 	var wl_d: Dictionary = m.weak_ledges
 
@@ -2876,6 +2906,8 @@ static func _build_arch_shell_chunk(
 	var walls_d: Dictionary = m.walls
 	var chasms_d: Dictionary = m.chasms
 	var elev_d: Dictionary = m.elevation
+	var ladders_v: Variant = m.get("ladders")
+	var ladders_d: Dictionary = ladders_v as Dictionary if ladders_v is Dictionary else {}
 	var use_foundry_compiler: bool = is_foundry_chap and meta.has("shell_grid_cache")
 	var s_cache: Dictionary = (meta["shell_grid_cache"] as Dictionary) if use_foundry_compiler else {}
 	var s_lm_wall: Dictionary = (meta["shell_lm_wall_set"] as Dictionary) if use_foundry_compiler else lm_wall_set
@@ -3032,6 +3064,27 @@ static func _build_arch_shell_chunk(
 					var want_plinth: bool = (not is_outer_collar and not np_void and not is_haz_flow_face)
 					var newly_exposed_face: bool = ((not initial_pass) and want_plinth and initial_wall_tiles.has(np))
 					var pl_trim: Vector2 = FoundryShellCompilerScript.get_wall_face_trim_hint(w_cmask, d_off) if use_foundry_compiler else Vector2(0.0, 1.0)
+					var can_basalt_plinth: bool = (
+						is_foundry_chap
+						and want_plinth
+						and initial_pass
+						and imm_trim != null
+						and not m.doors.has(p) and not m.doors.has(np)
+						and not m.ramps.has(p) and not m.ramps.has(np)
+						and not ladders_d.has(p) and not ladders_d.has(np)
+						and not m.wall_hazards.has(p) and not m.wall_hazards.has(np)
+						and not m.weak_ledges.has(p) and not m.weak_ledges.has(np)
+						and not m.wooden_bridges.has(np)
+						and not lm_wall_set.has(p) and not s_lm_wall.has(p)
+						and not lm_floor_set.has(np)
+					)
+					var bp_perp := Vector2i(1, 0) if d_off.y != 0 else Vector2i(0, 1)
+					var bp_half: float = TILE_3D * 0.5 * pl_trim.y
+					var bp_u_lo: float = pl_trim.x - bp_half + (0.32 if walls_d.has(np - bp_perp) else 0.07)
+					var bp_u_hi: float = pl_trim.x + bp_half - (0.32 if walls_d.has(np + bp_perp) else 0.07)
+					var bp_len: float = bp_u_hi - bp_u_lo
+					var bp_uc: float = (bp_u_lo + bp_u_hi) * 0.5
+					var np_floor_y: float = face_bot + 0.15
 					if d_off == Vector2i(0, 1):
 						if not use_foundry_compiler:
 							_add_wall_face(st_walls, Vector3(x0, wall_top_y, z1), Vector3(x1, wall_top_y, z1), Vector3(x1, face_bot, z1), Vector3(x0, face_bot, z1), nrm, wall_col, 0.22)
@@ -3040,6 +3093,8 @@ static func _build_arch_shell_chunk(
 								var sy_ps: float = clampf((wall_top_y - face_bot) / 3.30, 0.55, 2.2)
 								pl_sew_xfs.append(_make_local_scaled_xform(Vector3(cx + pl_trim.x, face_bot, z1), 0.0, Vector3(pl_trim.y, sy_ps, 1.0)))
 								_add_wall_mm_pending(wm_pend, p, "WallPlinthsSEWMM3D", pl_sew_xfs.size() - 1)
+								if can_basalt_plinth and bp_len >= 0.40:
+									_add_beveled_box(imm_trim, Vector3(cx + bp_uc, np_floor_y + 0.085, z1 + 0.1425), Vector3(bp_len, 0.19, 0.325), 0.045, Color(0.56, 0.58, 0.64), 0.28, true)
 								if not m.ramps.has(np) and not m.weak_ledges.has(np):
 									_add_contact_ao_quad(init_c["st_contact_ao"] as SurfaceTool, cx + pl_trim.x, face_bot + 0.15, z1 + 0.22, TILE_3D * 0.56 * pl_trim.y, 0.36, 0.012)
 									init_c["contact_ao_count"] = int(init_c["contact_ao_count"]) + 1
@@ -3055,6 +3110,8 @@ static func _build_arch_shell_chunk(
 								var sy_pn: float = clampf((wall_top_y - face_bot) / 3.30, 0.55, 2.2)
 								pl_n_xfs.append(_make_local_scaled_xform(Vector3(cx + pl_trim.x, face_bot, z0), PI, Vector3(pl_trim.y, sy_pn, 1.0)))
 								_add_wall_mm_pending(wm_pend, p, "WallPlinthsNMM3D", pl_n_xfs.size() - 1)
+								if can_basalt_plinth and bp_len >= 0.40:
+									_add_beveled_box(imm_trim, Vector3(cx + bp_uc, np_floor_y + 0.085, z0 - 0.1425), Vector3(bp_len, 0.19, 0.325), 0.045, Color(0.56, 0.58, 0.64), 0.28, true)
 								if not m.ramps.has(np) and not m.weak_ledges.has(np):
 									_add_contact_ao_quad(init_c["st_contact_ao"] as SurfaceTool, cx + pl_trim.x, face_bot + 0.15, z0 - 0.22, TILE_3D * 0.56 * pl_trim.y, 0.36, 0.012)
 									init_c["contact_ao_count"] = int(init_c["contact_ao_count"]) + 1
@@ -3070,6 +3127,8 @@ static func _build_arch_shell_chunk(
 								var sy_pe: float = clampf((wall_top_y - face_bot) / 3.30, 0.55, 2.2)
 								pl_sew_xfs.append(_make_local_scaled_xform(Vector3(x1, face_bot, cz + pl_trim.x), PI * 0.5, Vector3(pl_trim.y, sy_pe, 1.0)))
 								_add_wall_mm_pending(wm_pend, p, "WallPlinthsSEWMM3D", pl_sew_xfs.size() - 1)
+								if can_basalt_plinth and bp_len >= 0.40:
+									_add_beveled_box(imm_trim, Vector3(x1 + 0.1425, np_floor_y + 0.085, cz + bp_uc), Vector3(0.325, 0.19, bp_len), 0.045, Color(0.56, 0.58, 0.64), 0.28, true)
 								if not m.ramps.has(np) and not m.weak_ledges.has(np):
 									_add_contact_ao_quad(init_c["st_contact_ao"] as SurfaceTool, x1 + 0.22, face_bot + 0.15, cz + pl_trim.x, 0.36, TILE_3D * 0.56 * pl_trim.y, 0.012)
 									init_c["contact_ao_count"] = int(init_c["contact_ao_count"]) + 1
@@ -3085,6 +3144,8 @@ static func _build_arch_shell_chunk(
 								var sy_pw: float = clampf((wall_top_y - face_bot) / 3.30, 0.55, 2.2)
 								pl_sew_xfs.append(_make_local_scaled_xform(Vector3(x0, face_bot, cz + pl_trim.x), -PI * 0.5, Vector3(pl_trim.y, sy_pw, 1.0)))
 								_add_wall_mm_pending(wm_pend, p, "WallPlinthsSEWMM3D", pl_sew_xfs.size() - 1)
+								if can_basalt_plinth and bp_len >= 0.40:
+									_add_beveled_box(imm_trim, Vector3(x0 - 0.1425, np_floor_y + 0.085, cz + bp_uc), Vector3(0.325, 0.19, bp_len), 0.045, Color(0.56, 0.58, 0.64), 0.28, true)
 								if not m.ramps.has(np) and not m.weak_ledges.has(np):
 									_add_contact_ao_quad(init_c["st_contact_ao"] as SurfaceTool, x0 - 0.22, face_bot + 0.15, cz + pl_trim.x, 0.36, TILE_3D * 0.56 * pl_trim.y, 0.012)
 									init_c["contact_ao_count"] = int(init_c["contact_ao_count"]) + 1
@@ -4717,6 +4778,7 @@ static func build_dungeon(m: Node2D, root: Node3D, mats: Dictionary, build_clutt
 					var cn_curb: bool = has_cn or (runner_claimed.has(p_n) and int(m.elevation.get(p_n, 1)) == ev)
 					var cs_curb: bool = has_cs or (runner_claimed.has(p_s) and int(m.elevation.get(p_s, 1)) == ev)
 					FoundryShellCompilerScript.emit_beveled_iron_deck_curbs(st_iron, st_brass, cx0, cx1, fy, cz0, cz1, cw_curb, ce_curb, cn_curb, cs_curb)
+					_add_iron_deck_corner_gussets(st_iron, cx0, cx1, fy, cz0, cz1, cw_curb, ce_curb, cn_curb, cs_curb)
 					# Diagonal under-catwalk support corbel knees when a raised iron deck tile borders an open chasm overhang (+0 MIs!)
 					if m.chasms.has(p_s):
 						for k_xs in [-0.62, 0.62]:
@@ -4925,6 +4987,7 @@ static func build_dungeon(m: Node2D, root: Node3D, mats: Dictionary, build_clutt
 				var hw_curb: bool = hw_r or (not is_tip and (carpet_set.has(pw_n) or m.doors.has(pw_n) or m.ramps.has(pw_n)))
 				var he_curb: bool = he_r or (not is_tip and (carpet_set.has(pe_n) or m.doors.has(pe_n) or m.ramps.has(pe_n)))
 				FoundryShellCompilerScript.emit_beveled_iron_deck_curbs(st_iron, st_brass, xa, xb, r_base_y, za, zb, hw_curb, he_curb, false, false)
+				_add_iron_deck_corner_gussets(st_iron, xa, xb, r_base_y, za, zb, hw_curb, he_curb, false, false)
 		else:
 			var xc: float = (rx0 + rx1) * 0.5
 			var xa: float = xc - half_w
@@ -4952,6 +5015,7 @@ static func build_dungeon(m: Node2D, root: Node3D, mats: Dictionary, build_clutt
 				var hn_curb: bool = hn_r or (not is_tip and (carpet_set.has(pn_n) or m.doors.has(pn_n) or m.ramps.has(pn_n)))
 				var hs_curb: bool = hs_r or (not is_tip and (carpet_set.has(ps_n) or m.doors.has(ps_n) or m.ramps.has(ps_n)))
 				FoundryShellCompilerScript.emit_beveled_iron_deck_curbs(st_iron, st_brass, xa, xb, r_base_y, za, zb, false, false, hn_curb, hs_curb)
+				_add_iron_deck_corner_gussets(st_iron, xa, xb, r_base_y, za, zb, false, false, hn_curb, hs_curb)
 
 	# 1c. Worn Ash & Limestone-Dust Footpath Trails leading from doorways & ramps across chambers (0 extra draw calls!)
 	var trail_visited: Dictionary = {}
@@ -6470,6 +6534,83 @@ static func build_dungeon(m: Node2D, root: Node3D, mats: Dictionary, build_clutt
 	if is_foundry_chap:
 		_add_foundry_trim_and_breadcrumbs(m, map_w, map_h, mats, static_buckets, foundry_furnace_tiles, saboteur_workbench_pos, sconce_pos_set, lm_wall_set, foundry_banner_xforms, foundry_bucket_xforms, m_cc0_bucket != null, banner_mm_pending, quench_bucket_pending, m_banner)
 		_compute_foundry_steam_jets(m, map_w, map_h, foundry_furnace_tiles, st_iron, st_brass, living_steam_jet_origins, living_steam_jet_dirs)
+		# Option A: Deterministic Foundry rubble (<= 28 extra) & feathered ash/soot/slag floor decals (+0 draws, +0 MIs)
+		var extra_rubble_added: int = 0
+		var apron_seen: Dictionary = {}
+		for bf_tp in foundry_furnace_tiles:
+			for ap_idx in range(3):
+				var ap_off: Vector2i = [Vector2i(-1, 1), Vector2i(1, 1), Vector2i(0, 2)][ap_idx]
+				var ap_p: Vector2i = bf_tp + ap_off
+				if ap_p.x <= 0 or ap_p.y <= 0 or ap_p.x >= map_w - 1 or ap_p.y >= map_h - 1 or apron_seen.has(ap_p):
+					continue
+				if m.walls.has(ap_p) or m.chasms.has(ap_p) or dynamic_void_set.has(ap_p) or m.ramps.has(ap_p) or m.doors.has(ap_p) or m.weak_ledges.has(ap_p) or m.wooden_bridges.has(ap_p):
+					continue
+				if carpet_set.has(ap_p) or runner_claimed.has(ap_p) or grate_set.has(ap_p) or plate_set.has(ap_p):
+					continue
+				apron_seen[ap_p] = true
+				var ap_fy: float = elev_to_y(int(m.elevation.get(ap_p, 1)))
+				var ap_cx: float = (float(ap_p.x) + 0.5) * TILE_3D
+				var ap_cz: float = (float(ap_p.y) + 0.5) * TILE_3D
+				var ap_seed: float = float((ap_p.x * 37 + ap_p.y * 71 + 19) % 97) / 97.0
+				var ap_kind: float = 0.33 if ap_idx == 2 else 0.0
+				_add_floor_decal_quad(st_decals, ap_cx + (ap_seed - 0.5) * 0.24, ap_fy, ap_cz + (0.5 - ap_seed) * 0.24, 1.34 + ap_seed * 0.26, ap_kind, 0.52, ap_seed)
+				floor_decal_count += 1
+				if m_rubble != null and extra_rubble_added < 10 and ap_p != m.entry_pos and ap_p != m.stairs_pos:
+					var ar_sc: float = 0.52 + ap_seed * 0.16
+					var ar_ox: float = float(ap_off.x) * 0.38 + (ap_seed - 0.5) * 0.22
+					var ar_oz: float = -0.34 if ap_idx < 2 else -0.44
+					rubble_xforms.append(_make_xform(Vector3(ap_cx + ar_ox, ap_fy, ap_cz + ar_oz), ap_seed * TAU, Vector3(ar_sc, ar_sc * 0.86, ar_sc)))
+					extra_rubble_added += 1
+		for cy_r in range(1, map_h - 1):
+			for cx_r in range(1, map_w - 1):
+				var cp_r := Vector2i(cx_r, cy_r)
+				if apron_seen.has(cp_r) or m.walls.has(cp_r) or m.chasms.has(cp_r) or dynamic_void_set.has(cp_r) or m.ramps.has(cp_r) or m.doors.has(cp_r) or m.weak_ledges.has(cp_r) or m.wooden_bridges.has(cp_r):
+					continue
+				if carpet_set.has(cp_r) or runner_claimed.has(cp_r) or grate_set.has(cp_r) or plate_set.has(cp_r) or lm_floor_set.has(cp_r):
+					continue
+				var w_n: bool = str(m.walls.get(cp_r + Vector2i(0, -1), "")) == "SOLID_STONE"
+				var w_s: bool = str(m.walls.get(cp_r + Vector2i(0, 1), "")) == "SOLID_STONE"
+				var w_w: bool = str(m.walls.get(cp_r + Vector2i(-1, 0), "")) == "SOLID_STONE"
+				var w_e: bool = str(m.walls.get(cp_r + Vector2i(1, 0), "")) == "SOLID_STONE"
+				if (w_n or w_s) and (w_w or w_e):
+					var c_fy: float = elev_to_y(int(m.elevation.get(cp_r, 1)))
+					var c_cx: float = (float(cx_r) + 0.5) * TILE_3D
+					var c_cz: float = (float(cy_r) + 0.5) * TILE_3D
+					var c_ox: float = -0.58 if w_w else 0.58
+					var c_oz: float = -0.58 if w_n else 0.58
+					var c_seed: float = float((cx_r * 43 + cy_r * 79 + m.depth * 17) % 97) / 97.0
+					if (cx_r * 17 + cy_r * 29) % 2 == 0:
+						_add_floor_decal_quad(st_decals, c_cx + c_ox * 0.42, c_fy, c_cz + c_oz * 0.42, 1.24 + c_seed * 0.28, 0.33 if (cx_r + cy_r) % 3 == 0 else 0.0, 0.54, c_seed)
+						floor_decal_count += 1
+					if m_rubble != null and extra_rubble_added < 28 and cp_r != m.entry_pos and cp_r != m.stairs_pos and ((cx_r * 29 + cy_r * 43 + m.depth * 11) % 2 == 0):
+						var cr_sc: float = 0.52 + c_seed * 0.20
+						rubble_xforms.append(_make_xform(Vector3(c_cx + c_ox, c_fy, c_cz + c_oz), c_seed * TAU, Vector3(cr_sc, cr_sc * 0.88, cr_sc)))
+						extra_rubble_added += 1
+		var deck_trans_seen: Dictionary = {}
+		for deck_src in [carpet_set, runner_claimed]:
+			for dp_dk in (deck_src as Dictionary).keys():
+				if not (dp_dk is Vector2i):
+					continue
+				var dp_d: Vector2i = dp_dk as Vector2i
+				var d_ev: int = int(m.elevation.get(dp_d, 1))
+				for nd_d in [Vector2i(1, 0), Vector2i(-1, 0), Vector2i(0, 1), Vector2i(0, -1)]:
+					var np_d: Vector2i = dp_d + nd_d
+					if np_d.x <= 0 or np_d.y <= 0 or np_d.x >= map_w - 1 or np_d.y >= map_h - 1 or deck_trans_seen.has(np_d):
+						continue
+					if m.walls.has(np_d) or m.chasms.has(np_d) or dynamic_void_set.has(np_d) or m.ramps.has(np_d) or m.doors.has(np_d) or m.weak_ledges.has(np_d):
+						continue
+					if carpet_set.has(np_d) or runner_claimed.has(np_d) or grate_set.has(np_d) or plate_set.has(np_d):
+						continue
+					if int(m.elevation.get(np_d, 1)) != d_ev:
+						continue
+					deck_trans_seen[np_d] = true
+					if (np_d.x * 23 + np_d.y * 41) % 2 == 0:
+						var dt_fy: float = elev_to_y(d_ev)
+						var dt_seed: float = float((np_d.x * 31 + np_d.y * 59) % 97) / 97.0
+						var dt_x: float = (float(dp_d.x) * 0.35 + float(np_d.x) * 0.65 + 0.5) * TILE_3D
+						var dt_z: float = (float(dp_d.y) * 0.35 + float(np_d.y) * 0.65 + 0.5) * TILE_3D
+						_add_floor_decal_quad(st_decals, dt_x, dt_fy, dt_z, 0.96 + dt_seed * 0.24, 0.33 if (np_d.x + np_d.y) % 3 == 0 else 0.0, 0.44, dt_seed)
+						floor_decal_count += 1
 
 	# ------------------------------------------------------------------
 	# 5. COMMIT FRUSTUM-CULLABLE STATIC 3D DUNGEON MESHES (separate tight AABBs avoid submitting off-screen surfaces via AbyssalVoidPlane3D!)

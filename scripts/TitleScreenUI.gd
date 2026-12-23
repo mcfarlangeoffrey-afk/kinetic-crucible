@@ -349,7 +349,7 @@ static func build_title_overlay(
 	rig.setup("HERO", 352 if live_vista_active else 448, hero_model_key, str(hero_data.get("id", "crag_forge")))
 	rig.msaa_3d = Viewport.MSAA_4X
 	rig.set_lantern_lit(true)
-	rig.showcase_spin = true
+	rig.showcase_spin = not reduced_motion
 	rig.enable_showcase_dais()
 	svc.add_child(rig)
 	sv_wrap.add_child(svc)

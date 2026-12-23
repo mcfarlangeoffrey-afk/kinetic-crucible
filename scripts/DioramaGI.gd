@@ -79,6 +79,8 @@ var _topo_doors_sig: int = -1
 var _topo_doors_pos_sig: int = -1
 var _topo_doors_size: int = -1
 var _topo_chap: int = -1
+var _sky_seed_tiles: PackedInt32Array = PackedInt32Array()
+var _sky_chasms_sig: Vector2i = Vector2i(-1, -1)
 
 
 func setup(map_w: int, map_h: int) -> void:
@@ -172,6 +174,8 @@ func setup(map_w: int, map_h: int) -> void:
 	_topo_doors_pos_sig = -1
 	_topo_doors_size = -1
 	_topo_chap = -1
+	_sky_seed_tiles = PackedInt32Array()
+	_sky_chasms_sig = Vector2i(-1, -1)
 
 
 func mark_dirty(smooth_spill: bool = false) -> void:
@@ -350,7 +354,68 @@ func rebuild_from_main(m: Node, chapter: int, bellows_pulse: float = 0.0) -> voi
 	var bp: float = clampf(bellows_pulse, 0.0, 1.0)
 	var bellows_k: float = 0.88 + 0.24 * bp
 
+	var is_open_caldera_foundry: bool = false
+	var chasms_d: Dictionary = {}
+	if chapter >= 5:
+		var chasms_v: Variant = m.get("chasms")
+		if chasms_v is Dictionary and not (chasms_v as Dictionary).is_empty():
+			var slug_v: Variant = m.get("active_campaign_map_slug")
+			var dio_v: Variant = m.get("diorama_id")
+			var slug_ok: bool = (
+				(slug_v is String and (slug_v as String) == "crucible_foundry_grand_01")
+				or (dio_v is String and (dio_v as String) == "crucible_foundry_grand_01")
+			)
+			if not slug_ok:
+				var mm_v: Variant = m.get("map_maker")
+				if mm_v is Object:
+					var doc_v: Variant = (mm_v as Object).get("doc")
+					if doc_v is Dictionary:
+						slug_ok = str((doc_v as Dictionary).get("id", "")) == "crucible_foundry_grand_01"
+				elif mm_v is Dictionary:
+					var doc_d: Variant = (mm_v as Dictionary).get("doc")
+					if doc_d is Dictionary:
+						slug_ok = str((doc_d as Dictionary).get("id", "")) == "crucible_foundry_grand_01"
+			if slug_ok:
+				is_open_caldera_foundry = true
+				chasms_d = chasms_v as Dictionary
+
 	# 1. Gather all emissive light sources (crisp warm-amber AgX hues, zero Dictionary allocations in inner loop)
+	if is_open_caldera_foundry:
+		var ch_sig := Vector2i(chasms_d.size(), chasms_d.hash())
+		if not _has_built_once or (topo_changed and not door_only_changed) or ch_sig != _sky_chasms_sig:
+			_sky_chasms_sig = ch_sig
+			var sky_max_y: int = mini(9, _map_h)
+			var sky_seen := PackedByteArray()
+			sky_seen.resize((sky_max_y + 2) * pw)
+			sky_seen.fill(0)
+			var tmp_sky: Array[int] = []
+			for cp_v in chasms_d.keys():
+				if not (cp_v is Vector2i):
+					continue
+				var cp: Vector2i = cp_v as Vector2i
+				if cp.y > 9 or cp.x < -1 or cp.y < -1 or cp.x > _map_w:
+					continue
+				for off in [Vector2i(0, -1), Vector2i(0, 1), Vector2i(-1, 0), Vector2i(1, 0)]:
+					var np: Vector2i = cp + off
+					if np.x < 0 or np.y < 0 or np.x >= _map_w or np.y >= sky_max_y:
+						continue
+					var nidx: int = (np.y + 1) * pw + (np.x + 1)
+					if sky_seen[nidx] != 0:
+						continue
+					sky_seen[nidx] = 1
+					if walls_d.has(np) or chasms_d.has(np):
+						continue
+					tmp_sky.append(nidx)
+			_sky_seed_tiles = PackedInt32Array(tmp_sky)
+		var sky_col := Vector3(0.18, 0.28, 0.48)
+		for k_sky in range(_sky_seed_tiles.size()):
+			var sidx: int = _sky_seed_tiles[k_sky]
+			if blk[sidx] == 0:
+				_emit[sidx] = (_emit[sidx] + sky_col).min(Vector3(2.2, 2.2, 2.2))
+				if _work[sidx] == 0:
+					_work[sidx] = 1
+					_queue[qtail] = sidx
+					qtail += 1
 	var quenched_v: Variant = m.get("quenched_casting_beds")
 	var quenched_d: Dictionary = quenched_v as Dictionary if quenched_v is Dictionary else {}
 	var beds_v: Variant = m.get("hot_casting_beds")
@@ -373,7 +438,10 @@ func rebuild_from_main(m: Node, chapter: int, bellows_pulse: float = 0.0) -> voi
 		for p in surf_d:
 			if not (p is Vector2i):
 				continue
-			var sk: String = str(surf_d[p])
+			var sk_v: Variant = surf_d[p]
+			if not (sk_v is String):
+				continue
+			var sk: String = sk_v as String
 			if sk == "BURNING":
 				qtail = _seed_tile(p as Vector2i, burn_col, blk, qtail)
 			elif sk == "ACID":
@@ -406,9 +474,13 @@ func rebuild_from_main(m: Node, chapter: int, bellows_pulse: float = 0.0) -> voi
 			if not (ev is Dictionary):
 				continue
 			var e: Dictionary = ev as Dictionary
-			if str(e.get("kind", "")) != "PROP" or int(e.get("hp", 1)) <= 0:
+			var kind_v: Variant = e.get("kind")
+			if not (kind_v is String) or (kind_v as String) != "PROP" or int(e.get("hp", 1)) <= 0:
 				continue
-			var pk: String = str(e.get("prop_kind", ""))
+			var pk_v: Variant = e.get("prop_kind")
+			if not (pk_v is String):
+				continue
+			var pk: String = pk_v as String
 			if pk == "BRAZIER":
 				if bool(e.get("lit", true)) and not bool(e.get("tipped", false)):
 					var ep: Variant = e.get("pos")
@@ -507,7 +579,7 @@ func rebuild_from_main(m: Node, chapter: int, bellows_pulse: float = 0.0) -> voi
 	_work = PackedByteArray()
 	var queue: PackedInt32Array = _queue
 	_queue = PackedInt32Array()
-	var max_d: int = DIFFUSE_RADIUS + 1
+	var max_d: int = (DIFFUSE_RADIUS + 2) if chapter >= 5 else (DIFFUSE_RADIUS + 1)
 	var qhead: int = 0
 	var emit_count: int = qtail
 	while qhead < qtail:
@@ -542,15 +614,33 @@ func rebuild_from_main(m: Node, chapter: int, bellows_pulse: float = 0.0) -> voi
 	# Forward sweep propagates component-wise max-decay across all DIFFUSE_RADIUS rings in one pass (vivid doorway
 	# spill, zero blowout when emitters cluster, crisp color mixing); backward sweep smooths via normalized neighbor
 	# averaging for silky multi-bounce falloff. Blocked tiles stay Vector3.ZERO; 4-connected -> zero corner-pinch leaks.
-	var rad: PackedVector3Array = _emit.duplicate()
+	var rad: PackedVector3Array = _emit
+	_emit = PackedVector3Array()
 	var nbr_w: PackedFloat32Array = _nbr_w # read-only alias
 	# Indices [emit_count..qtail-1] are strictly non-emitters (emit == ZERO), skipping redundant .max(emit) calls.
 	for k in range(emit_count, qtail):
 		var idx: int = queue[k]
-		rad[idx] = rad[idx - 1].max(rad[idx + 1]).max(rad[idx - pw]).max(rad[idx + pw]) * MAX_PROP_DECAY
+		var r_l: Vector3 = rad[idx - 1]
+		var r_r: Vector3 = rad[idx + 1]
+		var r_u: Vector3 = rad[idx - pw]
+		var r_d: Vector3 = rad[idx + pw]
+		var m_x: float = maxf(maxf(r_l.x, r_r.x), maxf(r_u.x, r_d.x)) * MAX_PROP_DECAY
+		var m_y: float = maxf(maxf(r_l.y, r_r.y), maxf(r_u.y, r_d.y)) * MAX_PROP_DECAY
+		var m_z: float = maxf(maxf(r_l.z, r_r.z), maxf(r_u.z, r_d.z)) * MAX_PROP_DECAY
+		rad[idx] = Vector3(m_x, m_y, m_z)
 	for k in range(qtail - 1, emit_count - 1, -1):
 		var idx: int = queue[k]
-		rad[idx] = rad[idx] * CENTER_W + (rad[idx - 1] + rad[idx + 1] + rad[idx - pw] + rad[idx + pw]) * nbr_w[idx]
+		var r_c: Vector3 = rad[idx]
+		var r_l: Vector3 = rad[idx - 1]
+		var r_r: Vector3 = rad[idx + 1]
+		var r_u: Vector3 = rad[idx - pw]
+		var r_d: Vector3 = rad[idx + pw]
+		rad[idx] = r_c * CENTER_W + (r_l + r_r + r_u + r_d) * nbr_w[idx]
+
+	var is_foundry_gi: bool = (
+		chapter >= 5
+		or (m != null and m.has_method("is_foundry_chapter") and bool(m.call("is_foundry_chapter")))
+	) and (m is Node2D)
 
 	# 4. Pack HDR RGB (/ 2.0) into 2x2 RGBA8 sub-texels while preserving precomputed 2x2 AO & skylight in _base_bytes.
 	var curr: PackedByteArray = _base_bytes.duplicate()
@@ -568,21 +658,15 @@ func rebuild_from_main(m: Node, chapter: int, bellows_pulse: float = 0.0) -> voi
 		var ri: int = mini(255, curr[o0] + int(v.x * HDR_ENCODE_SCALE))
 		var gi: int = mini(255, curr[o0 + 1] + int(v.y * HDR_ENCODE_SCALE))
 		var bi: int = mini(255, curr[o0 + 2] + int(v.z * HDR_ENCODE_SCALE))
-		curr[o0] = ri
-		curr[o0 + 1] = gi
-		curr[o0 + 2] = bi
-		curr[o0 + 4] = ri
-		curr[o0 + 5] = gi
-		curr[o0 + 6] = bi
+		var rgb24: int = ri | (gi << 8) | (bi << 16)
 		var o1: int = o0 + stride
-		curr[o1] = ri
-		curr[o1 + 1] = gi
-		curr[o1 + 2] = bi
-		curr[o1 + 4] = ri
-		curr[o1 + 5] = gi
-		curr[o1 + 6] = bi
-		act_offs[ac] = o0
-		ac += 1
+		curr.encode_u32(o0, rgb24 | (curr[o0 + 3] << 24))
+		curr.encode_u32(o0 + 4, rgb24 | (curr[o0 + 7] << 24))
+		curr.encode_u32(o1, rgb24 | (curr[o1 + 3] << 24))
+		curr.encode_u32(o1 + 4, rgb24 | (curr[o1 + 7] << 24))
+		if not is_foundry_gi:
+			act_offs[ac] = o0
+			ac += 1
 	# Stamp subtle cool cyan sheen directly on WET tiles (keeps flooded cisterns from bloating BFS or clipping fire reach).
 	for wk in range(wet_count):
 		var wi: int = wet_tiles[wk]
@@ -590,20 +674,13 @@ func rebuild_from_main(m: Node, chapter: int, bellows_pulse: float = 0.0) -> voi
 		var wr: int = mini(255, curr[ow0] + 7)
 		var wg: int = mini(255, curr[ow0 + 1] + 20)
 		var wb: int = mini(255, curr[ow0 + 2] + 30)
-		curr[ow0] = wr
-		curr[ow0 + 1] = wg
-		curr[ow0 + 2] = wb
-		curr[ow0 + 4] = wr
-		curr[ow0 + 5] = wg
-		curr[ow0 + 6] = wb
+		var wrgb24: int = wr | (wg << 8) | (wb << 16)
 		var ow1: int = ow0 + stride
-		curr[ow1] = wr
-		curr[ow1 + 1] = wg
-		curr[ow1 + 2] = wb
-		curr[ow1 + 4] = wr
-		curr[ow1 + 5] = wg
-		curr[ow1 + 6] = wb
-		if ac < act_offs.size():
+		curr.encode_u32(ow0, wrgb24 | (curr[ow0 + 3] << 24))
+		curr.encode_u32(ow0 + 4, wrgb24 | (curr[ow0 + 7] << 24))
+		curr.encode_u32(ow1, wrgb24 | (curr[ow1 + 3] << 24))
+		curr.encode_u32(ow1 + 4, wrgb24 | (curr[ow1 + 7] << 24))
+		if not is_foundry_gi and ac < act_offs.size():
 			act_offs[ac] = ow0
 			ac += 1
 	_wet_tiles = wet_tiles
@@ -613,10 +690,6 @@ func rebuild_from_main(m: Node, chapter: int, bellows_pulse: float = 0.0) -> voi
 	_curr_active_offs = act_offs
 	_curr_active_count = ac
 
-	var is_foundry_gi: bool = (
-		chapter >= 5
-		or (m != null and m.has_method("is_foundry_chapter") and bool(m.call("is_foundry_chapter")))
-	) and (m is Node2D)
 	if is_foundry_gi:
 		if _mood_work_img == null or _mood_work_img.get_width() != _gw or _mood_work_img.get_height() != _gh or _mood_work_img.get_format() != Image.FORMAT_RGBA8:
 			_mood_work_img = Image.create_from_data(_gw, _gh, false, Image.FORMAT_RGBA8, _curr_bytes)
@@ -626,26 +699,6 @@ func rebuild_from_main(m: Node, chapter: int, bellows_pulse: float = 0.0) -> voi
 		var mood_bytes: PackedByteArray = _mood_work_img.get_data()
 		if mood_bytes.size() == _curr_bytes.size():
 			_curr_bytes = mood_bytes
-		var act_f: PackedInt32Array = _curr_active_offs
-		_curr_active_offs = PackedInt32Array()
-		var cb_f: PackedByteArray = _curr_bytes
-		var ac_f: int = 0
-		for ty_f in range(_map_h):
-			var prow_f: int = (ty_f + 1) * pw + 1
-			for tx_f in range(_map_w):
-				var o0_f: int = offs[prow_f + tx_f]
-				var o1_f: int = o0_f + stride
-				if (
-					cb_f[o0_f] != 0 or cb_f[o0_f + 1] != 0 or cb_f[o0_f + 2] != 0
-					or cb_f[o0_f + 4] != 0 or cb_f[o0_f + 5] != 0 or cb_f[o0_f + 6] != 0
-					or cb_f[o1_f] != 0 or cb_f[o1_f + 1] != 0 or cb_f[o1_f + 2] != 0
-					or cb_f[o1_f + 4] != 0 or cb_f[o1_f + 5] != 0 or cb_f[o1_f + 6] != 0
-				):
-					act_f[ac_f] = o0_f
-					ac_f += 1
-		_curr_active_offs = act_f
-		_curr_active_count = ac_f
-		ac = ac_f
 
 	if do_smooth:
 		var bc: int = 0
@@ -702,7 +755,7 @@ func rebuild_from_main(m: Node, chapter: int, bellows_pulse: float = 0.0) -> voi
 		_blend_t = 0.0
 		_blending = true
 	else:
-		_disp_bytes = _curr_bytes.duplicate()
+		_disp_bytes = _curr_bytes
 		_blending = false
 		_blend_t = 1.0
 		_img.set_data(_gw, _gh, false, Image.FORMAT_RGBA8, _disp_bytes)
