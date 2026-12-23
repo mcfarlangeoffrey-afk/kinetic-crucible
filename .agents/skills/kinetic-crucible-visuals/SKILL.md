@@ -55,7 +55,7 @@ For Phase 1 combat silhouettes, pooled 3D telegraphs, Unified 3-View Camera (Iso
   2. Run `Godot_v4.7.2-stable_win64_console.exe --headless --path . --import --quit` (`0` errors; confirm `488/488` `audio/sfx/*.wav.import` remain `compress/mode=0`).
   3. Capture Wave B live Vulkan shots on an idle machine via `tools/capture_visual_contact_sheet.py` and inspect via `read_file`.
   4. Run live 5-frame Vulkan boot (`--path . --quit-after 5`, exit `0`, `0` shader/script errors; ignore only the fixed 1-time 7-RID `ReflectionProbe` shutdown warning).
-  5. Run fast inner-loop `tests/vertical_slice_suite.gd` (`36/36`, `< 60 s`) and `tests/physics_adversarial_suite.gd` (`11/11`, `< 60 s`) first, then `tests/headless_suite.gd` (**`480/480`**, incl. `28s–y`, `30s-2..3`, `30aj-2`, `30al-1`, `30am-1`, `30an-1..4`, `30ao–ar`). Keep `_active_scorch_decals`, `_claim_child_name()`, and `molten_ladle.glb` spout `(0, -0.34, 0.82)` intact.
+  5. Run fast inner-loop `tests/vertical_slice_suite.gd` (`45/45`, `< 60 s`) and `tests/physics_adversarial_suite.gd` (`11/11`, `< 60 s`) first, then `tests/headless_suite.gd` (**`480/480`**, incl. `28s–y`, `30s-2..3`, `30aj-2`, `30al-1`, `30am-1`, `30an-1..4`, `30ao–ar`). Keep `_active_scorch_decals`, `_claim_child_name()`, and `molten_ladle.glb` spout `(0, -0.34, 0.82)` intact.
 
 ## 4. Visual Neuroscience V1+V2 Contracts (`30al-1`)
 - **Zero-cost readability shaders (`+0` draws, `+0` lights, `+0` extra fragment taps):**
