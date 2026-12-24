@@ -1981,6 +1981,93 @@ func _run_suite() -> void:
 		"dim=%s imp=%s bptc=%s sh=%s bound=%s iso=%s" % [str(mc_dim_ok), str(mc_imp_ok), str(mc_bptc_ok), str(mc_sh_ok), str(mc_bound_ok), str(mc_iso_ok)]
 	)
 
+	# 9i.1. Titan AAA Overhaul: 5-mesh/17-node Kaiju rig, shader hygiene, furnace flipbook bind/clear, 2K BC7+mip atlas & colossus_bust 1-mesh/COLOR_0
+	var ti_glb_ok: bool = false
+	var ti_gdoc := GLTFDocument.new()
+	var ti_gst := GLTFState.new()
+	var ti_abs: String = ProjectSettings.globalize_path("res://models/foundry/foundry_colossus_kaiju.glb")
+	var ti_meshes: int = 0
+	var ti_nodes: int = 0
+	if FileAccess.file_exists(ti_abs) and ti_gdoc.append_from_file(ti_abs, ti_gst) == OK:
+		var ti_root: Node = ti_gdoc.generate_scene(ti_gst)
+		if ti_root != null:
+			var ti_stk: Array[Node] = [ti_root]
+			var ti_all_c0: bool = true
+			while not ti_stk.is_empty():
+				var tn: Node = ti_stk.pop_back()
+				if tn != ti_root:
+					ti_nodes += 1
+				if tn is MeshInstance3D and (tn as MeshInstance3D).mesh != null:
+					ti_meshes += 1
+					var tm: Mesh = (tn as MeshInstance3D).mesh
+					for tsi in range(tm.get_surface_count()):
+						var tarr: Array = tm.surface_get_arrays(tsi)
+						var tva: PackedVector3Array = tarr[Mesh.ARRAY_VERTEX]
+						var tca: Variant = tarr[Mesh.ARRAY_COLOR]
+						if tva.is_empty() or not (tca is PackedColorArray) or (tca as PackedColorArray).size() != tva.size():
+							ti_all_c0 = false
+				for tc in tn.get_children():
+					ti_stk.append(tc)
+			ti_glb_ok = (ti_meshes == 5 and ti_nodes == 17 and ti_all_c0)
+			ti_root.free()
+	var ti_sh_p: String = "res://shaders/diorama_3d_colossus_arcane.gdshader"
+	var ti_sh_ok: bool = FileAccess.file_exists(ti_sh_p)
+	if ti_sh_ok:
+		var ti_src: String = _strip_shader_comments(FileAccess.get_file_as_string(ti_sh_p))
+		var re_ti_bad := RegEx.new()
+		re_ti_bad.compile("\\b(discard|pow|exp)\\s*[\\(;]")
+		if ti_src.contains("discard") or ti_src.contains("pow(") or ti_src.contains("exp(") or re_ti_bad.search(ti_src) != null:
+			ti_sh_ok = false
+	var ti_tex_ok: bool = true
+	for ti_tname in ["foundry_colossus_kaiju_albedo", "foundry_colossus_kaiju_normal", "foundry_colossus_kaiju_orm", "foundry_colossus_kaiju_emit"]:
+		var ti_ip: String = "res://art/pbr3d/%s.png.import" % ti_tname
+		if not FileAccess.file_exists(ti_ip):
+			ti_tex_ok = false
+		else:
+			var ti_it: String = FileAccess.get_file_as_string(ti_ip)
+			if not (ti_it.contains("compress/mode=2") and ti_it.contains("compress/high_quality=true") and ti_it.contains("mipmaps/generate=true") and ti_it.contains("s3tc_bptc")):
+				ti_tex_ok = false
+	var ti_os_n: Node = d3.find_child("FoundryOuterSiege3D", true, false)
+	var ti_fb_ok: bool = false
+	var ti_cln_ok: bool = false
+	if ti_os_n != null and ti_os_n.get("_kaiju_arcane_mat") is ShaderMaterial:
+		var ti_am := ti_os_n.get("_kaiju_arcane_mat") as ShaderMaterial
+		var ti_fw: Variant = ti_am.get_shader_parameter("furnace_flipbook_weight")
+		ti_fb_ok = (ti_am.get_shader_parameter("furnace_flipbook_tex") is Texture2D) and (ti_fw is float or ti_fw is int) and is_equal_approx(float(ti_fw), 0.78)
+		ti_cln_ok = FileAccess.get_file_as_string("res://scripts/FoundryOuterSiege3D.gd").contains("set_shader_parameter(\"furnace_flipbook_tex\", null)")
+	var cb_ok: bool = false
+	var cb_gdoc := GLTFDocument.new()
+	var cb_gst := GLTFState.new()
+	var cb_abs: String = ProjectSettings.globalize_path("res://models/foundry/colossus_bust.glb")
+	if FileAccess.file_exists(cb_abs) and cb_gdoc.append_from_file(cb_abs, cb_gst) == OK:
+		var cb_root: Node = cb_gdoc.generate_scene(cb_gst)
+		if cb_root != null:
+			var cb_mis: int = 0
+			var cb_c0: bool = true
+			var cb_stk: Array[Node] = [cb_root]
+			while not cb_stk.is_empty():
+				var cn: Node = cb_stk.pop_back()
+				if cn is MeshInstance3D and (cn as MeshInstance3D).mesh != null:
+					cb_mis += 1
+					var cm: Mesh = (cn as MeshInstance3D).mesh
+					if cm.get_surface_count() != 4:
+						cb_c0 = false
+					for csi in range(cm.get_surface_count()):
+						var carr: Array = cm.surface_get_arrays(csi)
+						var cva: PackedVector3Array = carr[Mesh.ARRAY_VERTEX]
+						var cca: Variant = carr[Mesh.ARRAY_COLOR]
+						if cva.is_empty() or not (cca is PackedColorArray) or (cca as PackedColorArray).size() != cva.size():
+							cb_c0 = false
+				for cc in cn.get_children():
+					cb_stk.append(cc)
+			cb_ok = (cb_mis == 1 and cb_c0)
+			cb_root.free()
+	_check(
+		ti_glb_ok and ti_sh_ok and ti_tex_ok and ti_fb_ok and ti_cln_ok and cb_ok,
+		"9i.1. Titan AAA Overhaul: 5-mesh/17-node Kaiju rig, shader hygiene, furnace flipbook bind/clear, 2K BC7+mip atlas & colossus_bust 1-mesh/4-slot/COLOR_0",
+		"glb=%s(m=%d,n=%d) sh=%s tex=%s fb=%s cln=%s bust=%s" % [str(ti_glb_ok), ti_meshes, ti_nodes, str(ti_sh_ok), str(ti_tex_ok), str(ti_fb_ok), str(ti_cln_ok), str(cb_ok)]
+	)
+
 	var elapsed_s: float = float(Time.get_ticks_usec() - _t0_usec) / 1000000.0
 	_check(elapsed_s < 60.0, "7c. Timing budget (< 60.0 s): %.3f s" % elapsed_s)
 

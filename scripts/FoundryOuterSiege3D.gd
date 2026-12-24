@@ -30,6 +30,8 @@ const KAIJU_TEX_ALBEDO: String = "res://art/pbr3d/foundry_colossus_kaiju_albedo.
 const KAIJU_TEX_NORMAL: String = "res://art/pbr3d/foundry_colossus_kaiju_normal.png"
 const KAIJU_TEX_ORM: String = "res://art/pbr3d/foundry_colossus_kaiju_orm.png"
 const KAIJU_TEX_EMIT: String = "res://art/pbr3d/foundry_colossus_kaiju_emit.png"
+const FURNACE_FLIPBOOK_PATH: String = "res://art/vfx/vfx_furnace_hearth_6x6.png"
+const FURNACE_FLIPBOOK_WEIGHT: float = 0.78
 const KAIJU_BASE_SCALE := Vector3(1.45, 1.45, 1.45)
 const KAIJU_BASE_YAW: float = 0.28
 const KAIJU_DEFAULT_POS := Vector3(7.0, -19.4, -41.0)
@@ -268,6 +270,7 @@ func cleanup() -> void:
 			km.set_shader_parameter("orm_tex", null)
 			km.set_shader_parameter("emit_tex", null)
 			km.set_shader_parameter("noise_lut", null)
+			km.set_shader_parameter("furnace_flipbook_tex", null)
 	if _colossus_smoke_mat != null:
 		_colossus_smoke_mat.set_shader_parameter("noise_lut", null)
 	_colossus_smoke_mat = null
@@ -994,19 +997,25 @@ func _build_kaiju_materials(lava_y_val: float = LAVA_SURFACE_Y) -> void:
 	var normal_tex: Texture2D = ResourceLoader.load(KAIJU_TEX_NORMAL) as Texture2D if ResourceLoader.exists(KAIJU_TEX_NORMAL) else null
 	var orm_tex: Texture2D = ResourceLoader.load(KAIJU_TEX_ORM) as Texture2D if ResourceLoader.exists(KAIJU_TEX_ORM) else null
 	var emit_tex: Texture2D = ResourceLoader.load(KAIJU_TEX_EMIT) as Texture2D if ResourceLoader.exists(KAIJU_TEX_EMIT) else null
+	var furnace_fb_tex: Texture2D = ResourceLoader.load(FURNACE_FLIPBOOK_PATH) as Texture2D if ResourceLoader.exists(FURNACE_FLIPBOOK_PATH) else null
 	var noise_lut: Texture2D = _get_shared_noise_lut()
 
-	# Slot 0: Truly dark blackened medieval wrought iron (ALBEDO ~0.04..0.09, rough >= 0.72, metal <= 0.42) + matte black basalt
-	var iron_tint: Color = Color(0.46, 0.44, 0.43) if albedo_tex != null else Color(0.065, 0.062, 0.064)
-	_kaiju_iron_mat = _make_kaiju_slot_shader_mat(0, iron_tint, 0.72, 0.92, albedo_tex, normal_tex, orm_tex, null, noise_lut, lava_y_val)
+	# Slot 0: Truly dark blackened medieval wrought iron (hammered specular bevels, metallic up to 0.78) + matte black basalt
+	var iron_tint: Color = Color(0.54, 0.52, 0.52) if albedo_tex != null else Color(0.065, 0.062, 0.064)
+	_kaiju_iron_mat = _make_kaiju_slot_shader_mat(0, iron_tint, 0.62, 0.92, albedo_tex, normal_tex, orm_tex, null, noise_lut, lava_y_val)
 
 	# Slot 1: Heavily soot-tarnished dark oxidized antique bronze (horn bands, studs, internal gears)
-	var brass_tint: Color = Color(0.56, 0.46, 0.34) if albedo_tex != null else Color(0.18, 0.13, 0.07)
-	_kaiju_brass_mat = _make_kaiju_slot_shader_mat(1, brass_tint, 0.58, 0.88, albedo_tex, normal_tex, orm_tex, null, noise_lut, lava_y_val)
+	var brass_tint: Color = Color(0.66, 0.54, 0.38) if albedo_tex != null else Color(0.18, 0.13, 0.07)
+	_kaiju_brass_mat = _make_kaiju_slot_shader_mat(1, brass_tint, 0.52, 0.92, albedo_tex, normal_tex, orm_tex, null, noise_lut, lava_y_val)
 
-	# Slot 2: Brooding cracked-coal molten furnace bed behind chest bars, razor crimson visor eyes & hairline fuller!
+	# Slot 2: Brooding cracked-coal molten furnace bed + Pilot 1 6x6 roaring hearth flipbook behind chest bars!
 	var arcane_tint: Color = Color(0.45, 0.42, 0.40) if albedo_tex != null else Color(0.06, 0.04, 0.04)
 	_kaiju_arcane_mat = _make_kaiju_slot_shader_mat(2, arcane_tint, 0.78, 0.34, albedo_tex, normal_tex, orm_tex, emit_tex, noise_lut, lava_y_val)
+	if _kaiju_arcane_mat != null and furnace_fb_tex != null:
+		_kaiju_arcane_mat.set_shader_parameter("furnace_flipbook_tex", furnace_fb_tex)
+		_kaiju_arcane_mat.set_shader_parameter("furnace_flipbook_weight", FURNACE_FLIPBOOK_WEIGHT)
+	elif _kaiju_arcane_mat != null:
+		_kaiju_arcane_mat.set_shader_parameter("furnace_flipbook_weight", 0.0)
 
 
 func _resolve_kaiju_slot_material(mi: MeshInstance3D, surf_idx: int) -> Material:
@@ -1363,7 +1372,7 @@ func _step_colossus_operational_fx(dt: float, show_fx: bool, player_elev: int, a
 			var heave_y: float = sin(cyc * TAU) * 0.18
 			var swivel_y: float = sin(_sim_t * 0.32) * 0.034 + sin(_sim_t * 0.95) * 0.008 * charge
 			_kaiju_upper_torso.position = _kaiju_torso_base_pos + Vector3(0.0, heave_y, 0.0)
-			_kaiju_upper_torso.rotation = _kaiju_torso_base_rot + Vector3(sin(cyc * TAU) * 0.014, swivel_y, 0.0)
+			_kaiju_upper_torso.rotation = _kaiju_torso_base_rot + Vector3(sin(cyc * TAU) * 0.016, swivel_y, sin(cyc * TAU + 0.5) * 0.012)
 
 		var gear_speed_mult: float = lerpf(1.0, 1.35, charge)
 		_gyro_outer_ang = fposmod(_gyro_outer_ang + dt * 0.38 * gear_speed_mult, TAU)
