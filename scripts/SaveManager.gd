@@ -76,4 +76,11 @@ static func load_visual_settings() -> Dictionary:
 		out["smart_zoom_enabled"] = true
 	if not out.has("painted_portraits_enabled"):
 		out["painted_portraits_enabled"] = true
+	if not out.has("atmosphere_preset"):
+		out["atmosphere_preset"] = "CINEMATIC"
+	else:
+		var ap_norm: String = str(out["atmosphere_preset"]).strip_edges().to_upper()
+		if not (ap_norm in ["ULTRA", "CINEMATIC", "CRISP", "PERFORMANCE"]):
+			ap_norm = "CINEMATIC"
+		out["atmosphere_preset"] = ap_norm
 	return out

@@ -526,9 +526,9 @@ func build_hud() -> void:
 	m.lbl_biome = Label.new()
 	m.lbl_biome.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	m.lbl_biome.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
-	m.lbl_biome.clip_text = true
-	m.lbl_biome.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
-	m.lbl_biome.add_theme_font_size_override("font_size", 11)
+	m.lbl_biome.clip_text = false
+	m.lbl_biome.text_overrun_behavior = TextServer.OVERRUN_NO_TRIMMING
+	m.lbl_biome.add_theme_font_size_override("font_size", 10)
 	m.lbl_biome.add_theme_color_override("font_color", Color("#c2b8a6"))
 	hdr_row.add_child(m.lbl_biome)
 	vit_vb.add_child(hdr_row)
@@ -1308,7 +1308,7 @@ func build_hud() -> void:
 	m.hud.add_child(_title_scrim)
 
 	var grad := Gradient.new()
-	grad.offsets = PackedFloat32Array([0.0, 0.34, 0.56, 1.0])
+	grad.offsets = PackedFloat32Array([0.0, 0.24, 0.36, 1.0])
 	grad.colors = PackedColorArray([
 		Color(0.014, 0.011, 0.018, 0.82),
 		Color(0.014, 0.011, 0.018, 0.44),
@@ -1535,29 +1535,69 @@ func _get_inertia_cap_val() -> float:
 func _sync_level_up_pill() -> void:
 	_ensure_foundry_hud()._sync_level_up_pill()
 
+func _format_compact_biome_label(depth_tag: String, raw_room: String) -> String:
+	var rn: String = raw_room.strip_edges()
+	var short_map := {
+		"Open Ore-Charging Deck": "Ore Deck",
+		"Ore-Charging Deck": "Ore Deck",
+		"Blast Furnace Gallery": "Kiln Gallery",
+		"Over-Stoke Valve Deck": "Valve Deck",
+		"Sunken Quench Vault": "Quench Vault",
+		"Drop-Forge Press Gallery": "Forge Press",
+		"Dispatch Lockhouse": "Lockhouse",
+		"SE Tempering Shrine": "Shrine",
+		"Tempering Shrine": "Shrine",
+	}
+	if short_map.has(rn):
+		rn = str(short_map[rn])
+	else:
+		for pref in ["Open ", "The "]:
+			if rn.length() > 14 and rn.begins_with(pref):
+				rn = rn.substr(pref.length()).strip_edges()
+		for suf in [" Gallery", " Chamber", " Corridor", " Sanctuary"]:
+			if rn.length() > 14 and rn.ends_with(suf):
+				rn = rn.substr(0, rn.length() - suf.length()).strip_edges()
+		if rn.length() > 15:
+			var words: PackedStringArray = rn.split(" ", false)
+			var built: String = ""
+			for w in words:
+				var cand: String = w if built.is_empty() else (built + " " + w)
+				if cand.length() <= 15:
+					built = cand
+				else:
+					break
+			if not built.is_empty():
+				rn = built
+			else:
+				rn = rn.substr(0, 15)
+	if rn.is_empty():
+		return depth_tag
+	return "%s · %s" % [depth_tag, rn]
+
 func _make_core_action_badge(key_txt: String, action_txt: String, accent: Color, tip_txt: String) -> PanelContainer:
 	var badge := PanelContainer.new()
-	badge.custom_minimum_size = Vector2(72, 70)
+	badge.custom_minimum_size = Vector2(56, 46)
+	badge.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 	badge.tooltip_text = tip_txt
-	var bsb := make_card_style(Color("#6b5535"), Color(0.042, 0.038, 0.048, 0.94), 1)
+	badge.set_meta("is_tutorial_micro_badge", true)
+	var bsb := make_card_style(Color(0.42, 0.34, 0.22, 0.72), Color(0.036, 0.032, 0.042, 0.84), 1)
 	bsb.content_margin_left = 4
 	bsb.content_margin_right = 4
-	bsb.content_margin_top = 4
-	bsb.content_margin_bottom = 4
+	bsb.content_margin_top = 3
+	bsb.content_margin_bottom = 3
 	badge.add_theme_stylebox_override("panel", bsb)
-	_attach_slot_frame_9slice(badge, Color(0.76, 0.68, 0.56, 0.58))
 	var vb := VBoxContainer.new()
 	vb.alignment = BoxContainer.ALIGNMENT_CENTER
-	vb.add_theme_constant_override("separation", 3)
+	vb.add_theme_constant_override("separation", 2)
 	vb.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	var strip := ColorRect.new()
-	strip.custom_minimum_size = Vector2(36, 2)
+	strip.custom_minimum_size = Vector2(28, 2)
 	strip.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
-	strip.color = Color(accent.r, accent.g, accent.b, 0.58)
+	strip.color = Color(accent.r, accent.g, accent.b, 0.62)
 	strip.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	vb.add_child(strip)
 	var kl := Label.new()
-	kl.text = "[%s]" % key_txt
+	kl.text = key_txt
 	kl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	kl.add_theme_font_size_override("font_size", 10)
 	kl.add_theme_color_override("font_color", Color("#f3e6cc"))
@@ -1568,7 +1608,7 @@ func _make_core_action_badge(key_txt: String, action_txt: String, accent: Color,
 	var al := Label.new()
 	al.text = action_txt
 	al.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	al.add_theme_font_size_override("font_size", 10)
+	al.add_theme_font_size_override("font_size", 9)
 	al.add_theme_color_override("font_color", Color("#c6bba6"))
 	al.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	vb.add_child(al)
@@ -1594,7 +1634,7 @@ func refresh_hud() -> void:
 	if m.hp_bar_lbl != null:
 		m.hp_bar_lbl.text = "%d / %d HP%s" % [cur_hp, max_hp, ("  ·  +%d WARD" % cur_ward) if cur_ward > 0 else ""]
 
-	m.lbl_status.text = "%s  Lv %d · ✦ %d Slag" % [str(m.player_ent.get("name", "Hero")), _get_hero_level(), m.xp_total]
+	m.lbl_status.text = "%s Lv %d · ✦ %d" % [str(m.player_ent.get("name", "Hero")), _get_hero_level(), m.xp_total]
 	_sync_level_up_pill()
 	var cur_hid_p: String = str(m.hero_data.get("id", "crag_forge"))
 	if cur_hid_p != _hero_portrait_hid:
@@ -1614,7 +1654,8 @@ func refresh_hud() -> void:
 	if m.lbl_biome != null:
 		var disp_d: int = int(m.call("get_display_depth")) if m.has_method("get_display_depth") else m.depth
 		var depth_tag: String = "D%d BOSS" % disp_d if (not m.is_puzzle_mode and disp_d % 3 == 0) else ("Trial" if m.is_puzzle_mode else "D%d" % disp_d)
-		m.lbl_biome.text = "%s · %s" % [depth_tag, m.current_room_name]
+		m.lbl_biome.text = _format_compact_biome_label(depth_tag, m.current_room_name)
+		m.lbl_biome.tooltip_text = "%s · %s" % [depth_tag, m.current_room_name]
 	if m.lbl_dread != null:
 		var p_nm: String = str(m.hero_passive.get("name", "Crucible Hero"))
 		m.lbl_dread.text = p_nm
@@ -1640,21 +1681,25 @@ func refresh_hud() -> void:
 		if hc_mm != null and is_instance_valid(hc_mm):
 			hc_mm.visible = (not m.clip_mode) and (not m.intro_pan_active) and (not hide_for_mm_edit)
 
-	# Compact Hitman Objectives, Crucible Condition & Live Accident Challenges Card!
+	# Compact Hitman Objectives, Crucible Condition & Live Accident Challenges Card (collapsed by default on Frame-1, toggled via [Tab] / auto-pulse)
 	if m.obj_panel != null and m.obj_list_box != null:
+		var fhud_o: FoundryHUDController = _ensure_foundry_hud()
+		var is_obj_expanded: bool = fhud_o.is_chain_hud_expanded()
 		var all_locks_hud: Array = m.get_all_seal_locks()
 		var locked_locks_hud: Array = m.get_locked_seal_locks()
 		var show_obj: bool = (not m.is_puzzle_mode) and (not m.is_sandbox_mode) and (not hide_for_mm_edit) and (not m.clip_mode) and (not m.intro_pan_active) and (not m.overseer_ids.is_empty() or not all_locks_hud.is_empty() or not m.accident_challenges.is_empty())
 		m.obj_panel.visible = show_obj
 		if show_obj:
 			for och in m.obj_list_box.get_children():
+				m.obj_list_box.remove_child(och)
 				och.queue_free()
 			var living_ov: Array = m.get_living_overseers()
 			var ov_row := HBoxContainer.new()
 			ov_row.add_theme_constant_override("separation", 6)
 			ov_row.mouse_filter = Control.MOUSE_FILTER_PASS
-			ov_row.add_child(_make_icon_rect(IconBank.get_icon("ui_crown" if (not living_ov.is_empty() or not locked_locks_hud.is_empty()) else "verb_act"), 15))
+			ov_row.add_child(_make_icon_rect(IconBank.get_icon("ui_crown" if (not living_ov.is_empty() or not locked_locks_hud.is_empty()) else "verb_act"), 14))
 			var ov_lbl := Label.new()
+			ov_lbl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 			ov_lbl.add_theme_font_size_override("font_size", 11)
 			_apply_display_font(ov_lbl)
 			ov_lbl.mouse_filter = Control.MOUSE_FILTER_PASS
@@ -1662,62 +1707,95 @@ func refresh_hud() -> void:
 				var ov_names := PackedStringArray()
 				for ov_e in living_ov:
 					ov_names.append(str(ov_e.get("name", "Overseer")))
-				ov_lbl.text = "OVERSEERS: %d LEFT" % living_ov.size()
+				ov_lbl.text = "OVERSEERS: %d" % living_ov.size() if not is_obj_expanded else ("OVERSEERS: %d LEFT" % living_ov.size())
 				ov_lbl.add_theme_color_override("font_color", Color("#f2d179"))
 				ov_lbl.tooltip_text = "Floor Overseer Target(s): %s\nEliminate all Overseers to unseal the Descending Stairs!" % ", ".join(ov_names)
 			elif not locked_locks_hud.is_empty():
-				ov_lbl.text = "SEAL VALVES: %d LEFT" % locked_locks_hud.size()
+				ov_lbl.text = "SEAL VALVES: %d" % locked_locks_hud.size() if not is_obj_expanded else ("SEAL VALVES: %d LEFT" % locked_locks_hud.size())
 				ov_lbl.add_theme_color_override("font_color", Color("#5eead4"))
 				ov_lbl.tooltip_text = "Release all pressurized Facility Seal Lock Valves ([E] 1.25s crank) to unlock the Descent Hatch!"
 			else:
-				ov_lbl.text = "EXIT HATCH UNSEALED"
+				ov_lbl.text = "EXIT UNSEALED" if not is_obj_expanded else "EXIT HATCH UNSEALED"
 				ov_lbl.add_theme_color_override("font_color", Color("#7be098"))
 				ov_lbl.tooltip_text = "All Overseers & Seal Locks cleared! Reach the Descent Hatch, lose or clear nearby pursuers, and unlatch ([E] 1.5s)."
 			ov_row.add_child(ov_lbl)
+
+			var tab_btn := Button.new()
+			tab_btn.name = "ObjExpandTabBtn"
+			tab_btn.flat = true
+			tab_btn.focus_mode = Control.FOCUS_NONE
+			var disc_hdr: int = 0
+			var tot_hdr: int = 5
+			var ec_hdr: Variant = m.get("emergent_chains")
+			if ec_hdr != null and (ec_hdr as Object).has_method("get_discovered_count"):
+				disc_hdr = int((ec_hdr as Object).call("get_discovered_count"))
+			if ec_hdr != null and (ec_hdr as Object).has_method("get_total_count"):
+				tot_hdr = maxi(1, int((ec_hdr as Object).call("get_total_count")))
+			tab_btn.text = "%d/%d [Tab] %s" % [disc_hdr, tot_hdr, "▴" if is_obj_expanded else "▾"]
+			tab_btn.add_theme_font_size_override("font_size", 10)
+			tab_btn.add_theme_color_override("font_color", Color("#94a3b8"))
+			tab_btn.add_theme_color_override("font_hover_color", Color("#fef08a"))
+			tab_btn.tooltip_text = "Toggle Objectives & Clockwork Chains [Tab]"
+			tab_btn.pressed.connect(func():
+				if foundry_hud != null:
+					foundry_hud.set_chain_panel_expanded(not foundry_hud.is_chain_panel_expanded())
+			)
+			ov_row.add_child(tab_btn)
 			m.obj_list_box.add_child(ov_row)
 
-			if not all_locks_hud.is_empty():
-				var lk_done: int = all_locks_hud.size() - locked_locks_hud.size()
-				var lk_lbl := Label.new()
-				lk_lbl.text = "⚙ SEAL LOCKS: %d / %d" % [lk_done, all_locks_hud.size()]
-				lk_lbl.add_theme_font_size_override("font_size", 11)
-				lk_lbl.add_theme_color_override("font_color", Color("#7be098") if locked_locks_hud.is_empty() else Color("#5eead4"))
-				lk_lbl.mouse_filter = Control.MOUSE_FILTER_PASS
-				lk_lbl.tooltip_text = "Pressurized shaft interlocks distributed across facility wings. Crank each valve with [E] (1.25s, interrupted by hits)."
-				m.obj_list_box.add_child(lk_lbl)
+			if is_obj_expanded:
+				if not all_locks_hud.is_empty():
+					var lk_done: int = all_locks_hud.size() - locked_locks_hud.size()
+					var lk_lbl := Label.new()
+					lk_lbl.text = "⚙ SEAL LOCKS: %d / %d" % [lk_done, all_locks_hud.size()]
+					lk_lbl.add_theme_font_size_override("font_size", 11)
+					lk_lbl.add_theme_color_override("font_color", Color("#7be098") if locked_locks_hud.is_empty() else Color("#5eead4"))
+					lk_lbl.mouse_filter = Control.MOUSE_FILTER_PASS
+					lk_lbl.tooltip_text = "Pressurized shaft interlocks distributed across facility wings. Crank each valve with [E] (1.25s, interrupted by hits)."
+					m.obj_list_box.add_child(lk_lbl)
 
-			if bool(m.garrison_lockdown):
-				var ld_lbl := Label.new()
-				ld_lbl.text = "⚠ GARRISON LOCKDOWN"
-				ld_lbl.add_theme_font_size_override("font_size", 11)
-				ld_lbl.add_theme_color_override("font_color", Color("#fda4af"))
-				ld_lbl.mouse_filter = Control.MOUSE_FILTER_PASS
-				ld_lbl.tooltip_text = "Alarm active! Open security bulkheads slammed shut & alerted pursuers move faster. Weight floor switches or break LOS!"
-				m.obj_list_box.add_child(ld_lbl)
+				if bool(m.garrison_lockdown):
+					var ld_lbl := Label.new()
+					ld_lbl.text = "⚠ GARRISON LOCKDOWN"
+					ld_lbl.add_theme_font_size_override("font_size", 11)
+					ld_lbl.add_theme_color_override("font_color", Color("#fda4af"))
+					ld_lbl.mouse_filter = Control.MOUSE_FILTER_PASS
+					ld_lbl.tooltip_text = "Alarm active! Open security bulkheads slammed shut & alerted pursuers move faster. Weight floor switches or break LOS!"
+					m.obj_list_box.add_child(ld_lbl)
 
-			var cond_id: String = str(m.crucible_condition.get("id", "CLEAR"))
-			if cond_id != "" and cond_id != "CLEAR":
-				var clbl := Label.new()
-				clbl.text = "✦ %s" % str(m.crucible_condition.get("name", ""))
-				clbl.add_theme_font_size_override("font_size", 11)
-				clbl.add_theme_color_override("font_color", Color("#8ad3f5"))
-				clbl.mouse_filter = Control.MOUSE_FILTER_PASS
-				clbl.tooltip_text = "Active Crucible Condition:\n%s" % str(m.crucible_condition.get("desc", ""))
-				m.obj_list_box.add_child(clbl)
+				var cond_id: String = str(m.crucible_condition.get("id", "CLEAR"))
+				if cond_id != "" and cond_id != "CLEAR":
+					var clbl := Label.new()
+					clbl.text = "✦ %s" % str(m.crucible_condition.get("name", ""))
+					clbl.add_theme_font_size_override("font_size", 11)
+					clbl.add_theme_color_override("font_color", Color("#8ad3f5"))
+					clbl.mouse_filter = Control.MOUSE_FILTER_PASS
+					clbl.tooltip_text = "Active Crucible Condition:\n%s" % str(m.crucible_condition.get("desc", ""))
+					m.obj_list_box.add_child(clbl)
 
-			for ac in m.accident_challenges:
-				var is_done: bool = bool(ac.get("done", false))
-				var acl := Label.new()
-				var rew_s: int = int(ac.get("reward_slag", 50))
-				var ac_title: String = _strip_leading_emoji(str(ac.get("title", "")))
-				acl.text = ("✦ %s (+%d)" % [ac_title, rew_s]) if is_done else ("◇ %s" % ac_title)
-				acl.add_theme_font_size_override("font_size", 11)
-				acl.add_theme_color_override("font_color", Color("#7be098") if is_done else Color("#cfc8ba"))
-				acl.mouse_filter = Control.MOUSE_FILTER_PASS
-				acl.tooltip_text = "%s\n%s\nReward: +%d Slag & +25 Focus%s" % [
-					ac_title, str(ac.get("desc", "")), rew_s, " (COMPLETED!)" if is_done else ""
-				]
-				m.obj_list_box.add_child(acl)
+				for ac in m.accident_challenges:
+					var is_done: bool = bool(ac.get("done", false))
+					var acl := Label.new()
+					var rew_s: int = int(ac.get("reward_slag", 50))
+					var ac_title: String = _strip_leading_emoji(str(ac.get("title", "")))
+					acl.text = ("✦ %s (+%d)" % [ac_title, rew_s]) if is_done else ("◇ %s" % ac_title)
+					acl.add_theme_font_size_override("font_size", 11)
+					acl.add_theme_color_override("font_color", Color("#7be098") if is_done else Color("#cfc8ba"))
+					acl.mouse_filter = Control.MOUSE_FILTER_PASS
+					acl.tooltip_text = "%s\n%s\nReward: +%d Slag & +25 Focus%s" % [
+						ac_title, str(ac.get("desc", "")), rew_s, " (COMPLETED!)" if is_done else ""
+					]
+					m.obj_list_box.add_child(acl)
+			elif bool(m.garrison_lockdown):
+				var ld_lbl_c := Label.new()
+				ld_lbl_c.text = "⚠ GARRISON LOCKDOWN"
+				ld_lbl_c.add_theme_font_size_override("font_size", 10)
+				ld_lbl_c.add_theme_color_override("font_color", Color("#fda4af"))
+				ld_lbl_c.mouse_filter = Control.MOUSE_FILTER_PASS
+				m.obj_list_box.add_child(ld_lbl_c)
+			var obj_min_sz: Vector2 = m.obj_panel.get_combined_minimum_size()
+			m.obj_panel.offset_bottom = m.obj_panel.offset_top + obj_min_sz.y
+			m.obj_panel.size = Vector2(maxf(236.0, obj_min_sz.x), obj_min_sz.y)
 
 	m.stack_panel.visible = (not m.realtime_mode) and (not m.spell_stack.is_empty())
 	if m.stack_panel.visible:
@@ -1756,9 +1834,15 @@ func refresh_hud() -> void:
 
 	# Render ONLY unlocked actives/spells (Torvald starts Pure Steel at 0, cap 3; others start at 3, cap 8)
 	if m.active_spell_bar.is_empty():
-		m.ability_bar.add_child(_make_core_action_badge("LMB", "Hold:\nHeavy", Color("#f87171"), "Hold & Release LMB (0.42–0.62s sweet-spot glint) for a lunge-step Charged Heavy Poise break!"))
-		m.ability_bar.add_child(_make_core_action_badge("RMB", "Guard\n/ Parry", Color("#fbbf24"), "Right-Click: Hold to Guard/Brace (50% Amber chip), or Tap for Timed Parry-Clash (0 dmg, +55 Inertia, staggers melee)!"))
-		m.ability_bar.add_child(_make_core_action_badge("Spc", "Jump", Color("#38bdf8"), "Space: Jump straight up or leap with momentum across hazards & 1-tile gaps!"))
+		var fhud_ab: FoundryHUDController = _ensure_foundry_hud()
+		if not fhud_ab.are_tutorial_badges_dismissed():
+			var ab_alpha: float = fhud_ab.get_tutorial_badges_alpha()
+			var b_lmb := _make_core_action_badge("LMB", "Heavy", Color("#f87171"), "Hold & Release LMB (0.42–0.62s sweet-spot glint) for a lunge-step Charged Heavy Poise break!")
+			var b_rmb := _make_core_action_badge("RMB", "Parry", Color("#fbbf24"), "Right-Click: Hold to Guard/Brace (50% Amber chip), or Tap for Timed Parry-Clash (0 dmg, +55 Inertia, staggers melee)!")
+			var b_spc := _make_core_action_badge("Spc", "Jump", Color("#38bdf8"), "Space: Jump straight up or leap with momentum across hazards & 1-tile gaps!")
+			for tb in [b_lmb, b_rmb, b_spc]:
+				tb.modulate.a = ab_alpha
+				m.ability_bar.add_child(tb)
 	else:
 		for i in range(m.active_spell_bar.size()):
 			m.ability_bar.add_child(make_ability_slot_btn(m.active_spell_bar[i], str(i + 1), false))
@@ -2568,19 +2652,23 @@ func _set_modal_overlay_bounds(half_w: float, top_off: float, bot_off: float) ->
 		_modal_using_title_dock_style = false
 		m.modal_overlay.add_theme_stylebox_override("panel", make_card_style(Color("#c89336"), Color(0.055, 0.048, 0.060, 0.97), 2))
 
-func _set_modal_overlay_left_dock_bounds(width_px: float = 444.0, pad_x: float = 16.0, pad_y: float = 14.0) -> void:
+func _set_modal_overlay_left_dock_bounds(width_px: float = 356.0, pad_x: float = 14.0, pad_y: float = 14.0) -> void:
 	if m == null or m.modal_overlay == null or not is_instance_valid(m.modal_overlay):
 		return
-	m.modal_overlay.set_anchors_preset(Control.PRESET_LEFT_WIDE)
+	m.modal_overlay.anchor_left = 0.0
+	m.modal_overlay.anchor_right = 0.0
+	m.modal_overlay.anchor_top = 0.5
+	m.modal_overlay.anchor_bottom = 0.5
+	var half_h: float = 278.0
 	m.modal_overlay.offset_left = pad_x
 	m.modal_overlay.offset_right = pad_x + width_px
-	m.modal_overlay.offset_top = pad_y
-	m.modal_overlay.offset_bottom = -pad_y
+	m.modal_overlay.offset_top = -half_h
+	m.modal_overlay.offset_bottom = half_h
 	if not _modal_using_title_dock_style:
 		_modal_using_title_dock_style = true
-		var dock_sb := make_card_style(Color("#c89336"), Color(0.028, 0.024, 0.034, 0.80), 2)
-		dock_sb.content_margin_left = 10
-		dock_sb.content_margin_right = 10
+		var dock_sb := make_card_style(Color("#c89336"), Color(0.028, 0.024, 0.034, 0.82), 2)
+		dock_sb.content_margin_left = 8
+		dock_sb.content_margin_right = 8
 		dock_sb.content_margin_top = 8
 		dock_sb.content_margin_bottom = 8
 		m.modal_overlay.add_theme_stylebox_override("panel", dock_sb)
@@ -2693,7 +2781,7 @@ func show_title_screen() -> void:
 	_title_open = true
 	var live_vista: bool = (m != null and m.get("slice_director") != null and m.slice_director.has_method("is_title_vista_active") and bool(m.slice_director.call("is_title_vista_active")))
 	if live_vista:
-		_set_modal_overlay_left_dock_bounds(444.0, 16.0, 14.0)
+		_set_modal_overlay_left_dock_bounds(356.0, 14.0, 14.0)
 	else:
 		_set_modal_overlay_bounds(450.0, -255.0, 255.0)
 	if m.sfx != null:
@@ -3033,12 +3121,42 @@ func show_custom_maps_modal() -> void:
 	m.modal_overlay.move_to_front()
 	m.modal_overlay.visible = true
 
+static func _sanitize_dossier_text(raw: String) -> String:
+	var out: String = ""
+	var allowed: Array[int] = [0x2726, 0x25C7, 0x25C6, 0x00B7, 0x2014, 0x2039, 0x203A]
+	for i in range(raw.length()):
+		var cp: int = raw.unicode_at(i)
+		if cp < 0x2600 or cp in allowed:
+			out += raw.substr(i, 1)
+	while out.find("  ") != -1:
+		out = out.replace("  ", " ")
+	return out.strip_edges()
+
+func _resolve_dossier_chain_tracker() -> Variant:
+	if m == null:
+		return null
+	var ec: Variant = m.get("emergent_chains")
+	if ec != null:
+		return ec
+	var ct: Variant = m.get("chain_tracker")
+	if ct != null:
+		return ct
+	var liv: Variant = m.get("living")
+	if liv != null and is_instance_valid(liv):
+		var liv_ct: Variant = (liv as Object).get("chain_tracker")
+		if liv_ct != null:
+			return liv_ct
+		var liv_ec: Variant = (liv as Object).get("emergent_chains")
+		if liv_ec != null:
+			return liv_ec
+	return null
+
 func show_chronicle_modal(victory: bool) -> void:
-	_set_modal_overlay_bounds(450.0, -255.0, 255.0)
+	_set_modal_overlay_bounds(450.0, -232.0, 232.0)
 	_title_open = false
 	TitleScreenUI.cleanup(m.modal_overlay)
 	var wrap := Control.new()
-	wrap.custom_minimum_size = Vector2(760, 420)
+	wrap.custom_minimum_size = Vector2(840, 424)
 	wrap.clip_contents = true
 	var bg_tint: Color = Color(1.0, 0.86, 0.58, 0.52) if victory else Color(0.95, 0.36, 0.36, 0.48)
 	var bg_tex: Texture2D = TitleScreenUI._get_title_backdrop_tex()
@@ -3072,87 +3190,380 @@ func show_chronicle_modal(victory: bool) -> void:
 		cvsp.play()
 	var scrim := ColorRect.new()
 	scrim.set_anchors_preset(Control.PRESET_FULL_RECT)
-	scrim.color = Color(0.02, 0.02, 0.04, 0.46)
+	scrim.color = Color(0.02, 0.02, 0.04, 0.56)
 	scrim.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	wrap.add_child(scrim)
 
 	var vbox := VBoxContainer.new()
 	vbox.set_anchors_preset(Control.PRESET_FULL_RECT)
-	vbox.offset_left = 28
-	vbox.offset_right = -28
-	vbox.offset_top = 24
-	vbox.offset_bottom = -24
+	vbox.offset_left = 24
+	vbox.offset_right = -24
+	vbox.offset_top = 18
+	vbox.offset_bottom = -18
 	vbox.alignment = BoxContainer.ALIGNMENT_CENTER
-	vbox.add_theme_constant_override("separation", 14)
+	vbox.add_theme_constant_override("separation", 10)
 	var is_foundry_opening: bool = str(m.get("active_campaign_map_slug")).strip_edges() != ""
+
 	var head := Label.new()
 	head.text = ("OUTER CHARGING KILNS CLEARED" if is_foundry_opening else "CRUCIBLE VICTORY") if victory else "FALLEN IN THE CRUCIBLE"
 	head.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	head.add_theme_color_override("font_color", Color("#fef0c7") if victory else Color("#fda4af"))
-	head.add_theme_font_size_override("font_size", 28)
+	head.add_theme_font_size_override("font_size", 26)
 	_apply_display_font(head)
 	head.add_theme_color_override("font_outline_color", Color("#090b10"))
 	head.add_theme_constant_override("outline_size", 6)
 	vbox.add_child(head)
 
-	var body := Label.new()
-	body.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	body.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	body.custom_minimum_size = Vector2(680, 0)
-	body.add_theme_font_size_override("font_size", 14)
-	body.add_theme_color_override("font_color", Color("#f1f5f9"))
-	body.add_theme_color_override("font_outline_color", Color("#090b10"))
-	body.add_theme_constant_override("outline_size", 4)
-	var disp_d_chr: int = int(m.call("get_display_depth")) if m.has_method("get_display_depth") else m.depth
-	var chronicle_txt: String = "Hero: %s\nDepth Reached: %d\nTurns Survived: %d\nMonsters Slain: %d\nAbilities Cast: %d\nTotal XP: %d\nRelics Collected: %d" % [
-		m.player_ent.get("name", "Hero"), disp_d_chr, m.turn_num, m.monsters_slain, m.spells_cast, m.xp_total, m.active_relics.size()
+	var sub_dossier := Label.new()
+	sub_dossier.text = "VERTICAL SLICE MASTERY DOSSIER" if victory else "CHRONICLE OF THE DESCENT"
+	sub_dossier.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	sub_dossier.add_theme_font_size_override("font_size", 12)
+	sub_dossier.add_theme_color_override("font_color", Color("#d4a662"))
+	_apply_display_font(sub_dossier)
+	sub_dossier.add_theme_color_override("font_outline_color", Color("#090b10"))
+	sub_dossier.add_theme_constant_override("outline_size", 3)
+	vbox.add_child(sub_dossier)
+
+	# Gather Telemetry, Clockwork Chains, Epitaphs & Clean Accident Mastery safely
+	var ec_ref: Variant = _resolve_dossier_chain_tracker()
+	var disc_chains: int = 0
+	var tot_chains: int = 5
+	var peak_links: int = 0
+	var ec_epi: String = ""
+	var last_stamp: String = ""
+	var acc_snap: Array = []
+	var crucibles_will_done: bool = false
+	if ec_ref != null and ec_ref is Object:
+		var ec_obj: Object = ec_ref as Object
+		if ec_obj.has_method("get_discovered_count"):
+			disc_chains = int(ec_obj.call("get_discovered_count"))
+		if ec_obj.has_method("get_total_count"):
+			tot_chains = maxi(1, int(ec_obj.call("get_total_count")))
+		if ec_obj.has_method("get_max_chain_links"):
+			peak_links = int(ec_obj.call("get_max_chain_links"))
+		if ec_obj.has_method("get_foundry_epitaph"):
+			ec_epi = _sanitize_dossier_text(str(ec_obj.call("get_foundry_epitaph")))
+		if ec_obj.has_method("get_last_epitaph_stamp"):
+			last_stamp = _sanitize_dossier_text(str(ec_obj.call("get_last_epitaph_stamp")))
+		if ec_obj.has_method("get_accident_snapshot"):
+			var snap_v: Variant = ec_obj.call("get_accident_snapshot")
+			if snap_v is Array:
+				acc_snap = snap_v as Array
+		if ec_obj.has_method("is_discovered"):
+			crucibles_will_done = bool(ec_obj.call("is_discovered", "the_crucibles_will"))
+
+	var clean_acc_done: bool = crucibles_will_done
+	if m.has_meta("clean_accident_awarded") and bool(m.get_meta("clean_accident_awarded")):
+		clean_acc_done = true
+	var m_clean_prop: Variant = m.get("clean_accident_awarded")
+	if m_clean_prop != null and bool(m_clean_prop):
+		clean_acc_done = true
+
+	var chal_stamps: Array[String] = []
+	var known_acc_ids: Dictionary = {}
+	for item_v in acc_snap:
+		if item_v is Dictionary:
+			var kid: String = str((item_v as Dictionary).get("id", "")).strip_edges().to_lower()
+			if not kid.is_empty():
+				known_acc_ids[kid] = true
+
+	var living_epitaphs: Array[String] = []
+	var living_stamps: Array[String] = []
+	var living_sparks: int = 0
+	var lv_v: Variant = m.get("living")
+	if lv_v != null and (lv_v is Object) and is_instance_valid(lv_v):
+		var lv_obj: Object = lv_v as Object
+		if lv_obj.has_method("is_clean_accident_awarded") and bool(lv_obj.call("is_clean_accident_awarded")):
+			clean_acc_done = true
+		if lv_obj.has_method("get_epitaphs"):
+			var ep_arr_v: Variant = lv_obj.call("get_epitaphs")
+			if ep_arr_v is Array:
+				for ep_item in ep_arr_v as Array:
+					var ep_s: String = _sanitize_dossier_text(str(ep_item))
+					if not ep_s.is_empty() and not living_epitaphs.has(ep_s):
+						living_epitaphs.append(ep_s)
+						if ep_s.to_upper().find("CLEAN ACCIDENT") >= 0:
+							clean_acc_done = true
+		if lv_obj.has_method("get_accident_stamps"):
+			var st_arr_v: Variant = lv_obj.call("get_accident_stamps")
+			if st_arr_v is Array:
+				for st_item in st_arr_v as Array:
+					var st_raw: String = str(st_item).strip_edges()
+					if known_acc_ids.has(st_raw.to_lower()):
+						continue
+					var st_s: String = _sanitize_dossier_text(st_raw)
+					if not st_s.is_empty() and not living_stamps.has(st_s):
+						living_stamps.append(st_s)
+						if st_s.to_upper().find("CLEAN ACCIDENT") >= 0:
+							clean_acc_done = true
+		if lv_obj.has_method("get_mastery_stats"):
+			var ms_v: Variant = lv_obj.call("get_mastery_stats")
+			if ms_v is Dictionary:
+				var ms_d := ms_v as Dictionary
+				if bool(ms_d.get("clean_accident", false)):
+					clean_acc_done = true
+				living_sparks = maxi(living_sparks, int(ms_d.get("sparks_earned", 0)))
+				var ms_ep_v: Variant = ms_d.get("epitaphs")
+				if ms_ep_v is Array:
+					for ep_item in ms_ep_v as Array:
+						var ep_s: String = _sanitize_dossier_text(str(ep_item))
+						if not ep_s.is_empty() and not living_epitaphs.has(ep_s):
+							living_epitaphs.append(ep_s)
+				var ms_st_v: Variant = ms_d.get("accident_stamps")
+				if ms_st_v is Array:
+					for st_item in ms_st_v as Array:
+						var st_raw: String = str(st_item).strip_edges()
+						if known_acc_ids.has(st_raw.to_lower()):
+							continue
+						var st_s: String = _sanitize_dossier_text(st_raw)
+						if not st_s.is_empty() and not living_stamps.has(st_s):
+							living_stamps.append(st_s)
+	if m.has_meta("foundry_epitaph"):
+		var meta_ep: String = _sanitize_dossier_text(str(m.get_meta("foundry_epitaph")))
+		if not meta_ep.is_empty() and not living_epitaphs.has(meta_ep):
+			living_epitaphs.append(meta_ep)
+			if meta_ep.to_upper().find("CLEAN ACCIDENT") >= 0:
+				clean_acc_done = true
+
+	var raw_chals: Variant = m.get("accident_challenges")
+	if raw_chals is Array:
+		for ch_v in raw_chals as Array:
+			if not (ch_v is Dictionary):
+				continue
+			var ch_d := ch_v as Dictionary
+			if bool(ch_d.get("done", false)):
+				var cid_s: String = str(ch_d.get("id", "")).strip_edges().to_lower()
+				if cid_s == "clean_overseer":
+					clean_acc_done = true
+				var ctitle: String = _sanitize_dossier_text(str(ch_d.get("title", cid_s)))
+				if not ctitle.is_empty() and not chal_stamps.has(ctitle):
+					chal_stamps.append(ctitle)
+	for lst_s in living_stamps:
+		if not chal_stamps.has(lst_s):
+			chal_stamps.append(lst_s)
+
+	if clean_acc_done:
+		var master_badge := PanelContainer.new()
+		master_badge.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
+		var mb_sb := make_card_style(Color("#f59e0b"), Color(0.14, 0.08, 0.02, 0.94), 2)
+		mb_sb.content_margin_left = 18
+		mb_sb.content_margin_right = 18
+		mb_sb.content_margin_top = 4
+		mb_sb.content_margin_bottom = 4
+		master_badge.add_theme_stylebox_override("panel", mb_sb)
+		var mb_lbl := Label.new()
+		mb_lbl.name = "CrucibleMasterBadge"
+		mb_lbl.text = "✦ CRUCIBLE MASTER — CLEAN ACCIDENT ✦"
+		mb_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+		mb_lbl.add_theme_font_size_override("font_size", 13)
+		mb_lbl.add_theme_color_override("font_color", Color("#fef08a"))
+		_apply_display_font(mb_lbl)
+		master_badge.add_child(mb_lbl)
+		vbox.add_child(master_badge)
+
+	var disp_d_chr: int = int(m.call("get_display_depth")) if m.has_method("get_display_depth") else int(m.depth)
+	var sparks_v: Variant = m.get("crucible_sparks")
+	if sparks_v == null:
+		sparks_v = m.get("sparks_remaining")
+	if sparks_v == null:
+		sparks_v = m.get("sparks_left")
+	var sparks_val: int = maxi(int(sparks_v) if sparks_v != null else int(m.xp_total), living_sparks)
+	var combos_val: int = maxi(int(m.floor_combos), peak_links)
+	var parries_val: int = 0
+	var mp_v: Variant = m.get("perfect_parries")
+	if mp_v != null:
+		parries_val = int(mp_v)
+	elif m.realtime != null:
+		var rtp_v: Variant = m.realtime.get("perfect_parries")
+		if rtp_v == null:
+			rtp_v = m.realtime.get("perfect_parry_count")
+		if rtp_v != null:
+			parries_val = int(rtp_v)
+		else:
+			var ft_v: Variant = m.realtime.get("footsies")
+			if ft_v != null and ft_v is Object:
+				var pc_v: Variant = (ft_v as Object).get("_parry_chain")
+				if pc_v != null:
+					parries_val = int(pc_v)
+
+	# 2-Column Dossier Grid
+	var cols := HBoxContainer.new()
+	cols.alignment = BoxContainer.ALIGNMENT_CENTER
+	cols.add_theme_constant_override("separation", 14)
+	cols.size_flags_vertical = Control.SIZE_EXPAND_FILL
+
+	# Left Card: Run Summary, Clockwork Chains X/5, Sparks / Combos / Perfect Parries
+	var left_card := PanelContainer.new()
+	left_card.custom_minimum_size = Vector2(360, 0)
+	left_card.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	left_card.add_theme_stylebox_override("panel", make_card_style(Color("#9e7532"), Color(0.045, 0.042, 0.055, 0.90), 2))
+	var l_vb := VBoxContainer.new()
+	l_vb.alignment = BoxContainer.ALIGNMENT_CENTER
+	l_vb.add_theme_constant_override("separation", 6)
+
+	var l_hdr := Label.new()
+	l_hdr.text = "OPERATIVE TELEMETRY"
+	l_hdr.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	l_hdr.add_theme_font_size_override("font_size", 13)
+	l_hdr.add_theme_color_override("font_color", Color("#f7df9e"))
+	_apply_display_font(l_hdr)
+	l_vb.add_child(l_hdr)
+
+	var chains_lbl := Label.new()
+	chains_lbl.name = "ClockworkChainsLabel"
+	chains_lbl.text = "Clockwork Chains %d/%d  ·  Peak Cascade: %d Links" % [disc_chains, tot_chains, peak_links]
+	chains_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	chains_lbl.add_theme_font_size_override("font_size", 13)
+	chains_lbl.add_theme_color_override("font_color", Color("#fef08a") if disc_chains > 0 else Color("#cbd5e1"))
+	l_vb.add_child(chains_lbl)
+
+	var stats_lbl := Label.new()
+	stats_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	stats_lbl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	stats_lbl.add_theme_font_size_override("font_size", 12)
+	stats_lbl.add_theme_color_override("font_color", Color("#e2e8f0"))
+	var hero_nm: String = _sanitize_dossier_text(str(m.player_ent.get("name", "Hero")))
+	stats_lbl.text = "Hero: %s  ·  Depth Reached: %d\nTurns Survived: %d  ·  Monsters Slain: %d\nAbilities Cast: %d  ·  Relics Collected: %d\nSparks: %d  ·  Combos: %d  ·  Perfect Parries: %d" % [
+		hero_nm, disp_d_chr, m.turn_num, m.monsters_slain, m.spells_cast, m.active_relics.size(), sparks_val, combos_val, parries_val
 	]
-	var ec_ref: Variant = m.get("emergent_chains")
-	if ec_ref != null and ec_ref.has_method("get_foundry_epitaph"):
-		var raw_epi: String = str(ec_ref.call("get_foundry_epitaph")).strip_edges()
-		var ec_epi: String = ""
-		var allowed_gothic: Array[int] = [0x2726, 0x25C7, 0x25C6, 0x00B7, 0x2014, 0x2039, 0x203A]
-		for ei in range(raw_epi.length()):
-			var cp_e: int = raw_epi.unicode_at(ei)
-			if cp_e < 0x2600 or cp_e in allowed_gothic:
-				ec_epi += raw_epi.substr(ei, 1)
-		ec_epi = ec_epi.strip_edges()
-		if not ec_epi.is_empty():
-			chronicle_txt += "\n\n" + ec_epi
-	body.text = chronicle_txt
-	vbox.add_child(body)
+	l_vb.add_child(stats_lbl)
+	left_card.add_child(l_vb)
+	cols.add_child(left_card)
+
+	# Right Card: Foundry Epitaphs & Accident Kill Stamps
+	var right_card := PanelContainer.new()
+	right_card.custom_minimum_size = Vector2(400, 0)
+	right_card.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	right_card.add_theme_stylebox_override("panel", make_card_style(Color("#9e7532"), Color(0.045, 0.042, 0.055, 0.90), 2))
+	var r_vb := VBoxContainer.new()
+	r_vb.alignment = BoxContainer.ALIGNMENT_CENTER
+	r_vb.add_theme_constant_override("separation", 5)
+
+	var r_hdr := Label.new()
+	r_hdr.text = "FOUNDRY EPITAPHS & ACCIDENT KILL STAMPS"
+	r_hdr.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	r_hdr.add_theme_font_size_override("font_size", 12)
+	r_hdr.add_theme_color_override("font_color", Color("#f7df9e"))
+	_apply_display_font(r_hdr)
+	r_vb.add_child(r_hdr)
+
+	var stamp_lines: Array[String] = []
+	for item_v in acc_snap:
+		if not (item_v is Dictionary):
+			continue
+		var item_d := item_v as Dictionary
+		var ititle: String = _sanitize_dossier_text(str(item_d.get("title", "")))
+		var idisc: bool = bool(item_d.get("discovered", false))
+		var ilinks: int = int(item_d.get("links", 0))
+		if idisc:
+			stamp_lines.append("◆ %s (%d links)" % [ititle, maxi(1, ilinks)])
+		else:
+			stamp_lines.append("◇ %s — Unclaimed" % ititle)
+	if stamp_lines.is_empty():
+		stamp_lines.append("◇ No signature clockwork chains inscribed yet.")
+	if not chal_stamps.is_empty():
+		stamp_lines.append("✦ Bonus Stamps: %s" % (" · ".join(PackedStringArray(chal_stamps))))
+
+	var stamps_lbl := Label.new()
+	stamps_lbl.name = "AccidentStampsLabel"
+	stamps_lbl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	stamps_lbl.add_theme_font_size_override("font_size", 11)
+	stamps_lbl.add_theme_color_override("font_color", Color("#fde68a") if (disc_chains > 0 or clean_acc_done or not chal_stamps.is_empty()) else Color("#cbd5e1"))
+	stamps_lbl.text = "\n".join(PackedStringArray(stamp_lines))
+	r_vb.add_child(stamps_lbl)
+
+	var shown_stamps_l: Dictionary = {}
+	for cs_s in chal_stamps:
+		shown_stamps_l[str(cs_s).strip_edges().to_lower()] = true
+	if clean_acc_done:
+		shown_stamps_l["crucible master — clean accident"] = true
+	var epi_parts: Array[String] = []
+	var epi_seen_l: Dictionary = {}
+	for lep in living_epitaphs:
+		var lk: String = str(lep).strip_edges().to_lower()
+		if not lk.is_empty() and not shown_stamps_l.has(lk) and not epi_seen_l.has(lk):
+			epi_seen_l[lk] = true
+			epi_parts.append(lep)
+	var last_k: String = last_stamp.strip_edges().to_lower()
+	if not last_k.is_empty() and not shown_stamps_l.has(last_k) and not epi_seen_l.has(last_k):
+		epi_seen_l[last_k] = true
+		epi_parts.append(last_stamp)
+	if epi_parts.is_empty() and not ec_epi.is_empty():
+		for ec_raw_line in ec_epi.split("\n", false):
+			var ec_line: String = ec_raw_line.strip_edges()
+			var ec_ll: String = ec_line.to_lower()
+			if ec_ll.is_empty() or ec_ll.contains("clockwork chains:") or ec_ll.contains("recorded accidents:") or ec_ll.contains("no signature clockwork"):
+				continue
+			if ec_ll.begins_with("latest epitaph — "):
+				var ep_tail: String = ec_ll.substr(String("latest epitaph — ").length()).strip_edges()
+				if shown_stamps_l.has(ep_tail):
+					continue
+			if shown_stamps_l.has(ec_ll):
+				continue
+			epi_parts.append(ec_line)
+	var epi_text: String = "\n".join(PackedStringArray(epi_parts))
+	if not epi_text.is_empty():
+		var epi_lbl := Label.new()
+		epi_lbl.name = "FoundryEpitaphLabel"
+		epi_lbl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		epi_lbl.add_theme_font_size_override("font_size", 11)
+		epi_lbl.add_theme_color_override("font_color", Color("#f4e2c1"))
+		epi_lbl.text = epi_text
+		r_vb.add_child(epi_lbl)
+
+	right_card.add_child(r_vb)
+	cols.add_child(right_card)
+	vbox.add_child(cols)
 
 	var btn_row := HBoxContainer.new()
 	btn_row.alignment = BoxContainer.ALIGNMENT_CENTER
 	btn_row.add_theme_constant_override("separation", 14)
-	if victory:
-		var cont := Button.new()
-		if is_foundry_opening:
-			cont.text = "Title Screen"
-			cont.custom_minimum_size = Vector2(200, 42)
-			GothicFrame.style_forged_button(cont, "iron", Color(1.0, 0.94, 0.80), Color("#f7df9e"), Color("#fef9c3"), 22, 7)
-			cont.pressed.connect(func():
-				dismiss_modal_overlay()
-				show_title_screen()
-			)
-		else:
-			cont.text = "Keep Descending (Endless)"
-			cont.custom_minimum_size = Vector2(268, 42)
-			GothicFrame.style_forged_button(cont, "iron", Color(1.0, 0.94, 0.80), Color("#f7df9e"), Color("#fef9c3"), 22, 7)
-			cont.pressed.connect(func(): dismiss_modal_overlay())
-		_wire_btn_audio(cont, false, false)
-		btn_row.add_child(cont)
-	var new_btn := Button.new()
-	new_btn.text = "Descend Again" if (victory and is_foundry_opening) else "Start New Run"
-	new_btn.custom_minimum_size = Vector2(220, 44)
-	_apply_display_font(new_btn)
-	GothicFrame.style_forged_button(new_btn, "ember", Color.WHITE, Color("#fef0c7"), Color("#ffffff"), 22, 8)
-	new_btn.pressed.connect(func():
+
+	var replay_btn := Button.new()
+	replay_btn.name = "ReplayFoundryBtn"
+	replay_btn.text = "Replay Foundry"
+	replay_btn.custom_minimum_size = Vector2(210, 42)
+	_apply_display_font(replay_btn)
+	GothicFrame.style_forged_button(replay_btn, "ember" if not victory else "iron", Color.WHITE, Color("#fef0c7"), Color("#ffffff"), 22, 8)
+	replay_btn.pressed.connect(func():
 		dismiss_modal_overlay()
 		m.start_crucible_descent()
 	)
-	_wire_btn_audio(new_btn, true, false)
-	btn_row.add_child(new_btn)
+	_wire_btn_audio(replay_btn, not victory, false)
+	btn_row.add_child(replay_btn)
+
+	if victory:
+		var cont := Button.new()
+		cont.name = "ContinueDeeperBtn"
+		cont.text = "Continue Deeper"
+		cont.custom_minimum_size = Vector2(220, 44)
+		_apply_display_font(cont)
+		GothicFrame.style_forged_button(cont, "ember", Color.WHITE, Color("#fef0c7"), Color("#ffffff"), 22, 8)
+		cont.pressed.connect(func():
+			dismiss_modal_overlay()
+			if is_foundry_opening:
+				m.active_campaign_map_slug = ""
+				m.depth = maxi(2, int(m.depth) + 1)
+				if m.player_ent is Dictionary and not m.player_ent.is_empty():
+					m.player_ent["hp"] = int(m.player_ent.get("max_hp", 30))
+				m._generate_and_build_floor()
+		)
+		_wire_btn_audio(cont, true, false)
+		btn_row.add_child(cont)
+
+		if is_foundry_opening:
+			var title_btn := Button.new()
+			title_btn.name = "ChronicleTitleBtn"
+			title_btn.text = "Title Screen"
+			title_btn.custom_minimum_size = Vector2(170, 42)
+			GothicFrame.style_forged_button(title_btn, "iron", Color(1.0, 0.94, 0.80), Color("#f7df9e"), Color("#fef9c3"), 22, 7)
+			title_btn.pressed.connect(func():
+				dismiss_modal_overlay()
+				show_title_screen()
+			)
+			_wire_btn_audio(title_btn, false, false)
+			btn_row.add_child(title_btn)
+
 	vbox.add_child(btn_row)
 	wrap.add_child(vbox)
 	m.modal_overlay.add_child(wrap)
@@ -3999,6 +4410,36 @@ func show_pause_menu_modal() -> void:
 	)
 	_wire_btn_audio(cb_fframe, false, false, false)
 	vis_bar.add_child(cb_fframe)
+	var atmo_lbl_opt := Label.new()
+	atmo_lbl_opt.text = "Atmosphere:"
+	atmo_lbl_opt.add_theme_font_size_override("font_size", 11)
+	atmo_lbl_opt.add_theme_color_override("font_color", Color("#e2e8f0"))
+	vis_bar.add_child(atmo_lbl_opt)
+	var atmo_opt := OptionButton.new()
+	atmo_opt.name = "AtmospherePresetSelect"
+	atmo_opt.focus_mode = Control.FOCUS_NONE
+	atmo_opt.custom_minimum_size = Vector2(128, 26)
+	atmo_opt.add_theme_font_size_override("font_size", 11)
+	var atmo_presets: Array = ["ULTRA", "CINEMATIC", "CRISP", "PERFORMANCE"]
+	var cur_atmo_p: String = str(m.diorama_3d.atmosphere_preset) if (m.diorama_3d != null and "atmosphere_preset" in m.diorama_3d) else "CINEMATIC"
+	var sel_atmo_idx: int = 1
+	for ai_p in range(atmo_presets.size()):
+		var ap_nm: String = str(atmo_presets[ai_p])
+		atmo_opt.add_item(ap_nm)
+		if ap_nm == cur_atmo_p:
+			sel_atmo_idx = ai_p
+	atmo_opt.select(sel_atmo_idx)
+	atmo_opt.item_selected.connect(func(sel_i: int):
+		var chosen_ap: String = atmo_opt.get_item_text(sel_i)
+		if m.diorama_3d != null and m.diorama_3d.has_method("set_atmosphere_preset"):
+			m.diorama_3d.call("set_atmosphere_preset", chosen_ap)
+		m.save_visual_settings()
+		m._log("Atmosphere Quality: %s" % chosen_ap)
+		if m.sfx != null:
+			m.sfx.play("ui_click", -9.0)
+		show_pause_menu_modal()
+	)
+	vis_bar.add_child(atmo_opt)
 	vbox.add_child(vis_bar)
 
 	# Accessibility / Visual Neuroscience Toggle Bar (Reduced Motion, High-Vis Telegraphs, Smart Platform Zoom & Oil-Painted Portraits)
@@ -4081,6 +4522,7 @@ func show_pause_menu_modal() -> void:
 	var fn_atmo := func() -> void:
 		if m.diorama_3d != null and m.diorama_3d.has_method("cycle_atmosphere_preset"):
 			var np: String = str(m.diorama_3d.call("cycle_atmosphere_preset"))
+			m.save_visual_settings()
 			m._log("Atmosphere Quality: %s" % np)
 		show_pause_menu_modal()
 	var fn_dof := func() -> void:

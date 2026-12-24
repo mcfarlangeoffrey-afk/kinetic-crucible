@@ -7,7 +7,14 @@ class_name FoundrySliceDirector
 ## and clean Phase 3 (Title Fly-In) & Phase 4 (3-Act Encounter Pacing) extension seams.
 
 const FOUNDRY_SLICE_SLUG: String = "crucible_foundry_grand_01"
-const TITLE_FLY_IN_DEFAULT_SEC: float = 1.45
+const TITLE_FLY_IN_DEFAULT_SEC: float = 1.85
+
+const STALKER_BEAT1_END_SEC: float = 0.55
+const STALKER_BEAT2_END_SEC: float = 1.75
+const STALKER_BEAT3_END_SEC: float = 3.75
+const STALKER_BEAT4_END_SEC: float = 4.75
+const STALKER_BEAT5_END_SEC: float = 5.45
+const STALKER_GIDEON_COVERUP_TEXT: String = "Just slag-pressure venting from the lower kilns. Keep moving—Severin's Crown won't wait."
 
 var m: Node2D = null
 
@@ -25,6 +32,16 @@ var _act_elapsed: float = 0.0
 var _triggered_ids: Dictionary = {}
 var _syncing_act: bool = false
 
+# Wave 4 Real-Time Tempered Stalker Bulkhead Reveal State (zero timers)
+var _stalker_reveal_active: bool = false
+var _stalker_reveal_done: bool = false
+var _stalker_reveal_elapsed: float = 0.0
+var _stalker_reveal_beat: int = 0
+var _stalker_beat_fired: int = 0
+var _stalker_exit_pos: Vector2i = Vector2i(-1, -1)
+var _stalker_scrape_accum: float = 0.0
+var _stalker_fire_accum: float = 0.0
+
 
 func setup(main_ref: Node2D) -> void:
 	m = main_ref
@@ -37,6 +54,7 @@ func setup(main_ref: Node2D) -> void:
 	_act_elapsed = 0.0
 	_triggered_ids.clear()
 	_syncing_act = false
+	reset_stalker_reveal()
 
 
 func start_foundry_slice(hero_id: String = "") -> void:
@@ -102,16 +120,56 @@ func can_reuse_loaded_foundry_slice(hero_id: String = "") -> bool:
 		return false
 	if not is_foundry_slice_active():
 		return false
-	if int(m.get("floor_turns")) != 0:
+	var ft_v: Variant = m.get("floor_turns")
+	if ft_v != null and int(ft_v) != 0:
 		return false
-	if bool(m.get("is_puzzle_mode")) or bool(m.get("is_sandbox_mode")) or bool(m.get("is_map_maker_mode")):
+	if _foundry_act > 1 or _stalker_reveal_active or _stalker_reveal_done:
 		return false
+	if m.get("exit_unsealed_announced") == true or m.get("game_over") == true or m.get("has_crown") == true:
+		return false
+	for k_cnt in ["monsters_slain", "spells_cast", "floor_combos"]:
+		var kv: Variant = m.get(k_cnt)
+		if kv != null and int(kv) > 0:
+			return false
+	var tn_v: Variant = m.get("turn_num")
+	if tn_v != null and int(tn_v) > 1:
+		return false
+	if m.get("is_puzzle_mode") == true or m.get("is_sandbox_mode") == true or m.get("is_map_maker_mode") == true:
+		return false
+	var liv_v: Variant = m.get("living")
+	if liv_v != null and is_instance_valid(liv_v) and (liv_v is Object):
+		var liv_o: Object = liv_v as Object
+		var lact_v: Variant = liv_o.get("_act")
+		if (lact_v != null and int(lact_v) > 1) or liv_o.get("_kael_slain") == true:
+			return false
+		if liv_o.get("clean_accident_awarded") == true or (liv_o.has_method("is_clean_accident_awarded") and bool(liv_o.call("is_clean_accident_awarded"))):
+			return false
+		if liv_o.has_method("get_thralls_freed_count") and int(liv_o.call("get_thralls_freed_count")) > 0:
+			return false
+	var ec_v: Variant = m.get("emergent_chains")
+	if ec_v != null and is_instance_valid(ec_v) and (ec_v as Object).has_method("get_discovered_count"):
+		if int((ec_v as Object).call("get_discovered_count")) > 0:
+			return false
 	var p_ent_v: Variant = m.get("player_ent")
 	if not (p_ent_v is Dictionary):
 		return false
 	var p_ent: Dictionary = p_ent_v as Dictionary
 	if p_ent.is_empty() or int(p_ent.get("hp", 0)) <= 0:
 		return false
+	var p_max_hp: int = int(p_ent.get("max_hp", 0))
+	if p_max_hp > 0 and int(p_ent.get("hp", 0)) < p_max_hp:
+		return false
+	var raw_ents_r: Variant = m.get("entities")
+	if raw_ents_r is Array:
+		for re_v in raw_ents_r as Array:
+			if not (re_v is Dictionary):
+				continue
+			var re_d := re_v as Dictionary
+			if str(re_d.get("kind", "")) == "MONSTER" and str(re_d.get("id", "")) != "vs_dummy":
+				var r_hp: int = int(re_d.get("hp", 0))
+				var r_mhp: int = int(re_d.get("max_hp", r_hp))
+				if r_hp <= 0 or (r_mhp > 0 and r_hp < r_mhp) or re_d.get("damaged_by_player_weapon") == true:
+					return false
 	var f_nodes_v: Variant = m.get("floor_nodes")
 	if not (f_nodes_v is Dictionary or f_nodes_v is Array):
 		return false
@@ -201,6 +259,13 @@ func on_before_floor_build() -> void:
 	_act_elapsed = 0.0
 	_triggered_ids.clear()
 	_syncing_act = false
+	reset_stalker_reveal()
+	if m != null and is_instance_valid(m):
+		var ui_b: Variant = m.get("ui")
+		if ui_b != null and is_instance_valid(ui_b):
+			var fhud_b: Variant = (ui_b as Object).get("foundry_hud")
+			if fhud_b != null and (fhud_b as Object).has_method("reset_floor_hud_state"):
+				(fhud_b as Object).call("reset_floor_hud_state")
 	enforce_play_mode_chrome()
 
 
@@ -360,6 +425,8 @@ func enforce_play_mode_chrome() -> void:
 func step_slice(delta: float) -> void:
 	if _title_fly_in_active:
 		step_title_fly_in(delta)
+	if _stalker_reveal_active:
+		step_stalker_reveal(delta)
 	if is_foundry_slice_active():
 		step_act_pacing(delta)
 
@@ -426,12 +493,6 @@ func finish_title_fly_in() -> void:
 		return
 	m.set("_pending_intro_pan", false)
 	m.set("intro_pan_active", false)
-	var d3: Node3D = m.get("diorama_3d") as Node3D
-	if d3 != null and is_instance_valid(d3):
-		var rig: Variant = d3.get("camera_rig")
-		if rig != null and rig.has_method("snap_to_gameplay_camera"):
-			rig.call("snap_to_gameplay_camera")
-			_title_fly_in_snap_pending = false
 	var p_ent_v: Variant = m.get("player_ent")
 	if p_ent_v is Dictionary and not (p_ent_v as Dictionary).is_empty() and m.has_method("_get_hero_camera_home") and m.get("cam") != null:
 		var cam2d: Camera2D = m.get("cam") as Camera2D
@@ -439,6 +500,12 @@ func finish_title_fly_in() -> void:
 		cam2d.offset = Vector2.ZERO
 		var tz: float = float(m.get("target_zoom"))
 		cam2d.zoom = Vector2(tz, tz)
+	var d3: Node3D = m.get("diorama_3d") as Node3D
+	if d3 != null and is_instance_valid(d3):
+		var rig: Variant = d3.get("camera_rig")
+		if rig != null and rig.has_method("snap_to_gameplay_camera"):
+			rig.call("snap_to_gameplay_camera")
+			_title_fly_in_snap_pending = false
 	if m.has_method("_recompute_fov_and_minimap"):
 		m.call("_recompute_fov_and_minimap")
 	if m.has_method("_refresh_hud"):
@@ -522,6 +589,9 @@ func on_foundry_trigger(trigger_id: String, payload: Dictionary = {}) -> void:
 	var tid: String = trigger_id.strip_edges()
 	if tid.is_empty():
 		return
+	if tid == "reset":
+		reset_stalker_reveal()
+		_triggered_ids.clear()
 	if not _is_foundry_act_context():
 		_foundry_act = 1
 		return
@@ -535,7 +605,8 @@ func on_foundry_trigger(trigger_id: String, payload: Dictionary = {}) -> void:
 	elif tid == "act_1" or tid == "reset":
 		target_act = 1
 
-	_triggered_ids[tid] = payload.duplicate()
+	if tid != "reset":
+		_triggered_ids[tid] = payload.duplicate()
 
 	if _syncing_act:
 		return
@@ -577,13 +648,316 @@ func on_foundry_trigger(trigger_id: String, payload: Dictionary = {}) -> void:
 				(fhud as Object).call("sync_phase4_chain_panel")
 
 	_syncing_act = false
+	if _foundry_act == 3 and prev_act < 3 and not _stalker_reveal_done and not _stalker_reveal_active:
+		var ep_v: Variant = payload.get("exit_pos", m.get("stairs_pos") if (m != null and is_instance_valid(m)) else Vector2i(-1, -1))
+		var ep: Vector2i = ep_v as Vector2i if ep_v is Vector2i else Vector2i(-1, -1)
+		if ep.x >= 0 and ep.y >= 0:
+			trigger_stalker_bulkhead_reveal(ep)
 
 
 func step_act_pacing(delta: float) -> void:
 	_act_elapsed += maxf(0.0, delta)
 
 
+# ==============================================================================
+# Wave 4: Real-Time Tempered Stalker Bulkhead Reveal (Zero Timers)
+# ==============================================================================
+
+func reset_stalker_reveal() -> void:
+	_stalker_reveal_active = false
+	_stalker_reveal_done = false
+	_stalker_reveal_elapsed = 0.0
+	_stalker_reveal_beat = 0
+	_stalker_beat_fired = 0
+	_stalker_exit_pos = Vector2i(-1, -1)
+	_stalker_scrape_accum = 0.0
+	_stalker_fire_accum = 0.0
+	var vfx_n: Node3D = _get_wow_vfx_node()
+	if vfx_n != null and vfx_n.has_method("set_stalker_reveal_pose"):
+		vfx_n.call("set_stalker_reveal_pose", false)
+	if not is_equal_approx(Engine.time_scale, 1.0):
+		Engine.time_scale = 1.0
+
+
+func is_stalker_reveal_active() -> bool:
+	return _stalker_reveal_active
+
+
+func get_stalker_reveal_beat() -> int:
+	return _stalker_reveal_beat
+
+
+func _get_wow_vfx_node() -> Node3D:
+	if m == null or not is_instance_valid(m):
+		return null
+	var d3: Node3D = m.get("diorama_3d") as Node3D
+	if d3 == null or not is_instance_valid(d3):
+		return null
+	var wv: Variant = d3.call("get_wow_vfx") if d3.has_method("get_wow_vfx") else d3.get("wow_vfx")
+	if is_instance_valid(wv) and wv is Node3D:
+		return wv as Node3D
+	return null
+
+
+func _resolve_exit_world_2d(exit_pos: Vector2i) -> Vector2:
+	if exit_pos.x < 0 or exit_pos.y < 0:
+		return Vector2.ZERO
+	if m != null and is_instance_valid(m) and m.has_method("_grid_to_world"):
+		var rv: Variant = m.call("_grid_to_world", exit_pos)
+		if rv is Vector2:
+			return rv as Vector2
+	return Vector2((float(exit_pos.x) + 0.5) * 48.0, (float(exit_pos.y) + 0.5) * 48.0)
+
+
+func _resolve_exit_world_3d(exit_pos: Vector2i) -> Vector3:
+	if exit_pos.x < 0 or exit_pos.y < 0:
+		return Vector3.ZERO
+	if m != null and is_instance_valid(m):
+		var d3: Node3D = m.get("diorama_3d") as Node3D
+		if d3 != null and is_instance_valid(d3) and d3.has_method("tile_to_world_3d"):
+			var tv: Variant = d3.call("tile_to_world_3d", exit_pos)
+			if tv is Vector3:
+				return tv as Vector3
+		var ev_d: Variant = m.get("elevation")
+		var ev_i: int = int((ev_d as Dictionary).get(exit_pos, 1)) if ev_d is Dictionary else 1
+		return Vector3((float(exit_pos.x) + 0.5) * 2.0, float(clampi(ev_i, 0, 4)) * 1.15, (float(exit_pos.y) + 0.5) * 2.0)
+	return Vector3((float(exit_pos.x) + 0.5) * 2.0, 1.15, (float(exit_pos.y) + 0.5) * 2.0)
+
+
+func _resolve_stalker_yaw(exit_3d: Vector3) -> float:
+	if m != null and is_instance_valid(m):
+		var pe_v: Variant = m.get("player_ent")
+		if pe_v is Dictionary:
+			var pp_v: Variant = (pe_v as Dictionary).get("pos", Vector2i(-1, -1))
+			if pp_v is Vector2i and (pp_v as Vector2i).x >= 0:
+				var p3: Vector3 = _resolve_exit_world_3d(pp_v as Vector2i)
+				var dx: float = p3.x - exit_3d.x
+				var dz: float = p3.z - exit_3d.z
+				if dx * dx + dz * dz > 0.04:
+					return atan2(dx, dz)
+	return 0.0
+
+
+func _fire_stalker_beat_1_hush() -> void:
+	if (_stalker_beat_fired & 1) != 0:
+		return
+	_stalker_beat_fired |= 1
+	_stalker_reveal_beat = 1
+	if m == null or not is_instance_valid(m):
+		return
+	var wui_v: Variant = m.get("wow_ui")
+	if is_instance_valid(wui_v) and (wui_v as Object).has_method("hush_all_barks"):
+		(wui_v as Object).call("hush_all_barks")
+	var liv_v: Variant = m.get("living")
+	if liv_v != null and is_instance_valid(liv_v):
+		(liv_v as Object).set("_thrall_bark_cd", 6.0)
+	var lp_v: Variant = m.get("live_portrait")
+	if lp_v != null and is_instance_valid(lp_v):
+		if (lp_v as Object).has_method("trigger_expression"):
+			(lp_v as Object).call("trigger_expression", "DREAD", 0.95, 0.0)
+		if (lp_v as Object).has_method("set_aim_look"):
+			(lp_v as Object).call("set_aim_look", 0.0, -0.75)
+
+
+func _fire_stalker_beat_2_scrape(exit_w2: Vector2, exit_3d: Vector3, yaw: float) -> void:
+	if (_stalker_beat_fired & 2) != 0:
+		return
+	_stalker_beat_fired |= 2
+	_stalker_reveal_beat = 2
+	if m != null and is_instance_valid(m):
+		var sfx_v: Variant = m.get("sfx")
+		if is_instance_valid(sfx_v) and sfx_v is Node:
+			var sfx_n: Node = sfx_v as Node
+			if sfx_n.has_method("play_at"):
+				sfx_n.call("play_at", "deep_shaft_scrape", exit_w2, -4.0, 0.96, true)
+			elif sfx_n.has_method("play"):
+				sfx_n.call("play", "deep_shaft_scrape", -4.5, 0.96, true)
+	var vfx_n: Node3D = _get_wow_vfx_node()
+	if vfx_n != null:
+		if vfx_n.has_method("spawn_stalker_claw_scrape"):
+			var fwd := Vector3(sin(yaw), 0.0, cos(yaw))
+			vfx_n.call("spawn_stalker_claw_scrape", exit_3d, fwd, 0.5)
+		if vfx_n.has_method("trigger_structural_shudder"):
+			vfx_n.call("trigger_structural_shudder", exit_3d, 0.65)
+
+
+func _fire_stalker_beat_3_climb_fire(exit_3d: Vector3) -> void:
+	if (_stalker_beat_fired & 4) != 0:
+		return
+	_stalker_beat_fired |= 4
+	_stalker_reveal_beat = 3
+	var vfx_n: Node3D = _get_wow_vfx_node()
+	if vfx_n != null and vfx_n.has_method("spawn_stalker_fire_erupt"):
+		vfx_n.call("spawn_stalker_fire_erupt", exit_3d + Vector3(0.0, 0.12, 0.0))
+
+
+func _fire_stalker_beat_4_shriek_vanish(exit_w2: Vector2, exit_3d: Vector3) -> void:
+	if (_stalker_beat_fired & 8) != 0:
+		return
+	_stalker_beat_fired |= 8
+	_stalker_reveal_beat = 4
+	if m != null and is_instance_valid(m):
+		var sfx_v: Variant = m.get("sfx")
+		if is_instance_valid(sfx_v) and sfx_v is Node:
+			var sfx_n: Node = sfx_v as Node
+			var shriek_ok: bool = false
+			if sfx_n.has_method("play_cue"):
+				shriek_ok = bool(sfx_n.call("play_cue", "stalker_shaft_shriek", exit_w2, {"spatial": true, "force": true, "gain_db": -2.5}))
+				if not shriek_ok:
+					shriek_ok = bool(sfx_n.call("play_cue", "kael_phase2_roar", exit_w2, {"spatial": true, "force": true, "pitch_mult": 1.38, "gain_db": -3.5}))
+			if not shriek_ok and sfx_n.has_method("play_at"):
+				sfx_n.call("play_at", "deep_shaft_scrape", exit_w2, -3.5, 1.35, true)
+	var vfx_n: Node3D = _get_wow_vfx_node()
+	if vfx_n != null:
+		if vfx_n.has_method("spawn_bell_ring"):
+			vfx_n.call("spawn_bell_ring", exit_3d + Vector3(0.0, 0.45, 0.0), Color(0.95, 0.34, 0.08, 0.72))
+		if vfx_n.has_method("trigger_chasm_bats"):
+			vfx_n.call("trigger_chasm_bats", exit_3d)
+
+
+func _fire_stalker_beat_5_gideon_coverup(exit_w2: Vector2) -> void:
+	if (_stalker_beat_fired & 16) != 0:
+		return
+	_stalker_beat_fired |= 16
+	_stalker_reveal_beat = 5
+	if m == null or not is_instance_valid(m):
+		return
+	var sfx_v: Variant = m.get("sfx")
+	if is_instance_valid(sfx_v) and sfx_v is Node and (sfx_v as Node).has_method("play_voice_line"):
+		var sfx_n: Node = sfx_v as Node
+		var vr: Variant = sfx_n.call("play_voice_line", "gideon_act3_coverup_01", exit_w2, {"speaker": "gideon", "force": true})
+		if bool(sfx_n.get("enabled")) and vr is Dictionary:
+			var vr_d := vr as Dictionary
+			if not bool(vr_d.get("played_audio", false)) and vr_d.get("line") is Dictionary and not (vr_d.get("line") as Dictionary).is_empty():
+				sfx_n.set("last_played_key", "gideon_act3_coverup_01")
+	var wui_v: Variant = m.get("wow_ui")
+	if is_instance_valid(wui_v) and (wui_v as Object).has_method("show_tether_whisper"):
+		(wui_v as Object).call("show_tether_whisper", STALKER_GIDEON_COVERUP_TEXT, 5.2)
+
+
+func trigger_stalker_bulkhead_reveal(exit_pos: Vector2i = Vector2i(-1, -1)) -> void:
+	if m == null or not is_instance_valid(m):
+		return
+	var resolved_pos: Vector2i = exit_pos
+	if resolved_pos.x < 0 or resolved_pos.y < 0:
+		var sp_v: Variant = m.get("stairs_pos")
+		if sp_v is Vector2i:
+			resolved_pos = sp_v as Vector2i
+	if resolved_pos.x < 0 or resolved_pos.y < 0:
+		resolved_pos = Vector2i(0, 0)
+
+	_stalker_exit_pos = resolved_pos
+	_stalker_reveal_elapsed = 0.0
+	_stalker_reveal_beat = 0
+	_stalker_beat_fired = 0
+	_stalker_scrape_accum = 0.0
+	_stalker_fire_accum = 0.0
+
+	var d3: Node3D = m.get("diorama_3d") as Node3D
+	var is_3d: bool = bool(m.get("diorama_3d_enabled")) and d3 != null and bool(d3.get("active"))
+	var rm_on: bool = bool(m.get("reduced_motion_enabled"))
+	var is_headless: bool = (DisplayServer.get_name() == "headless")
+
+	if rm_on or is_headless or not is_3d:
+		var exit_w2: Vector2 = _resolve_exit_world_2d(resolved_pos)
+		var exit_3d: Vector3 = _resolve_exit_world_3d(resolved_pos)
+		var yaw: float = _resolve_stalker_yaw(exit_3d)
+		_fire_stalker_beat_1_hush()
+		_fire_stalker_beat_2_scrape(exit_w2, exit_3d, yaw)
+		_fire_stalker_beat_3_climb_fire(exit_3d)
+		_fire_stalker_beat_4_shriek_vanish(exit_w2, exit_3d)
+		_fire_stalker_beat_5_gideon_coverup(exit_w2)
+		var vfx_n: Node3D = _get_wow_vfx_node()
+		if vfx_n != null and vfx_n.has_method("set_stalker_reveal_pose"):
+			vfx_n.call("set_stalker_reveal_pose", false)
+		_stalker_reveal_active = false
+		_stalker_reveal_done = true
+		if not is_equal_approx(Engine.time_scale, 1.0):
+			Engine.time_scale = 1.0
+		return
+
+	_stalker_reveal_active = true
+	_stalker_reveal_done = false
+	_fire_stalker_beat_1_hush()
+
+
+func step_stalker_reveal(delta: float) -> bool:
+	if not _stalker_reveal_active:
+		return false
+	if m == null or not is_instance_valid(m):
+		reset_stalker_reveal()
+		return false
+	if bool(m.get("reduced_motion_enabled")):
+		trigger_stalker_bulkhead_reveal(_stalker_exit_pos)
+		return false
+
+	var cur_ts: float = maxf(0.05, Engine.time_scale)
+	var dt: float = clampf(maxf(0.0, delta) / cur_ts, 0.0, 0.1)
+	_stalker_reveal_elapsed += dt
+	var t: float = _stalker_reveal_elapsed
+
+	var exit_w2: Vector2 = _resolve_exit_world_2d(_stalker_exit_pos)
+	var exit_3d: Vector3 = _resolve_exit_world_3d(_stalker_exit_pos)
+	var yaw: float = _resolve_stalker_yaw(exit_3d)
+	var fwd := Vector3(sin(yaw), 0.0, cos(yaw))
+	var vfx_n: Node3D = _get_wow_vfx_node()
+
+	if t < STALKER_BEAT1_END_SEC:
+		_fire_stalker_beat_1_hush()
+	elif t < STALKER_BEAT2_END_SEC:
+		_fire_stalker_beat_2_scrape(exit_w2, exit_3d, yaw)
+		var u2: float = clampf((t - STALKER_BEAT1_END_SEC) / (STALKER_BEAT2_END_SEC - STALKER_BEAT1_END_SEC), 0.0, 1.0)
+		var pose_y2: float = lerpf(exit_3d.y - 1.55, exit_3d.y - 0.72, u2)
+		if vfx_n != null and vfx_n.has_method("set_stalker_reveal_pose"):
+			vfx_n.call("set_stalker_reveal_pose", true, Vector3(exit_3d.x, pose_y2, exit_3d.z) - fwd * 0.35, yaw, Vector3(0.95, 0.95, 0.95))
+		_stalker_scrape_accum += dt
+		if _stalker_scrape_accum >= 0.18:
+			_stalker_scrape_accum = 0.0
+			if vfx_n != null and vfx_n.has_method("spawn_stalker_claw_scrape"):
+				vfx_n.call("spawn_stalker_claw_scrape", exit_3d, fwd, u2)
+	elif t < STALKER_BEAT3_END_SEC:
+		_fire_stalker_beat_3_climb_fire(exit_3d)
+		var u3: float = clampf((t - STALKER_BEAT2_END_SEC) / (STALKER_BEAT3_END_SEC - STALKER_BEAT2_END_SEC), 0.0, 1.0)
+		var climb_u: float = clampf(u3 / 0.35, 0.0, 1.0)
+		var pose_y3: float = lerpf(exit_3d.y - 0.72, exit_3d.y + 0.02, 1.0 - pow(1.0 - climb_u, 2.0))
+		var walk_d: float = lerpf(-0.35, 1.35, u3)
+		var sway_yaw: float = yaw + sin(u3 * PI * 3.0) * 0.14
+		var stalk_pos := Vector3(exit_3d.x, pose_y3, exit_3d.z) + fwd * walk_d
+		if vfx_n != null and vfx_n.has_method("set_stalker_reveal_pose"):
+			vfx_n.call("set_stalker_reveal_pose", true, stalk_pos, sway_yaw, Vector3.ONE)
+		_stalker_fire_accum += dt
+		if _stalker_fire_accum >= 0.22:
+			_stalker_fire_accum = 0.0
+			if vfx_n != null and vfx_n.has_method("spawn_stalker_fire_erupt"):
+				vfx_n.call("spawn_stalker_fire_erupt", Vector3(stalk_pos.x, exit_3d.y + 0.08, stalk_pos.z))
+	elif t < STALKER_BEAT4_END_SEC:
+		_fire_stalker_beat_4_shriek_vanish(exit_w2, exit_3d)
+		var u4: float = clampf((t - STALKER_BEAT3_END_SEC) / (STALKER_BEAT4_END_SEC - STALKER_BEAT3_END_SEC), 0.0, 1.0)
+		if u4 < 0.78:
+			var plunge_y: float = lerpf(exit_3d.y + 0.02, exit_3d.y - 2.25, u4 / 0.78)
+			var sc4: float = lerpf(1.0, 0.70, u4 / 0.78)
+			if vfx_n != null and vfx_n.has_method("set_stalker_reveal_pose"):
+				vfx_n.call("set_stalker_reveal_pose", true, Vector3(exit_3d.x, plunge_y, exit_3d.z) + fwd * lerpf(1.35, 0.15, u4), yaw, Vector3(sc4, sc4, sc4))
+		else:
+			if vfx_n != null and vfx_n.has_method("set_stalker_reveal_pose"):
+				vfx_n.call("set_stalker_reveal_pose", false)
+		if not is_equal_approx(Engine.time_scale, 1.0):
+			Engine.time_scale = 1.0
+	else:
+		if vfx_n != null and vfx_n.has_method("set_stalker_reveal_pose"):
+			vfx_n.call("set_stalker_reveal_pose", false)
+		if not is_equal_approx(Engine.time_scale, 1.0):
+			Engine.time_scale = 1.0
+		_fire_stalker_beat_5_gideon_coverup(exit_w2)
+		if t >= STALKER_BEAT5_END_SEC:
+			_stalker_reveal_active = false
+			_stalker_reveal_done = true
+			return false
+	return true
+
+
 func dispose() -> void:
+	reset_stalker_reveal()
 	m = null
 	_triggered_ids.clear()
 	_syncing_act = false

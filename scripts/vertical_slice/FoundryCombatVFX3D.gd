@@ -742,6 +742,12 @@ func spawn_flash_light_3d(pos3: Vector3, col: Color, energy: float = 4.0, dur: f
 		return
 	d3._flash_lights.append({"pos": pos3, "col": col, "energy": energy, "ttl": dur, "max_ttl": dur, "range": light_range})
 
+func spawn_impact_flash_55ms(world_pos: Vector3, energy: float = 3.2) -> void:
+	if d3 == null or not d3.active:
+		return
+	var e_clamped: float = clampf(energy, 0.5, 6.5)
+	spawn_flash_light_3d(world_pos, Color(1.0, 0.92, 0.78), e_clamped, 0.055, 14.0)
+
 # ==============================================================================
 # Water, Flume Foam/Glint, Steam & Piston FX
 # ==============================================================================
@@ -1875,20 +1881,30 @@ func _sync_attack_telegraphs_3d(_delta: float) -> void:
 		var fill_mat: Material = slot["fill_mat"] as Material
 		var rim_mat: Material = slot["rim_mat"] as Material
 
-		var is_red: bool = (wkind == "HEAVY_SLAM" or wkind == "SHIELD_BASH")
+		var is_red: bool = (wkind in ["HEAVY_SLAM", "SHIELD_BASH", "MOLTEN_SLAG_SWEEP", "SEISMIC_ANVIL_SLAM"])
 		if not is_red and m.realtime != null and m.realtime.has_method("is_windup_unblockable"):
 			is_red = bool(m.realtime.is_windup_unblockable(wkind))
 
 		var use_tele_shader: bool = (fill_mat is ShaderMaterial and rim_mat is ShaderMaterial)
-		if wkind == "HEAVY_SLAM":
+		if wkind == "HEAVY_SLAM" or wkind == "SEISMIC_ANVIL_SLAM":
 			t_root.rotation = Vector3.ZERO
-			var slam_r_m: float = (116.0 if int(e.get("size_tiles", 1)) >= 2 else 96.0) * SCALE_2D_TO_3D
+			var slam_r_m: float = (156.0 if wkind == "SEISMIC_ANVIL_SLAM" else (116.0 if int(e.get("size_tiles", 1)) >= 2 else 96.0)) * SCALE_2D_TO_3D
 			var rim_sc: float = slam_r_m * (1.0 + 0.03 * hv + 0.025 * snap)
 			var fill_sc: float = rim_sc if use_tele_shader else (slam_r_m * lerpf(0.28, 1.02, u_loom))
 			fill_mi.mesh = d3._tele_disc_fill_mesh
 			rim_mi.mesh = d3._tele_ring_rim_mesh
 			fill_mi.scale = Vector3(fill_sc, 1.0, fill_sc)
 			rim_mi.scale = Vector3(rim_sc, 1.0, rim_sc)
+		elif wkind == "MOLTEN_SLAG_SWEEP":
+			t_root.rotation = Vector3(0.0, atan2(wdir.x, wdir.y), 0.0)
+			var sweep_r_m: float = 140.0 * SCALE_2D_TO_3D
+			var sw_w_sc: float = (lerpf(0.92, 1.12, u_loom) + 0.04 * hv) * 1.24
+			var sw_l_sc: float = lerpf(0.94, 1.04, u_loom) + 0.03 * hv + 0.025 * snap
+			var sw_fill_sc: float = sweep_r_m * sw_l_sc if use_tele_shader else (sweep_r_m * lerpf(0.32, 1.02, u_loom))
+			fill_mi.mesh = d3._tele_wedge_fill_mesh
+			rim_mi.mesh = d3._tele_wedge_rim_mesh
+			fill_mi.scale = Vector3(sweep_r_m * sw_w_sc if use_tele_shader else sweep_r_m * lerpf(0.36, 1.18, u_loom), 1.0, sw_fill_sc)
+			rim_mi.scale = Vector3(sweep_r_m * sw_w_sc, 1.0, sweep_r_m * sw_l_sc)
 		elif wkind == "SHIELD_BASH":
 			t_root.rotation = Vector3(0.0, atan2(wdir.x, wdir.y), 0.0)
 			var bash_r_m: float = 68.0 * SCALE_2D_TO_3D
@@ -2846,6 +2862,55 @@ func spawn_dash_trail_3d(from_w2: Vector2, dir_2d: Vector2, col: Color = Color(0
 		tw.chain().tween_callback(mi.queue_free)
 	spawn_flash_light_3d(Vector3(from_w2.x * SCALE_2D_TO_3D, base_y + 0.5, from_w2.y * SCALE_2D_TO_3D), col, 3.0, 0.24)
 
+func spawn_molten_slag_sweep_3d(sim_wpos: Vector2, sweep_dir: Vector2, radius_px: float = 140.0) -> void:
+	if d3 == null or not d3.active or d3.vfx_root == null:
+		return
+	var aim_n: Vector2 = sweep_dir.normalized() if sweep_dir.length_squared() > 0.0001 else Vector2.RIGHT
+	var reach_m: float = clampf(radius_px / 72.0, 1.4, 2.2)
+	spawn_melee_slash_3d(sim_wpos, aim_n, Color("#fb923c"), reach_m)
+	var base_y: float = _sample_height_3d(sim_wpos)
+	var pos3 := Vector3(sim_wpos.x * SCALE_2D_TO_3D, base_y + 0.85, sim_wpos.y * SCALE_2D_TO_3D)
+	# Stamp scorched deck heat along the wide sweeping arc
+	for ang_deg in [-54.0, -27.0, 0.0, 27.0, 54.0]:
+		var arc_d: Vector2 = aim_n.rotated(deg_to_rad(ang_deg))
+		_stamp_history_scorch(sim_wpos + arc_d * (radius_px * 0.58), 0.92, 0.84, 0.95)
+	_stamp_history_scorch(sim_wpos + aim_n * (radius_px * 0.30), 1.05, 0.80, 0.85)
+	# Eject molten slag embers into pooled MultiMeshes (+0 extra OmniLight3Ds)
+	if d3._vfx_embers_mmi != null:
+		for ei in range(18):
+			if d3._active_fire_embers.size() >= VFX_EMBERS_CAP:
+				d3._active_fire_embers.pop_front()
+			var ang_off: float = deg_to_rad(lerpf(-62.0, 62.0, float(ei) / 17.0) + randf_range(-6.0, 6.0))
+			var ed2: Vector2 = aim_n.rotated(ang_off)
+			var espd: float = randf_range(3.6, 8.2)
+			d3._active_fire_embers.append({
+				"pos": pos3 + Vector3(ed2.x * 0.45, randf_range(-0.15, 0.25), ed2.y * 0.45),
+				"vel": Vector3(ed2.x * espd, randf_range(1.6, 4.4), ed2.y * espd),
+				"t": 0.0,
+				"dur": randf_range(0.55, 1.05),
+				"phase": randf() * TAU,
+				"base_sc": randf_range(0.85, 1.45),
+				"kind": 0,
+				"drag": 1.8,
+			})
+	spawn_directional_spark_fan(pos3, aim_n, 20, true)
+	spawn_flash_light_3d(pos3 + Vector3(aim_n.x * 1.4, 0.4, aim_n.y * 1.4), Color("#fb923c"), 4.2, 0.26)
+	_trigger_c4_shudder_and_bats(pos3, 0.88, false)
+
+func spawn_seismic_anvil_slam_3d(sim_wpos: Vector2, radius_px: float = 156.0) -> void:
+	if d3 == null or not d3.active or d3.vfx_root == null:
+		return
+	var gp := Vector2i(int(floor(sim_wpos.x / TILE_SIZE)), int(floor(sim_wpos.y / TILE_SIZE)))
+	var p3 := Vector3(sim_wpos.x * SCALE_2D_TO_3D, _sample_height_3d(sim_wpos) + 0.14, sim_wpos.y * SCALE_2D_TO_3D)
+	_stamp_history_scorch(sim_wpos, 1.75, 0.90, 0.72)
+	spawn_shockwave_3d(gp, radius_px, Color("#ef4444"), false, 0.42, false)
+	spawn_shockwave_3d(gp, radius_px * 1.18, Color("#fb923c"), false, 0.50, true)
+	spawn_hit_sparks_3d(gp, Color("#fb923c"), 18)
+	if m != null:
+		spawn_debris_3d(gp, "STONE", 12, Vector2.ZERO)
+	spawn_impact_flash_55ms(p3 + Vector3(0.0, 0.65, 0.0), 4.2)
+	_trigger_c4_shudder_and_bats(p3, 1.20, true)
+
 func spawn_hit_sparks_3d(grid_pos: Vector2i, col: Color = Color("#fde047"), count: int = 10) -> void:
 	if d3 == null or not d3.active or d3._vfx_sparks_mmi == null or m == null:
 		return
@@ -2871,6 +2936,71 @@ func spawn_hit_sparks_3d(grid_pos: Vector2i, col: Color = Color("#fde047"), coun
 			"len_mult": 0.78 if is_elec_col else 1.0,
 		})
 	spawn_flash_light_3d(p3, col, 3.6, 0.20)
+
+func spawn_directional_spark_fan(world_pos: Vector3, impact_dir: Vector2, count: int = 16, molten: bool = true) -> void:
+	if d3 == null or not d3.active or d3._vfx_sparks_mmi == null:
+		return
+	var d2: Vector2 = impact_dir.normalized() if impact_dir.length_squared() > 0.0001 else Vector2.RIGHT
+	var base_ang: float = atan2(d2.y, d2.x)
+	var sim_w2 := Vector2(world_pos.x / SCALE_2D_TO_3D, world_pos.z / SCALE_2D_TO_3D)
+	var floor_y: float = minf(world_pos.y, _sample_height_3d(sim_w2) + 0.04)
+	var n_sp: int = clampi(count, 4, 28)
+	for i in range(n_sp):
+		if d3._active_sparks.size() >= VFX_SPARKS_CAP:
+			d3._active_sparks.pop_front()
+		var t_fan: float = (float(i) / float(maxi(1, n_sp - 1))) - 0.5
+		var ang: float = base_ang + t_fan * 1.28 + randf_range(-0.14, 0.14)
+		var center_bias: float = 1.0 - absf(t_fan) * 0.45
+		var spd: float = randf_range(6.4, 13.8) * center_bias
+		var is_core: bool = (i % 4 == 0)
+		var col_s: Color = (Color(1.0, 0.92, 0.62) if is_core else Color(1.0, 0.62, 0.18)) if molten else (Color(0.95, 0.97, 1.0) if is_core else Color(1.0, 0.84, 0.42))
+		d3._active_sparks.append({
+			"pos": world_pos + Vector3(d2.x * 0.12 + randf_range(-0.10, 0.10), randf_range(-0.08, 0.14), d2.y * 0.12 + randf_range(-0.10, 0.10)),
+			"vel": Vector3(cos(ang) * spd, randf_range(1.8, 6.2) * (0.85 + 0.30 * center_bias), sin(ang) * spd),
+			"t": 0.0,
+			"dur": randf_range(0.28, 0.56) if molten else randf_range(0.22, 0.40),
+			"col": col_s,
+			"hdr_mult": 2.45 if molten else 2.65,
+			"floor_y": floor_y,
+			"is_fire": molten and not is_core,
+			"is_water": false,
+			"grav_mult": 1.05 if molten else 0.92,
+			"scale_mult": 1.05 if molten else 0.92,
+			"len_mult": 1.48,
+		})
+
+func spawn_maul_scrape_sparks(start_pos: Vector3, end_pos: Vector3, count: int = 12) -> void:
+	if d3 == null or not d3.active or d3._vfx_sparks_mmi == null:
+		return
+	var delta_xz := Vector2(end_pos.x - start_pos.x, end_pos.z - start_pos.z)
+	var tangent: Vector2 = delta_xz.normalized() if delta_xz.length_squared() > 0.0001 else Vector2.RIGHT
+	var perp := Vector2(-tangent.y, tangent.x)
+	var n_sp: int = clampi(count, 4, 24)
+	for i in range(n_sp):
+		if d3._active_sparks.size() >= VFX_SPARKS_CAP:
+			d3._active_sparks.pop_front()
+		var u: float = float(i) / float(maxi(1, n_sp - 1))
+		var p_i: Vector3 = start_pos.lerp(end_pos, u)
+		var sim_w2 := Vector2(p_i.x / SCALE_2D_TO_3D, p_i.z / SCALE_2D_TO_3D)
+		var floor_y: float = _sample_height_3d(sim_w2) + 0.04
+		p_i.y = maxf(p_i.y, floor_y + 0.03)
+		var side_s: float = (-1.0 if (i % 2 == 0) else 1.0) * randf_range(0.4, 2.2)
+		var eject_v2: Vector2 = tangent * randf_range(2.8, 6.8) + perp * side_s
+		var is_hot: bool = (i % 3 == 0)
+		d3._active_sparks.append({
+			"pos": p_i + Vector3(randf_range(-0.08, 0.08), randf_range(0.0, 0.08), randf_range(-0.08, 0.08)),
+			"vel": Vector3(eject_v2.x, randf_range(2.0, 5.2), eject_v2.y),
+			"t": 0.0,
+			"dur": randf_range(0.24, 0.46),
+			"col": Color(1.0, 0.88, 0.48) if is_hot else Color(1.0, 0.60, 0.18),
+			"hdr_mult": 2.45,
+			"floor_y": floor_y,
+			"is_fire": not is_hot,
+			"is_water": false,
+			"grav_mult": 1.15,
+			"scale_mult": 0.90,
+			"len_mult": 1.38,
+		})
 
 func _update_sparks_3d(delta: float) -> void:
 	if d3 == null:
@@ -3729,7 +3859,7 @@ func spawn_popup_3d(grid_pos: Vector2i, text: String, col: Color) -> void:
 	var p3 := Builder.grid_to_3d_center(grid_pos, int(m.elevation.get(grid_pos, 1))) + Vector3(randf_range(-0.35, 0.35), 2.15, randf_range(-0.25, 0.25))
 	var near_n: int = 0
 	for epd in d3._popups_3d:
-		if epd is Dictionary and float((epd as Dictionary).get("t", 1.0)) < 0.8:
+		if epd is Dictionary and float((epd as Dictionary).get("t", 1.0)) < 0.95:
 			var ep3: Vector3 = (epd as Dictionary).get("pos3", Vector3.ZERO) as Vector3
 			var dx_p: float = ep3.x - p3.x
 			var dz_p: float = ep3.z - p3.z

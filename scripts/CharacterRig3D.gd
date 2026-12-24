@@ -380,9 +380,34 @@ static var _foundry_raw_loaded: bool = false
 static var _foundry_ref_hips_rest: Vector3 = Vector3(0.0, 1.137, 0.0)
 static var _foundry_clip_names: Dictionary = {} # bare clip name -> true
 
+const FOUNDRY_V2_ANIM_GLB_PATH: String = "res://models/foundry/animations/foundry_combat_v2_anims.glb"
+const FOUNDRY_V2_CLIP_LOOPS: Dictionary = {
+	"Hero_Cleave_Combo1": false,
+	"Hero_Cleave_Combo2": false,
+	"Hero_Heavy_Slam_Charge": false,
+	"Hero_Heavy_Slam_Release": false,
+	"Hero_Parry_Brace": false,
+	"Hero_Parry_Riposte": false,
+	"Hero_Kick_Spartan": false,
+	"Kael_Heavy_Slam_Windup": false,
+	"Kael_Heavy_Slam_Impact": false,
+	"Kael_Armor_Shatter_P2": false,
+	"Enemy_Light_Windup": false,
+	"Enemy_Stagger_Loop": true,
+	"Enemy_Poise_Break_Fall": false,
+}
+static var _foundry_v2_raw_lib: AnimationLibrary = null
+static var _foundry_v2_raw_loaded: bool = false
+static var _foundry_v2_ref_hips_rest: Vector3 = Vector3(0.0, 1.137, 0.0)
+static var _foundry_v2_clip_names: Dictionary = {} # bare clip name -> true
+static var _aaa_v2_lib_cache: Dictionary = {} # cache_key -> AnimationLibrary
+
 var _model_cache_key: String = ""
 var _aaa_lib_mounted: bool = false
 var _foundry_lib_mounted: bool = false
+var _foundry_v2_lib_mounted: bool = false
+var _combat_soot_grime: float = 0.0
+var _combat_ember_grime: float = 0.0
 var _work_idle_clip: String = ""
 var _work_idle_active: bool = false
 var _foundry_action_clip: String = ""
@@ -1005,9 +1030,26 @@ func _apply_doll_diegetic_visuals(delta: float) -> void:
 					sm3.set_shader_parameter("hero_accent_col", chrono_col)
 					sm3.set_shader_parameter("hero_accent_amt", chrono_amt)
 
+func set_combat_grime(soot_amt: float, ember_amt: float) -> void:
+	var s: float = clampf(soot_amt, 0.0, 1.0) if is_finite(soot_amt) else 0.0
+	var e: float = clampf(ember_amt, 0.0, 1.0) if is_finite(ember_amt) else 0.0
+	_combat_soot_grime = s
+	_combat_ember_grime = e
+	for sm in _hero_shader_mats:
+		if is_instance_valid(sm):
+			sm.set_shader_parameter("soot_level", s)
+			sm.set_shader_parameter("ember_grime_level", e)
+	for raw_tm in _tempered_live_mats:
+		if is_instance_valid(raw_tm) and raw_tm is ShaderMaterial:
+			var tsm := raw_tm as ShaderMaterial
+			tsm.set_shader_parameter("soot_level", s)
+			tsm.set_shader_parameter("ember_grime_level", e)
+	_urgent_render = true
+
 func set_env_coupling(wet: float, fire_glow: float, soot: float, feet_y: float, vel_local: Vector3, wind_local: Vector3, oil_level: float = 0.0) -> void:
 	if _hero_shader_mats.is_empty() and _tempered_live_mats.is_empty():
 		return
+	var eff_soot: float = clampf(maxf(soot, _combat_soot_grime), 0.0, 1.0)
 	for sm in _hero_shader_mats:
 		if not is_instance_valid(sm):
 			continue
@@ -1015,7 +1057,8 @@ func set_env_coupling(wet: float, fire_glow: float, soot: float, feet_y: float, 
 		sm.set_shader_parameter("wet_level", wet)
 		sm.set_shader_parameter("oil_level", oil_level)
 		sm.set_shader_parameter("fire_glow", fg_eff)
-		sm.set_shader_parameter("soot_level", soot)
+		sm.set_shader_parameter("soot_level", eff_soot)
+		sm.set_shader_parameter("ember_grime_level", _combat_ember_grime)
 		sm.set_shader_parameter("feet_world_y", feet_y)
 		sm.set_shader_parameter("move_vel_local", vel_local)
 		sm.set_shader_parameter("wind_vec_local", wind_local)
@@ -1025,7 +1068,8 @@ func set_env_coupling(wet: float, fire_glow: float, soot: float, feet_y: float, 
 			tsm.set_shader_parameter("wet_level", wet)
 			tsm.set_shader_parameter("oil_level", oil_level)
 			tsm.set_shader_parameter("fire_glow", fire_glow)
-			tsm.set_shader_parameter("soot_level", soot)
+			tsm.set_shader_parameter("soot_level", eff_soot)
+			tsm.set_shader_parameter("ember_grime_level", _combat_ember_grime)
 			tsm.set_shader_parameter("feet_world_y", feet_y)
 			tsm.set_shader_parameter("move_vel_local", vel_local)
 			tsm.set_shader_parameter("wind_vec_local", wind_local)
@@ -2128,12 +2172,14 @@ func _attach_archetype_gear(arch: String) -> void:
 					spinning_focus_node = orb
 					spinning_focus_base_y = orb.position.y
 		"BOSS":
-			var b_hand_rb: Node3D = _make_bone_attach(["handslot.r", "hand.r", "wrist.r"])
-			var bm_glb: Node3D = _load_weapon_glb("war_hammer")
-			if bm_glb != null:
-				bm_glb.scale = Vector3(1.38, 1.38, 1.38)
-				_upgrade_enemy_weapon_pbr_recursive(bm_glb)
-				b_hand_rb.add_child(bm_glb)
+			var has_bespoke_maul: bool = is_instance_valid(glb_model_inst) and glb_model_inst.find_child("BossPoleMaul", true, false) != null
+			if not has_bespoke_maul:
+				var b_hand_rb: Node3D = _make_bone_attach(["handslot.r", "hand.r", "wrist.r"])
+				var bm_glb: Node3D = _load_weapon_glb("war_hammer")
+				if bm_glb != null:
+					bm_glb.scale = Vector3(1.38, 1.38, 1.38)
+					_upgrade_enemy_weapon_pbr_recursive(bm_glb)
+					b_hand_rb.add_child(bm_glb)
 			if not _has_baked_pbr_rig:
 				var b_chest: Node3D = _make_bone_attach(["chest"])
 				_add_sphere(b_chest, 0.32, Vector3(-0.52, 0.24, 0.0), m_iron, Vector3(1.2, 0.95, 1.2))
@@ -2802,6 +2848,52 @@ static func _ensure_foundry_raw_library() -> AnimationLibrary:
 	tmp.free()
 	return _foundry_raw_lib
 
+static func _ensure_foundry_v2_raw_library() -> AnimationLibrary:
+	if _foundry_v2_raw_loaded:
+		return _foundry_v2_raw_lib
+	_foundry_v2_raw_loaded = true
+	var p: String = FOUNDRY_V2_ANIM_GLB_PATH
+	var tmp: Node = null
+	var use_packed: bool = ResourceLoader.exists(p, "PackedScene")
+	if use_packed and FileAccess.file_exists(p) and FileAccess.file_exists(p + ".import"):
+		var glb_mtime: int = FileAccess.get_modified_time(p)
+		if glb_mtime > 0:
+			var cfg := ConfigFile.new()
+			if cfg.load(p + ".import") == OK:
+				var imp_path: String = str(cfg.get_value("remap", "path", ""))
+				if imp_path != "" and FileAccess.file_exists(imp_path) and FileAccess.get_modified_time(imp_path) < glb_mtime:
+					use_packed = false
+	if use_packed:
+		var packed := load(p) as PackedScene
+		if packed != null:
+			tmp = packed.instantiate()
+	elif FileAccess.file_exists(p):
+		var gltf_doc := GLTFDocument.new()
+		var gltf_state := GLTFState.new()
+		if gltf_doc.append_from_file(ProjectSettings.globalize_path(p), gltf_state) == OK:
+			tmp = gltf_doc.generate_scene(gltf_state)
+	if tmp == null:
+		return null
+	var ap: AnimationPlayer = _find_anim_player_static(tmp)
+	var sk: Skeleton3D = _find_skeleton_static(tmp)
+	if sk != null:
+		var hi: int = sk.find_bone("hips")
+		if hi >= 0:
+			_foundry_v2_ref_hips_rest = sk.get_bone_rest(hi).origin
+	if ap != null:
+		var raw_lib: AnimationLibrary = ap.get_animation_library("")
+		if raw_lib != null:
+			_foundry_v2_raw_lib = raw_lib.duplicate(true) as AnimationLibrary
+			for aname_sn in _foundry_v2_raw_lib.get_animation_list():
+				var aname: String = str(aname_sn)
+				if aname != "RESET":
+					if aname == "Enemy_Stagger":
+						_foundry_v2_clip_names["Enemy_Stagger_Loop"] = true
+					else:
+						_foundry_v2_clip_names[aname] = true
+	tmp.free()
+	return _foundry_v2_raw_lib
+
 static func _find_anim_player_static(node: Node) -> AnimationPlayer:
 	if node is AnimationPlayer:
 		return node as AnimationPlayer
@@ -2826,7 +2918,8 @@ func _mount_aaa_animation_library(model_key: String) -> void:
 	var meta: Dictionary = _load_aaa_motion_meta()
 	var raw_lib: AnimationLibrary = _ensure_aaa_raw_library()
 	var foundry_lib: AnimationLibrary = _ensure_foundry_raw_library()
-	if raw_lib == null and foundry_lib == null:
+	var foundry_v2_lib: AnimationLibrary = _ensure_foundry_v2_raw_library()
+	if raw_lib == null and foundry_lib == null and foundry_v2_lib == null:
 		return
 	var root_n: Node = glb_anim_player.get_node_or_null(glb_anim_player.root_node)
 	if root_n == null:
@@ -2835,6 +2928,7 @@ func _mount_aaa_animation_library(model_key: String) -> void:
 	var my_hips_rest: Vector3 = glb_skeleton.get_bone_rest(glb_hips_bone).origin
 	var hips_ratio: float = clampf(my_hips_rest.y / maxf(0.25, _aaa_ref_hips_rest.y), 0.45, 1.55)
 	var foundry_hips_ratio: float = clampf(my_hips_rest.y / maxf(0.25, _foundry_ref_hips_rest.y), 0.45, 1.55)
+	var foundry_v2_hips_ratio: float = clampf(my_hips_rest.y / maxf(0.25, _foundry_v2_ref_hips_rest.y), 0.45, 1.55)
 	var f_tag: String = "f1" if foundry_lib != null else "f0"
 	var cache_k: String = "%s|%s|%.3f|%s" % [model_key, skel_rel, my_hips_rest.y, f_tag]
 
@@ -2912,6 +3006,51 @@ func _mount_aaa_animation_library(model_key: String) -> void:
 		glb_anim_player.add_animation_library("aaa", lib)
 	_aaa_lib_mounted = (raw_lib != null)
 	_foundry_lib_mounted = (foundry_lib != null and not _foundry_clip_names.is_empty())
+
+	var v2_lib: AnimationLibrary = null
+	if foundry_v2_lib != null:
+		var v2_cache_k: String = "%s|%s|%.3f|v2" % [model_key, skel_rel, my_hips_rest.y]
+		if _aaa_v2_lib_cache.has(v2_cache_k):
+			v2_lib = _aaa_v2_lib_cache[v2_cache_k] as AnimationLibrary
+		else:
+			v2_lib = AnimationLibrary.new()
+			var v2_clips_meta: Dictionary = meta.get("clips", {})
+			for v2_sn in foundry_v2_lib.get_animation_list():
+				var v2_raw_name: String = str(v2_sn)
+				if v2_raw_name == "RESET":
+					continue
+				var v2_name: String = "Enemy_Stagger_Loop" if v2_raw_name == "Enemy_Stagger" else v2_raw_name
+				var v2_src: Animation = foundry_v2_lib.get_animation(v2_sn)
+				if v2_src == null:
+					continue
+				var v2_dup := v2_src.duplicate(true) as Animation
+				var v2_info: Dictionary = v2_clips_meta.get(v2_name, {})
+				var v2_loop: bool = bool(FOUNDRY_V2_CLIP_LOOPS.get(v2_name, bool(v2_info.get("loop", false))))
+				v2_dup.loop_mode = Animation.LOOP_LINEAR if v2_loop else Animation.LOOP_NONE
+				for ti in range(v2_dup.get_track_count() - 1, -1, -1):
+					var ttype: int = v2_dup.track_get_type(ti)
+					var tp: NodePath = v2_dup.track_get_path(ti)
+					var bsub: String = str(tp.get_concatenated_subnames())
+					if bsub == "" or glb_skeleton.find_bone(bsub) < 0:
+						v2_dup.remove_track(ti)
+						continue
+					if ttype == Animation.TYPE_SCALE_3D:
+						v2_dup.remove_track(ti)
+						continue
+					if ttype == Animation.TYPE_POSITION_3D:
+						if bsub != "hips":
+							v2_dup.remove_track(ti)
+							continue
+						for ki in range(v2_dup.track_get_key_count(ti)):
+							var kv: Vector3 = v2_dup.track_get_key_value(ti, ki)
+							var rel_v: Vector3 = (kv - _foundry_v2_ref_hips_rest) * foundry_v2_hips_ratio
+							v2_dup.track_set_key_value(ti, ki, my_hips_rest + rel_v)
+					v2_dup.track_set_path(ti, NodePath("%s:%s" % [skel_rel, bsub]))
+				v2_lib.add_animation(StringName(v2_name), v2_dup)
+			_aaa_v2_lib_cache[v2_cache_k] = v2_lib
+		if v2_lib != null and not glb_anim_player.has_animation_library("aaa_v2"):
+			glb_anim_player.add_animation_library("aaa_v2", v2_lib)
+	_foundry_v2_lib_mounted = (v2_lib != null and not _foundry_v2_clip_names.is_empty())
 	if raw_lib == null:
 		return
 
@@ -2935,6 +3074,8 @@ func _mount_aaa_animation_library(model_key: String) -> void:
 		glb_anim_player.get_parent().add_child(_upper_anim_player)
 		_upper_anim_player.root_node = glb_anim_player.root_node
 		_upper_anim_player.add_animation_library("aaa", lib)
+		if v2_lib != null and not _upper_anim_player.has_animation_library("aaa_v2"):
+			_upper_anim_player.add_animation_library("aaa_v2", v2_lib)
 
 	# Mount 4-Pillar Natural Human Movement Foundation (shared KMDB v1 MotionDatabase + C1 Inertializer + Ramp/Grip IK + PD-Springs)
 	_core_bone_indices.resize(MotionDatabase.NUM_BONES)
@@ -2952,15 +3093,33 @@ func _mount_aaa_animation_library(model_key: String) -> void:
 		_phys_springs.bind_skeleton(glb_skeleton, hero_id, archetype, archetype == "HERO" and hero_gender == "FEMALE")
 
 func _clip_meta(clip_name: String) -> Dictionary:
-	var bare: String = clip_name.trim_prefix("aaa/")
+	var bare: String = clip_name.trim_prefix("aaa_v2/").trim_prefix("aaa/")
 	var clips: Dictionary = _load_aaa_motion_meta().get("clips", {})
 	return clips.get(bare, {}) as Dictionary
+
+func _resolve_action_key(clip_name: String) -> String:
+	if clip_name == "" or glb_anim_player == null:
+		return ""
+	if clip_name.begins_with("aaa_v2/"):
+		if glb_anim_player.has_animation(clip_name):
+			return clip_name
+		var fb_v2: String = "aaa/" + clip_name.trim_prefix("aaa_v2/")
+		return fb_v2 if glb_anim_player.has_animation(fb_v2) else ""
+	if clip_name.begins_with("aaa/"):
+		return clip_name if glb_anim_player.has_animation(clip_name) else ""
+	var k_v2: String = "aaa_v2/" + clip_name
+	if glb_anim_player.has_animation(k_v2):
+		return k_v2
+	var k_v1: String = "aaa/" + clip_name
+	if glb_anim_player.has_animation(k_v1):
+		return k_v1
+	return ""
 
 func _start_action_clip(clip_name: String, force_full_body: bool = false, weight_override: int = -1) -> float:
 	if not _aaa_lib_mounted or glb_anim_player == null:
 		return 0.45
-	var full_key: String = clip_name if clip_name.begins_with("aaa/") else ("aaa/" + clip_name)
-	if not glb_anim_player.has_animation(full_key):
+	var full_key: String = _resolve_action_key(clip_name)
+	if full_key == "":
 		return 0.45
 	var cinfo: Dictionary = _clip_meta(full_key)
 	var a_res: Animation = glb_anim_player.get_animation(full_key)
@@ -3034,7 +3193,12 @@ func play_attack(dir: Vector2i) -> void:
 		var clip: String = "Attack_Sword_1"
 		var force_full: bool = false
 		if hero_id == "crag_forge" or hero_style == "2H":
-			clip = "Torvald_2H_Cleave" if (step % 2 == 0) else "Torvald_2H_Reverse"
+			if step == 0:
+				clip = "aaa_v2/Hero_Cleave_Combo1" if _resolve_action_key("aaa_v2/Hero_Cleave_Combo1") != "" else "Torvald_2H_Cleave"
+			elif step == 1:
+				clip = "aaa_v2/Hero_Cleave_Combo2" if _resolve_action_key("aaa_v2/Hero_Cleave_Combo2") != "" else "Torvald_2H_Reverse"
+			else:
+				clip = "aaa_v2/Hero_Heavy_Slam_Release" if _resolve_action_key("aaa_v2/Hero_Heavy_Slam_Release") != "" else "Torvald_2H_Cleave"
 			force_full = true
 		elif hero_id == "night_veil" or hero_style == "DUAL":
 			clip = "Nyx_Dual_Slash_L" if step == 0 else ("Nyx_Dual_Slash_R" if step == 1 else "Nyx_Dual_XFinish")
@@ -3043,7 +3207,13 @@ func play_attack(dir: Vector2i) -> void:
 			clip = "Attack_Sword_1" if step != 1 else "Attack_Punch_2"
 		elif hero_id == "rime_court":
 			clip = "Seraphina_Staff_Lance"
-		elif archetype in ["BOSS", "FOUNDRY_BRUTE"]:
+		elif archetype == "BOSS":
+			if step == 2:
+				clip = "aaa_v2/Kael_Heavy_Slam_Impact" if _resolve_action_key("aaa_v2/Kael_Heavy_Slam_Impact") != "" else "Torvald_2H_Slam"
+			else:
+				clip = "aaa_v2/Hero_Cleave_Combo1" if (step % 2 == 0 and _resolve_action_key("aaa_v2/Hero_Cleave_Combo1") != "") else "Torvald_2H_Cleave"
+			force_full = true
+		elif archetype == "FOUNDRY_BRUTE":
 			clip = "Torvald_2H_Slam" if step == 2 else "Torvald_2H_Cleave"
 			force_full = true
 		elif archetype == "GOBLIN":
@@ -3060,8 +3230,10 @@ func play_heavy_attack(dir: Vector2i, is_sweet_spot: bool = false) -> void:
 	_exertion = clampf(_exertion + (0.34 if is_sweet_spot else 0.26), 0.0, 1.0)
 	if _aaa_lib_mounted:
 		var clip: String = "Attack_Sword_1"
-		if hero_id == "crag_forge" or hero_style == "2H" or archetype in ["BOSS", "FOUNDRY_BRUTE"]:
-			clip = "Torvald_2H_Slam"
+		if archetype == "BOSS":
+			clip = "aaa_v2/Kael_Heavy_Slam_Impact" if _resolve_action_key("aaa_v2/Kael_Heavy_Slam_Impact") != "" else "Torvald_2H_Slam"
+		elif hero_id == "crag_forge" or hero_style == "2H" or archetype == "FOUNDRY_BRUTE":
+			clip = "aaa_v2/Hero_Heavy_Slam_Release" if _resolve_action_key("aaa_v2/Hero_Heavy_Slam_Release") != "" else "Torvald_2H_Slam"
 		elif hero_id == "night_veil" or hero_style == "DUAL":
 			clip = "Nyx_Dual_XFinish"
 		elif hero_id == "cinder_pact":
@@ -3081,13 +3253,38 @@ func play_kick(dir: Vector2i) -> void:
 	if _aaa_lib_mounted:
 		var clip: String = "Kick_Heavy"
 		if hero_id == "crag_forge" or hero_style == "2H":
-			clip = "Torvald_2H_Punt" # Keeps BOTH hands locked on 2H Forge Maul while armored boot blasts forward!
+			clip = "aaa_v2/Hero_Kick_Spartan" if _resolve_action_key("aaa_v2/Hero_Kick_Spartan") != "" else "Torvald_2H_Punt" # Keeps BOTH hands locked on 2H Forge Maul while armored boot blasts forward!
 		elif hero_id == "night_veil":
 			clip = "Nyx_Vault_Kick"
 		var dur: float = _start_action_clip(clip, true)
 		kick_timer = dur
 		return
 	kick_timer = 0.56
+	_last_glb_anim = ""
+	_urgent_render = true
+
+func play_parry_brace(dir: Vector2i = Vector2i.ZERO) -> void:
+	if dir != Vector2i.ZERO:
+		face_direction(dir)
+	_exertion = clampf(_exertion + 0.14, 0.0, 1.0)
+	if _aaa_lib_mounted:
+		var clip: String = "aaa_v2/Hero_Parry_Brace" if _resolve_action_key("aaa_v2/Hero_Parry_Brace") != "" else "Enemy_Windup_Bash"
+		var dur: float = _start_action_clip(clip, true)
+		attack_timer = maxf(attack_timer, dur * 0.65)
+		return
+	_last_glb_anim = ""
+	_urgent_render = true
+
+func play_parry_riposte(dir: Vector2i = Vector2i.ZERO) -> void:
+	if dir != Vector2i.ZERO:
+		face_direction(dir)
+	_exertion = clampf(_exertion + 0.28, 0.0, 1.0)
+	if _aaa_lib_mounted:
+		var clip: String = "aaa_v2/Hero_Parry_Riposte" if _resolve_action_key("aaa_v2/Hero_Parry_Riposte") != "" else "Torvald_2H_Cleave"
+		var dur: float = _start_action_clip(clip, true)
+		attack_timer = dur
+		return
+	attack_timer = 0.56
 	_last_glb_anim = ""
 	_urgent_render = true
 
@@ -3124,7 +3321,7 @@ func play_throw(dir: Vector2i) -> void:
 func play_bellows_blast(dir: Vector2i) -> void:
 	face_direction(dir)
 	_exertion = clampf(_exertion + 0.18, 0.0, 1.0)
-	trigger_impact_recoil(0.75)
+	trigger_impact_recoil(Vector2(-sin(current_yaw), -cos(current_yaw)), 0.75)
 	if _aaa_lib_mounted:
 		var dur: float = _start_action_clip("Vesper_Bellows_Blast", false, 1)
 		cast_timer = dur
@@ -3158,7 +3355,7 @@ func play_stasis_cast(dir: Vector2i) -> void:
 func play_ranged_shot(dir: Vector2i) -> void:
 	face_direction(dir)
 	_exertion = clampf(_exertion + 0.10, 0.0, 1.0)
-	trigger_impact_recoil(0.55)
+	trigger_impact_recoil(Vector2(-sin(current_yaw), -cos(current_yaw)), 0.55)
 	if _aaa_lib_mounted:
 		var dur: float = _start_action_clip("Ranged_Shoot", false, 1)
 		attack_timer = dur
@@ -3246,10 +3443,28 @@ func stop_windup() -> void:
 func has_foundry_anim(clip_name: String) -> bool:
 	if clip_name == "" or glb_anim_player == null:
 		return false
-	var bare: String = clip_name.trim_prefix("aaa/")
-	if not FOUNDRY_CLIP_LOOPS.has(bare) and not _foundry_clip_names.has(bare):
-		return false
-	return glb_anim_player.has_animation("aaa/" + bare)
+	var bare: String = clip_name.trim_prefix("aaa_v2/").trim_prefix("aaa/")
+	if FOUNDRY_V2_CLIP_LOOPS.has(bare) or _foundry_v2_clip_names.has(bare):
+		if glb_anim_player.has_animation("aaa_v2/" + bare):
+			return true
+	if FOUNDRY_CLIP_LOOPS.has(bare) or _foundry_clip_names.has(bare):
+		return glb_anim_player.has_animation("aaa/" + bare)
+	return false
+
+func _resolve_foundry_anim_key(clip_name: String) -> String:
+	if clip_name == "" or glb_anim_player == null:
+		return ""
+	var bare: String = clip_name.trim_prefix("aaa_v2/").trim_prefix("aaa/")
+	if clip_name.begins_with("aaa/"):
+		if glb_anim_player.has_animation("aaa/" + bare):
+			return "aaa/" + bare
+	if FOUNDRY_V2_CLIP_LOOPS.has(bare) or _foundry_v2_clip_names.has(bare):
+		if glb_anim_player.has_animation("aaa_v2/" + bare):
+			return "aaa_v2/" + bare
+	if FOUNDRY_CLIP_LOOPS.has(bare) or _foundry_clip_names.has(bare):
+		if glb_anim_player.has_animation("aaa/" + bare):
+			return "aaa/" + bare
+	return ""
 
 func set_work_idle_anim(clip_name: String) -> void:
 	if clip_name == "":
@@ -3260,23 +3475,22 @@ func set_work_idle_anim(clip_name: String) -> void:
 				_last_glb_anim = ""
 			_urgent_render = true
 		return
-	var bare: String = clip_name.trim_prefix("aaa/")
-	if not has_foundry_anim(bare):
+	var full_key: String = _resolve_foundry_anim_key(clip_name)
+	if full_key == "":
 		_work_idle_clip = ""
 		_work_idle_active = false
 		return
-	var full_key: String = "aaa/" + bare
 	if _work_idle_clip != full_key:
 		_work_idle_clip = full_key
 		_urgent_render = true
 
 func play_foundry_action(clip_name: String, blend_sec: float = 0.12, hold_sec: float = -1.0) -> bool:
-	if not has_foundry_anim(clip_name) or glb_anim_player == null:
+	var full_key: String = _resolve_foundry_anim_key(clip_name)
+	if full_key == "" or glb_anim_player == null:
 		return false
-	var bare: String = clip_name.trim_prefix("aaa/")
-	var full_key: String = "aaa/" + bare
+	var bare: String = full_key.trim_prefix("aaa_v2/").trim_prefix("aaa/")
 	var a_res: Animation = glb_anim_player.get_animation(full_key)
-	var is_loop: bool = bool(FOUNDRY_CLIP_LOOPS.get(bare, a_res != null and a_res.loop_mode != Animation.LOOP_NONE))
+	var is_loop: bool = bool(FOUNDRY_V2_CLIP_LOOPS.get(bare, FOUNDRY_CLIP_LOOPS.get(bare, a_res != null and a_res.loop_mode != Animation.LOOP_NONE)))
 	var clip_len: float = a_res.length if (a_res != null and a_res.length > 0.05) else 0.5
 	if _foundry_action_clip == full_key and _foundry_action_is_loop and is_loop:
 		if hold_sec > 0.0:
@@ -3324,11 +3538,28 @@ func clear_foundry_action() -> void:
 		_last_glb_anim = ""
 	_urgent_render = true
 
-func trigger_impact_recoil(strength: float = 1.0) -> void:
-	# Tactile 40-62ms skeleton hitstop + weapon shock recoil impulse on landed strikes & parries!
-	var s: float = clampf(strength, 0.35, 1.50)
+func trigger_impact_recoil(impact_dir_or_strength: Variant = Vector2.ZERO, strength: float = 1.0) -> void:
+	# Tactile 40-62ms skeleton hitstop + decaying directional hit-recoil spring aligned to impact_dir!
+	var impact_dir: Vector2 = Vector2.ZERO
+	var raw_strength: float = strength
+	if impact_dir_or_strength is Vector2:
+		impact_dir = impact_dir_or_strength as Vector2
+	elif impact_dir_or_strength is float or impact_dir_or_strength is int:
+		raw_strength = float(impact_dir_or_strength)
+	var s: float = clampf(raw_strength if is_finite(raw_strength) else 1.0, 0.35, 1.50)
 	_hitstop_timer = maxf(_hitstop_timer, lerpf(0.036, 0.062, clampf((s - 0.35) / 1.15, 0.0, 1.0)))
 	_recoil_vel = clampf(_recoil_vel - 210.0 * s, -320.0, 120.0)
+	if is_finite(impact_dir.x) and is_finite(impact_dir.y) and impact_dir.length_squared() > 0.0001:
+		var idn: Vector2 = impact_dir.normalized()
+		var f_dir := Vector2(sin(current_yaw), cos(current_yaw))
+		var r_dir := Vector2(-f_dir.y, f_dir.x)
+		var fwd_dot: float = clampf(idn.dot(f_dir), -1.0, 1.0)
+		var side_dot: float = clampf(idn.dot(r_dir), -1.0, 1.0)
+		_hit_pitch_vel = clampf(_hit_pitch_vel - fwd_dot * 195.0 * s, -280.0, 280.0)
+		_hit_roll_vel = clampf(_hit_roll_vel + side_dot * 175.0 * s, -260.0, 260.0)
+		_hit_yaw_vel = clampf(_hit_yaw_vel - side_dot * 145.0 * s, -240.0, 240.0)
+		if _phys_springs != null:
+			_phys_springs.apply_directional_impulse(Vector2(side_dot, fwd_dot), s)
 	_urgent_render = true
 
 func set_vitality_ratio(hp_ratio: float) -> void:
@@ -3338,6 +3569,8 @@ func get_aaa_anim_stats() -> Dictionary:
 	var st: Dictionary = {
 		"aaa_mounted": _aaa_lib_mounted,
 		"aaa_clip_count": glb_anim_player.get_animation_library("aaa").get_animation_list().size() if (_aaa_lib_mounted and glb_anim_player != null and glb_anim_player.has_animation_library("aaa")) else 0,
+		"aaa_v2_mounted": _foundry_v2_lib_mounted,
+		"aaa_v2_clip_count": glb_anim_player.get_animation_library("aaa_v2").get_animation_list().size() if (_foundry_v2_lib_mounted and glb_anim_player != null and glb_anim_player.has_animation_library("aaa_v2")) else 0,
 		"active_base_clip": _last_glb_anim,
 		"active_upper_clip": _upper_clip_name,
 		"upper_blend_w": _upper_blend_w,
@@ -4168,7 +4401,7 @@ func _add_bone_pos(bone_idx: int, offset: Vector3) -> void:
 func _apply_living_motion(delta: float, move_ratio: float, combat_busy: bool) -> void:
 	if glb_skeleton == null:
 		return
-	var using_aaa_clip: bool = _last_glb_anim.begins_with("aaa/")
+	var using_aaa_clip: bool = _last_glb_anim.begins_with("aaa/") or _last_glb_anim.begins_with("aaa_v2/")
 	var upper_active: bool = (_upper_blend_w > 0.05)
 	var wounded_w: float = clampf((0.40 - _vitality_ratio) / 0.35, 0.0, 1.0)
 
@@ -4633,7 +4866,7 @@ func _update_two_hand_weapon_grip(delta: float) -> void:
 	if glb_skeleton == null or glb_hand_r_bone < 0 or glb_hand_l_bone < 0:
 		return
 	var anim_low: String = _last_glb_anim.to_lower()
-	var is_2h_pose: bool = _ledge_teeter_blend < 0.05 and (anim_low.contains("2h_") or anim_low.contains("torvald_ram") or is_braced or _motion_foundation_used_frame or _foundry_action_clip == "aaa/Flume_Slide")
+	var is_2h_pose: bool = _ledge_teeter_blend < 0.05 and (anim_low.contains("2h_") or anim_low.contains("torvald_ram") or anim_low.contains("hero_cleave") or anim_low.contains("hero_heavy_slam") or anim_low.contains("hero_parry") or anim_low.contains("hero_kick") or anim_low.contains("kael_heavy_slam") or anim_low.contains("kael_armor_shatter") or is_braced or _motion_foundation_used_frame or _foundry_action_clip == "aaa/Flume_Slide")
 	var target_b: Basis = _wpn_2h_rest_basis
 	var target_p: Vector3 = Vector3(0.0, -0.02, 0.0) if _has_baked_pbr_rig else Vector3(0.0, 0.02, 0.0)
 	if is_2h_pose:
@@ -5010,12 +5243,24 @@ func _process(delta: float) -> void:
 					_windup_active = false
 				else:
 					full_body_busy = true
-					var w_clip: String = "aaa/Enemy_Windup_Heavy"
+					var w_clip: String = "aaa_v2/Enemy_Light_Windup" if _resolve_action_key("aaa_v2/Enemy_Light_Windup") != "" else "aaa/Enemy_Windup_Heavy"
 					var w_spd: float = 0.92
 					var w_blend: float = 0.12
 					if _windup_kind == "HEAVY_CHARGE":
-						w_clip = "aaa/Enemy_Windup_Heavy"
+						if archetype == "BOSS" and _resolve_action_key("aaa_v2/Kael_Heavy_Slam_Windup") != "":
+							w_clip = "aaa_v2/Kael_Heavy_Slam_Windup"
+						elif (hero_id == "crag_forge" or hero_style == "2H") and _resolve_action_key("aaa_v2/Hero_Heavy_Slam_Charge") != "":
+							w_clip = "aaa_v2/Hero_Heavy_Slam_Charge"
+						else:
+							w_clip = "aaa/Enemy_Windup_Heavy"
 						w_spd = 0.55
+						w_blend = 0.10
+					elif _windup_kind == "HEAVY_SLAM":
+						if archetype == "BOSS" and _resolve_action_key("aaa_v2/Kael_Heavy_Slam_Windup") != "":
+							w_clip = "aaa_v2/Kael_Heavy_Slam_Windup"
+						else:
+							w_clip = "aaa/Enemy_Windup_Heavy"
+						w_spd = 0.72
 						w_blend = 0.10
 					elif _windup_kind == "MARKSMAN_SHOT":
 						w_clip = "aaa/Ranged_Aim"
@@ -5023,7 +5268,7 @@ func _process(delta: float) -> void:
 						w_clip = "aaa/Spell_Channel"
 					elif _windup_kind == "SHIELD_BASH":
 						w_clip = "aaa/Enemy_Windup_Bash"
-					_play_glb_anim_if_exists([w_clip, "blocking", "idle"], w_spd, w_blend)
+					_play_glb_anim_if_exists([w_clip, "aaa/Enemy_Windup_Heavy", "blocking", "idle"], w_spd, w_blend)
 
 			# 3) Turn-in-Place Foot Pivot (for sharp >85 deg turns on Motion-Foundation heroes so casual aim stays on Standing Aim-Step IK!)
 			var hero_uses_ik_turn: bool = (archetype == "HERO" and _motion_matcher != null and _motion_matcher.active and _ik_solver != null)
@@ -5076,7 +5321,8 @@ func _process(delta: float) -> void:
 							_step_pause_t = 0.0
 					elif is_braced:
 						_was_idle_frame = true
-						_play_glb_anim_if_exists(["aaa/Enemy_Windup_Bash", "blocking", "block", "guard"], 0.90, 0.16)
+						var brace_clip: String = "aaa_v2/Hero_Parry_Brace" if ((hero_id == "crag_forge" or hero_style == "2H") and _resolve_action_key("aaa_v2/Hero_Parry_Brace") != "") else "aaa/Enemy_Windup_Bash"
+						_play_glb_anim_if_exists([brace_clip, "aaa/Enemy_Windup_Bash", "blocking", "block", "guard"], 0.95, 0.12)
 					else:
 						var stop_blend: float = 0.24 if _is_sprinting_gait else 0.26
 						_was_idle_frame = true

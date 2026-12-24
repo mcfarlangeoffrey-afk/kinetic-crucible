@@ -1161,16 +1161,20 @@ static func _pick_vault_arch_for_room(
 					if cat == "spawn":
 						var anchor_x: int = player_p.x if player_p.x >= 0 else (rr.position.x + (rr.size.x >> 1))
 						if not is_ew:
+							# Clear the obstructing center vault arch from the spawn/Title sightline!
+							if absi(fixed - anchor_x) <= 6:
+								continue
 							var dx_p: int = fixed - anchor_x
-							if dx_p == -1 or dx_p == 1 or dx_p == 2:
-								score += 38.0
-							elif dx_p == -2 or dx_p == 3:
-								score += 22.0
-							elif dx_p == 0:
-								score -= 60.0
-							# Keep east of ORE_CART (5,4) and away from far eastern edge
-							if not ore_cart_pts.is_empty() and fixed >= ore_cart_pts[0].x + 5:
+							if dx_p >= 7:
+								score += 42.0
+							elif dx_p <= -7:
 								score += 18.0
+						else:
+							if a <= anchor_x + 5 and b >= anchor_x - 5:
+								continue
+						# Keep east of ORE_CART (5,4) and away from far eastern edge
+						if not ore_cart_pts.is_empty() and fixed >= ore_cart_pts[0].x + 5:
+							score += 18.0
 						score -= absf(span_m - 8.0) * 3.0
 					elif cat == "nave":
 						if colossus_p.x >= 0 and is_ew:
@@ -2641,7 +2645,7 @@ static func compute_organic_breakup_placements(m: Node2D, is_foundry: bool, cat_
 		var vb: Vector2i = b as Vector2i
 		return va.x < vb.x if va.x != vb.x else va.y < vb.y
 	)
-	var max_parapets: int = 170
+	var max_parapets: int = 184
 	var par_cands: Array = []
 	for wp_v in wt_keys:
 		var wp: Vector2i = wp_v as Vector2i
@@ -2652,6 +2656,7 @@ static func compute_organic_breakup_placements(m: Node2D, is_foundry: bool, cat_
 		var s_np: Vector2i = wp + Vector2i(0, 1)
 		var n_np: Vector2i = wp + Vector2i(0, -1)
 		var is_south_fg_wall: bool = is_void.call(s_np) and is_walkable.call(n_np)
+		var is_north_wall: bool = (wp.y <= 8) and not is_south_fg_wall
 		for nd in [Vector2i(0, 1), Vector2i(0, -1), Vector2i(1, 0), Vector2i(-1, 0)]:
 			var np: Vector2i = wp + nd
 			var in_b: bool = (np.x >= 0 and np.y >= 0 and np.x < mw and np.y < mh)
@@ -2661,9 +2666,14 @@ static func compute_organic_breakup_placements(m: Node2D, is_foundry: bool, cat_
 				continue
 			var h_p: float = _hash_tile(wp.x, wp.y, 509 + nd.x * 17 + nd.y * 31)
 			var keep_prob: float = 0.0
+			var sc_x_lo: float = 0.96
+			var sc_x_hi: float = 1.02
 			var sc_y_lo: float = 0.84
 			var sc_y_hi: float = 1.12
+			var sc_z_lo: float = 0.94
+			var sc_z_hi: float = 1.08
 			var y_sink: float = 0.04
+			var yaw_jit: float = 0.032
 			var pri_p: float = 0.0
 			if is_south_fg_wall:
 				# Keep south foreground perimeter walls sparse & recessed so 38.4-deg camera sightlines stay open!
@@ -2674,13 +2684,40 @@ static func compute_organic_breakup_placements(m: Node2D, is_foundry: bool, cat_
 				sc_y_hi = 0.62
 				y_sink = 0.12
 				pri_p = -3.0 + h_p
+			elif is_north_wall and (nd == Vector2i(0, 1) or nd == Vector2i(0, -1)):
+				# Asymmetric northern parapet crenellations: clustered bastion merlons alternating with breached embrasure gaps!
+				var adj_walk_n: bool = is_walkable.call(np)
+				var adj_void_n: bool = is_void.call(np)
+				var cl_phase: int = int(floor((float(wp.x) + _hash_tile(wp.x / 3, wp.y, 701) * 1.4) / 3.0))
+				var is_merlon_cluster: bool = (_hash_tile(cl_phase, wp.y, 733 + nd.y * 19) > 0.36)
+				keep_prob = 0.84 if is_merlon_cluster else 0.38
+				if is_merlon_cluster:
+					sc_x_lo = 0.64
+					sc_x_hi = 0.96
+					sc_y_lo = 1.42
+					sc_y_hi = 2.24
+					sc_z_lo = 1.02
+					sc_z_hi = 1.28
+					y_sink = 0.02
+					yaw_jit = 0.055
+					pri_p = (5.2 if (adj_walk_n or adj_void_n) else 3.4) + h_p * 3.0
+				else:
+					sc_x_lo = 0.56
+					sc_x_hi = 0.86
+					sc_y_lo = 0.38
+					sc_y_hi = 0.58
+					sc_z_lo = 0.86
+					sc_z_hi = 1.04
+					y_sink = 0.06
+					yaw_jit = 0.048
+					pri_p = (3.0 if (adj_walk_n or adj_void_n) else 1.8) + h_p * 2.5
 			elif nd == Vector2i(0, 1):
-				# North/interior back wall facing camera: heroic weathered gothic battlements with occasional missing tooth
+				# Interior back wall facing camera: heroic weathered gothic battlements with occasional missing tooth
 				var adj_walk: bool = is_walkable.call(np)
 				keep_prob = 0.78 if adj_walk else 0.56
 				pri_p = (4.0 if adj_walk else 2.2) + h_p * 3.0
 			elif nd == Vector2i(0, -1):
-				# North outer rim facing abyss: jagged silhouette breakup (covers 2-tile outer collars too)
+				# Outer rim facing abyss: jagged silhouette breakup (covers 2-tile outer collars too)
 				var adj_void: bool = is_void.call(np)
 				keep_prob = 0.72 if adj_void else 0.24
 				pri_p = (3.0 if adj_void else 0.5) + h_p * 3.0
@@ -2703,13 +2740,41 @@ static func compute_organic_breakup_placements(m: Node2D, is_foundry: bool, cat_
 			var base_yaw: float = atan2(dir_v.x, dir_v.y)
 			if h_p2 > 0.52:
 				base_yaw += PI
-			base_yaw += lerpf(-0.032, 0.032, h_p3)
-			var sc_c := Vector3(lerpf(0.96, 1.02, h_p2) * par_trim.y, lerpf(sc_y_lo, sc_y_hi, h_p3), lerpf(0.94, 1.08, h_p2))
+			base_yaw += lerpf(-yaw_jit, yaw_jit, h_p3)
+			var sc_c := Vector3(lerpf(sc_x_lo, sc_x_hi, h_p2) * par_trim.y, lerpf(sc_y_lo, sc_y_hi, h_p3), lerpf(sc_z_lo, sc_z_hi, h_p2))
 			par_cands.append({
 				"pri": pri_p,
 				"ekey": "%d_%d_%d_%d" % [wp.x, wp.y, nd.x, nd.y],
 				"xf": Transform3D(Basis(Vector3.UP, base_yaw).scaled_local(sc_c), Vector3(cap_xz.x, wall_top_y - y_sink, cap_xz.y)),
 			})
+	# Asymmetric northern walkway parapet curbs on chasm-facing northern deck edges (outside spawn sightline!)
+	for wy_nw in range(0, mini(mh, 9)):
+		for wx_nw in range(mw):
+			var wpn := Vector2i(wx_nw, wy_nw)
+			if walls_d.has(wpn) or chasms_d.has(wpn) or doors_d.has(wpn) or ramps_d.has(wpn) or bridges_d.has(wpn) or weak_d.has(wpn) or blocked_floor.has(wpn):
+				continue
+			if player_p.x >= 0 and absi(wpn.x - player_p.x) <= 3:
+				continue
+			var fy_nw: float = _elev_to_y(int(elev_d.get(wpn, 1)))
+			for nd_nw in [Vector2i(0, -1), Vector2i(-1, 0), Vector2i(1, 0)]:
+				var np_nw: Vector2i = wpn + nd_nw
+				if not is_void.call(np_nw):
+					continue
+				var h_nw: float = _hash_tile(wpn.x, wpn.y, 907 + nd_nw.x * 13 + nd_nw.y * 29)
+				if h_nw >= 0.62:
+					continue
+				var h_nw2: float = _hash_tile(wpn.x, wpn.y, 941 + nd_nw.x * 17)
+				var h_nw3: float = _hash_tile(wpn.x, wpn.y, 977 + nd_nw.y * 23)
+				var dir_nw := Vector2(float(nd_nw.x), float(nd_nw.y))
+				var edge_nw := Vector2((float(wpn.x) + 0.5 + dir_nw.x * 0.5) * TILE_3D, (float(wpn.y) + 0.5 + dir_nw.y * 0.5) * TILE_3D)
+				var cap_nw: Vector2 = edge_nw - dir_nw * 0.22
+				var yaw_nw: float = atan2(dir_nw.x, dir_nw.y) + lerpf(-0.065, 0.065, h_nw3)
+				var sc_nw := Vector3(lerpf(0.56, 0.92, h_nw2), lerpf(0.46, 0.88, h_nw3), lerpf(0.58, 0.78, h_nw2))
+				par_cands.append({
+					"pri": 3.8 + h_nw * 2.5,
+					"ekey": "nw_%d_%d_%d_%d" % [wpn.x, wpn.y, nd_nw.x, nd_nw.y],
+					"xf": Transform3D(Basis(Vector3.UP, yaw_nw).scaled_local(sc_nw), Vector3(cap_nw.x, fy_nw - 0.05, cap_nw.y)),
+				})
 	par_cands.sort_custom(func(a: Variant, b: Variant) -> bool:
 		var pa: float = float((a as Dictionary)["pri"])
 		var pb: float = float((b as Dictionary)["pri"])
@@ -2724,10 +2789,10 @@ static func compute_organic_breakup_placements(m: Node2D, is_foundry: bool, cat_
 		parapets.append(pcd["xf"] as Transform3D)
 		parapet_edges[str(pcd["ekey"])] = true
 
-	# --- 3. Corner Buttresses (foundry_corner_buttress.glb, <= 42 total, breaking 90-deg exterior corners) ---
+	# --- 3. Corner Buttresses (foundry_corner_buttress.glb, <= 58 total, breaking 90-deg exterior corners + northern parapet spurs) ---
 	# Size: 0.77 x 3.20 x 0.91 (y=0 base, z in [-0.06, +0.85] projecting along +Z).
 	var butt_used_xz: Array[Vector2] = []
-	var max_buttresses: int = 42
+	var max_buttresses: int = 58
 	var corner_pairs: Array = [
 		[Vector2i(1, 0), Vector2i(0, 1)],
 		[Vector2i(-1, 0), Vector2i(0, 1)],
@@ -2786,6 +2851,86 @@ static func compute_organic_breakup_placements(m: Node2D, is_foundry: bool, cat_
 			var place_xz: Vector2 = (cxz - diag_v.normalized() * CHAMFER_DIAG_INSET) if _has_chamfer_corner(butt_cmask, d1.x, d2.y) else cxz
 			buttresses.append(Transform3D(Basis(Vector3.UP, yaw_b).scaled_local(Vector3(sc_xz, sc_y, sc_xz)), Vector3(place_xz.x, foot_y, place_xz.y)))
 			butt_used_xz.append(cxz)
+
+	# Pass 3b: Asymmetric northern parapet buttress spurs & cantilevered walkway crane-strut stanchions
+	for wp_v in wt_keys:
+		if buttresses.size() >= max_buttresses:
+			break
+		var wp: Vector2i = wp_v as Vector2i
+		if wp.y > 6 or blocked_wall_face.has(wp) or isolated_col_walls.has(wp):
+			continue
+		if player_p.x >= 0 and absi(wp.x - player_p.x) <= 3:
+			continue
+		var wh: Vector3 = wall_top_map[wp] as Vector3
+		for nd_sp in [Vector2i(0, 1), Vector2i(0, -1)]:
+			if buttresses.size() >= max_buttresses:
+				break
+			var np_sp: Vector2i = wp + nd_sp
+			var np_in: bool = (np_sp.x >= 0 and np_sp.y >= 0 and np_sp.x < mw and np_sp.y < mh)
+			if np_in and (walls_d.has(np_sp) or doors_d.has(np_sp) or ramps_d.has(np_sp) or bridges_d.has(np_sp) or blocked_floor.has(np_sp)):
+				continue
+			if np_in and is_walkable.call(np_sp) and is_narrow.call(np_sp):
+				continue
+			var h_sp: float = _hash_tile(wp.x, wp.y, 683 + nd_sp.y * 37)
+			if h_sp >= 0.42:
+				continue
+			var dir_sp := Vector2(float(nd_sp.x), float(nd_sp.y))
+			var sxz := Vector2((float(wp.x) + 0.5 + dir_sp.x * 0.44) * TILE_3D, (float(wp.y) + 0.5 + dir_sp.y * 0.44) * TILE_3D)
+			if near_wf.call(sxz, 3.2):
+				continue
+			var ok_sp: bool = true
+			for ux in butt_used_xz:
+				if ux.distance_squared_to(sxz) < 23.04: # 4.8m asymmetric spacing along northern wall line
+					ok_sp = false
+					break
+			if not ok_sp:
+				continue
+			var foot_sp: float = (wh.x - 0.55) if is_void.call(np_sp) else (_elev_to_y(int(elev_d.get(np_sp, 1))) - 0.08)
+			if foot_sp >= wh.y - 1.2:
+				continue
+			var sc_y_sp: float = clampf((wh.y - foot_sp) / 3.20, 0.76, 1.32)
+			var sc_xz_sp: float = lerpf(0.88, 1.16, h_sp)
+			var angle_off: float = (0.28 if ((wp.x + wp.y) % 2 == 0) else -0.32) * (0.75 + h_sp)
+			var yaw_sp: float = atan2(dir_sp.x, dir_sp.y) + angle_off
+			buttresses.append(Transform3D(Basis(Vector3.UP, yaw_sp).scaled_local(Vector3(sc_xz_sp, sc_y_sp, sc_xz_sp * 1.12)), Vector3(sxz.x, foot_sp, sxz.y)))
+			butt_used_xz.append(sxz)
+
+	for wy_st in range(0, mini(mh, 9)):
+		if buttresses.size() >= max_buttresses:
+			break
+		for wx_st in range(mw):
+			if buttresses.size() >= max_buttresses:
+				break
+			var wst := Vector2i(wx_st, wy_st)
+			if walls_d.has(wst) or chasms_d.has(wst) or doors_d.has(wst) or ramps_d.has(wst) or bridges_d.has(wst) or weak_d.has(wst) or blocked_floor.has(wst):
+				continue
+			if player_p.x >= 0 and absi(wst.x - player_p.x) <= 3:
+				continue
+			var fy_st: float = _elev_to_y(int(elev_d.get(wst, 1)))
+			for nd_st in [Vector2i(0, -1), Vector2i(-1, 0), Vector2i(1, 0)]:
+				if buttresses.size() >= max_buttresses:
+					break
+				if not is_void.call(wst + nd_st):
+					continue
+				var h_st: float = _hash_tile(wst.x, wst.y, 751 + nd_st.x * 19 + nd_st.y * 41)
+				if h_st >= 0.36:
+					continue
+				var dir_st := Vector2(float(nd_st.x), float(nd_st.y))
+				var st_xz := Vector2((float(wst.x) + 0.5 + dir_st.x * 0.42) * TILE_3D, (float(wst.y) + 0.5 + dir_st.y * 0.42) * TILE_3D)
+				if near_wf.call(st_xz, 3.4):
+					continue
+				var ok_st: bool = true
+				for ux in butt_used_xz:
+					if ux.distance_squared_to(st_xz) < 17.64: # 4.2m min spacing
+						ok_st = false
+						break
+				if not ok_st:
+					continue
+				var sc_y_st: float = lerpf(0.74, 1.08, h_st)
+				var foot_st: float = fy_st - 3.20 * sc_y_st + lerpf(0.32, 0.78, h_st)
+				var yaw_st: float = atan2(dir_st.x, dir_st.y) + lerpf(-0.22, 0.22, _hash_tile(wst.x, wst.y, 787))
+				buttresses.append(Transform3D(Basis(Vector3.UP, yaw_st).scaled_local(Vector3(0.84, sc_y_st, 0.92)), Vector3(st_xz.x, foot_st, st_xz.y)))
+				butt_used_xz.append(st_xz)
 
 	# --- 4. Rubble Skirts (foundry_rubble_skirt.glb, <= 64 total, grounding vignettes & interior wall bases) ---
 	# Size: 1.80 x 0.55 x 0.90 (y=0 base). Keep interior wall offset <= 0.35m from wall face!

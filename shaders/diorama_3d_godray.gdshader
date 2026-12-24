@@ -10,6 +10,7 @@ uniform float depth_softness : hint_range(0.05, 4.0) = 0.85;
 uniform float fp_view : hint_range(0.0, 1.0) = 0.0;
 uniform vec3 hero_world_pos = vec3(0.0, -999.0, 0.0);
 uniform float hero_fade_radius : hint_range(0.5, 4.0) = 1.95;
+uniform float ultra_atten : hint_range(0.2, 1.5) = 1.0;
 
 varying vec3 v_world_pos;
 varying float v_local_y;
@@ -29,9 +30,9 @@ void fragment() {
 	// Early-discard grazing cylinder skirt & axial ends BEFORE depth_tex read!
 	float ndv = abs(dot(normalize(NORMAL), normalize(VIEW)));
 	float ndv2 = ndv * ndv;
-	float edge = ndv2 * ndv2;
+	float edge = ndv2 * ndv2 * ndv2;
 	float h = clamp((v_local_y + beam_half_height) / max(0.1, beam_half_height * 2.0), 0.0, 1.0);
-	float v_fade = smoothstep(0.0, mix(0.28, 0.20, fp_view), h) * (1.0 - smoothstep(mix(0.72, 0.24, fp_view), mix(1.0, 0.96, fp_view), h));
+	float v_fade = smoothstep(0.0, mix(0.36, 0.28, fp_view), h) * (1.0 - smoothstep(mix(0.64, 0.24, fp_view), mix(1.0, 0.96, fp_view), h));
 	float env_a = edge * v_fade;
 	if (env_a < 0.004) {
 		discard;
@@ -53,9 +54,12 @@ void fragment() {
 	float s_mid = 0.5 + 0.5 * sin(phi * 7.0 - TIME * 0.16 + 1.35);
 	float s_fine = 0.5 + 0.5 * sin(phi * 13.0 + TIME * 0.31 + 2.70);
 	float streak_raw = (s_broad * s_broad) * 0.44 + (s_mid * s_mid) * 0.36 + (s_fine * s_fine) * 0.20;
-	float streak = 0.28 + 1.04 * smoothstep(0.14, 0.86, streak_raw);
+	float cam_elev_k = smoothstep(0.12, 0.42, abs(normalize(CAMERA_POSITION_WORLD - v_world_pos).y));
+	float streak_iso = 0.28 + 1.04 * smoothstep(0.14, 0.86, streak_raw);
+	float streak_horiz = 0.56 + 0.44 * smoothstep(0.14, 0.86, streak_raw);
+	float streak = mix(streak_horiz, streak_iso, cam_elev_k);
 
-	// Gentle scrolling volumetric dust haze & fine pinpoint drifting dust motes (zero vnoise/pow/exp!)
+	// Gentle scrolling volumetric dust haze & fine pinpoint drifting dust motes (zero vnoise/SFU calls!)
 	float w_d = sin(v_world_pos.x * 2.1 + v_world_pos.y * 1.4 - TIME * 0.38)
 	          * cos(v_world_pos.z * 1.9 - v_world_pos.y * 1.9 - TIME * 0.31);
 	float dust = smoothstep(0.16, 0.84, w_d * 0.5 + 0.5);
@@ -70,8 +74,9 @@ void fragment() {
 	float near_fp = mix(1.0, smoothstep(2.2, 6.8, frag_lin), fp_view);
 	float hero_d = length((v_world_pos - hero_world_pos) * vec3(1.0, 0.55, 1.0));
 	float hero_clear = smoothstep(hero_fade_radius * 0.45, hero_fade_radius, hero_d);
-	float alpha_cap = mix(0.18, 0.11, fp_view);
-	float a = clamp(env_a * depth_fade * streak * mid_boost * (0.74 + dust * 0.40 + mote_s * 0.26) * ray_color.a * ray_intensity * 1.12 * near_fp * mix(1.0, 0.48, fp_view) * mix(0.18, 1.0, hero_clear), 0.0, alpha_cap);
+	float cam_elev_atten = mix(0.45, 1.0, cam_elev_k);
+	float alpha_cap = mix(0.095, 0.055, fp_view);
+	float a = clamp(env_a * depth_fade * streak * mid_boost * (0.74 + dust * 0.40 + mote_s * 0.26) * ray_color.a * ray_intensity * 1.12 * near_fp * mix(1.0, 0.48, fp_view) * mix(0.18, 1.0, hero_clear) * cam_elev_atten, 0.0, alpha_cap) * ultra_atten;
 	if (a < 0.003) {
 		discard;
 	}

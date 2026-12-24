@@ -347,6 +347,168 @@
       "paths": {
         "boss": "res://audio/voices/boss_die_02.mp3"
       }
+    },
+    "gideon_arrival_01": {
+      "speaker": "gideon",
+      "text": "Breach held. The third assault has Severin's legion pinned on the bridge—kill Severin, take his Control Crown, and leave the lower shafts welded shut.",
+      "path": "res://audio/voices_vs/gideon_arrival_01.ogg",
+      "duration_sec": 5.8,
+      "priority": 94,
+      "bus": "Voice",
+      "spatial": false
+    },
+    "gideon_overlook_01": {
+      "speaker": "gideon",
+      "text": "Severin's unfinished war-statue in the northern pit—his legion is still hoisting its iron shoulder while the royal army bleeds on the viaduct.",
+      "path": "res://audio/voices_vs/gideon_overlook_01.ogg",
+      "duration_sec": 5.4,
+      "priority": 92,
+      "bus": "Voice",
+      "spatial": false
+    },
+    "gideon_act2_01": {
+      "speaker": "gideon",
+      "text": "Bellows pressure spiking across the deck—keep Kael's crew off the main valves and stay clear of the quench line.",
+      "path": "res://audio/voices_vs/gideon_act2_01.ogg",
+      "duration_sec": 4.6,
+      "priority": 90,
+      "bus": "Voice",
+      "spatial": false
+    },
+    "gideon_clean_accident_01": {
+      "speaker": "gideon",
+      "text": "Clean industrial work. Let Kael's foremen blame the furnace pressure instead of a High Circle blade.",
+      "path": "res://audio/voices_vs/gideon_clean_accident_01.ogg",
+      "duration_sec": 4.4,
+      "priority": 86,
+      "bus": "Voice",
+      "spatial": false
+    },
+    "gideon_act3_coverup_01": {
+      "speaker": "gideon",
+      "text": "Just slag-pressure venting from the lower kilns. Keep moving—Severin's Crown won't wait.",
+      "path": "res://audio/voices_vs/gideon_act3_coverup_01.ogg",
+      "duration_sec": 4.2,
+      "priority": 95,
+      "bus": "Voice",
+      "spatial": false
+    },
+    "gideon_low_spark_01": {
+      "speaker": "gideon",
+      "text": "Last capacitor on this floor! One more fatal hit and I can't pull you back to the gatehouse!",
+      "path": "res://audio/voices_vs/gideon_low_spark_01.ogg",
+      "duration_sec": 4.0,
+      "priority": 96,
+      "bus": "Voice",
+      "spatial": false
+    },
+    "kael_aggro_01": {
+      "speaker": "kael",
+      "text": "Another High Circle rat past the wards? Shovel what's left into the kiln!",
+      "path": "res://audio/voices_vs/kael_aggro_01.ogg",
+      "duration_sec": 3.8,
+      "priority": 92,
+      "bus": "Voice",
+      "spatial": true
+    },
+    "kael_phase2_01": {
+      "speaker": "kael",
+      "text": "Stoke the risers! Melt the floor under their boots—nobody opens that hatch!",
+      "path": "res://audio/voices_vs/kael_phase2_01.ogg",
+      "duration_sec": 3.9,
+      "priority": 95,
+      "bus": "Voice",
+      "spatial": true
+    },
+    "kael_crust_shatter_01": {
+      "speaker": "kael",
+      "text": "My slag-plate—cold water?! Get those sluices shut before the iron cracks!",
+      "path": "res://audio/voices_vs/kael_crust_shatter_01.ogg",
+      "duration_sec": 3.8,
+      "priority": 90,
+      "bus": "Voice",
+      "spatial": true
+    },
+    "kael_slain_01": {
+      "speaker": "kael",
+      "text": "The lower shafts... weren't welded for smelting... Severin lied...",
+      "path": "res://audio/voices_vs/kael_slain_01.ogg",
+      "duration_sec": 4.1,
+      "priority": 96,
+      "bus": "Voice",
+      "spatial": true
+    },
+    "torvald_entry_01": {
+      "speaker": "torvald",
+      "text": "Bram's workbench marks are fresh on these pillars. Hold on, brother—I'm coming down.",
+      "path": "res://audio/voices_vs/torvald_entry_01.ogg",
+      "duration_sec": 4.2,
+      "priority": 88,
+      "bus": "Voice",
+      "spatial": false
+    },
+    "torvald_overlook_01": {
+      "speaker": "torvald",
+      "text": "Gods... its barred furnace chest is already blazing, and those mooring chains are straining to snap. Hold on, Bram.",
+      "path": "res://audio/voices_vs/torvald_overlook_01.ogg",
+      "duration_sec": 4.9,
+      "priority": 88,
+      "bus": "Voice",
+      "spatial": false
+    },
+    "torvald_slam_01": {
+      "speaker": "torvald",
+      "text": "Earthbreaker—bite through!",
+      "path": "res://audio/voices_vs/torvald_slam_01.ogg",
+      "duration_sec": 1.9,
+      "priority": 80,
+      "bus": "Voice",
+      "spatial": false
+    },
+    "torvald_parry_01": {
+      "speaker": "torvald",
+      "text": "Not fast enough—steel answers steel!",
+      "path": "res://audio/voices_vs/torvald_parry_01.ogg",
+      "duration_sec": 2.3,
+      "priority": 82,
+      "bus": "Voice",
+      "spatial": false
+    },
+    "torvald_clean_kill_01": {
+      "speaker": "torvald",
+      "text": "Let the foundry settle the ledger.",
+      "path": "res://audio/voices_vs/torvald_clean_kill_01.ogg",
+      "duration_sec": 2.4,
+      "priority": 84,
+      "bus": "Voice",
+      "spatial": false
+    },
+    "smith_freed_01": {
+      "speaker": "smith",
+      "text": "The chains snapped! Bless your iron, stranger—Bram rigged the gantry valves for you!",
+      "path": "res://audio/voices_vs/smith_freed_01.ogg",
+      "duration_sec": 4.1,
+      "priority": 78,
+      "bus": "Voice",
+      "spatial": true
+    },
+    "smith_hush_01": {
+      "speaker": "smith",
+      "text": "Keep low—the guards think the lower shaft bells went silent from kiln smoke, not what's down there.",
+      "path": "res://audio/voices_vs/smith_hush_01.ogg",
+      "duration_sec": 4.5,
+      "priority": 76,
+      "bus": "Voice",
+      "spatial": true
+    },
+    "smith_cheer_01": {
+      "speaker": "smith",
+      "text": "Kael is down! Rally to the Main Ore-Hoist—we'll hold the winch until you climb out!",
+      "path": "res://audio/voices_vs/smith_cheer_01.ogg",
+      "duration_sec": 4.3,
+      "priority": 84,
+      "bus": "Voice",
+      "spatial": true
     }
   }
 }

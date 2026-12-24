@@ -54,9 +54,9 @@ const EMBER_POOL_SIZE: int = 18
 const WELD_SPARK_POOL: int = 20
 const BLADE_SPARK_POOL: int = 6
 const VENT_PUFF_POOL: int = 12
-const WAIST_MIST_POOL: int = 8
+const WAIST_MIST_POOL: int = 16
 const GLOW_BATCH_COUNT: int = 14
-const SMOKE_BATCH_COUNT: int = 20
+const SMOKE_BATCH_COUNT: int = 28
 const COLOSSUS_CYCLE_SEC: float = 11.5
 const HIDDEN_XF := Transform3D(Basis(Vector3.ZERO, Vector3.ZERO, Vector3.ZERO), Vector3(0.0, -999.0, 0.0))
 
@@ -1284,18 +1284,58 @@ func _build_colossus_operational_fx() -> void:
 		})
 
 	for mi_i in range(WAIST_MIST_POOL):
-		var ang_m: float = (float(mi_i) / float(WAIST_MIST_POOL)) * TAU
-		var rad_m: float = _rng.randf_range(3.8, 12.5)
-		var base_m := Vector3(anchor_pos.x + cos(ang_m) * rad_m, LAVA_SURFACE_Y + _rng.randf_range(0.15, 1.15), anchor_pos.z + sin(ang_m) * rad_m * 0.55 + 2.8)
+		# 3-tier boiling shore & reef steam/ash curls hugging the Titan waist collar, sword dip, and crane pier
+		var tier: int = mi_i % 3
+		var ang_m: float = (float(mi_i) / float(WAIST_MIST_POOL)) * TAU + float(tier) * 0.24
+		var base_m := Vector3.ZERO
+		var base_w: float = 7.4
+		var base_h: float = 5.6
+		var ember_w: float = 0.62
+		var op_m: float = 0.48
+		var drift_x: float = _rng.randf_range(-1.9, 2.5)
+		var drift_z: float = _rng.randf_range(-1.2, 1.4)
+		var rise_h: float = _rng.randf_range(2.8, 5.2)
+		if mi_i >= WAIST_MIST_POOL - 3:
+			# Jib crane pier & eastern basalt reef shore collar
+			var pier_off := Vector3(13.2 + _rng.randf_range(-3.2, 3.6), LAVA_SURFACE_Y + _rng.randf_range(0.10, 0.95), -3.8 + _rng.randf_range(-3.8, 3.8))
+			base_m = Vector3(anchor_pos.x, 0.0, anchor_pos.z) + pier_off
+			base_w = _rng.randf_range(6.8, 8.6)
+			base_h = _rng.randf_range(5.2, 6.8)
+			ember_w = _rng.randf_range(0.42, 0.68)
+			op_m = 0.44
+		elif tier == 0:
+			# Inner submerged waist collar curls — hottest magma-lit steam underbelly
+			var rad_in: float = _rng.randf_range(4.4, 9.4)
+			base_m = Vector3(anchor_pos.x + cos(ang_m) * rad_in, LAVA_SURFACE_Y + _rng.randf_range(0.12, 0.85), anchor_pos.z + sin(ang_m) * rad_in * 0.72 + 1.6)
+			base_w = _rng.randf_range(7.2, 9.2)
+			base_h = _rng.randf_range(5.4, 7.0)
+			ember_w = _rng.randf_range(0.64, 0.84)
+			op_m = 0.50
+		else:
+			# Outer terraced obsidian reef skirt & blade-shore curls
+			var rad_out: float = _rng.randf_range(10.8, 17.8)
+			base_m = Vector3(anchor_pos.x + cos(ang_m) * rad_out, LAVA_SURFACE_Y + _rng.randf_range(0.05, 0.75), anchor_pos.z + sin(ang_m) * rad_out * 0.76 + 1.2)
+			base_w = _rng.randf_range(8.2, 10.6)
+			base_h = _rng.randf_range(5.6, 7.4)
+			ember_w = _rng.randf_range(0.32, 0.56)
+			op_m = 0.42
 		_waist_mist_puffs.append({
 			"mm_idx": VENT_PUFF_POOL + mi_i,
 			"origin": base_m,
 			"phase_seed": 12.4 + float(mi_i) * 2.13,
-			"drift_x": _rng.randf_range(-1.8, 2.6),
-			"rise_h": _rng.randf_range(2.4, 4.4),
-			"speed": _rng.randf_range(0.18, 0.30),
+			"drift_x": drift_x,
+			"drift_z": drift_z,
+			"rise_h": rise_h,
+			"speed": _rng.randf_range(0.16, 0.29),
 			"phase": float(mi_i) / float(WAIST_MIST_POOL),
+			"base_w": base_w,
+			"base_h": base_h,
+			"ember_w": ember_w,
+			"opacity": op_m,
+			"sway_amp": _rng.randf_range(0.65, 1.55),
 		})
+
+	_sync_abyss_reef_and_horizon(anchor_pos)
 
 	# 8. Both Layer-2 Colossus OmniLight3Ds retired to preserve world_OmniLight3D <= 10 budget!
 	_colossus_core_light = null
@@ -1475,13 +1515,18 @@ func _step_colossus_operational_fx(dt: float, show_fx: bool, player_elev: int, a
 
 			for wm in _waist_mist_puffs:
 				var m_idx: int = int(wm["mm_idx"])
-				var mt: float = fposmod(_sim_t * float(wm["speed"]) + float(wm["phase"]), 1.0)
+				var mt: float = fposmod(_sim_t * float(wm["speed"]) * (0.94 + 0.14 * charge) + float(wm["phase"]), 1.0)
 				var orig_m: Vector3 = wm["origin"] as Vector3
-				var pos_m: Vector3 = orig_m + Vector3(float(wm["drift_x"]) * mt, mt * float(wm["rise_h"]), 0.0)
-				var msc: float = lerpf(0.85, 1.65, mt)
-				mm_smk.set_instance_transform(m_idx, _make_oriented_quad_xf(pos_m, _kaiju_look_tgt, Vector2(7.2 * msc, 3.8 * msc * 0.80)))
-				mm_smk.set_instance_color(m_idx, Color(0.092, 0.076, 0.072, sin(mt * PI) * 0.44))
-				mm_smk.set_instance_custom_data(m_idx, Color(0.64, float(wm["phase_seed"]), 0.12, 1.0))
+				var p_seed_m: float = float(wm["phase_seed"])
+				var sway_m: float = float(wm["sway_amp"])
+				var curl_x: float = sin(_sim_t * 0.68 + p_seed_m) * sway_m * mt
+				var curl_z: float = cos(_sim_t * 0.54 + p_seed_m * 0.7) * sway_m * 0.55 * mt
+				var pos_m: Vector3 = orig_m + Vector3(float(wm["drift_x"]) * mt + curl_x, mt * float(wm["rise_h"]), float(wm["drift_z"]) * mt + curl_z)
+				var msc: float = lerpf(0.82, 1.72, mt)
+				var alpha_m: float = sin(mt * PI) * float(wm["opacity"]) * lerpf(0.92, 1.12, charge)
+				mm_smk.set_instance_transform(m_idx, _make_oriented_quad_xf(pos_m, _kaiju_look_tgt, Vector2(float(wm["base_w"]) * msc, float(wm["base_h"]) * msc)))
+				mm_smk.set_instance_color(m_idx, Color(0.078, 0.066, 0.066, clampf(alpha_m, 0.0, 0.68)))
+				mm_smk.set_instance_custom_data(m_idx, Color(float(wm["ember_w"]), p_seed_m, 0.13, 1.0))
 
 	# 10. Ominous low mechanical furnace-bellows thrum on crest
 	_colossus_sfx_cd -= dt
@@ -1489,7 +1534,10 @@ func _step_colossus_operational_fx(dt: float, show_fx: bool, player_elev: int, a
 		_colossus_sfx_cd = COLOSSUS_CYCLE_SEC * 1.15
 		var sfx: Variant = _m.get("sfx")
 		var atten: float = _elevation_db_atten(player_elev, acoustic_zone)
-		sfx.call("play", "colossus_core_pulse", -14.0 + atten, _rng.randf_range(0.95, 1.04), true)
+		if sfx.has_method("play_distant_siege_cue"):
+			sfx.call("play_distant_siege_cue", "colossus_core_pulse", Vector2.ZERO, {"gain_db": -14.0 + atten, "pitch_mult": _rng.randf_range(0.95, 1.04)})
+		else:
+			sfx.call("play", "colossus_core_pulse", -14.0 + atten + _get_overlook_swell_01() * 4.2, _rng.randf_range(0.95, 1.04), true)
 
 
 func _setup_distant_battle_bed() -> void:
@@ -1519,7 +1567,7 @@ func _step_distant_battle_bed(dt: float, player_elev: int, acoustic_zone: String
 	var is_mm_edit: bool = _m != null and is_instance_valid(_m) and bool(_m.get("is_map_maker_mode")) and _m.get("map_maker") != null and bool(_m.get("map_maker").get("is_editing"))
 	var target_db: float = -60.0
 	if not modal_open and not is_mm_edit:
-		var atten: float = _elevation_db_atten(player_elev, acoustic_zone)
+		var atten: float = _elevation_db_atten(player_elev, acoustic_zone) + _get_overlook_swell_01() * 3.5
 		target_db = -14.5 + atten + _act_stage_cur * 1.5
 		if DisplayServer.get_name() != "headless" and not _bed_player.playing and _bed_player.stream != null:
 			_bed_player.play()
@@ -1532,10 +1580,17 @@ func _trigger_siege_impact_at(u: float, v: float, is_act_transition: bool) -> vo
 	_blast_pos = _vista_uv_to_world(u, v, -0.14)
 	_blast_base_pos = _blast_pos
 	_blast_spark_t = 0.0
+	var sw_imp: float = _get_overlook_swell_01()
+	if _d3 != null and is_instance_valid(_d3) and _d3.has_method("trigger_overlook_micro_tremor"):
+		var tremor_amp: float = (0.045 if is_act_transition else 0.028) * lerpf(0.45, 1.25, sw_imp)
+		_d3.call("trigger_overlook_micro_tremor", tremor_amp)
 	if _can_play_siege_sfx():
 		var sfx: Variant = _m.get("sfx")
 		var atten: float = _elevation_db_atten(_get_player_elev(), "")
-		sfx.call("play", "siege_trebuchet_thud", -11.5 + atten, _rng.randf_range(0.90, 1.06), true)
+		if sfx.has_method("play_distant_siege_cue"):
+			sfx.call("play_distant_siege_cue", "siege_trebuchet_thud", Vector2.ZERO, {"gain_db": -11.5 + atten, "pitch_mult": _rng.randf_range(0.90, 1.06)})
+		else:
+			sfx.call("play", "siege_trebuchet_thud", -11.5 + atten + sw_imp * 4.2, _rng.randf_range(0.90, 1.06), true)
 
 
 func _emit_distant_siege_sfx(player_elev: int, acoustic_zone: String) -> void:
@@ -1543,16 +1598,28 @@ func _emit_distant_siege_sfx(player_elev: int, acoustic_zone: String) -> void:
 		return
 	var sfx: Variant = _m.get("sfx")
 	var atten: float = _elevation_db_atten(player_elev, acoustic_zone)
+	var sw_em: float = _get_overlook_swell_01()
 	_sfx_seq += 1
 	var pick: int = _sfx_seq % 4
+	var key_em: String = "siege_trebuchet_thud"
+	var db_em: float = -12.0
+	var p_em: float = _rng.randf_range(0.88, 1.04)
 	if pick == 0:
-		sfx.call("play", "siege_horn_distant", -12.0 + atten, _rng.randf_range(0.94, 1.06), true)
+		key_em = "siege_horn_distant"
+		db_em = -12.0
+		p_em = _rng.randf_range(0.94, 1.06)
 	elif pick == 1:
-		sfx.call("play", "siege_clash_distant", -11.5 + atten, _rng.randf_range(0.92, 1.08), true)
+		key_em = "siege_clash_distant"
+		db_em = -11.5
+		p_em = _rng.randf_range(0.92, 1.08)
 	elif pick == 2:
-		sfx.call("play", "siege_arrow_volley", -13.0 + atten, _rng.randf_range(0.92, 1.08), true)
+		key_em = "siege_arrow_volley"
+		db_em = -13.0
+		p_em = _rng.randf_range(0.92, 1.08)
+	if sfx.has_method("play_distant_siege_cue"):
+		sfx.call("play_distant_siege_cue", key_em, Vector2.ZERO, {"gain_db": db_em + atten, "pitch_mult": p_em})
 	else:
-		sfx.call("play", "siege_trebuchet_thud", -12.0 + atten, _rng.randf_range(0.88, 1.04), true)
+		sfx.call("play", key_em, db_em + atten + sw_em * 4.2, p_em, true)
 
 
 func _can_play_siege_sfx() -> bool:
@@ -1579,6 +1646,15 @@ func _elevation_db_atten(player_elev: int, acoustic_zone: String) -> float:
 	return 0.0
 
 
+func _get_overlook_swell_01() -> float:
+	if _m != null and is_instance_valid(_m):
+		var liv: Variant = _m.get("living")
+		if liv != null and (liv as Object).has_method("get_overlook_swell"):
+			return clampf(float((liv as Object).call("get_overlook_swell")), 0.0, 1.0)
+	if _d3 != null and is_instance_valid(_d3):
+		return clampf(float(_d3.get("_overlook_lean_01")), 0.0, 1.0)
+	return 0.0
+
 func _get_player_elev() -> int:
 	if _m == null or not is_instance_valid(_m):
 		return 4
@@ -1589,3 +1665,51 @@ func _get_player_elev() -> int:
 		if elev_d is Dictionary:
 			return int((elev_d as Dictionary).get(gp, 4))
 	return 4
+
+
+static func _set_shader_param_if_declared(sm: ShaderMaterial, param_name: String, val: Variant) -> void:
+	if sm == null or sm.shader == null:
+		return
+	var ulist: Array = sm.shader.get_shader_uniform_list()
+	for u in ulist:
+		if u is Dictionary and str(u.get("name", "")) == param_name:
+			var utype: int = int(u.get("type", TYPE_NIL))
+			if utype == TYPE_VECTOR2 and val is Vector3:
+				var v3 := val as Vector3
+				sm.set_shader_parameter(param_name, Vector2(v3.x, v3.z))
+			else:
+				sm.set_shader_parameter(param_name, val)
+			return
+
+
+func _sync_abyss_reef_and_horizon(anchor_pos: Vector3) -> void:
+	if _d3 == null or not is_instance_valid(_d3):
+		return
+	var reef_world := Vector3(anchor_pos.x, LAVA_SURFACE_Y, anchor_pos.z)
+	var deep_haze := Color(0.056, 0.052, 0.060)
+	var dm_v: Variant = _d3.get("_mats")
+	if dm_v is Dictionary:
+		var dm := dm_v as Dictionary
+		var abyss_mat := dm.get("abyss") as ShaderMaterial
+		if abyss_mat != null:
+			_set_shader_param_if_declared(abyss_mat, "titan_reef_pos", reef_world)
+			_set_shader_param_if_declared(abyss_mat, "titan_reef_radius", 17.5)
+			_set_shader_param_if_declared(abyss_mat, "cavern_fade_start", 38.0)
+			_set_shader_param_if_declared(abyss_mat, "cavern_fade_end", 118.0)
+			_set_shader_param_if_declared(abyss_mat, "cavern_haze_color", deep_haze)
+		for mk in ["_fmat_abyss_cavern_basalt", "_fmat_fp_caldera_dome"]:
+			var cav_mat := dm.get(mk) as ShaderMaterial
+			if cav_mat != null:
+				_set_shader_param_if_declared(cav_mat, "cavern_fade_start", 38.0)
+				_set_shader_param_if_declared(cav_mat, "cavern_fade_end", 118.0)
+				_set_shader_param_if_declared(cav_mat, "cavern_haze_color", deep_haze)
+				_set_shader_param_if_declared(cav_mat, "haze_strength", 0.60)
+				_set_shader_param_if_declared(cav_mat, "roof_rock_color", Color(0.022, 0.024, 0.032))
+		var smk_mat := dm.get("_fmat_abyss_smoke_strata") as ShaderMaterial
+		if smk_mat != null:
+			_set_shader_param_if_declared(smk_mat, "outer_fade_start", 76.0)
+			_set_shader_param_if_declared(smk_mat, "outer_fade_end", 122.0)
+			_set_shader_param_if_declared(smk_mat, "smoke_dark_color", Color(0.072, 0.076, 0.092))
+	var vbm_v: Variant = _d3.get("_abyss_vista_banner_mat")
+	if vbm_v is ShaderMaterial:
+		_set_shader_param_if_declared(vbm_v as ShaderMaterial, "tint", Color(0.80, 0.78, 0.79, 0.94))

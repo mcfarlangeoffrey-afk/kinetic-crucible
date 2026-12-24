@@ -165,14 +165,20 @@ void fragment() {
 	vec4 orm_s = texture(orm_tex, sample_uv);
 	vec3 orm = orm_s.rgb;
 
-	// 3. Multi-scale world-space geological weathering, 0-tap per-slab jitter & 3-layer macro breakup (1 cached LUT tap!)
+	// 3. Multi-scale world-space geological weathering, 0-tap macro battle-wear masks & per-slab jitter (1 cached LUT tap!)
 	vec4 wn = texture(noise_lut, v_world_pos.xz * 0.030);
 	float lut_ok = step(wn.r + wn.b, 1.98);
 	float m1 = mix(0.45, wn.r, lut_ok);
 	float m2 = mix(0.45, wn.g, lut_ok);
-	float patch_n = m1 * 0.62 + m2 * 0.38;
-	vec3 temp_shift = mix(vec3(0.90, 0.95, 1.08), vec3(1.09, 1.00, 0.90), m1);
-	alb *= biome_tint * temp_shift * mix(0.76, 1.20, patch_n) * v_vert_col;
+	float m3 = mix(0.50, wn.b, lut_ok);
+	float m4 = mix(0.50, wn.a, lut_ok);
+	vec2 wp_m1 = vec2(v_world_pos.x * 0.891 - v_world_pos.z * 0.454, v_world_pos.x * 0.454 + v_world_pos.z * 0.891);
+	vec2 wp_m2 = vec2(v_world_pos.x * 0.602 + v_world_pos.z * 0.799, -v_world_pos.x * 0.799 + v_world_pos.z * 0.602);
+	float macro_a = clamp(0.5 + 0.28 * sin(wp_m1.x * 0.36 + m1 * 4.2) * cos(wp_m1.y * 0.31 - m2 * 3.8) + 0.22 * sin(wp_m2.x * 0.62 - m4 * 2.9), 0.0, 1.0);
+	float macro_b = clamp(0.5 + 0.28 * cos(wp_m2.x * 0.40 + m2 * 4.0) * sin(wp_m2.y * 0.34 + m1 * 3.5) + 0.22 * cos(wp_m1.y * 0.68 + m3 * 3.1), 0.0, 1.0);
+	float patch_n = m1 * 0.44 + m2 * 0.26 + macro_a * 0.30;
+	vec3 temp_shift = mix(vec3(0.90, 0.95, 1.08), vec3(1.09, 1.00, 0.90), m1 * 0.62 + macro_b * 0.38);
+	alb *= biome_tint * temp_shift * mix(0.76, 1.18, patch_n) * v_vert_col;
 
 	// 3a. 0-tap, SFU-free per-slab discrete value, mineral warmth & roughness jitter (breaks 3x3 square tile repetition!)
 	float fm = clamp(foundry_mode, 0.0, 1.0);
@@ -259,9 +265,10 @@ void fragment() {
 	float ao = orm.r * mix(0.80, 1.0, vert_ao);
 	float h_stone = orm_s.a;
 	float mortar_cav = smoothstep(0.08, 0.48, h_stone);
+	float crevice_trap = 1.0 - smoothstep(0.18, 0.68, h_stone);
 	float spec_val = 0.50;
-	float ash_drift = is_open_floor ? smoothstep(mix(0.38, 0.30, fm), mix(0.78, 0.82, fm), m1) * smoothstep(mix(0.20, 0.16, fm), mix(0.72, 0.78, fm), m2) : 0.0;
-	float seam_bury = ash_drift * mix(0.24, 0.56, fm);
+	float ash_drift = is_open_floor ? smoothstep(mix(0.38, 0.30, fm), mix(0.78, 0.80, fm), m1 * 0.46 + macro_a * 0.54) * smoothstep(mix(0.20, 0.16, fm), mix(0.72, 0.76, fm), m2 * 0.58 + macro_b * 0.42 + crevice_trap * 0.14) : 0.0;
+	float seam_bury = ash_drift * mix(0.24, 0.58, fm);
 	if (foundry_mode > 0.5 && is_open_floor) {
 		// Deepen Ch. V basalt mortar groove cavities (1.0 - mortar_cav) for crisp flagstone relief
 		alb *= mix(1.0, mix(0.56, 1.04, mortar_cav), fm * 0.65);
@@ -325,17 +332,18 @@ void fragment() {
 		spec_val = mix(spec_val, 0.88, wet_w * 0.88);
 	}
 	if (is_open_floor) {
-		// Layer 1: Consolidated multi-tile matte charcoal-ash/soot drifts softening straight tile seams
-		float ash_k = ash_drift * mix(0.24, 0.66, fm);
-		alb = mix(alb, alb * vec3(0.56, 0.52, 0.50) + vec3(0.010, 0.009, 0.010), ash_k);
-		rough = mix(rough, 0.92, ash_drift * mix(0.30, 0.68, fm));
-		spec_val = mix(spec_val, 0.16, ash_drift * mix(0.26, 0.62, fm));
+		// Layer 1: Consolidated multi-tile (3x3-6x6) matte charcoal-ash/soot drifts pooling into stone mortar recesses
+		float ash_k = ash_drift * mix(0.24, 0.68, fm);
+		alb = mix(alb, alb * vec3(0.54, 0.50, 0.48) + vec3(0.010, 0.009, 0.010), ash_k);
+		rough = mix(rough, 0.92, ash_drift * mix(0.30, 0.70, fm));
+		spec_val = mix(spec_val, 0.16, ash_drift * mix(0.26, 0.64, fm));
 
-		// Layer 2: Sweeping worn boot-traffic & dragged-ingot smooth stone lanes across tiles
-		float worn_lane = smoothstep(0.54, 0.86, 1.0 - m1) * smoothstep(0.25, 0.75, m2);
-		alb *= mix(1.0, mix(1.12, 1.05, fp_view * fm), worn_lane * 0.65);
-		rough = clamp(rough - worn_lane * 0.16, 0.16, 0.96);
-		spec_val = mix(spec_val, 0.68, worn_lane * 0.58);
+		// Layer 2: Multi-tile sweeping worn boot-traffic & dragged-ingot lanes polishing raised stone crowns
+		float crown_mask = smoothstep(0.38, 0.76, h_stone);
+		float worn_lane = smoothstep(0.50, 0.84, (1.0 - macro_a) * 0.56 + macro_b * 0.44) * smoothstep(0.25, 0.75, m2 * 0.55 + m4 * 0.45) * (1.0 - ash_drift * 0.65);
+		alb *= mix(1.0, mix(1.09, 1.04, fp_view * fm), worn_lane * crown_mask * 0.65);
+		rough = clamp(rough - worn_lane * crown_mask * 0.15, 0.18, 0.96);
+		spec_val = mix(spec_val, 0.58, worn_lane * crown_mask * 0.52);
 
 		// Layer 3: Subtle cross-tile diagonal stress micro-fissures via already-fetched wn.b (0 extra taps!)
 		float diag_crack = (1.0 - smoothstep(0.008, 0.048, wn.b)) * smoothstep(0.40, 0.78, m2) * lut_ok;
@@ -343,18 +351,22 @@ void fragment() {
 		ao *= mix(1.0, 0.52, diag_crack * 0.75);
 		rough = mix(rough, 0.96, diag_crack * 0.70);
 
-		// Foundry sparse industrial oil/quench-condensation sheen islands
+		// Foundry multi-tile slag stains & sparse industrial oil/quench-condensation sheen islands (bw98-safe)
 		if (fm > 0.01) {
-			float oil_patch = smoothstep(0.68, 0.86, m1 * 0.62 + m2 * 0.38) * (1.0 - ash_drift * 0.85);
-			alb *= mix(1.0, 0.62, oil_patch * fm);
-			rough = mix(rough, 0.15, oil_patch * 0.88 * fm);
-			spec_val = mix(spec_val, 0.78, oil_patch * 0.85 * fm);
+			float slag_stain = smoothstep(0.56, 0.86, macro_b * 0.58 + (1.0 - m3) * 0.24 + m2 * 0.18) * (1.0 - ash_drift * 0.55);
+			vec3 slag_tint = mix(vec3(0.088, 0.048, 0.034), vec3(0.052, 0.032, 0.026), m1);
+			alb = mix(alb, slag_tint, slag_stain * mix(0.26, 0.46, crevice_trap) * fm);
+			rough = mix(rough, 0.86, slag_stain * 0.48 * fm);
+			float oil_patch = smoothstep(0.66, 0.88, macro_b * 0.54 + m1 * 0.46) * (1.0 - ash_drift * 0.85) * smoothstep(0.12, 0.58, crevice_trap + 0.25);
+			alb *= mix(1.0, 0.58, oil_patch * fm);
+			rough = mix(rough, 0.26, oil_patch * 0.84 * fm);
+			spec_val = mix(spec_val, 0.46, oil_patch * 0.80 * fm);
 		}
 	} else if (fm > 0.01) {
-		// Dry scorched foundry soot breakup on vertical walls & cliffs
-		float soot_g = smoothstep(0.48, 0.86, m2 * 0.60 + (1.0 - m1) * 0.40);
-		alb = mix(alb, alb * vec3(0.66, 0.60, 0.58), soot_g * 0.30 * fm);
-		rough = mix(rough, clamp(rough + 0.12, 0.30, 0.98), soot_g * 0.40 * fm);
+		// Dry scorched foundry soot breakup on vertical walls & cliffs across multi-tile spans
+		float soot_g = smoothstep(0.46, 0.86, macro_a * 0.45 + m2 * 0.35 + (1.0 - m1) * 0.20);
+		alb = mix(alb, alb * vec3(0.64, 0.58, 0.56), soot_g * 0.34 * fm);
+		rough = mix(rough, clamp(rough + 0.12, 0.30, 0.98), soot_g * 0.42 * fm);
 		spec_val = mix(spec_val, 0.22, soot_g * 0.38 * fm);
 	}
 

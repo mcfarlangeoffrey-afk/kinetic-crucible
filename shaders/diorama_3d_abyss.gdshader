@@ -13,6 +13,8 @@ uniform vec4 island_bounds = vec4(4.0, 96.0, 4.0, 60.0);
 uniform float cavern_fade_start = 42.0;
 uniform float cavern_fade_end = 128.0;
 uniform vec3 cavern_haze_color : source_color = vec3(0.085, 0.078, 0.082);
+uniform vec3 titan_reef_pos = vec3(7.0, -18.5, -41.0);
+uniform float titan_reef_radius = 15.5;
 
 // Photogrammetry basalt textures (used for both dark slab relief AND hardware-bilinear seamless domain warp!)
 uniform sampler2D rock_albedo_tex : source_color, filter_linear_mipmap_anisotropic, repeat_enable;
@@ -158,10 +160,16 @@ void fragment() {
 		float d_outside = length(max(q_isl, vec2(0.0)));
 		float d_island = d_outside + min(max(q_isl.x, q_isl.y), 0.0);
 
-		// Smooth volcanic-haze distance blend into desaturated obsidian-charcoal cavern_haze_color
+		// Smooth volcanic-haze distance blend into dark siege cavern behind the bridge & outer abyss rim
 		float haze_d = max(cam_dist, d_outside * 1.15);
-		float haze_t = smoothstep(cavern_fade_start, max(cavern_fade_end, cavern_fade_start + 1.0), haze_d);
-		vec3 target_haze = mix(vec3(0.008, 0.007, 0.008) * (1.0 - haze_t), cavern_haze_color, fm_w);
+		float far_north_d = max(0.0, -wp.y - 46.0);
+		float haze_eff_d = max(haze_d, far_north_d * 1.45 + 32.0);
+		float haze_t = smoothstep(cavern_fade_start, max(cavern_fade_end, cavern_fade_start + 1.0), haze_eff_d);
+		float far_north_dark = smoothstep(48.0, 116.0, -wp.y);
+		float far_rim_dark = smoothstep(cavern_fade_start * 1.08, max(cavern_fade_end, cavern_fade_start + 1.0), haze_d);
+		float cavern_dark_t = clamp(max(far_rim_dark * 0.78, far_north_dark * 0.90), 0.0, 1.0);
+		vec3 horizon_haze = mix(cavern_haze_color, vec3(0.010, 0.010, 0.014), cavern_dark_t);
+		vec3 target_haze = mix(vec3(0.008, 0.007, 0.008) * (1.0 - haze_t), horizon_haze, fm_w);
 
 		// All derivatives & texture taps stay in uniform control flow (zero vnoise/fbm2/hash21 in vol_w!)
 		// Hardware-bilinear mipmapped rock_normal_tex eliminates Intel Iris Xe IGC vnoise() integer-grid 1-px tears
@@ -286,6 +294,7 @@ void fragment() {
 			float fissure_heat = clamp((max(f_mac * (0.72 + 0.36 * boil), f_sub * (0.64 + 0.34 * boil)) + f_core * 0.28) * breathe, 0.0, 1.0);
 
 			// Glowing hot jagged shoreline crust breakup hugging island_bounds perimeter (~4.5 m band)
+			// plus organic Titan caldera reef collar & jib crane pier shoreline lava glow
 			if (fm_w > 0.01) {
 				float shore_dist = abs(d_island - 1.2) + warp_lo.x * 3.6 + warp_hi.y * 1.4;
 				float shore_band = smoothstep(4.6, 0.35, shore_dist);
@@ -293,6 +302,20 @@ void fragment() {
 				float shore_w = clamp(shore_band * (0.28 + 0.72 * shore_crack), 0.0, 1.0) * fm_w;
 				fissure_heat = clamp(max(fissure_heat, shore_w * (0.68 + 0.24 * boil)), 0.0, 1.0);
 				crust_col += vec3(0.11, 0.026, 0.008) * shore_band * (1.0 - shore_w * 0.6) * fm_w;
+
+				vec2 to_reef = wp - titan_reef_pos.xz;
+				float reef_r = max(titan_reef_radius, 1.0);
+				float reef_warp = warp_lo.x * 3.4 + warp_hi.y * 1.45 + (macro_tone - 0.5) * 2.2;
+				float d_reef = length(to_reef) + reef_warp;
+				vec2 to_jib = to_reef - vec2(reef_r * 0.62, reef_r * 0.32);
+				float d_jib = length(to_jib * vec2(0.85, 1.25)) + warp_lo.y * 2.1 + warp_hi.x * 0.95;
+				float reef_ring = smoothstep(reef_r * 0.28, reef_r * 0.68, d_reef) * (1.0 - smoothstep(reef_r * 0.85, reef_r * 1.38, d_reef));
+				float jib_collar = smoothstep(reef_r * 0.14, reef_r * 0.34, d_jib) * (1.0 - smoothstep(reef_r * 0.40, reef_r * 0.72, d_jib)) * 0.82;
+				float titan_shore = clamp(max(reef_ring, jib_collar), 0.0, 1.0) * fm_w;
+				float titan_fissure = clamp((1.0 - smoothstep(0.02, 0.22, e_sub)) * sub_fade * 0.52 + (1.0 - smoothstep(0.02, 0.18, e_mac)) * 0.35 + smoothstep(0.32, 0.84, boil) * 0.38, 0.0, 1.0);
+				float titan_glow_w = clamp(titan_shore * (0.34 + 0.66 * titan_fissure), 0.0, 1.0);
+				fissure_heat = clamp(max(fissure_heat, titan_glow_w * (0.74 + 0.24 * boil)), 0.0, 1.0);
+				crust_col += vec3(0.14, 0.032, 0.009) * titan_shore * (1.0 - titan_glow_w * 0.55);
 			}
 
 			// 5-stop AgX blackbody ramp calibrated directly into linear HDR ceiling <= (1.05, 0.42, 0.08)

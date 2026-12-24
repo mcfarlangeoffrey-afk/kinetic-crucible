@@ -131,11 +131,26 @@ static func build_default_library() -> Dictionary:
 	_add_simple(lib, "step_stone", &"Foley", 28, 55, v_step, -10.5, 0.91, 1.09, true, false, 4, 900.0, fb_step, 3.0, 0.06, 0.8)
 	_add_simple(lib, "step_wood", &"Foley", 28, 55, _seq("step_wood", 6), -10.5, 0.92, 1.08, true, false, 4, 900.0, _seq("step_wood", 4), 3.0, 0.06, 0.8)
 	_add_simple(lib, "step_ice", &"Foley", 28, 55, _seq("step_ice", 5), -11.0, 0.92, 1.08, true, false, 4, 900.0, _seq("step_ice", 3), 2.8, 0.06, 0.8)
-	_add_simple(lib, "step_metal", &"Foley", 30, 58, _seq("step_metal", 6), -11.5, 0.93, 1.07, true, false, 4, 950.0, _seq("step_metal", 4), 2.8, 0.05, 0.7)
-	_add_simple(lib, "step_grate", &"Foley", 30, 58, _seq("step_grate", 6), -11.0, 0.92, 1.08, true, false, 4, 950.0, _seq("step_metal", 4), 2.8, 0.05, 0.7)
-	_add_simple(lib, "step_water", &"Foley", 32, 60, _seq("step_water", 6), -10.0, 0.91, 1.09, true, false, 4, 950.0, _seq("splash", 4), 3.2, 0.08, 0.8)
-	_add_simple(lib, "step_oil", &"Foley", 30, 62, _seq("step_oil", 4), -11.0, 0.90, 1.08, true, false, 4, 900.0, ["oil", "oil_1"], 2.8, 0.06, 0.8)
-	_add_simple(lib, "step_rubble", &"Foley", 30, 58, _seq("step_rubble", 4), -10.5, 0.90, 1.09, true, false, 4, 900.0, fb_step, 3.0, 0.06, 0.8)
+	lib["step_metal"] = make_cue("step_metal", &"Foley", 30, 58, 4, 950.0, false, true, [
+		make_layer(_seq("step_metal", 6), -11.5, 0.0, 0.93, 1.07, 0.7, 2.8, 0.05, 0.0, _seq("step_metal", 4)),
+		make_layer(_seq("gear_plate", 4), -22.0, 4.0, 0.95, 1.06, 0.5, 2.0, 0.03, 0.45, []),
+	])
+	lib["step_grate"] = make_cue("step_grate", &"Foley", 30, 58, 4, 950.0, false, true, [
+		make_layer(_seq("step_grate", 6), -11.0, 0.0, 0.92, 1.08, 0.7, 2.8, 0.05, 0.0, _seq("step_metal", 4)),
+		make_layer(_seq("gear_plate", 4), -20.5, 5.0, 0.94, 1.08, 0.5, 2.0, 0.04, 0.40, []),
+	])
+	lib["step_water"] = make_cue("step_water", &"Foley", 32, 60, 4, 950.0, false, true, [
+		make_layer(_seq("step_water", 6), -10.0, 0.0, 0.91, 1.09, 0.8, 3.2, 0.08, 0.0, _seq("splash", 4)),
+		make_layer(_seq("splash", 4), -19.5, 14.0, 0.92, 1.10, 0.6, 2.4, 0.05, 0.40, []),
+	])
+	lib["step_oil"] = make_cue("step_oil", &"Foley", 30, 62, 4, 900.0, false, true, [
+		make_layer(_seq("step_oil", 4), -11.0, 0.0, 0.90, 1.08, 0.8, 2.8, 0.06, 0.0, ["oil", "oil_1"]),
+		make_layer(["oil", "oil_1"], -18.5, 10.0, 0.90, 1.06, 0.5, 2.0, 0.04, 0.35, []),
+	])
+	lib["step_rubble"] = make_cue("step_rubble", &"Foley", 30, 58, 4, 900.0, false, true, [
+		make_layer(_seq("step_rubble", 4), -10.5, 0.0, 0.90, 1.09, 0.8, 3.0, 0.06, 0.0, fb_step),
+		make_layer(_seq("scatter_stone_chips", 4), -20.5, 10.0, 0.92, 1.08, 0.6, 2.2, 0.04, 0.40, []),
+	])
 	_add_simple(lib, "step_brute", &"Foley", 44, 180, _seq("step_brute", 4), -8.5, 0.88, 1.02, true, true, 3, 1050.0, ["domino", "roll"], 2.5, -0.04, 0.7)
 
 	_add_simple(lib, "gear_plate", &"Foley", 20, 75, _seq("gear_plate", 4), -16.5, 0.94, 1.06, true, false, 2, 700.0, [], 3.5, 0.05, 0.6)
@@ -169,12 +184,12 @@ static func build_default_library() -> Dictionary:
 	# 3. Material Hits, Weapon Bodies & 24-Cell Weapon x Material Matrix
 	# ------------------------------------------------------------------
 	var mat_defs: Dictionary = {
-		"flesh": {"v": _seq("hit_flesh", 6), "fb": _str_arr(["hurt", "crit"]), "g": -5.0, "plo": 0.93, "phi": 1.07},
-		"armor": {"v": _seq("hit_armor", 6), "fb": _str_arr(["shield_block", "parry_0"]), "g": -4.5, "plo": 0.94, "phi": 1.06},
-		"wood": {"v": _seq("hit_wood", 5), "fb": _str_arr(["wood_crack", "wood_crack_1"]), "g": -5.0, "plo": 0.92, "phi": 1.08},
-		"stone": {"v": _seq("hit_stone", 5), "fb": _str_arr(["domino", "pillar_crumble"]), "g": -5.0, "plo": 0.91, "phi": 1.05},
-		"iron": {"v": _seq("hit_iron", 5), "fb": _str_arr(["iron_land", "forge"]), "g": -4.8, "plo": 0.93, "phi": 1.06},
-		"ice": {"v": _seq("hit_ice", 4), "fb": _str_arr(["ice", "flask_shatter"]), "g": -5.2, "plo": 0.94, "phi": 1.08},
+		"flesh": {"v": _seq("hit_flesh", 6), "fb": _str_arr(["hurt", "crit"]), "g": -4.8, "plo": 0.92, "phi": 1.05},
+		"armor": {"v": _seq("hit_armor", 6), "fb": _str_arr(["shield_block", "parry_0"]), "g": -4.4, "plo": 0.95, "phi": 1.07},
+		"wood": {"v": _seq("hit_wood", 5), "fb": _str_arr(["wood_crack", "wood_crack_1"]), "g": -4.9, "plo": 0.93, "phi": 1.09},
+		"stone": {"v": _seq("hit_stone", 5), "fb": _str_arr(["domino", "pillar_crumble"]), "g": -4.8, "plo": 0.88, "phi": 1.02},
+		"iron": {"v": _seq("hit_iron", 5), "fb": _str_arr(["iron_land", "forge"]), "g": -4.3, "plo": 0.96, "phi": 1.08},
+		"ice": {"v": _seq("hit_ice", 4), "fb": _str_arr(["ice", "flask_shatter"]), "g": -5.0, "plo": 0.95, "phi": 1.09},
 	}
 	for mk in mat_defs.keys():
 		var md: Dictionary = mat_defs[mk]
@@ -194,11 +209,11 @@ static func build_default_library() -> Dictionary:
 	_add_simple(lib, "scatter_ice_shards", &"World_SFX", 60, 40, v_scat_ice, -9.0, 0.94, 1.08, true, true, 4, 1100.0, [], 2.0, 0.02, 0.7)
 	var scatter_by_mat: Dictionary = {
 		"flesh": {"v": v_scat_gore, "d": 16.0},
-		"armor": {"v": v_scat_sparks, "d": 14.0},
-		"iron": {"v": v_scat_sparks, "d": 14.0},
+		"armor": {"v": v_scat_sparks, "d": 13.0},
+		"iron": {"v": v_scat_sparks, "d": 12.0},
 		"stone": {"v": v_scat_stone, "d": 18.0},
-		"wood": {"v": v_scat_wood, "d": 17.0},
-		"ice": {"v": v_scat_ice, "d": 15.0},
+		"wood": {"v": v_scat_wood, "d": 16.0},
+		"ice": {"v": v_scat_ice, "d": 14.0},
 	}
 
 	var wpn_defs: Dictionary = {

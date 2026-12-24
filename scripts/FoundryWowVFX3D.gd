@@ -40,6 +40,7 @@ const PUFF_SPARK: float = 1.0
 
 const CROWN_GLB_PATH: String = "res://models/gear/overseer_crown.glb"
 const COLOSSUS_GLB_PATH: String = "res://models/foundry/colossus_bust.glb"
+const STALKER_GLB_PATH: String = "res://models/foundry/stalker_silhouette.glb"
 const GROUNDED_PBR_SHADER_PATH: String = "res://shaders/diorama_3d_grounded_pbr.gdshader"
 const TRIM_ALBEDO_PATH: String = "res://art/pbr3d/foundry_trim_albedo.png"
 const TRIM_NORMAL_PATH: String = "res://art/pbr3d/foundry_trim_normal.png"
@@ -106,6 +107,8 @@ var _colossus_mi: MeshInstance3D = null
 var _crown_mesh_ready: bool = false
 var _colossus_mesh_ready: bool = false
 var _colossus_mats: Array[ShaderMaterial] = []
+var _stalker_mi: MeshInstance3D = null
+var _stalker_mats: Array[Material] = []
 var _pbr_tex_cache: Dictionary = {}
 
 # Simulation pools
@@ -214,6 +217,7 @@ func _exit_tree() -> void:
 	if is_instance_valid(_crown_mi) and _crown_mi.mesh != null:
 		for si in range(_crown_mi.mesh.get_surface_count()):
 			_crown_mi.set_surface_override_material(si, null)
+	_free_stalker_mi()
 	clear_all()
 	_renderer = null
 	_m = null
@@ -375,6 +379,7 @@ func clear_all() -> void:
 		_crown_mi.visible = false
 	if is_instance_valid(_colossus_mi):
 		_colossus_mi.visible = false
+	_free_stalker_mi()
 
 
 func step(dt: float, player_world_3d: Vector3, player_fast: bool, is_perf_mode: bool) -> void:
@@ -388,7 +393,8 @@ func step(dt: float, player_world_3d: Vector3, player_fast: bool, is_perf_mode: 
 		return
 
 	var crown_resting: bool = (not bool(_crown_anim["active"]) and is_instance_valid(_crown_mi) and _crown_mi.visible)
-	if not _is_foundry and _critters.is_empty() and _active_debris_count == 0 and _ping_positions.is_empty() and _active_ripple_count == 0 and _active_puff_count == 0 and _active_drip_count == 0 and _active_bat_count == 0 and _shudder_strength <= 0.001 and _chain_sway.is_empty() and _banner_sway.is_empty() and _burning_banners.is_empty() and not bool(_crown_anim["active"]) and not crown_resting and not bool(_bust_anim["active"]) and not _victory_draft_active and not _tempered_maul_active:
+	var stalker_vis: bool = (is_instance_valid(_stalker_mi) and _stalker_mi.visible)
+	if not _is_foundry and _critters.is_empty() and _active_debris_count == 0 and _ping_positions.is_empty() and _active_ripple_count == 0 and _active_puff_count == 0 and _active_drip_count == 0 and _active_bat_count == 0 and _shudder_strength <= 0.001 and _chain_sway.is_empty() and _banner_sway.is_empty() and _burning_banners.is_empty() and not bool(_crown_anim["active"]) and not crown_resting and not bool(_bust_anim["active"]) and not _victory_draft_active and not _tempered_maul_active and not stalker_vis:
 		if _ambient_ash_last_count != 0:
 			_hide_mmi(_ambient_ash_mmi)
 			_ambient_ash_last_count = 0
@@ -1216,6 +1222,201 @@ func set_tempered_maul_emitter(active: bool, world_pos: Vector3) -> void:
 	else:
 		_tempered_maul_active = false
 		_tempered_maul_accum = 0.0
+
+
+func set_stalker_reveal_pose(active: bool, world_pos: Vector3 = Vector3.ZERO, yaw: float = 0.0, scale_v: Vector3 = Vector3.ONE) -> void:
+	if not active:
+		_free_stalker_mi()
+		return
+	_ensure_pools()
+	_ensure_stalker_mi()
+	if not is_instance_valid(_stalker_mi):
+		return
+	_stalker_mi.position = world_pos
+	_stalker_mi.rotation = Vector3(0.0, yaw, 0.0)
+	_stalker_mi.scale = scale_v
+	_stalker_mi.visible = true
+
+
+func spawn_stalker_claw_scrape(world_pos_3d: Vector3, dir_xz: Vector3 = Vector3(0.0, 0.0, 1.0), progress_01: float = 0.5) -> void:
+	_ensure_pools()
+	if not world_pos_3d.is_finite():
+		return
+	var fwd := Vector3(dir_xz.x, 0.0, dir_xz.z)
+	fwd = fwd.normalized() if fwd.length_squared() > 0.0001 else Vector3(0.0, 0.0, 1.0)
+	var right: Vector3 = Vector3.UP.cross(fwd).normalized()
+	var pf: float = 0.65 if _is_perf_mode else 1.0
+	var sp_n: int = clampi(int(round(9.0 * pf)), 3, 14)
+	var lat_off: float = lerpf(-0.34, 0.34, clampf(progress_01, 0.0, 1.0))
+	var scrape_p: Vector3 = world_pos_3d + right * lat_off + Vector3(0.0, 0.14, 0.0)
+	for _i in range(sp_n):
+		var ang: float = _rng.randf_range(0.0, TAU)
+		var vel := Vector3(
+			cos(ang) * _rng.randf_range(1.2, 3.2) + fwd.x * 1.1,
+			_rng.randf_range(2.8, 6.2),
+			sin(ang) * _rng.randf_range(1.2, 3.2) + fwd.z * 1.1
+		)
+		_spawn_puff(
+			scrape_p + Vector3(_rng.randf_range(-0.22, 0.22), _rng.randf_range(-0.08, 0.12), _rng.randf_range(-0.22, 0.22)),
+			vel, 10.5, _rng.randf_range(0.32, 0.58), _rng.randf_range(0.22, 0.38), 0.08,
+			Color(1.0, 0.64, 0.14, 0.96), Color(0.84, 0.20, 0.03, 0.0),
+			PUFF_SPARK, 0.95
+		)
+	if not _is_perf_mode:
+		for _s in range(2):
+			_spawn_puff(
+				scrape_p + Vector3(_rng.randf_range(-0.28, 0.28), 0.06, _rng.randf_range(-0.28, 0.28)),
+				Vector3(_rng.randf_range(-0.35, 0.35), _rng.randf_range(1.1, 2.2), _rng.randf_range(-0.35, 0.35)),
+				-0.3, _rng.randf_range(0.55, 0.90), 0.42, 0.92,
+				Color(0.03, 0.025, 0.03, 0.62), Color(0.02, 0.018, 0.022, 0.0),
+				PUFF_SOFT, 0.0
+			)
+
+
+func spawn_stalker_fire_erupt(world_pos_3d: Vector3) -> void:
+	_ensure_pools()
+	if not world_pos_3d.is_finite():
+		return
+	var pf: float = 0.65 if _is_perf_mode else 1.0
+	var flame_n: int = clampi(int(round(6.0 * pf)), 2, 10)
+	for _i in range(flame_n):
+		var ang: float = _rng.randf_range(0.0, TAU)
+		var rad: float = _rng.randf_range(0.15, 0.72)
+		var off := Vector3(cos(ang) * rad, _rng.randf_range(0.05, 0.45), sin(ang) * rad)
+		_spawn_puff(
+			world_pos_3d + off,
+			Vector3(cos(ang) * 0.45, _rng.randf_range(2.2, 4.4), sin(ang) * 0.45),
+			-0.9, _rng.randf_range(0.45, 0.80), _rng.randf_range(0.55, 0.88), _rng.randf_range(1.05, 1.55),
+			Color(0.92, 0.32, 0.03, 0.56), Color(0.32, 0.05, 0.015, 0.0),
+			PUFF_SOFT, 0.70
+		)
+	var emb_n: int = clampi(int(round(4.0 * pf)), 2, 6)
+	for _e in range(emb_n):
+		_spawn_puff(
+			world_pos_3d + Vector3(_rng.randf_range(-0.45, 0.45), _rng.randf_range(0.1, 0.6), _rng.randf_range(-0.45, 0.45)),
+			Vector3(_rng.randf_range(-0.8, 0.8), _rng.randf_range(2.5, 4.8), _rng.randf_range(-0.8, 0.8)),
+			2.8, _rng.randf_range(0.38, 0.65), _rng.randf_range(0.20, 0.32), 0.08,
+			Color(0.98, 0.56, 0.12, 0.94), Color(0.82, 0.18, 0.02, 0.0),
+			PUFF_SPARK, 0.94
+		)
+
+
+func _free_stalker_mi() -> void:
+	for sm in _stalker_mats:
+		if is_instance_valid(sm) and sm is ShaderMaterial:
+			(sm as ShaderMaterial).set_shader_parameter("gi_tex", null)
+			(sm as ShaderMaterial).set_shader_parameter("gi_strength", 0.0)
+	_stalker_mats.clear()
+	if is_instance_valid(_stalker_mi):
+		if _stalker_mi.mesh != null:
+			for si in range(_stalker_mi.mesh.get_surface_count()):
+				_stalker_mi.set_surface_override_material(si, null)
+		if _stalker_mi.get_parent() != null:
+			_stalker_mi.get_parent().remove_child(_stalker_mi)
+		_stalker_mi.queue_free()
+	_stalker_mi = null
+
+
+func _ensure_stalker_mi() -> void:
+	if is_instance_valid(_stalker_mi):
+		return
+	var mi := MeshInstance3D.new()
+	mi.name = "FoundryWowStalkerMI"
+	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	mi.layers = 1
+	mi.visible = false
+	var mesh: Mesh = _load_glb_mesh_safe(STALKER_GLB_PATH)
+	var use_vcol: bool = (mesh != null)
+	if mesh == null:
+		mesh = _build_fallback_stalker_mesh()
+	mi.mesh = mesh
+	mi.material_override = null
+
+	var mat_soot: Material = _make_stalker_soot_mat(use_vcol)
+	var mat_coal: Material = _make_stalker_coal_mat(use_vcol)
+	_stalker_mats = [mat_soot, mat_coal]
+
+	for si in range(mesh.get_surface_count()):
+		var sname: String = mesh.surface_get_name(si).strip_edges().to_lower()
+		var orig_m: Material = mesh.surface_get_material(si)
+		if sname == "" and orig_m != null:
+			sname = orig_m.resource_name.strip_edges().to_lower()
+		var chosen: Material = mat_coal if (sname.contains("coal") or sname.contains("seam") or sname.contains("ember") or si == 1) else mat_soot
+		mi.set_surface_override_material(si, chosen)
+	add_child(mi)
+	_stalker_mi = mi
+
+
+func _make_stalker_soot_mat(use_vcol: bool = true) -> Material:
+	var sh: Shader = _load_grounded_pbr_shader()
+	if sh != null:
+		var sm := ShaderMaterial.new()
+		sm.shader = sh
+		sm.set_shader_parameter("has_albedo_tex", false)
+		sm.set_shader_parameter("has_normal_tex", false)
+		sm.set_shader_parameter("has_rough_tex", false)
+		sm.set_shader_parameter("has_metal_tex", false)
+		sm.set_shader_parameter("use_ao_tex", false)
+		sm.set_shader_parameter("albedo_color", Color(0.032, 0.030, 0.036, 1.0))
+		sm.set_shader_parameter("roughness_val", 0.58)
+		sm.set_shader_parameter("metallic_val", 0.56)
+		sm.set_shader_parameter("has_vcol_wear", use_vcol)
+		sm.set_shader_parameter("edge_wear_strength", 0.24)
+		sm.set_shader_parameter("grime_strength", 0.42)
+		sm.set_shader_parameter("dust_strength", 0.08)
+		sm.set_shader_parameter("contact_ao_boost", 0.60)
+		sm.set_shader_parameter("use_world_base_y", false)
+		sm.set_shader_parameter("rim_strength", 0.22)
+		sm.set_shader_parameter("rim_color", Color(0.95, 0.36, 0.08))
+		sm.set_shader_parameter("gi_strength", 0.0)
+		return sm
+	var std := StandardMaterial3D.new()
+	std.albedo_color = Color(0.032, 0.030, 0.036)
+	std.metallic = 0.56
+	std.roughness = 0.58
+	std.vertex_color_use_as_albedo = false
+	return std
+
+
+func _make_stalker_coal_mat(use_vcol: bool = true) -> Material:
+	var std := StandardMaterial3D.new()
+	std.albedo_color = Color(0.06, 0.015, 0.004)
+	std.roughness = 0.54
+	std.metallic = 0.10
+	std.emission_enabled = true
+	std.emission = Color(0.96, 0.26, 0.025)
+	std.emission_energy_multiplier = 1.25
+	std.vertex_color_use_as_albedo = false
+	if use_vcol:
+		std.rim_enabled = true
+		std.rim = 0.15
+	return std
+
+
+func _build_fallback_stalker_mesh() -> ArrayMesh:
+	var st_s := SurfaceTool.new()
+	st_s.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var torso := BoxMesh.new()
+	torso.size = Vector3(0.46, 0.92, 0.36)
+	st_s.append_from(torso, 0, Transform3D(Basis(Vector3.RIGHT, 0.35), Vector3(0.0, 1.15, 0.12)))
+	var cowl := BoxMesh.new()
+	cowl.size = Vector3(0.32, 0.30, 0.42)
+	st_s.append_from(cowl, 0, Transform3D(Basis(Vector3.RIGHT, 0.25), Vector3(0.0, 1.62, 0.58)))
+	for sgn in [-1.0, 1.0]:
+		var arm := BoxMesh.new()
+		arm.size = Vector3(0.10, 0.12, 0.78)
+		st_s.append_from(arm, 0, Transform3D(Basis(Vector3.RIGHT, 0.30), Vector3(float(sgn) * 0.32, 1.08, 0.62)))
+	var st_c := SurfaceTool.new()
+	st_c.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var seam := BoxMesh.new()
+	seam.size = Vector3(0.10, 0.48, 0.10)
+	st_c.append_from(seam, 0, Transform3D(Basis.IDENTITY, Vector3(0.0, 1.20, 0.24)))
+	var am := ArrayMesh.new()
+	am = st_s.commit(am)
+	am.surface_set_name(0, "stalker_soot_iron")
+	am = st_c.commit(am)
+	am.surface_set_name(1, "stalker_coal_seam")
+	return am
 
 
 func set_overstoke_steam_jets(origins: Array, dirs: Array) -> void:

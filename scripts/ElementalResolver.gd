@@ -285,7 +285,7 @@ func _stamp_burn_turn(p: Vector2i) -> void:
 	if not m.burn_created_turn.has(p):
 		m.burn_created_turn[p] = (m.turn_num - 1) if bool(m.get("in_enemy_turn")) else m.turn_num
 
-func set_surface(p: Vector2i, kind: String) -> void:
+func set_surface(p: Vector2i, kind: String, silent_init: bool = false) -> void:
 	if m.walls.has(p) or m.chasms.has(p):
 		return
 	wake_dormant_fluid(p)
@@ -472,7 +472,8 @@ func set_surface(p: Vector2i, kind: String) -> void:
 		sn_fov.modulate = Color.WHITE if m.visible_tiles.has(p) else Color(0.28, 0.32, 0.44, 1.0)
 	if m.has_method("is_tile_hot_casting_bed") and m.is_tile_hot_casting_bed(p):
 		if kind == "WET":
-			if m.quench_casting_bed(p) and m.has_method("record_chain_event"):
+			var is_silent: bool = silent_init or bool(m.get("_silent_floor_init"))
+			if m.quench_casting_bed(p, is_silent) and not is_silent and m.has_method("record_chain_event"):
 				m.record_chain_event("CASTING_BED_QUENCH", {"pos": p})
 				m.record_chain_event("STEAM_ERUPTION", {"pos": p, "source": "CASTING_BED"})
 		elif kind == "OIL" and not _casting_bed_igniting.has(p):
@@ -899,26 +900,28 @@ func apply_fire_wave_entries(entries: Array, sizzle_wet: Array, is_initial_ignit
 			m.combo.register_link("FIRE CASCADE")
 
 		var v: Dictionary = m._get_entity_at(tp)
-		if not v.is_empty() and not hit_ids.has(v["id"]):
-			hit_ids[v["id"]] = true
-			if v["kind"] == "PLAYER":
-				if not bool(ctx.get("player_hit", false)):
-					ctx["player_hit"] = true
-					m._play_fire_engulf_fx(m.player_ent, 1)
-					var p_oil_dmg: int = maxi(3, int(round(float(dmg) * 0.40))) if m.depth == 1 else maxi(4, int(round(float(dmg) * 0.50)))
-					m._damage_player_hazard(p_oil_dmg, Color("#fb923c"), "🔥 OIL SCORCH -%d!", true, bool(m.realtime_mode))
-			elif str(v.get("prop_kind", "")) == "OIL_CASK":
-				if is_initial_ignition and hop == 0:
-					m.combo.register_link("CASK CHAIN")
-					detonate_oil_cask(v, 1, dmg, 0, ctx)
-				else:
-					m.combo.register_link("BARREL FUSE LIT")
-					ignite_oil_cask_fuse(v)
-			elif str(v.get("prop_kind", "")) == "SNUFFED_BRAZIER":
-				m._relight_brazier(v)
-			elif not m._is_immovable(v):
-				m._play_fire_engulf_fx(v, 1)
-				m._damage_entity(v, dmg, Color("#fb923c"), "🔥 -%d" % dmg)
+		if not v.is_empty():
+			var v_id: Variant = v.get("id", tp)
+			if not hit_ids.has(v_id):
+				hit_ids[v_id] = true
+				if str(v.get("kind", "")) == "PLAYER":
+					if not bool(ctx.get("player_hit", false)):
+						ctx["player_hit"] = true
+						m._play_fire_engulf_fx(m.player_ent, 1)
+						var p_oil_dmg: int = maxi(3, int(round(float(dmg) * 0.40))) if m.depth == 1 else maxi(4, int(round(float(dmg) * 0.50)))
+						m._damage_player_hazard(p_oil_dmg, Color("#fb923c"), "🔥 OIL SCORCH -%d!", true, bool(m.realtime_mode))
+				elif str(v.get("prop_kind", "")) == "OIL_CASK":
+					if is_initial_ignition and hop == 0:
+						m.combo.register_link("CASK CHAIN")
+						detonate_oil_cask(v, 1, dmg, 0, ctx)
+					else:
+						m.combo.register_link("BARREL FUSE LIT")
+						ignite_oil_cask_fuse(v)
+				elif str(v.get("prop_kind", "")) == "SNUFFED_BRAZIER":
+					m._relight_brazier(v)
+				elif not m._is_immovable(v):
+					m._play_fire_engulf_fx(v, 1)
+					m._damage_entity(v, dmg, Color("#fb923c"), "🔥 -%d" % dmg)
 
 	for h in range(max_hop + 1):
 		if not by_hop.has(h):
@@ -1214,41 +1217,43 @@ func trigger_fire_explosion(center: Vector2i, radius: int, dmg: int, blast_depth
 
 	for tp in touched_spots:
 		var victim: Dictionary = m._get_entity_at(tp)
-		if not victim.is_empty() and not hit_ids.has(victim["id"]):
-			hit_ids[victim["id"]] = true
-			var vpk: String = str(victim.get("prop_kind", ""))
-			if vpk == "SNUFFED_BRAZIER":
-				m._relight_brazier(victim)
-			elif vpk == "OIL_CASK":
-				victim["hp"] = 0
-				if is_instance_valid(victim.get("node")):
-					victim["node"].queue_free()
-				victim["node"] = null
-				m.entities.erase(victim)
-				chain_casks.append(tp)
-			elif vpk == "CRUMBLING_PILLAR":
-				var cdir := Vector2i(signi(tp.x - center.x), signi(tp.y - center.y))
-				m._collapse_pillar(victim, cdir if cdir != Vector2i.ZERO else Vector2i(0, 1))
-			elif victim.get("kind") == "PROP":
-				if bool(victim.get("tip_protected", false)):
+		if not victim.is_empty():
+			var vic_id: Variant = victim.get("id", tp)
+			if not hit_ids.has(vic_id):
+				hit_ids[vic_id] = true
+				var vpk: String = str(victim.get("prop_kind", ""))
+				if vpk == "SNUFFED_BRAZIER":
+					m._relight_brazier(victim)
+				elif vpk == "OIL_CASK":
+					victim["hp"] = 0
+					if is_instance_valid(victim.get("node")):
+						victim["node"].queue_free()
+					victim["node"] = null
+					m.entities.erase(victim)
+					chain_casks.append(tp)
+				elif vpk == "CRUMBLING_PILLAR":
+					var cdir := Vector2i(signi(tp.x - center.x), signi(tp.y - center.y))
+					m._collapse_pillar(victim, cdir if cdir != Vector2i.ZERO else Vector2i(0, 1))
+				elif str(victim.get("kind", "")) == "PROP":
+					if bool(victim.get("tip_protected", false)):
+						continue
+					if m.destruct != null:
+						var bdir_v := Vector2i(signi(tp.x - center.x), signi(tp.y - center.y))
+						m.destruct.damage_prop(victim, dmg, "EXPLOSION", bdir_v)
 					continue
-				if m.destruct != null:
-					var bdir_v := Vector2i(signi(tp.x - center.x), signi(tp.y - center.y))
-					m.destruct.damage_prop(victim, dmg, "EXPLOSION", bdir_v)
-				continue
-			elif m._is_immovable(victim):
-				continue
-			elif victim["kind"] == "PLAYER":
-				if not bool(ctx.get("player_hit", false)):
-					ctx["player_hit"] = true
-					m._play_fire_engulf_fx(m.player_ent, 1)
-					var p_mult: float = 0.45 if is_d1 else 0.58
-					var p_min: int = 3 if is_d1 else 4
-					m._damage_player_hazard(maxi(p_min, int(round(float(dmg) * p_mult))), Color("#ef4444"), "💥 BLASTED -%d!", false, bool(m.realtime_mode))
-			else:
-				m._play_fire_engulf_fx(victim, 1)
-				var extra_scald: int = 4 if (str(m.surfaces.get(tp, "")) == "STEAM" and m._has_relic("RELIC_SCALDING_STEAM")) else 0
-				m._damage_entity(victim, dmg + extra_scald, Color("#fb923c"), "🔥 -%d" % (dmg + extra_scald))
+				elif m._is_immovable(victim):
+					continue
+				elif str(victim.get("kind", "")) == "PLAYER":
+					if not bool(ctx.get("player_hit", false)):
+						ctx["player_hit"] = true
+						m._play_fire_engulf_fx(m.player_ent, 1)
+						var p_mult: float = 0.45 if is_d1 else 0.58
+						var p_min: int = 3 if is_d1 else 4
+						m._damage_player_hazard(maxi(p_min, int(round(float(dmg) * p_mult))), Color("#ef4444"), "💥 BLASTED -%d!", false, bool(m.realtime_mode))
+				else:
+					m._play_fire_engulf_fx(victim, 1)
+					var extra_scald: int = 4 if (str(m.surfaces.get(tp, "")) == "STEAM" and m._has_relic("RELIC_SCALDING_STEAM")) else 0
+					m._damage_entity(victim, dmg + extra_scald, Color("#fb923c"), "🔥 -%d" % (dmg + extra_scald))
 
 	if ice_shatter_cnt > 0 and m.sfx != null:
 		m.sfx.play_at("ice_shatter", m._grid_to_world(center), -5.0, 1.0, true)
@@ -1461,26 +1466,29 @@ func trigger_anvil_discharge(anvil: Dictionary, shock_dmg: int = 8, conducted_we
 				(aln.material as ShaderMaterial).set_shader_parameter("life", v)
 		, 1.0, 0.0, 0.28).set_ease(Tween.EASE_IN)
 		atw.tween_callback(aln.queue_free)
-	var hit_ids: Dictionary = {anvil["id"]: true}
+	var hit_ids: Dictionary = {anvil.get("id", apos): true}
 	var adj_wet: Array[Vector2i] = []
 	for ap in get_anvil_discharge_tiles(apos):
 		m._spawn_hit_sparks(ap, Color("#7dd3fc"), 4)
 		if m.is_tile_conductive_surface(ap) and not conducted_wet.has(ap):
 			adj_wet.append(ap)
 		var av: Dictionary = m._get_entity_at(ap)
-		if not av.is_empty() and not hit_ids.has(av["id"]):
-			hit_ids[av["id"]] = true
-			if av["kind"] == "PLAYER":
-				m._play_electrocute_fx(m.player_ent, 1)
-				m._damage_player_hazard(4 if m.depth == 1 else 6, Color("#38bdf8"), "⚡ ANVIL ARC -%d!", false, bool(m.realtime_mode))
-			elif av["kind"] == "MONSTER":
-				m._play_electrocute_fx(av, 1)
-				var tot_a: int = shock_dmg + (4 if m._has_relic("RELIC_TESLA_COIL") else 0)
-				m._damage_entity(av, tot_a, Color("#38bdf8"), "⚡ ANVIL ARC -%d" % tot_a)
-			elif str(av.get("prop_kind", "")) == "OIL_CASK":
-				detonate_oil_cask(av, 1, 14)
-			elif str(av.get("prop_kind", "")) == "ARC_PYLON":
-				m._activate_arc_pylon(av)
+		if not av.is_empty():
+			var av_id: Variant = av.get("id", ap)
+			if not hit_ids.has(av_id):
+				hit_ids[av_id] = true
+				var av_kind: String = str(av.get("kind", ""))
+				if av_kind == "PLAYER":
+					m._play_electrocute_fx(m.player_ent, 1)
+					m._damage_player_hazard(4 if m.depth == 1 else 6, Color("#38bdf8"), "⚡ ANVIL ARC -%d!", false, bool(m.realtime_mode))
+				elif av_kind == "MONSTER":
+					m._play_electrocute_fx(av, 1)
+					var tot_a: int = shock_dmg + (4 if m._has_relic("RELIC_TESLA_COIL") else 0)
+					m._damage_entity(av, tot_a, Color("#38bdf8"), "⚡ ANVIL ARC -%d" % tot_a)
+				elif str(av.get("prop_kind", "")) == "OIL_CASK":
+					detonate_oil_cask(av, 1, 14)
+				elif str(av.get("prop_kind", "")) == "ARC_PYLON":
+					m._activate_arc_pylon(av)
 	for wp_rod in _get_wow_warplate_tiles():
 		if not conducted_wet.has(wp_rod) and _can_warplate_arc_bridge(apos, wp_rod) and not adj_wet.has(wp_rod):
 			adj_wet.append(wp_rod)
@@ -2936,21 +2944,24 @@ func detonate_explosive_gas(start_p: Vector2i, dmg: int = 12, chain_ctx: Diction
 		if m.destruct != null:
 			m.destruct.damage_clutter_at(gp, maxi(12, dmg), "EXPLOSION")
 		var v: Dictionary = m._get_entity_at(gp)
-		if not v.is_empty() and not hit_ids.has(v["id"]):
-			hit_ids[v["id"]] = true
-			if v["kind"] == "PLAYER":
-				if not bool(ctx.get("player_hit", false)):
-					ctx["player_hit"] = true
-					var g_pdmg: int = maxi(4, int(round(float(dmg) * 0.45))) if m.depth == 1 else maxi(5, int(round(float(dmg) * 0.58)))
-					m._damage_player_hazard(g_pdmg, Color("#ef4444"), "💥 GAS BLAST -%d!", false, bool(m.realtime_mode))
-			elif v["kind"] == "MONSTER":
-				m._damage_entity(v, dmg, Color("#fde047"), "💥 GAS -%d" % dmg)
-			elif str(v.get("prop_kind", "")) == "OIL_CASK":
-				detonate_oil_cask(v, 1, 14, 0, ctx)
-			elif str(v.get("prop_kind", "")) == "CRUMBLING_PILLAR":
-				m._collapse_pillar(v, Vector2i(0, 1))
-			elif v.get("kind") == "PROP" and m.destruct != null:
-				m.destruct.damage_prop(v, dmg, "EXPLOSION")
+		if not v.is_empty():
+			var v_id_g: Variant = v.get("id", gp)
+			if not hit_ids.has(v_id_g):
+				hit_ids[v_id_g] = true
+				var vk_g: String = str(v.get("kind", ""))
+				if vk_g == "PLAYER":
+					if not bool(ctx.get("player_hit", false)):
+						ctx["player_hit"] = true
+						var g_pdmg: int = maxi(4, int(round(float(dmg) * 0.45))) if m.depth == 1 else maxi(5, int(round(float(dmg) * 0.58)))
+						m._damage_player_hazard(g_pdmg, Color("#ef4444"), "💥 GAS BLAST -%d!", false, bool(m.realtime_mode))
+				elif vk_g == "MONSTER":
+					m._damage_entity(v, dmg, Color("#fde047"), "💥 GAS -%d" % dmg)
+				elif str(v.get("prop_kind", "")) == "OIL_CASK":
+					detonate_oil_cask(v, 1, 14, 0, ctx)
+				elif str(v.get("prop_kind", "")) == "CRUMBLING_PILLAR":
+					m._collapse_pillar(v, Vector2i(0, 1))
+				elif vk_g == "PROP" and m.destruct != null:
+					m.destruct.damage_prop(v, dmg, "EXPLOSION")
 
 	for op in oil_ignites:
 		if str(m.surfaces.get(op, "")) == "OIL" or m.oil_slick.has(op) or m.oil_film.has(op):

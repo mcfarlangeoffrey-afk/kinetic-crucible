@@ -162,6 +162,8 @@ var _thrall_work_sfx_cd: float = 1.8
 var _stockade_rattle_cd: float = 9.0
 var _thrall_gasp_sfx_cd: float = 0.0
 var _thrall_cheer_sfx_played: bool = false
+var _thrall_hush_voice_played: bool = false
+var _overlook_swell_cur: float = 0.0
 
 # 5. 3-Act escalation, steam jets & guard choreography
 var _steam_jet_origins: Array[Vector3] = []
@@ -172,12 +174,19 @@ var _slowmo_active: bool = false
 var _slowmo_timer: float = 0.0
 var _slowmo_start_usec: int = 0
 
-# 6. Overseer Kael drama
+# 6. Overseer Kael drama & Clean Accident mastery
 var _overseer_seen_on_floor: bool = false
 var _kael_banner_shown: bool = false
 var _kael_phase2: bool = false
 var _kael_slain: bool = false
 var _kael_cinder_acc: float = 0.0
+var _kael_crust_voice_played: bool = false
+var _kael_damaged_by_weapon: bool = false
+var _gideon_act2_voice_played: bool = false
+var clean_accident_awarded: bool = false
+var _chains_triggered: int = 0
+var _epitaphs: Array[String] = []
+var _accident_stamps: Array[String] = []
 
 # 7. Molten footprints, distant chain clinks & overlook vista whisper
 var _molten_boot_steps: Dictionary = {}   # String uid -> int remaining steps
@@ -228,6 +237,8 @@ func reset_floor(living_data: Dictionary = {}) -> void:
 	_stockade_rattle_cd = 9.0
 	_thrall_gasp_sfx_cd = 0.0
 	_thrall_cheer_sfx_played = false
+	_thrall_hush_voice_played = false
+	_overlook_swell_cur = 0.0
 
 	_steam_jet_origins.clear()
 	_steam_jet_dirs.clear()
@@ -238,6 +249,16 @@ func reset_floor(living_data: Dictionary = {}) -> void:
 	_kael_phase2 = false
 	_kael_slain = false
 	_kael_cinder_acc = 0.0
+	_kael_crust_voice_played = false
+	_kael_damaged_by_weapon = false
+	_gideon_act2_voice_played = false
+	clean_accident_awarded = false
+	_chains_triggered = 0
+	_epitaphs.clear()
+	_accident_stamps.clear()
+	var sfx_rst: Node = _get_sfx()
+	if sfx_rst != null and sfx_rst.has_method("set_overlook_swell"):
+		sfx_rst.call("set_overlook_swell", 0.0)
 
 	_molten_boot_steps.clear()
 	_overlook_whisper_played = false
@@ -272,6 +293,10 @@ func reset_floor(living_data: Dictionary = {}) -> void:
 func cleanup() -> void:
 	_restore_slowmo_if_active()
 	_stop_all_pour_loops(0.05)
+	_overlook_swell_cur = 0.0
+	var sfx_cl: Node = _get_sfx()
+	if sfx_cl != null and sfx_cl.has_method("set_overlook_swell"):
+		sfx_cl.call("set_overlook_swell", 0.0)
 	_clear_presentation_state()
 	_syncing_act = false
 	Engine.time_scale = 1.0
@@ -402,6 +427,7 @@ func step(dt: float) -> void:
 	_step_kael_drama(dt)
 	_step_act_choreography(dt)
 	_step_chasm_chain_audio(dt)
+	_step_overlook_swell(dt)
 	_sync_living_vfx()
 
 
@@ -704,7 +730,14 @@ func on_entity_damaged(ent: Dictionary, dmg: int, _label_txt: String) -> void:
 	var ep: Vector2i = _as_vec2i(ent.get("pos", Vector2i(-1, -1)))
 	if _is_overseer_ent(ent):
 		_overseer_seen_on_floor = true
+		if bool(ent.get("damaged_by_player_weapon", false)):
+			_kael_damaged_by_weapon = true
 		var hp: int = int(ent.get("hp", 0))
+		var max_hp_k: int = maxi(1, int(ent.get("max_hp", 20)))
+		var armor_broken: bool = _label_txt.contains("SHATTER") or _label_txt.contains("CRACK") or _label_txt.contains("CRUSH") or int(ent.get("armor", 0)) <= 0 or (hp > 0 and float(hp) <= float(max_hp_k) * 0.72)
+		if hp > 0 and armor_broken and not _kael_crust_voice_played:
+			_kael_crust_voice_played = true
+			_play_living_voice_line("kael_crust_shatter_01", {"speaker": "kael", "pos": _ent_wpos(ent)})
 		if hp > 0:
 			_check_kael_phase2(ent)
 		else:
@@ -782,6 +815,7 @@ func on_overseer_aggro(ent: Dictionary) -> void:
 			sfx_ka.call("play_voice_emblem", "kael", kw)
 		if sfx_ka.has_method("set_boss_music"):
 			sfx_ka.call("set_boss_music", "kael", 1)
+	_play_living_voice_line("kael_aggro_01", {"speaker": "kael", "pos": kw})
 	_add_camera_nudge(Vector2(0.0, 1.0), 4.0)
 
 
@@ -796,6 +830,8 @@ func on_overseer_slain(ent: Dictionary) -> void:
 	_overseer_seen_on_floor = true
 
 	if not ent.is_empty():
+		if bool(ent.get("damaged_by_player_weapon", false)):
+			_kael_damaged_by_weapon = true
 		var rig: Node = _get_entity_rig3d(ent)
 		if rig != null and rig.has_method("set_boss_phase2_glow"):
 			rig.call("set_boss_phase2_glow", false)
@@ -804,13 +840,79 @@ func on_overseer_slain(ent: Dictionary) -> void:
 	if lv != null and lv.has_method("set_kael_dread_ring"):
 		lv.call("set_kael_dread_ring", false, Vector3.ZERO, false, _sim_time)
 
+	var kw_slain: Vector2 = _ent_wpos(ent) if not ent.is_empty() else Vector2.ZERO
 	if not ent.is_empty():
-		_play_cue_at("kael_death_groan", _ent_wpos(ent), {"force": true})
+		_play_cue_at("kael_death_groan", kw_slain, {"force": true})
+		_play_living_voice_line("kael_slain_01", {"speaker": "kael", "pos": kw_slain})
+	else:
+		_play_living_voice_line("kael_slain_01", {"speaker": "kael"})
 	var sfx_ks: Node = _get_sfx()
 	if sfx_ks != null and sfx_ks.has_method("set_boss_music"):
 		sfx_ks.call("set_boss_music", "")
-	_shift_thralls_to_cheer()
+
+	var is_clean_accident: bool = (not ent.is_empty() and not bool(ent.get("damaged_by_player_weapon", false))) or (ent.is_empty() and not _kael_damaged_by_weapon)
+	if is_clean_accident:
+		_award_clean_accident_mastery(kw_slain)
+
 	_check_act3_unsealed()
+	if not _thrall_cheer_sfx_played:
+		_shift_thralls_to_cheer()
+
+
+func _award_clean_accident_mastery(world_pos: Vector2) -> void:
+	clean_accident_awarded = true
+	var exalted_epi: String = "CRUCIBLE MASTER — CLEAN ACCIDENT"
+	if not _epitaphs.has(exalted_epi):
+		_epitaphs.append(exalted_epi)
+	if not _accident_stamps.has(exalted_epi):
+		_accident_stamps.append(exalted_epi)
+
+	if m != null and is_instance_valid(m):
+		m.set_meta("clean_accident_awarded", true)
+		m.set_meta("foundry_epitaph", exalted_epi)
+		if "clean_accident_awarded" in m:
+			m.set("clean_accident_awarded", true)
+		var ec_v: Variant = m.get("emergent_chains")
+		if ec_v != null and (ec_v is Object) and is_instance_valid(ec_v):
+			var ec_obj: Object = ec_v as Object
+			if str(ec_obj.get("last_epitaph_stamp")).strip_edges().is_empty():
+				ec_obj.set("last_epitaph_stamp", exalted_epi)
+		var sd_v: Variant = m.get("slice_director")
+		if sd_v != null and (sd_v is Object) and is_instance_valid(sd_v):
+			var sd_obj: Object = sd_v as Object
+			sd_obj.set_meta("clean_accident_awarded", true)
+			if sd_obj.has_method("on_foundry_trigger"):
+				sd_obj.call("on_foundry_trigger", "clean_accident", {
+					"clean_accident_awarded": true,
+					"epitaph": exalted_epi,
+				})
+
+	var gideon_played: bool = _get_bool("_voice_clean_acc_played_floor", false)
+	if not gideon_played:
+		if m != null and is_instance_valid(m) and ("_voice_clean_acc_played_floor" in m):
+			m.set("_voice_clean_acc_played_floor", true)
+		var hid_ca: String = "crag_forge"
+		if m != null and is_instance_valid(m) and m.get("hero_data") is Dictionary:
+			hid_ca = str((m.get("hero_data") as Dictionary).get("id", "crag_forge"))
+		_play_living_voice_line("gideon_clean_accident_01", {
+			"speaker": "gideon",
+			"hero_id": hid_ca,
+			"depth": _get_int("depth", 13),
+			"pos": world_pos,
+		})
+		var ui_ca: Control = _get_wow_ui()
+		if ui_ca != null and ui_ca.has_method("show_tether_whisper"):
+			ui_ca.call("show_tether_whisper", "A tragic structural failure. Nothing you did at all.", 4.6)
+
+	var torvald_played: bool = _get_bool("_voice_clean_kill_played_floor", false)
+	if not torvald_played:
+		var hid_tk: String = "crag_forge"
+		if m != null and is_instance_valid(m) and m.get("hero_data") is Dictionary:
+			hid_tk = str((m.get("hero_data") as Dictionary).get("id", "crag_forge"))
+		if hid_tk == "crag_forge" or hid_tk == "torvald" or hid_tk.is_empty():
+			if m != null and is_instance_valid(m) and ("_voice_clean_kill_played_floor" in m):
+				m.set("_voice_clean_kill_played_floor", true)
+			_play_living_voice_line("torvald_clean_kill_01", {"hero_id": "crag_forge", "pos": world_pos})
 
 
 func on_overstoke() -> void:
@@ -839,6 +941,29 @@ func get_foundry_act_heat() -> float:
 	return 0.0
 
 
+func set_act(act_idx: int, reason: String = "living") -> void:
+	if not is_active_foundry() and not _living_data_is_foundry:
+		return
+	var clamped: int = clampi(act_idx, ActState.ACT_1_SMELTING, ActState.ACT_3_UNSEALED)
+	if clamped == ActState.ACT_2_OVERSTOKE:
+		_advance_to_act2()
+	elif clamped == ActState.ACT_3_UNSEALED:
+		if _act < ActState.ACT_2_OVERSTOKE:
+			_advance_to_act2()
+		_enter_act3_unsealed()
+	elif clamped == ActState.ACT_1_SMELTING:
+		_restore_slowmo_if_active()
+		_act = ActState.ACT_1_SMELTING
+		var d3: Node3D = _get_diorama()
+		if d3 != null:
+			if d3.has_method("set_foundry_act"):
+				d3.call("set_foundry_act", ActState.ACT_1_SMELTING)
+			var lr1: Variant = d3.get("lighting_rig")
+			if lr1 != null and (lr1 as Object).has_method("set_foundry_act_heat"):
+				(lr1 as Object).call("set_foundry_act_heat", ActState.ACT_1_SMELTING)
+		_sync_act_to_director_and_hud(ActState.ACT_1_SMELTING, reason if not reason.is_empty() else "act_1")
+
+
 func sync_foundry_act_from_director(act_idx: int, _trigger_id: String = "") -> void:
 	if _syncing_act:
 		return
@@ -857,8 +982,12 @@ func sync_foundry_act_from_director(act_idx: int, _trigger_id: String = "") -> v
 		_restore_slowmo_if_active()
 		_act = ActState.ACT_1_SMELTING
 		var d3: Node3D = _get_diorama()
-		if d3 != null and d3.has_method("set_foundry_act"):
-			d3.call("set_foundry_act", ActState.ACT_1_SMELTING)
+		if d3 != null:
+			if d3.has_method("set_foundry_act"):
+				d3.call("set_foundry_act", ActState.ACT_1_SMELTING)
+			var lr1_d: Variant = d3.get("lighting_rig")
+			if lr1_d != null and (lr1_d as Object).has_method("set_foundry_act_heat"):
+				(lr1_d as Object).call("set_foundry_act_heat", ActState.ACT_1_SMELTING)
 	_syncing_act = false
 
 
@@ -886,6 +1015,10 @@ func on_overlook_vista_enter(hero_id: String, world_pos: Vector3) -> bool:
 	var ui_n: Control = _get_wow_ui()
 	if ui_n != null and ui_n.has_method("show_overlook_whisper"):
 		ui_n.call("show_overlook_whisper", line)
+	var hid_norm: String = hero_id.strip_edges().to_lower()
+	if hid_norm in ["crag_forge", "torvald"]:
+		_play_living_voice_line("torvald_overlook_01", {"hero_id": "crag_forge", "pos": Vector2(world_pos.x / SCALE_2D_TO_3D, world_pos.z / SCALE_2D_TO_3D)})
+	_play_living_voice_line("gideon_overlook_01", {"speaker": "gideon", "pos": Vector2(world_pos.x / SCALE_2D_TO_3D, world_pos.z / SCALE_2D_TO_3D)})
 	return true
 
 
@@ -1083,10 +1216,73 @@ func get_debug_state() -> Dictionary:
 		"stockades": stockades_out,
 		"kael_banner_shown": _kael_banner_shown,
 		"kael_phase2": _kael_phase2,
+		"clean_accident_awarded": clean_accident_awarded,
 		"swing_active": not _swing_state.is_empty(),
 		"rooted_count": _rooted_ents.size(),
 		"molten_boot_actors": _molten_boot_steps.duplicate(),
 		"steam_jets_active": _steam_jets_active,
+	}
+
+
+func is_clean_accident_awarded() -> bool:
+	return clean_accident_awarded
+
+
+func get_thralls_freed_count() -> int:
+	var cnt: int = 0
+	for st: Dictionary in _stockades:
+		if bool(st.get("freed", false)):
+			cnt += 1
+	return cnt
+
+
+func get_epitaphs() -> Array[String]:
+	var out: Array[String] = _epitaphs.duplicate()
+	var ec_v: Variant = m.get("emergent_chains") if (m != null and is_instance_valid(m)) else null
+	if ec_v != null and (ec_v is Object) and is_instance_valid(ec_v):
+		var ec_obj: Object = ec_v as Object
+		if ec_obj.has_method("get_last_epitaph_stamp"):
+			var stp: String = str(ec_obj.call("get_last_epitaph_stamp")).strip_edges()
+			if not stp.is_empty() and not out.has(stp):
+				out.append(stp)
+	return out
+
+
+func get_accident_stamps() -> Array[String]:
+	var out: Array[String] = _accident_stamps.duplicate()
+	var ec_v: Variant = m.get("emergent_chains") if (m != null and is_instance_valid(m)) else null
+	if ec_v != null and (ec_v is Object) and is_instance_valid(ec_v):
+		var ec_obj: Object = ec_v as Object
+		if ec_obj.has_method("get_discovered_ids"):
+			var ids_v: Variant = ec_obj.call("get_discovered_ids")
+			if ids_v is Array:
+				for aid_v in ids_v as Array:
+					var aid: String = str(aid_v).strip_edges()
+					if not aid.is_empty() and not out.has(aid):
+						out.append(aid)
+	return out
+
+
+func get_mastery_stats() -> Dictionary:
+	var chains_cnt: int = _chains_triggered
+	var sparks: int = _get_int("xp_total", 0)
+	if m != null and is_instance_valid(m):
+		var raw_sp: Variant = m.get("sparks_earned")
+		if raw_sp != null:
+			sparks = maxi(sparks, int(raw_sp))
+		var ec_v: Variant = m.get("emergent_chains")
+		if ec_v != null and (ec_v is Object) and is_instance_valid(ec_v):
+			var ec_obj: Object = ec_v as Object
+			var tk: int = int(ec_obj.get("_total_chain_kills"))
+			var dc: int = int(ec_obj.call("get_discovered_count")) if ec_obj.has_method("get_discovered_count") else 0
+			chains_cnt = maxi(chains_cnt, maxi(tk, dc))
+	return {
+		"chains_triggered": chains_cnt,
+		"clean_accident": clean_accident_awarded,
+		"epitaphs": get_epitaphs(),
+		"accident_stamps": get_accident_stamps(),
+		"sparks_earned": sparks,
+		"thralls_freed": get_thralls_freed_count(),
 	}
 
 
@@ -2600,6 +2796,7 @@ func _free_stockade(stockade_idx: int) -> bool:
 		var freed_line: String = THRALL_FREED_LINES[stockade_idx % THRALL_FREED_LINES.size()]
 		_thrall_gasp_sfx_cd = maxf(_thrall_gasp_sfx_cd, 2.0)
 		_try_thrall_bark(th, freed_line)
+		_play_living_voice_line("smith_freed_01", {"speaker": "smith", "pos": aside_w})
 
 	if not bool(st.get("heal_granted", false)):
 		st["heal_granted"] = true
@@ -2714,6 +2911,10 @@ func _step_thralls(dt: float) -> void:
 		else:
 			# WORK
 			th["crouched"] = guard_near
+			if guard_near and not _thrall_hush_voice_played:
+				_thrall_hush_voice_played = true
+				_play_living_voice_line("smith_hush_01", {"speaker": "smith", "pos": tw})
+				_try_thrall_bark(th, "Hush—keep low, Overseer boots on the catwalk!")
 			if want_work_sfx and not guard_near:
 				var wd2: float = tw.distance_squared_to(pw_th)
 				if wd2 < best_work_d2:
@@ -2849,6 +3050,7 @@ func _shift_thralls_to_cheer() -> void:
 	if has_cheer and not _thrall_cheer_sfx_played:
 		_thrall_cheer_sfx_played = true
 		_play_cue_at("thrall_relief", cheer_w, {"spatial": true})
+		_play_living_voice_line("smith_cheer_01", {"speaker": "smith", "pos": cheer_w})
 
 
 func _try_thrall_bark(th: Dictionary, text: String) -> bool:
@@ -2908,11 +3110,15 @@ func _advance_to_act2() -> void:
 	var d3: Node3D = _get_diorama()
 	if entering:
 		_play_cue_at("act2_overstoke_surge", Vector2.ZERO, {"spatial": false, "force": true})
-		if d3 != null and d3.has_method("set_foundry_act"):
-			d3.call("set_foundry_act", ActState.ACT_2_OVERSTOKE)
+		if d3 != null:
+			if d3.has_method("set_foundry_act"):
+				d3.call("set_foundry_act", ActState.ACT_2_OVERSTOKE)
 			var lr2: Variant = d3.get("lighting_rig")
-			if lr2 != null and (DisplayServer.get_name() == "headless" or _get_bool("reduced_motion_enabled", false)) and (lr2 as Object).has_method("apply_living_env_mood"):
-				(lr2 as Object).call("apply_living_env_mood", 0.0)
+			if lr2 != null:
+				if (lr2 as Object).has_method("set_foundry_act_heat"):
+					(lr2 as Object).call("set_foundry_act_heat", ActState.ACT_2_OVERSTOKE)
+				elif (DisplayServer.get_name() == "headless" or _get_bool("reduced_motion_enabled", false)) and (lr2 as Object).has_method("apply_living_env_mood"):
+					(lr2 as Object).call("apply_living_env_mood", 0.0)
 	var vfx_n: Node3D = _get_wow_vfx()
 	if vfx_n != null:
 		if vfx_n.has_method("set_act2_ash_boost"):
@@ -2923,6 +3129,12 @@ func _advance_to_act2() -> void:
 			vfx_n.call("set_overstoke_steam_jets", _steam_jet_origins, _steam_jet_dirs)
 	if entering:
 		_sync_act_to_director_and_hud(ActState.ACT_2_OVERSTOKE, "act_2")
+		if not _gideon_act2_voice_played:
+			_gideon_act2_voice_played = true
+			_play_living_voice_line("gideon_act2_01", {"speaker": "gideon"})
+		var ui_a2: Control = _get_wow_ui()
+		if ui_a2 != null and ui_a2.has_method("show_tether_whisper"):
+			ui_a2.call("show_tether_whisper", "The overstoke works in our favor—press through the heat toward the lower lift.", 4.6)
 
 
 func _check_act3_unsealed(force_no_locks: bool = false) -> void:
@@ -2940,10 +3152,27 @@ func _check_act3_unsealed(force_no_locks: bool = false) -> void:
 	_enter_act3_unsealed()
 
 
+func _hush_thrall_chatter() -> void:
+	_thrall_bark_cd = maxf(_thrall_bark_cd, THRALL_BARK_GLOBAL_CD_SEC)
+	_thrall_work_sfx_cd = maxf(_thrall_work_sfx_cd, 4.0)
+	_stockade_rattle_cd = maxf(_stockade_rattle_cd, 4.0)
+	var ui_n: Control = _get_wow_ui()
+	if ui_n != null and ui_n.has_method("_clear_bark_slot"):
+		var raw_slots: Variant = ui_n.get("_bark_slots")
+		if raw_slots is Array:
+			for slot_v in raw_slots as Array:
+				if slot_v != null and (slot_v is Object) and bool((slot_v as Object).get("active")):
+					var spk: String = str((slot_v as Object).get("speaker_id"))
+					var tone: String = str((slot_v as Object).get("tone"))
+					if tone == "thrall" or spk.begins_with("thrall_"):
+						ui_n.call("_clear_bark_slot", slot_v)
+
+
 func _enter_act3_unsealed() -> void:
 	if _act >= ActState.ACT_3_UNSEALED:
 		return
 	_act = ActState.ACT_3_UNSEALED
+	_hush_thrall_chatter()
 	var d3: Node3D = _get_diorama()
 	if d3 != null:
 		if d3.has_method("set_foundry_act"):
@@ -2951,8 +3180,11 @@ func _enter_act3_unsealed() -> void:
 		if d3.has_method("trigger_act3_breath"):
 			d3.call("trigger_act3_breath")
 		var lr3: Variant = d3.get("lighting_rig")
-		if lr3 != null and (DisplayServer.get_name() == "headless" or _get_bool("reduced_motion_enabled", false)) and (lr3 as Object).has_method("apply_living_env_mood"):
-			(lr3 as Object).call("apply_living_env_mood", 0.0)
+		if lr3 != null:
+			if (lr3 as Object).has_method("set_foundry_act_heat"):
+				(lr3 as Object).call("set_foundry_act_heat", ActState.ACT_3_UNSEALED)
+			elif (DisplayServer.get_name() == "headless" or _get_bool("reduced_motion_enabled", false)) and (lr3 as Object).has_method("apply_living_env_mood"):
+				(lr3 as Object).call("apply_living_env_mood", 0.0)
 	_play_cue_at("act3_crucible_breath", Vector2.ZERO, {"spatial": false, "force": true, "gain_db": 1.0})
 
 	if DisplayServer.get_name() != "headless" and not _get_bool("reduced_motion_enabled", false):
@@ -2961,8 +3193,12 @@ func _enter_act3_unsealed() -> void:
 		_slowmo_start_usec = Time.get_ticks_usec()
 		Engine.time_scale = ACT3_SLOWMO_SCALE
 
+	var sd_b: Variant = m.get("slice_director") if (m != null and is_instance_valid(m)) else null
+	if sd_b != null and (sd_b as Object).has_method("trigger_stalker_bulkhead_reveal"):
+		(sd_b as Object).call("trigger_stalker_bulkhead_reveal")
+	else:
+		_trigger_act3_exit_hatch_dread_beat()
 	_shift_thralls_to_cheer()
-	_trigger_act3_exit_hatch_dread_beat()
 	_sync_act_to_director_and_hud(ActState.ACT_3_UNSEALED, "act_3")
 
 
@@ -2974,6 +3210,11 @@ func _trigger_depth1_arrival_whisper() -> void:
 	var ui_n: Control = _get_wow_ui()
 	if ui_n != null and ui_n.has_method("show_tether_whisper"):
 		ui_n.call("show_tether_whisper", "Breach held. The third assault has Severin's legion pinned on the bridge—take his Control Crown, and leave the lower shafts welded shut.", 5.2)
+	_play_living_voice_line("gideon_arrival_01", {"speaker": "gideon"})
+	var hd_v: Variant = m.get("hero_data")
+	var hid_a: String = str((hd_v as Dictionary).get("id", "")) if hd_v is Dictionary else ""
+	if hid_a == "crag_forge":
+		_play_living_voice_line("torvald_entry_01", {"hero_id": "crag_forge"})
 	var lp: Variant = m.get("live_portrait")
 	if lp != null and is_instance_valid(lp) and lp.has_method("trigger_spell_flash"):
 		lp.call("trigger_spell_flash", Color(0.62, 0.36, 1.0), 0.0, 0.85)
@@ -2994,6 +3235,7 @@ func _trigger_act3_exit_hatch_dread_beat() -> void:
 	var ui_n: Control = _get_wow_ui()
 	if ui_n != null and ui_n.has_method("show_tether_whisper"):
 		ui_n.call("show_tether_whisper", "Just slag-pressure venting from the lower kilns. Keep moving—Severin's Crown won't wait.", 5.2)
+	_play_living_voice_line("gideon_act3_coverup_01", {"speaker": "gideon"})
 
 
 func _step_slowmo(dt: float) -> void:
@@ -3093,18 +3335,28 @@ func _check_kael_phase2(kael: Dictionary) -> void:
 	var hp: int = int(kael.get("hp", 0))
 	var max_hp: int = maxi(1, int(kael.get("max_hp", hp)))
 	var half_hp: int = int(floor(float(max_hp) * 0.5))
-	if hp <= 0 or hp > half_hp:
+	if hp <= 0 or (hp * 2 >= max_hp and hp > half_hp):
 		return
 
 	_kael_phase2 = true
-	if m.has_method("play_entity_foundry_action"):
-		m.call("play_entity_foundry_action", kael, "Boss_Armor_Shatter_Roar", 0.08)
+	kael["phase"] = 2
+	kael["overstoked"] = true
+	kael["hyper_armor"] = true
+
 	var rig: Node = _get_entity_rig3d(kael)
+	var played_shatter: bool = false
+	if m.has_method("play_entity_foundry_action"):
+		played_shatter = bool(m.call("play_entity_foundry_action", kael, "Kael_Armor_Shatter_P2", 0.08))
+		if not played_shatter:
+			played_shatter = bool(m.call("play_entity_foundry_action", kael, "Boss_Armor_Shatter_Roar", 0.08))
 	if rig != null:
-		if not m.has_method("play_entity_foundry_action") and rig.has_method("play_foundry_action"):
-			rig.call("play_foundry_action", "Boss_Armor_Shatter_Roar", 0.08)
+		if not played_shatter and rig.has_method("play_foundry_action"):
+			if not bool(rig.call("play_foundry_action", "Kael_Armor_Shatter_P2", 0.08)):
+				rig.call("play_foundry_action", "Boss_Armor_Shatter_Roar", 0.08)
 		if rig.has_method("set_boss_phase2_glow"):
 			rig.call("set_boss_phase2_glow", true)
+
+	set_act(ActState.ACT_2_OVERSTOKE, "kael_phase2")
 
 	var kp: Vector2i = _as_vec2i(kael.get("pos", Vector2i.ZERO))
 	var kw: Vector2 = _ent_wpos(kael)
@@ -3116,8 +3368,12 @@ func _check_kael_phase2(kael: Dictionary) -> void:
 		if vfx_n.has_method("spawn_bell_ring"):
 			vfx_n.call("spawn_bell_ring", k3 + Vector3(0.0, 0.5, 0.0), Color(1.0, 0.32, 0.12, 0.95))
 	var d3: Node3D = _get_diorama()
-	if d3 != null and d3.has_method("spawn_shockwave_3d"):
-		d3.call("spawn_shockwave_3d", kp, 180.0, Color(1.0, 0.35, 0.12))
+	if d3 != null:
+		if d3.has_method("spawn_shockwave_3d"):
+			d3.call("spawn_shockwave_3d", kp, 180.0, Color(1.0, 0.35, 0.12))
+		var lr_p2: Variant = d3.get("lighting_rig")
+		if lr_p2 != null and (lr_p2 as Object).has_method("set_foundry_act_heat"):
+			(lr_p2 as Object).call("set_foundry_act_heat", ActState.ACT_2_OVERSTOKE)
 
 	_trigger_hitstop(KAEL_PHASE2_HITSTOP_SEC)
 	_play_sfx_at("shield_shatter", kw, -3.0, 0.85, true)
@@ -3130,8 +3386,71 @@ func _check_kael_phase2(kael: Dictionary) -> void:
 
 	# Use canonical "kael" bark tone in FoundryWowUI (falls back from unknown tones)
 	var ui_n: Control = _get_wow_ui()
-	if ui_n != null and ui_n.has_method("show_bark"):
-		ui_n.call("show_bark", _ent_uid(kael), "You fools don't know what holds this mountain down! Keep the seals shut or we ALL burn!", kw, k3 + Vector3(0.0, 3.55, 0.0), "kael", 3.2, kael)
+	if ui_n != null:
+		if ui_n.has_method("show_boss_banner"):
+			ui_n.call("show_boss_banner", "OVERSEER KAEL — OVERSTOKED CRUCIBLE", "HYPER-ARMOR ENGAGED", KAEL_BANNER_DUR_SEC)
+		if ui_n.has_method("show_bark"):
+			ui_n.call("show_bark", _ent_uid(kael), "You fools don't know what holds this mountain down! Keep the seals shut or we ALL burn!", kw, k3 + Vector3(0.0, 3.55, 0.0), "kael", 3.2, kael)
+	_play_living_voice_line("kael_phase2_01", {"speaker": "kael", "pos": kw})
+	if not _gideon_act2_voice_played:
+		_gideon_act2_voice_played = true
+		_play_living_voice_line("gideon_act2_01", {"speaker": "gideon"})
+
+func get_overlook_swell() -> float:
+	return _overlook_swell_cur
+
+func _step_overlook_swell(dt: float) -> void:
+	if m == null or not is_instance_valid(m):
+		return
+	var goal_swell: float = 0.0
+	var blocked: bool = (_get_bool("is_map_maker_mode", false) and m.get("map_maker") != null and bool(m.get("map_maker").get("is_editing")))
+	var sd_o: Variant = m.get("slice_director")
+	if not blocked and sd_o != null and (sd_o as Object).has_method("is_title_vista_active") and bool((sd_o as Object).call("is_title_vista_active")):
+		blocked = true
+	if not blocked and is_active_foundry():
+		var d3_o: Node3D = _get_diorama()
+		var lean_01: float = clampf(float(d3_o.get("_overlook_lean_01")), 0.0, 1.0) if d3_o != null else 0.0
+		var prox_01: float = 0.0
+		var pe_o: Dictionary = _get_player_ent()
+		if not pe_o.is_empty():
+			var pt_o: Vector2i = _as_vec2i(pe_o.get("pos", Vector2i(-1, -1)))
+			if pt_o.x >= 0:
+				var min_d: float = 99.0
+				var rail_tiles_v: Variant = d3_o.get("_overlook_rail_tiles") if d3_o != null else null
+				if rail_tiles_v is Array and not (rail_tiles_v as Array).is_empty():
+					for rt_v in rail_tiles_v as Array:
+						if rt_v is Vector2i:
+							min_d = minf(min_d, Vector2(pt_o - (rt_v as Vector2i)).length())
+				elif pt_o.y <= 9:
+					min_d = maxf(0.0, float(pt_o.y - 3))
+				if min_d < 90.0:
+					prox_01 = clampf(1.0 - maxf(0.0, min_d - 1.5) / 7.5, 0.0, 1.0)
+		goal_swell = clampf(maxf(lean_01, prox_01), 0.0, 1.0)
+	_overlook_swell_cur = lerpf(_overlook_swell_cur, goal_swell, minf(1.0, maxf(0.0, dt) * 4.5))
+	if absf(_overlook_swell_cur - goal_swell) < 0.005:
+		_overlook_swell_cur = goal_swell
+	var sfx_sw: Node = _get_sfx()
+	if sfx_sw != null and sfx_sw.has_method("set_overlook_swell"):
+		sfx_sw.call("set_overlook_swell", _overlook_swell_cur)
+
+func _play_living_voice_line(line_id: String, ctx: Dictionary = {}) -> void:
+	if m == null or not is_instance_valid(m):
+		return
+	if _get_int("_autonomous_env_depth", 0) > 0:
+		return
+	if line_id.begins_with("gideon_") and bool(m.get("has_crown")):
+		return
+	if _get_bool("is_sandbox_mode", false) and m.get("sandbox") != null and bool(m.get("sandbox").call("is_demo_active")):
+		return
+	if _get_bool("is_map_maker_mode", false) and m.get("map_maker") != null and bool(m.get("map_maker").get("is_editing")):
+		return
+	var sd_v: Variant = m.get("slice_director")
+	if sd_v != null and (sd_v as Object).has_method("is_title_vista_active") and bool((sd_v as Object).call("is_title_vista_active")):
+		return
+	var sfx_v: Node = _get_sfx()
+	if sfx_v != null and sfx_v.has_method("play_voice_line"):
+		var vp: Vector2 = ctx.get("pos", Vector2.ZERO) as Vector2 if ctx.get("pos") is Vector2 else Vector2.ZERO
+		sfx_v.call("play_voice_line", line_id, vp, ctx)
 
 
 func _ensure_steam_jet_fallback() -> void:
@@ -4077,6 +4396,7 @@ func _spawn_popup(tile: Vector2i, text: String, color: Color) -> void:
 func _register_combo(label: String) -> void:
 	if m == null or not is_instance_valid(m) or _get_int("_autonomous_env_depth", 0) > 0:
 		return
+	_chains_triggered += 1
 	var combo_obj: Variant = m.get("combo")
 	if combo_obj != null and (combo_obj is Object) and is_instance_valid(combo_obj) and (combo_obj as Object).has_method("register_link"):
 		(combo_obj as Object).call("register_link", label)

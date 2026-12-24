@@ -56,6 +56,28 @@ const SFX_EQ_BAND5_BASE_DB := 0.8
 const FATIGUE_BAND4_MAX_CUT_DB := -2.4
 const FATIGUE_BAND5_MAX_CUT_DB := -1.2
 
+const PERSPECTIVE_SHIFT_TAU_SEC := 0.040
+const OVERLOOK_SWELL_ATTACK_TAU_SEC := 0.22
+const OVERLOOK_SWELL_RELEASE_TAU_SEC := 0.35
+const OVERLOOK_SWELL_MAX_DB := 4.0
+const OVERLOOK_SWELL_BUS_DB := 3.5
+const OVERLOOK_TRUE_PEAK_CEIL_DB := -1.5
+const PROWL_STEP_GAIN_DB := -4.5
+const PROWL_STEP_LPF_HZ := 4200.0
+const PROWL_STEP_LPF_DUR_SEC := 0.16
+const VOICE_MANIFEST_PATH := "res://data/voice_manifest.json"
+
+const DISTANT_SIEGE_KEYS := {
+	"siege_horn_distant": true,
+	"siege_clash_distant": true,
+	"siege_trebuchet_thud": true,
+	"siege_arrow_volley": true,
+	"colossus_core_pulse": true,
+	"deep_shaft_scrape": true,
+	"bridge_groan_telegraph": true,
+	"brute_horn": true,
+}
+
 const BUS_SPEC: Array = [
 	["Master", ""],
 	["Music", "Master"],
@@ -344,6 +366,9 @@ const ACOUSTIC_ZONE_PRESETS := {
 	"WET_CISTERN": {"size": 0.68, "damp": 0.30, "wet_scale": 1.15, "t1": 24.0, "t2": 44.0},
 	"OPEN_CALDERA": {"size": 0.24, "damp": 0.86, "wet_scale": 0.38, "t1": 46.0, "t2": 82.0},
 	"STONE_CHAMBER": {"size": 0.50, "damp": 0.60, "wet_scale": 1.00, "t1": 22.0, "t2": 40.0},
+	"OPEN_PARAPET": {"size": 0.30, "damp": 0.80, "wet_scale": 0.45, "t1": 42.0, "t2": 74.0},
+	"BLAST_KILN": {"size": 0.58, "damp": 0.62, "wet_scale": 1.05, "t1": 24.0, "t2": 42.0},
+	"SLAG_VAULT": {"size": 0.74, "damp": 0.44, "wet_scale": 1.18, "t1": 30.0, "t2": 52.0},
 }
 
 const BIOME_DETAIL_KEYS := {
@@ -395,6 +420,8 @@ var max_concurrent_machinery_observed: int = 0
 var voice_steal_count: int = 0
 var used_raw_file_fallback_count: int = 0
 var last_played_key: String = ""
+var last_voice_line_id: String = ""
+var voice_line_history: Array[String] = []
 
 var music_director: Node = null
 
@@ -420,6 +447,7 @@ var _world_sfx_eq: AudioEffectEQ = null
 var _world_far_delay: AudioEffectDelay = null
 var _occ1_lp: AudioEffectLowPassFilter = null
 var _occ2_lp: AudioEffectLowPassFilter = null
+var _foley_lp: AudioEffectLowPassFilter = null
 var _biome_reverbs: Array[AudioEffectReverb] = []
 var _biome_reverb_base_wet: PackedFloat32Array = PackedFloat32Array()
 
@@ -528,6 +556,18 @@ var _applied_warp_pitch: float = 1.0
 
 var _door_spill_t: float = 0.0
 var _door_spill_env: float = 0.0
+
+var _perspective_target: float = 0.0
+var _perspective_env: float = 0.0
+var _applied_persp_spatial: float = -1.0
+var _overlook_swell_target: float = 0.0
+var _overlook_swell_env: float = 0.0
+var _prowl_quiet_mode: bool = false
+var _prowl_step_lpf_timer: float = 0.0
+var _prowl_step_lpf_env: float = 0.0
+var _stream_peak_cache: Dictionary = {}
+var _voice_manifest_cache: Dictionary = {}
+var _voice_manifest_loaded: bool = false
 
 var _amb_duck_db: float = 0.0
 var _mach_duck_db: float = 0.0
@@ -771,6 +811,20 @@ func _exit_tree() -> void:
 	_sustained_combat_sec = 0.0
 	_last_recover_breath_ms = -99999
 	_lowhp_breath_beat_ctr = 0
+	_perspective_target = 0.0
+	_perspective_env = 0.0
+	_applied_persp_spatial = -1.0
+	_overlook_swell_target = 0.0
+	_overlook_swell_env = 0.0
+	_prowl_quiet_mode = false
+	_prowl_step_lpf_timer = 0.0
+	_prowl_step_lpf_env = 0.0
+	_foley_lp = null
+	_stream_peak_cache.clear()
+	_voice_manifest_cache.clear()
+	_voice_manifest_loaded = false
+	last_voice_line_id = ""
+	voice_line_history.clear()
 	_music_player = null
 	_biome_layer_player = null
 	_occlusion_fn = Callable()
@@ -922,11 +976,12 @@ func _setup_audio_buses() -> void:
 	_biome_reverb_base_wet.clear()
 	_occ1_lp = null
 	_occ2_lp = null
+	_foley_lp = null
 	_setup_tier_bus("World_Mid", 9500.0, 0.14, 0.96, 0.36)
 	_setup_tier_bus("World_Far", 4600.0, 0.24, 0.88, 0.38)
 	_setup_tier_bus("World_Occ1", WORLD_OCC1_BASE_LPF_HZ, 0.18, 0.92, 0.36)
 	_setup_tier_bus("World_Occ2", WORLD_OCC2_BASE_LPF_HZ, 0.26, 0.84, 0.34)
-	_setup_tier_bus("Foley", 0.0, 0.08, 1.0, 0.38)
+	_setup_tier_bus("Foley", 18000.0, 0.08, 1.0, 0.38)
 
 	# Slapback early reflections on World_Far (morphed per chapter)
 	var wfar_idx: int = int(_bus_idx.get("World_Far", -1))
@@ -982,6 +1037,8 @@ func _setup_tier_bus(bname: String, lpf_hz: float, wet: float, dry: float, hipas
 				_occ1_lp = lp
 			elif bname == "World_Occ2":
 				_occ2_lp = lp
+			elif bname == "Foley":
+				_foley_lp = lp
 	var rev := _ensure_bus_effect(idx, "AudioEffectReverb") as AudioEffectReverb
 	if rev != null:
 		rev.room_size = _cur_rev_size
@@ -1597,6 +1654,25 @@ func _process(delta: float) -> void:
 		_door_spill_env = 0.0
 		filters_dirty = true
 
+	if _prowl_step_lpf_timer > 0.0:
+		_prowl_step_lpf_timer = maxf(0.0, _prowl_step_lpf_timer - delta)
+		var next_prowl_env: float = clampf(_prowl_step_lpf_timer / PROWL_STEP_LPF_DUR_SEC, 0.0, 1.0)
+		if absf(next_prowl_env - _prowl_step_lpf_env) > 0.002:
+			_prowl_step_lpf_env = next_prowl_env
+			filters_dirty = true
+	elif _prowl_step_lpf_env > 0.0:
+		_prowl_step_lpf_env = 0.0
+		filters_dirty = true
+
+	var prev_persp_env: float = _perspective_env
+	_perspective_env = _step_env(_perspective_env, _perspective_target, delta, PERSPECTIVE_SHIFT_TAU_SEC, PERSPECTIVE_SHIFT_TAU_SEC)
+	var persp_changed: bool = absf(_perspective_env - prev_persp_env) > 0.0002
+	if persp_changed:
+		filters_dirty = true
+		_apply_perspective_spatial_scale()
+
+	_overlook_swell_env = _step_env(_overlook_swell_env, _overlook_swell_target, delta, OVERLOOK_SWELL_ATTACK_TAU_SEC, OVERLOOK_SWELL_RELEASE_TAU_SEC)
+
 	if filters_dirty:
 		_apply_filter_envelopes()
 
@@ -1649,14 +1725,15 @@ func _process(delta: float) -> void:
 			_world_sfx_eq.set_band_gain_db(3, spec_db) # 1000 Hz
 			_world_sfx_eq.set_band_gain_db(4, spec_db) # 3200 Hz
 
-	_mach_duck_db = -6.0 * _combat_env
-	_amb_duck_db = -4.5 * _combat_env - 2.5 * _voice_env - 2.5 * _vacuum_env + 1.5 * _door_spill_env
-	_music_duck_db = -1.5 * _voice_env + minf(-2.0 * _heavy_env, VACUUM_DUCK_DB * _vacuum_env)
-	_world_duck_db = minf(VACUUM_DUCK_DB * _vacuum_env, -1.5 * _telegraph_env)
+	_mach_duck_db = -6.0 * _combat_env + OVERLOOK_SWELL_BUS_DB * _overlook_swell_env
+	_amb_duck_db = -4.5 * _combat_env - 3.5 * _voice_env - 2.5 * _vacuum_env + 1.5 * _door_spill_env - 1.2 * _perspective_env
+	_music_duck_db = -2.5 * _voice_env - 1.8 * _telegraph_env + minf(-2.0 * _heavy_env, VACUUM_DUCK_DB * _vacuum_env)
+	_world_duck_db = minf(VACUUM_DUCK_DB * _vacuum_env, -2.5 * _telegraph_env) - 2.5 * _voice_env
 	_apply_bus_volumes(false)
 
-	# 4. Smooth biome reverb & World_Far slapback delay morph
-	if absf(_cur_rev_size - _target_rev_size) > 0.001 or absf(_cur_rev_damp - _target_rev_damp) > 0.001 or absf(_cur_rev_wet_scale - _target_rev_wet_scale) > 0.001:
+	# 4. Smooth biome reverb, acoustic perspective & World_Far slapback delay morph
+	var rev_dirty: bool = persp_changed or absf(_cur_rev_size - _target_rev_size) > 0.001 or absf(_cur_rev_damp - _target_rev_damp) > 0.001 or absf(_cur_rev_wet_scale - _target_rev_wet_scale) > 0.001
+	if rev_dirty:
 		var rt: float = minf(1.0, delta * 1.4)
 		_cur_rev_size = lerpf(_cur_rev_size, _target_rev_size, rt)
 		_cur_rev_damp = lerpf(_cur_rev_damp, _target_rev_damp, rt)
@@ -1667,12 +1744,14 @@ func _process(delta: float) -> void:
 			_cur_rev_damp = _target_rev_damp
 		if absf(_cur_rev_wet_scale - _target_rev_wet_scale) <= 0.001:
 			_cur_rev_wet_scale = _target_rev_wet_scale
+		var persp_wet_mult: float = lerpf(1.0, 0.68, _perspective_env)
+		var persp_size_off: float = lerpf(0.0, -0.10, _perspective_env)
 		for ri in range(_biome_reverbs.size()):
 			var rev: AudioEffectReverb = _biome_reverbs[ri]
-			rev.room_size = _cur_rev_size
+			rev.room_size = clampf(_cur_rev_size + persp_size_off, 0.08, 0.98)
 			rev.damping = _cur_rev_damp
 			if ri < _biome_reverb_base_wet.size():
-				rev.wet = clampf(_biome_reverb_base_wet[ri] * _cur_rev_wet_scale, 0.0, 1.0)
+				rev.wet = clampf(_biome_reverb_base_wet[ri] * _cur_rev_wet_scale * persp_wet_mult, 0.0, 1.0)
 	if _world_far_delay != null and (absf(_cur_slap_t1 - _target_slap_t1) > 0.05 or absf(_cur_slap_t2 - _target_slap_t2) > 0.05):
 		var st_m: float = minf(1.0, delta * 1.6)
 		_cur_slap_t1 = lerpf(_cur_slap_t1, _target_slap_t1, st_m)
@@ -1827,14 +1906,14 @@ func _apply_bus_volumes(force: bool) -> void:
 	_set_bus_db_cached("SFX", sfx_volume_db + SFX_BUS_TRIM_DB, force)
 	_set_bus_db_cached("World_SFX", _world_duck_db, force)
 	_set_bus_db_cached("World_Mid", _world_duck_db, force)
-	_set_bus_db_cached("World_Far", _world_duck_db, force)
-	_set_bus_db_cached("World_Occ1", WORLD_OCC1_TRIM_DB + _world_duck_db, force)
-	_set_bus_db_cached("World_Occ2", WORLD_OCC2_TRIM_DB + _world_duck_db, force)
-	_set_bus_db_cached("Foley", 0.0, force)
+	_set_bus_db_cached("World_Far", _world_duck_db + OVERLOOK_SWELL_BUS_DB * _overlook_swell_env - 1.0 * _perspective_env, force)
+	_set_bus_db_cached("World_Occ1", WORLD_OCC1_TRIM_DB + _world_duck_db + 2.0 * _door_spill_env, force)
+	_set_bus_db_cached("World_Occ2", WORLD_OCC2_TRIM_DB + _world_duck_db + 3.5 * _door_spill_env, force)
+	_set_bus_db_cached("Foley", 1.5 * _perspective_env - 2.0 * _voice_env, force)
 	_set_bus_db_cached("Machinery", _mach_duck_db, force)
-	_set_bus_db_cached("Hero_Combat", 0.0, force)
-	_set_bus_db_cached("Tail_Reverb", 0.0, force)
-	_set_bus_db_cached("Voice", voice_volume_db, force)
+	_set_bus_db_cached("Hero_Combat", 1.0 * _perspective_env - 1.5 * _telegraph_env - 1.5 * _voice_env, force)
+	_set_bus_db_cached("Tail_Reverb", -1.2 * _perspective_env, force)
+	_set_bus_db_cached("Voice", voice_volume_db - 1.0 * _telegraph_env, force)
 	_set_bus_db_cached("Telegraphs", -3.0 * _pause_blend, force)
 	_set_bus_db_cached("UI", 0.0, force)
 
@@ -1866,7 +1945,7 @@ func _apply_filter_envelopes() -> void:
 		var tw_sfx: float = lerpf(18000.0, _time_warp_target_lp, _time_warp_env)
 		_sfx_lp.cutoff_hz = minf(minf(f_sfx, p_sfx), minf(hp_sfx, tw_sfx))
 	if _sfx_reverb != null:
-		_sfx_reverb.wet = lerpf(0.04, 0.26, _focus_blend)
+		_sfx_reverb.wet = lerpf(lerpf(0.04, 0.025, _perspective_env), 0.26, _focus_blend)
 	if _amb_lp != null:
 		var f_amb: float = lerpf(16000.0, 950.0, _focus_blend)
 		var p_amb: float = lerpf(16000.0, 2000.0, _pause_blend)
@@ -1878,9 +1957,27 @@ func _apply_filter_envelopes() -> void:
 		var tw_mus: float = lerpf(18000.0, _time_warp_target_lp, _time_warp_env)
 		_music_lp.cutoff_hz = minf(minf(f_mus, p_mus), tw_mus)
 	if _occ1_lp != null:
-		_occ1_lp.cutoff_hz = WORLD_OCC1_BASE_LPF_HZ + 3500.0 * _door_spill_env
+		_occ1_lp.cutoff_hz = WORLD_OCC1_BASE_LPF_HZ + 4200.0 * _door_spill_env
 	if _occ2_lp != null:
-		_occ2_lp.cutoff_hz = WORLD_OCC2_BASE_LPF_HZ + 3500.0 * _door_spill_env
+		_occ2_lp.cutoff_hz = WORLD_OCC2_BASE_LPF_HZ + 3800.0 * _door_spill_env
+	if _foley_lp != null:
+		_foley_lp.cutoff_hz = lerpf(18000.0, PROWL_STEP_LPF_HZ, _prowl_step_lpf_env)
+
+func _apply_perspective_spatial_scale() -> void:
+	if absf(_perspective_env - _applied_persp_spatial) < 0.005:
+		return
+	_applied_persp_spatial = _perspective_env
+	var pan_str: float = lerpf(0.90, 1.15, _perspective_env)
+	var max_dist: float = lerpf(1350.0, 1120.0, _perspective_env)
+	for p2 in _players_2d:
+		if p2 != null and is_instance_valid(p2):
+			p2.panning_strength = pan_str
+			p2.max_distance = max_dist
+	for slot in _loop_slots:
+		var lp2: AudioStreamPlayer2D = slot.get("p2d") as AudioStreamPlayer2D
+		if lp2 != null and is_instance_valid(lp2):
+			lp2.panning_strength = pan_str
+			lp2.max_distance = max_dist
 
 func _apply_time_warp_pitches() -> void:
 	for i in range(_players.size()):
@@ -2058,9 +2155,35 @@ func trigger_door_spill(world_pos: Vector2, opening: bool = true) -> void:
 		play_cue("door_spill_open" if opening else "door_spill_close", world_pos, {
 			"spatial": world_pos != Vector2.ZERO,
 		})
+		if opening and world_pos != Vector2.ZERO:
+			var dist_px: float = get_listener_distance(world_pos) if _has_listener_wpos else 0.0
+			play_tail_preview("early", -1, -9.5 + compute_tail_dr_gain_db("early", dist_px))
 	_door_spill_t = DOOR_SPILL_DURATION_SEC
 	_door_spill_env = 1.0
 	_apply_filter_envelopes()
+	_apply_bus_volumes(false)
+
+func set_camera_perspective_blend(action_view_01: float) -> void:
+	_perspective_target = clampf(action_view_01, 0.0, 1.0)
+
+func get_camera_perspective_blend() -> float:
+	return _perspective_env
+
+func set_overlook_swell(weight_01: float) -> void:
+	_overlook_swell_target = clampf(weight_01, 0.0, 1.0)
+
+func get_overlook_swell() -> float:
+	return _overlook_swell_env
+
+func set_prowl_quiet_mode(quiet_on: bool) -> void:
+	_prowl_quiet_mode = quiet_on
+	if not _prowl_quiet_mode:
+		_prowl_step_lpf_timer = 0.0
+		_prowl_step_lpf_env = 0.0
+		_apply_filter_envelopes()
+
+func is_prowl_quiet_mode() -> bool:
+	return _prowl_quiet_mode
 
 func set_music_state(state_name: String, intensity: float = 0.0) -> void:
 	var st: String = state_name.strip_edges().to_upper()
@@ -2243,6 +2366,9 @@ func set_enabled(val: bool) -> void:
 		_sustained_combat_sec = 0.0
 		_last_recover_breath_ms = -99999
 		_lowhp_breath_beat_ctr = 0
+		_prowl_step_lpf_timer = 0.0
+		_prowl_step_lpf_env = 0.0
+		_apply_filter_envelopes()
 	_sync_bus_mutes()
 
 func toggle_music() -> bool:
@@ -3022,6 +3148,8 @@ static func _norm_surface(surface: String) -> String:
 		"ICE", "FROST": return "ice"
 		"WATER", "WET", "WATER_WADE": return "water"
 		"OIL", "OIL_SQUELCH": return "oil"
+		"STEAM", "STEAM_VENT", "QUENCH": return "steam"
+		"SCORCHED", "ASH", "EMBER", "BURNING", "CHARRED": return "scorched"
 		"RUBBLE", "GRAVEL": return "rubble"
 	return "stone"
 
@@ -3056,7 +3184,23 @@ func play_weapon_hit(weapon_cat: String, material: String, world_pos: Vector2, o
 	var off_balance: bool = bool(opts.get("off_balance", false))
 	var is_player: bool = bool(opts.get("is_player", true))
 	var hit_bus: StringName = &"Hero_Combat" if is_player else &"World_SFX"
-	var hit_gain_db: float = 0.0 if is_player else -2.5
+	var persp_boost: float = 0.8 * _perspective_env if is_player else 0.0
+	var mat_gain_off: float = 0.0
+	var mat_pitch: float = 1.0
+	match mat:
+		"iron", "armor":
+			mat_gain_off = 0.4
+			mat_pitch = 1.03
+		"stone":
+			mat_gain_off = 0.2
+			mat_pitch = 0.96
+		"wood":
+			mat_gain_off = 0.0
+			mat_pitch = 1.02
+		"flesh":
+			mat_gain_off = 0.2
+			mat_pitch = 0.99
+	var hit_gain_db: float = (0.0 if is_player else -2.5) + persp_boost + mat_gain_off
 
 	var played: bool = play_cue("weapon_hit_%s_%s" % [cat, mat], world_pos, {
 		"intensity": intensity,
@@ -3064,6 +3208,7 @@ func play_weapon_hit(weapon_cat: String, material: String, world_pos: Vector2, o
 		"spatial": world_pos != Vector2.ZERO,
 		"force": is_crit or is_kill,
 		"gain_db": hit_gain_db,
+		"pitch_mult": mat_pitch,
 	})
 	if is_crit:
 		played = play_cue("crit", world_pos, {"force": true, "gain_db": -1.5, "bus": hit_bus, "spatial": world_pos != Vector2.ZERO}) or played
@@ -3081,11 +3226,15 @@ func play_weapon_hit(weapon_cat: String, material: String, world_pos: Vector2, o
 		notify_combat_pulse()
 		if intensity >= 0.68 or is_crit or is_kill:
 			var now_ms: int = Time.get_ticks_msec()
-			if now_ms - int(_last_tail_ms.get("early", -99999)) >= 65:
+			var use_steel_tail: bool = ((mat == "iron" or mat == "armor") and intensity >= 0.72)
+			var tail_fam: String = "steel" if use_steel_tail else "early"
+			var tail_cd_key: String = tail_fam
+			if now_ms - int(_last_tail_ms.get(tail_cd_key, -99999)) >= 65:
 				var dist_px: float = get_listener_distance(world_pos) if (world_pos != Vector2.ZERO and _has_listener_wpos) else 0.0
-				var dist_att: float = compute_tail_dr_gain_db("early", dist_px)
-				if play_tail_preview("early", -1, -10.0 + minf(0.0, hit_gain_db) + dist_att):
-					_last_tail_ms["early"] = now_ms
+				var dist_att: float = compute_tail_dr_gain_db(tail_fam, dist_px)
+				var base_tail_db: float = -11.0 if use_steel_tail else -10.0
+				if play_tail_preview(tail_fam, -1, base_tail_db + minf(0.0, hit_gain_db) + dist_att):
+					_last_tail_ms[tail_cd_key] = now_ms
 		if is_player and (is_kill or (is_crit and intensity >= 0.85)):
 			trigger_hitstop_vacuum(0.030)
 		if is_player and (intensity >= 0.72 or is_crit or is_kill):
@@ -3097,12 +3246,36 @@ func play_footstep(surface: String, hero_id: String, speed_norm: float, world_po
 		return false
 	var surf: String = _norm_surface(surface)
 	var sp: float = clampf(speed_norm, 0.2, 1.0)
-	var ok: bool = play_cue("step_" + surf, world_pos, {
+	var prowl_active: bool = (is_player and _prowl_quiet_mode)
+	var persp_step_db: float = 0.7 * _perspective_env if is_player else 0.0
+	var prowl_gain_db: float = PROWL_STEP_GAIN_DB if prowl_active else 0.0
+	var prowl_pitch: float = 0.93 if prowl_active else 1.0
+	var step_cue: String = "step_" + surf
+	if surf == "steam":
+		step_cue = "step_water"
+	elif surf == "scorched":
+		step_cue = "step_rubble"
+	if prowl_active:
+		_prowl_step_lpf_timer = PROWL_STEP_LPF_DUR_SEC
+		_prowl_step_lpf_env = 1.0
+		_apply_filter_envelopes()
+	var ok: bool = play_cue(step_cue, world_pos, {
 		"intensity": sp,
 		"spatial": world_pos != Vector2.ZERO,
-		"gain_db": 0.0 if is_player else -3.5,
+		"gain_db": (0.0 if is_player else -3.5) + persp_step_db + prowl_gain_db,
+		"pitch_mult": prowl_pitch,
 		"priority": 30 if is_player else 18,
 	})
+	if ok and surf == "steam":
+		play_cue("steam_s", world_pos, {
+			"intensity": sp * 0.65,
+			"spatial": world_pos != Vector2.ZERO,
+			"bus": &"Foley",
+			"gain_db": -4.0 + prowl_gain_db,
+			"pitch_mult": 1.06 if not prowl_active else 0.96,
+		})
+	elif ok and surf == "scorched" and _streams.has("amb_detail_coal"):
+		_play_stream_spatial(_streams["amb_detail_coal"] as AudioStream, "step_scorched_coal", world_pos, -16.5 + prowl_gain_db, randf_range(0.92, 1.08) * prowl_pitch, 22, _safe_bus(&"Foley"), false, false) if world_pos != Vector2.ZERO else _play_stream_non_spatial(_streams["amb_detail_coal"] as AudioStream, "step_scorched_coal", -16.5 + prowl_gain_db, randf_range(0.92, 1.08) * prowl_pitch, 22, _safe_bus(&"Foley"), false)
 	if ok and is_player and sp >= 0.35:
 		var hk: String = _norm_hero_key(hero_id)
 		var gear_cue: String = "gear_plate"
@@ -3110,9 +3283,12 @@ func play_footstep(surface: String, hero_id: String, speed_norm: float, world_po
 			"nyx": gear_cue = "gear_cloth"
 			"vesp": gear_cue = "gear_vials"
 			"sera": gear_cue = "gear_silk"
+		var gear_prowl_db: float = (PROWL_STEP_GAIN_DB - 1.0) if (prowl_active and gear_cue == "gear_plate") else prowl_gain_db
 		play_cue(gear_cue, world_pos, {
 			"intensity": sp,
 			"spatial": world_pos != Vector2.ZERO,
+			"gain_db": persp_step_db + gear_prowl_db,
+			"pitch_mult": prowl_pitch,
 		})
 	return ok
 
@@ -3445,28 +3621,133 @@ func play_test_tone() -> bool:
 		"focus_exempt": true,
 	})
 
-func play_voice_emblem(speaker_id: String, world_pos: Vector2 = Vector2.ZERO) -> bool:
+func play_voice_emblem(speaker_id: String, world_pos: Vector2 = Vector2.ZERO, force: bool = false) -> bool:
 	if not enabled or not emblems_enabled:
 		return false
 	var now_ms: int = Time.get_ticks_msec()
-	if now_ms - _last_emblem_ms < EMBLEM_COOLDOWN_MS:
+	if not force and now_ms - _last_emblem_ms < EMBLEM_COOLDOWN_MS:
 		return false
 	var sp: String = speaker_id.strip_edges().to_lower()
 	var cid: String = ""
 	if sp.find("kael") >= 0:
 		cid = "emblem_kael"
+	elif sp.find("gideon") >= 0:
+		cid = "emblem_sera"
 	elif sp.find("malakor") >= 0 or sp == "boss" or sp.find("overseer") >= 0:
 		cid = "emblem_malakor"
+	elif sp.find("smith") >= 0 or sp.find("bram") >= 0:
+		cid = "emblem_torv"
 	else:
 		cid = "emblem_" + _norm_hero_key(sp)
 	var ok: bool = play_cue(cid, world_pos, {
 		"spatial": world_pos != Vector2.ZERO and cid != "emblem_malakor" and cid != "emblem_kael",
 		"bus": &"Voice",
 		"focus_exempt": true,
+		"force": force,
 	})
 	if ok:
 		_last_emblem_ms = now_ms
 		notify_voice_pulse(0.65)
+	return ok
+
+func _ensure_voice_manifest_loaded() -> void:
+	if _voice_manifest_loaded:
+		return
+	_voice_manifest_loaded = true
+	if not FileAccess.file_exists(VOICE_MANIFEST_PATH):
+		return
+	var raw: String = FileAccess.get_file_as_string(VOICE_MANIFEST_PATH)
+	if raw.is_empty():
+		return
+	var parsed: Variant = JSON.parse_string(raw)
+	if parsed is Dictionary:
+		_voice_manifest_cache = parsed as Dictionary
+
+func _record_voice_line(resolved_id: String) -> void:
+	last_voice_line_id = resolved_id
+	voice_line_history.append(resolved_id)
+	if voice_line_history.size() > 24:
+		voice_line_history.pop_front()
+
+func play_voice_line(line_id: String, world_pos: Vector2 = Vector2.ZERO, opts: Dictionary = {}) -> Dictionary:
+	_ensure_voice_manifest_loaded()
+	var raw_id: String = line_id.strip_edges()
+	var lines_dict: Dictionary = _voice_manifest_cache.get("lines", {}) as Dictionary
+	var aliases_dict: Dictionary = _voice_manifest_cache.get("aliases", {}) as Dictionary
+	var resolved_id: String = raw_id
+	if not lines_dict.has(resolved_id) and aliases_dict.has(resolved_id):
+		resolved_id = str(aliases_dict[resolved_id])
+	var entry_v: Variant = lines_dict.get(resolved_id, null)
+	if not (entry_v is Dictionary):
+		return {"played_audio": false, "fallback_emblem": false, "line": {}}
+	var entry: Dictionary = entry_v as Dictionary
+	if not enabled:
+		return {"played_audio": false, "fallback_emblem": false, "line": entry}
+	var speaker: String = str(entry.get("speaker", "torvald"))
+	var dur: float = clampf(float(entry.get("duration_sec", 2.4)), 0.4, 10.0)
+	var prio: int = clampi(int(opts.get("priority", entry.get("priority", 86))), 0, 100)
+	var bus_name: StringName = StringName(str(opts.get("bus", entry.get("bus", "Voice"))))
+	var use_spatial: bool = bool(opts.get("spatial", entry.get("spatial", false))) and world_pos != Vector2.ZERO
+	var force_play: bool = bool(opts.get("force", false))
+	var ogg_path: String = str(entry.get("ogg_path", entry.get("path", "")))
+	if not ogg_path.is_empty() and ResourceLoader.exists(ogg_path):
+		var st := ResourceLoader.load(ogg_path) as AudioStream
+		if st != null:
+			var db: float = clampf(float(opts.get("gain_db", -2.5)), -36.0, 0.0)
+			var ok: bool = _play_stream_spatial(st, resolved_id, world_pos, db, 1.0, prio, _safe_bus(bus_name), false, true) if use_spatial else _play_stream_non_spatial(st, resolved_id, db, 1.0, prio, _safe_bus(bus_name), true)
+			if ok:
+				_record_voice_line(resolved_id)
+				last_played_key = resolved_id
+				notify_voice_pulse(dur)
+				return {"played_audio": true, "fallback_emblem": false, "line": entry}
+	var emblem_ok: bool = play_voice_emblem(speaker, world_pos, force_play)
+	_record_voice_line(resolved_id)
+	last_played_key = resolved_id
+	notify_voice_pulse(dur)
+	return {"played_audio": false, "fallback_emblem": emblem_ok, "line": entry}
+
+func _clamp_swell_db_for_headroom(base_db: float, boost_db: float, st: AudioStream, cache_key: String = "") -> float:
+	var peak_lin: float = 0.85
+	if st is AudioStreamWAV:
+		if not cache_key.is_empty() and _stream_peak_cache.has(cache_key):
+			peak_lin = float(_stream_peak_cache[cache_key])
+		else:
+			peak_lin = clampf(measure_stream_peak(st as AudioStreamWAV), 0.05, 1.0)
+			if not cache_key.is_empty():
+				_stream_peak_cache[cache_key] = peak_lin
+	var ceil_lin: float = db_to_linear(OVERLOOK_TRUE_PEAK_CEIL_DB)
+	var target_lin: float = db_to_linear(base_db + boost_db)
+	var max_bus_lin: float = ceil_lin / maxf(0.05, peak_lin)
+	var clamped_lin: float = clampf(target_lin, 0.0001, minf(ceil_lin, max_bus_lin))
+	return clampf(linear_to_db(clamped_lin), -42.0, OVERLOOK_TRUE_PEAK_CEIL_DB)
+
+func play_distant_siege_cue(cue_or_key: String, world_pos: Vector2 = Vector2.ZERO, opts: Dictionary = {}) -> bool:
+	if not enabled or cue_or_key.is_empty():
+		return false
+	var base_db: float = float(opts.get("gain_db", opts.get("vol_db", -12.0)))
+	var pitch_mult: float = float(opts.get("pitch_mult", opts.get("pitch", 1.0)))
+	var force_play: bool = bool(opts.get("force", _overlook_swell_env > 0.05))
+	var swell_boost: float = OVERLOOK_SWELL_MAX_DB * _overlook_swell_env
+	var rv: Dictionary = _resolve_variant(cue_or_key)
+	var actual_name: String = str(rv["key"])
+	var st_siege: AudioStream = _resolve_stream(actual_name)
+	if st_siege == null:
+		return false
+	var now_ms: int = Time.get_ticks_msec()
+	if force_play:
+		_last_play_ms[cue_or_key] = now_ms
+	elif _should_throttle(cue_or_key, now_ms):
+		return false
+	var final_db: float = _clamp_swell_db_for_headroom(base_db, swell_boost, st_siege, actual_name)
+	var final_pitch: float = _compute_pitch(cue_or_key, float(rv["lo"]), float(rv["hi"]), pitch_mult, true)
+	var prio: int = clampi(int(opts.get("priority", 76)), 0, 100)
+	var ok: bool = false
+	if world_pos != Vector2.ZERO and not _players_2d.is_empty():
+		ok = _play_stream_spatial(st_siege, cue_or_key, world_pos, final_db, final_pitch, prio, _safe_bus(&"World_SFX"), false, true)
+	else:
+		ok = _play_stream_non_spatial(st_siege, cue_or_key, final_db, final_pitch, prio, _safe_bus(&"World_SFX"), true)
+	if ok:
+		last_played_key = cue_or_key
 	return ok
 
 func play_chain_escalation(chain_count: int, world_pos: Vector2 = Vector2.ZERO, energy_norm: float = 0.5) -> bool:
@@ -3571,6 +3852,8 @@ func play(sfx_name: String, vol_db: float = -6.5, pitch_mult: float = 1.0, force
 	var max_db: float = float(MAX_VOL_DB.get(sfx_name, -3.5))
 	var jitter_db: float = randf_range(-0.6, 0.5) if not sfx_name.begins_with("ui_") else 0.0
 	var final_db: float = clampf(minf(vol_db + jitter_db, max_db), -38.0, max_db)
+	if DISTANT_SIEGE_KEYS.has(sfx_name) and _overlook_swell_env > 0.001:
+		final_db = _clamp_swell_db_for_headroom(vol_db + jitter_db, OVERLOOK_SWELL_MAX_DB * _overlook_swell_env, st_play, actual_name)
 	var final_pitch: float = _compute_pitch(sfx_name, float(rv["lo"]), float(rv["hi"]), pitch_mult, bool(rv["focus_exempt"]))
 	var ok: bool = _play_stream_non_spatial(st_play, sfx_name, final_db, final_pitch, prio, _safe_bus(base_bus), true)
 	if ok:
@@ -3619,6 +3902,8 @@ func play_at(sfx_name: String, world_pos: Vector2, vol_db: float = -6.5, pitch_m
 	var jitter_db: float = randf_range(-0.6, 0.5)
 	# Unified spatialization: AudioStreamPlayer2D handles distance rolloff (no manual -8*d^2!)
 	var final_db: float = clampf(minf(vol_db + jitter_db, max_db), -38.0, max_db)
+	if DISTANT_SIEGE_KEYS.has(sfx_name) and _overlook_swell_env > 0.001:
+		final_db = _clamp_swell_db_for_headroom(vol_db + jitter_db, OVERLOOK_SWELL_MAX_DB * _overlook_swell_env, st_at, actual_name)
 	var final_pitch: float = _compute_pitch(sfx_name, float(rv["lo"]), float(rv["hi"]), pitch_mult * _elev_pitch_mult(elev_delta), bool(rv["focus_exempt"]))
 	var ok: bool = _play_stream_spatial(st_at, sfx_name, world_pos, final_db, final_pitch, prio, routed_bus, base_bus == &"Machinery", true)
 	if ok:

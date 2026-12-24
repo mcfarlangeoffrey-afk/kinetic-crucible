@@ -1893,9 +1893,10 @@ func _append_stepped_line_tiles(a: Vector2i, b: Vector2i, out: Dictionary, vol: 
 		out[cur] = maxi(int(out.get(cur, 0)), vol)
 		prev = cur
 
-func prime_aqueduct_spillway(wp: Vector2i, is_surge: bool = false, is_initial_prime: bool = false) -> int:
+func prime_aqueduct_spillway(wp: Vector2i, is_surge: bool = false, is_initial_prime: bool = false, silent_init: bool = false) -> int:
 	if m == null or not m.wall_hazards.has(wp):
 		return 0
+	var is_silent: bool = silent_init or is_initial_prime or bool(m.get("_silent_floor_init"))
 	var wh: Dictionary = m.wall_hazards[wp]
 	if str(wh.get("kind", "")) != "WATER_GRATE":
 		return 0
@@ -2020,7 +2021,7 @@ func prime_aqueduct_spillway(wp: Vector2i, is_surge: bool = false, is_initial_pr
 				changed.append(tp)
 		elif cur_s in ["", "STEAM", "SMOKE"]:
 			m.liquid_volume[tp] = tvol
-			m._set_surface(tp, "WET")
+			m._set_surface(tp, "WET", is_silent)
 			m.dormant_preplaced_fluids.erase(tp)
 			changed.append(tp)
 

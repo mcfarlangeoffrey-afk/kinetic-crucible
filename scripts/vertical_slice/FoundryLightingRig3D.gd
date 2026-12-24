@@ -11,12 +11,20 @@ const TILE_3D := 2.0
 const SCALE_2D_TO_3D := TILE_3D / TILE_SIZE
 const OMNI_POOL_SIZE := 8
 const CASCADE_SPARK_SLOTS := 16
-const ATMOSPHERE_PRESETS := ["CINEMATIC", "CRISP", "PERFORMANCE"]
+const ATMOSPHERE_PRESETS := ["ULTRA", "CINEMATIC", "CRISP", "PERFORMANCE"]
 const ACT3_BREATH_DUR := 1.0
 const ACT3_BREATH_EXP_ADD := 0.055
 
 var d3: Variant = null
 var m: Variant = null
+var _act_heat: int = 1
+var _base_lights_captured: bool = false
+var _base_kl_col: Color = Color(0.76, 0.84, 0.96)
+var _base_kl_en: float = 1.06
+var _base_fl_col: Color = Color(0.28, 0.34, 0.46)
+var _base_fl_en: float = 0.14
+var _base_contrast: float = 1.08
+var _base_contrast_captured: bool = false
 
 func setup(d3_ref: Node3D, main_ref: Node2D) -> void:
 	d3 = d3_ref
@@ -191,6 +199,9 @@ func set_atmosphere_preset(preset_name: String) -> void:
 		outer_siege.call("set_quality_flags", chosen == "PERFORMANCE", rm_f)
 	if bool(d3.active):
 		configure_world_environment(true)
+	else:
+		_sync_omni_shadow_casters(false)
+	_sync_godray_ultra_atten()
 
 func cycle_atmosphere_preset() -> String:
 	var cur: String = get_atmosphere_preset()
@@ -324,27 +335,41 @@ func configure_world_environment(use_3d: bool = true) -> void:
 		env.ambient_light_sky_contribution = 0.60
 
 		# Layered Exponential + Subterranean Height Fog pooling richly in sunken tiers & chasms
+		var is_ultra: bool = (preset == "ULTRA")
 		env.fog_enabled = true
 		env.fog_mode = Environment.FOG_MODE_EXPONENTIAL
 		env.fog_light_color = Color(b_mist.r * 0.16, b_mist.g * 0.19, b_mist.b * 0.30)
-		env.fog_density = 0.011 if preset != "CINEMATIC" else 0.006
+		env.fog_density = 0.006 if (preset == "CINEMATIC" or is_ultra) else 0.011
 		env.fog_height = 1.35 if chap >= 5 else -0.55
 		env.fog_height_density = 0.26 if chap >= 5 else 0.36
 		env.fog_sky_affect = 0.50
 
-		# Forward+ Real-Time Half-Res SSAO (broad contact crevices preserved; sub-pixel detail tap disabled for overhead camera!)
+		# Forward+ Real-Time Half-Res SSAO (0.0 detail on Iris Xe tiers; 0.35 + SSIL + SSR unlocked on Desktop ULTRA!)
 		var use_ssao: bool = (preset != "PERFORMANCE")
 		env.ssao_enabled = use_ssao
-		env.ssao_radius = 1.20
-		env.ssao_intensity = 1.65
-		env.ssao_power = 1.45
-		env.ssao_detail = 0.0
+		env.ssao_radius = 1.25 if is_ultra else 1.20
+		env.ssao_intensity = 1.72 if is_ultra else 1.65
+		env.ssao_power = 1.48 if is_ultra else 1.45
+		env.ssao_detail = 0.35 if is_ultra else 0.0
 		env.ssao_light_affect = 0.24
 
-		# Forward+ Volumetric Fog (Ch. V-VI smoky ember-lit anisotropy=0.76; Abbey cool cathedral air!)
-		var use_vfog: bool = (preset == "CINEMATIC")
+		env.ssil_enabled = is_ultra
+		if is_ultra:
+			env.ssil_radius = 3.2
+			env.ssil_intensity = 0.55
+			env.ssil_sharpness = 0.85
+			env.ssil_normal_rejection = 1.0
+		env.ssr_enabled = is_ultra
+		if is_ultra:
+			env.ssr_max_steps = 48
+			env.ssr_fade_in = 0.15
+			env.ssr_fade_out = 2.0
+			env.ssr_depth_tolerance = 0.25
+
+		# Forward+ Volumetric Fog (Ch. V-VI smoky ember-lit anisotropy=0.76; full-density in ULTRA!)
+		var use_vfog: bool = (preset == "CINEMATIC" or is_ultra)
 		env.volumetric_fog_enabled = use_vfog
-		env.volumetric_fog_density = 0.013 if chap >= 5 else (0.016 if chap in [2, 3] else 0.014)
+		env.volumetric_fog_density = (0.016 if chap >= 5 else (0.018 if chap in [2, 3] else 0.016)) if is_ultra else (0.013 if chap >= 5 else (0.016 if chap in [2, 3] else 0.014))
 		if chap >= 5:
 			env.volumetric_fog_albedo = Color(0.36, 0.42, 0.52)
 			env.volumetric_fog_emission = Color(0.24, 0.09, 0.02)
@@ -383,16 +408,20 @@ func configure_world_environment(use_3d: bool = true) -> void:
 		var chap_lut: Texture3D = _get_chapter_lut(chap)
 		env.adjustment_enabled = true
 		env.adjustment_brightness = 1.00 if chap >= 5 else 1.02
-		env.adjustment_contrast = 1.08 if chap >= 5 else (1.03 if chap_lut != null else 1.06)
+		var base_contrast: float = 1.08 if chap >= 5 else (1.03 if chap_lut != null else 1.06)
+		var resolved_contrast: float = (base_contrast + 0.02) if is_ultra else base_contrast
+		env.adjustment_contrast = resolved_contrast
 		env.adjustment_saturation = 0.88 if chap_lut != null else 0.90
 		env.adjustment_color_correction = chap_lut
+		_base_contrast = resolved_contrast
+		_base_contrast_captured = true
 
-		# Native 100% 1280x720: FXAA + CAS 0.42 in CINEMATIC (Iris Xe tuned), FXAA in CRISP, OFF in PERFORMANCE
+		# Dual-tier Viewport: Iris Xe safe (atlas=0, lod=3.5) on CINEMATIC/CRISP/PERFORMANCE; 4096 atlas + 0.65 LOD on ULTRA!
 		var use_taa: bool = bool(d3._cinematic_use_taa)
 		if vp != null:
-			vp.positional_shadow_atlas_size = 0
-			vp.mesh_lod_threshold = 3.5
-			if preset == "CINEMATIC":
+			vp.positional_shadow_atlas_size = 4096 if is_ultra else 0
+			vp.mesh_lod_threshold = 0.65 if is_ultra else 3.5
+			if preset == "CINEMATIC" or is_ultra:
 				vp.scaling_3d_mode = Viewport.SCALING_3D_MODE_BILINEAR
 				vp.scaling_3d_scale = 1.0
 				vp.use_taa = use_taa
@@ -407,7 +436,12 @@ func configure_world_environment(use_3d: bool = true) -> void:
 				vp.scaling_3d_scale = 1.0
 				vp.use_taa = false
 				vp.screen_space_aa = Viewport.SCREEN_SPACE_AA_DISABLED
+		_sync_godray_ultra_atten()
 		sync_vignette_static_uniforms()
+		if is_ultra and m != null and is_instance_valid(m):
+			d3._light_sort_accum = 99.0
+			update_lights_3d(0.0)
+		_sync_omni_shadow_casters(is_ultra)
 		d3._living_env_base_fog_col = env.fog_light_color
 		d3._living_env_base_vfog_em = env.volumetric_fog_emission
 		d3._living_env_base_vfog_en = env.volumetric_fog_emission_energy
@@ -430,8 +464,10 @@ func configure_world_environment(use_3d: bool = true) -> void:
 		if int(d3._living_act_idx) != 1 or float(d3._living_act_blend_2) > 0.001 or float(d3._living_act_blend_3) > 0.001 or float(d3._act3_breath_t) > 0.0:
 			apply_living_env_mood(0.0)
 	else:
+		_act_heat = 1
 		d3._living_env_base_valid = false
 		d3._living_env_mood_applied = false
+		_apply_act_heat_lights_and_contrast(env, 0.0, 0.0)
 		d3._fp_env_base_valid = false
 		d3._last_fp_vis_ots = -1.0
 		d3._last_fp_vis_blend = -1.0
@@ -440,13 +476,18 @@ func configure_world_environment(use_3d: bool = true) -> void:
 		env.adjustment_color_correction = null
 		env.fog_enabled = false
 		env.ssao_enabled = false
+		env.ssao_detail = 0.0
+		env.ssil_enabled = false
+		env.ssr_enabled = false
 		env.volumetric_fog_enabled = false
 		env.tonemap_exposure = 1.04
 		if vp != null:
+			vp.positional_shadow_atlas_size = 0
 			vp.mesh_lod_threshold = 1.0
 			vp.scaling_3d_mode = Viewport.SCALING_3D_MODE_BILINEAR
 			vp.scaling_3d_scale = 1.0
 			vp.screen_space_aa = Viewport.SCREEN_SPACE_AA_DISABLED
+		_sync_omni_shadow_casters(false)
 
 func apply_4tone_godray_materials() -> void:
 	if m == null or not is_instance_valid(m) or d3 == null or not is_instance_valid(d3):
@@ -509,10 +550,16 @@ func apply_4tone_godray_materials() -> void:
 				chosen = mats["godray_crimson"] as Material
 		if chosen != null:
 			gn_mi.material_override = chosen
+	_sync_godray_ultra_atten()
 
 func apply_biome(biome: Dictionary) -> void:
 	if d3 == null or not is_instance_valid(d3):
 		return
+	_act_heat = 1
+	d3._living_act_idx = 1
+	d3._living_act_blend_2 = 0.0
+	d3._living_act_blend_3 = 0.0
+	d3._living_env_mood_applied = false
 	var st_c: Color = biome.get("stone_tint", Color(0.94, 0.96, 1.04))
 	var ms_c: Color = biome.get("moss_tint", Color(0.18, 0.36, 0.24))
 	var ms_a: float = float(biome.get("moss_amount", 0.36))
@@ -702,6 +749,12 @@ func apply_biome(biome: Dictionary) -> void:
 				fl.light_energy = 0.14
 
 	if kl != null and is_instance_valid(kl):
+		if fl != null and is_instance_valid(fl):
+			_base_kl_col = kl.light_color
+			_base_kl_en = kl.light_energy
+			_base_fl_col = fl.light_color
+			_base_fl_en = fl.light_energy
+			_base_lights_captured = true
 		var kc_g: Color = kl.light_color
 		var smoke_moon := Color(lerpf(0.54, kc_g.r * 0.72, 0.24), lerpf(0.64, kc_g.g * 0.76, 0.24), lerpf(0.80, kc_g.b * 0.86, 0.24))
 		var steam_moon := Color(lerpf(0.84, kc_g.r * 0.94, 0.20), lerpf(0.92, kc_g.g * 0.96, 0.20), lerpf(1.0, kc_g.b, 0.20))
@@ -715,6 +768,9 @@ func apply_biome(biome: Dictionary) -> void:
 	sync_world_visual_uniforms(0.0, chap)
 	if bool(d3.active):
 		configure_world_environment(true)
+	else:
+		_sync_omni_shadow_casters(false)
+		_sync_godray_ultra_atten()
 
 func sync_chapter_pbr_textures(chapter_idx: int) -> void:
 	if d3 == null or not is_instance_valid(d3):
@@ -813,7 +869,7 @@ func sync_world_visual_uniforms(_delta: float = 0.0, chap_override: int = -1) ->
 	var gobo_tex: Texture2D = _get_gobo_tex()
 	var preset: String = str(d3.atmosphere_preset)
 	var is_perf: bool = (preset == "PERFORMANCE")
-	var micro_str: float = 0.42 if preset == "CINEMATIC" else (0.28 if preset == "CRISP" else 0.0)
+	var micro_str: float = 0.48 if preset == "ULTRA" else (0.42 if preset == "CINEMATIC" else (0.28 if preset == "CRISP" else 0.0))
 	var kd: Vector3 = _get_key_light_dir()
 	var g_weights := Vector4(0.0, 1.0, 0.0, 0.0)
 	var g_str: float = 0.28
@@ -970,6 +1026,19 @@ func sync_world_visual_uniforms(_delta: float = 0.0, chap_override: int = -1) ->
 		var nlut_id: Texture2D = d3.call("_get_noise_lut") as Texture2D if d3.has_method("_get_noise_lut") else null
 		if nlut_id != null:
 			sm_id.set_shader_parameter("noise_lut", nlut_id)
+	_sync_godray_ultra_atten()
+
+func get_foundry_act_heat() -> int:
+	return _act_heat
+
+func set_foundry_act_heat(act_num: int) -> void:
+	if d3 == null or not is_instance_valid(d3):
+		return
+	var clamped: int = clampi(act_num, 1, 3)
+	if not bool(d3._living_is_foundry) and _current_chapter() < 5:
+		clamped = 1
+	_act_heat = clamped
+	set_foundry_act(clamped, 0.0, true)
 
 func set_foundry_act(act_idx: int, delta: float = 0.0, immediate: bool = false) -> void:
 	if d3 == null or not is_instance_valid(d3):
@@ -977,6 +1046,7 @@ func set_foundry_act(act_idx: int, delta: float = 0.0, immediate: bool = false) 
 	var clamped: int = clampi(act_idx, 1, 3)
 	if not bool(d3._living_is_foundry) and _current_chapter() < 5:
 		clamped = 1
+	_act_heat = clamped
 	d3._living_act_idx = clamped
 	apply_living_env_mood(delta, immediate)
 
@@ -990,6 +1060,7 @@ func apply_living_env_mood(delta: float = 0.0, immediate: bool = false) -> void:
 		return
 	var env: Environment = we.environment
 	var act_idx: int = clampi(int(d3._living_act_idx), 1, 3)
+	_act_heat = act_idx
 	var tgt2: float = 1.0 if (act_idx == 2) else 0.0
 	var tgt3: float = 1.0 if (act_idx == 3) else 0.0
 	var b2: float = clampf(float(d3._living_act_blend_2), 0.0, 1.0)
@@ -1030,6 +1101,7 @@ func apply_living_env_mood(delta: float = 0.0, immediate: bool = false) -> void:
 			env.volumetric_fog_emission_energy = float(d3._living_env_base_vfog_en)
 			env.ambient_light_color = d3._living_env_base_amb_col
 			env.tonemap_exposure = float(d3._living_env_base_exp)
+			_apply_act_heat_lights_and_contrast(env, 0.0, 0.0)
 			d3._living_env_mood_applied = false
 		return
 	var pulse2: float = 0.72 + 0.28 * sin(float(d3._time) * 2.1)
@@ -1039,17 +1111,17 @@ func apply_living_env_mood(delta: float = 0.0, immediate: bool = false) -> void:
 	var vfog_en: float = float(d3._living_env_base_vfog_en)
 	var amb_c: Color = d3._living_env_base_amb_col
 	if w2 > 0.0005:
-		fog_c = fog_c.lerp(Color(0.26, 0.11, 0.05), 0.22 * w2)
-		vfog_em = vfog_em.lerp(Color(0.38, 0.13, 0.025), 0.38 * w2)
+		fog_c = fog_c.lerp(Color(0.28, 0.11, 0.045), 0.26 * w2)
+		vfog_em = vfog_em.lerp(Color(0.42, 0.14, 0.025), 0.40 * w2)
 		vfog_en = clampf(vfog_en + 0.045 * w2, 0.0, 0.22)
-		amb_c = amb_c.lerp(Color(0.34, 0.22, 0.16), 0.10 * w2)
+		amb_c = amb_c.lerp(Color(0.36, 0.22, 0.15), 0.12 * w2)
 	if b3 > 0.0005:
-		fog_c = fog_c.lerp(Color(0.24, 0.19, 0.11), 0.20 * b3)
-		vfog_em = vfog_em.lerp(Color(0.30, 0.22, 0.09), 0.30 * b3)
-		vfog_en = clampf(vfog_en + 0.020 * b3, 0.0, 0.20)
-		amb_c = amb_c.lerp(Color(0.32, 0.28, 0.20), 0.12 * b3)
+		fog_c = fog_c.lerp(Color(0.10, 0.17, 0.26), 0.28 * b3)
+		vfog_em = vfog_em.lerp(Color(0.10, 0.20, 0.32), 0.32 * b3)
+		vfog_en = clampf(vfog_en + 0.025 * b3, 0.0, 0.20)
+		amb_c = amb_c.lerp(Color(0.18, 0.26, 0.38), 0.18 * b3)
 	if bw > 0.0005:
-		fog_c = fog_c.lerp(Color(0.32, 0.25, 0.13), 0.12 * bw)
+		fog_c = fog_c.lerp(Color(0.20, 0.28, 0.38), 0.12 * bw)
 	if fp_k > 0.0005:
 		fog_c = fog_c.lerp(Color(0.055, 0.048, 0.052), 0.72 * fp_k)
 		vfog_en *= lerpf(1.0, 0.20, fp_k)
@@ -1058,16 +1130,42 @@ func apply_living_env_mood(delta: float = 0.0, immediate: bool = false) -> void:
 	env.volumetric_fog_emission_energy = vfog_en
 	env.ambient_light_color = amb_c
 	env.tonemap_exposure = clampf(float(d3._living_env_base_exp) + ACT3_BREATH_EXP_ADD * bw, 0.85, 1.30)
+	_apply_act_heat_lights_and_contrast(env, b2, b3)
 	d3._living_env_mood_applied = true
+
+func _apply_act_heat_lights_and_contrast(env: Environment, b2: float, b3: float) -> void:
+	if env != null and _base_contrast_captured:
+		env.adjustment_contrast = clampf(_base_contrast + 0.030 * b2 + 0.045 * b3, 0.90, 1.25)
+	if d3 == null or not is_instance_valid(d3) or not _base_lights_captured:
+		return
+	var kl: DirectionalLight3D = d3.key_light
+	if kl != null and is_instance_valid(kl):
+		var kc: Color = _base_kl_col
+		if b2 > 0.0005:
+			kc = kc.lerp(Color(0.88, 0.78, 0.68), 0.28 * b2)
+		if b3 > 0.0005:
+			kc = kc.lerp(Color(0.68, 0.82, 1.00), 0.30 * b3)
+		kl.light_color = kc
+		kl.light_energy = _base_kl_en + 0.02 * b2
+	var fl: DirectionalLight3D = d3.fill_light
+	if fl != null and is_instance_valid(fl):
+		var fc: Color = _base_fl_col
+		if b2 > 0.0005:
+			fc = fc.lerp(Color(0.62, 0.30, 0.14), 0.65 * b2)
+		if b3 > 0.0005:
+			fc = fc.lerp(Color(0.32, 0.54, 0.86), 0.70 * b3)
+		fl.light_color = fc
+		fl.light_energy = _base_fl_en + 0.06 * b2 + 0.08 * b3
 
 func sync_vignette_static_uniforms() -> void:
 	if m == null or not is_instance_valid(m) or m.vig_mat == null or d3 == null or not is_instance_valid(d3):
 		return
 	var preset: String = str(d3.atmosphere_preset)
 	var use_taa: bool = bool(d3._cinematic_use_taa)
-	var streak_v: float = 0.44 if preset == "CINEMATIC" else (0.24 if preset == "CRISP" else 0.0)
-	var cas_v: float = (0.48 if use_taa else 0.42) if preset == "CINEMATIC" else (0.36 if preset == "CRISP" else 0.0)
-	var cp_v: float = 0.145 if preset == "CINEMATIC" else (0.125 if preset == "CRISP" else 0.10)
+	var is_ultra_v: bool = (preset == "ULTRA")
+	var streak_v: float = 0.44 if (preset == "CINEMATIC" or is_ultra_v) else (0.24 if preset == "CRISP" else 0.0)
+	var cas_v: float = (0.48 if use_taa else 0.42) if (preset == "CINEMATIC" or is_ultra_v) else (0.36 if preset == "CRISP" else 0.0)
+	var cp_v: float = 0.155 if is_ultra_v else (0.145 if preset == "CINEMATIC" else (0.125 if preset == "CRISP" else 0.10))
 	m.vig_mat.set_shader_parameter("anamorphic_streak", streak_v)
 	m.vig_mat.set_shader_parameter("cas_sharpness", cas_v)
 	m.vig_mat.set_shader_parameter("contrast_punch", cp_v)
@@ -1167,13 +1265,20 @@ func update_lights_3d(delta: float, hero_3d_opt: Vector3 = Vector3(1e9, 0.0, 0.0
 	# 2. Re-assign 8 pooled OmniLight3Ds to nearest active fires, braziers, sconces & spell flashes (~15 Hz sort)
 	#    with smooth 0.18s position/color/energy interpolation so room transitions have ZERO light pop-in!
 	d3._light_sort_accum = float(d3._light_sort_accum) + delta
-	var resort_now: bool = (float(d3._light_sort_accum) >= 0.065) or (not flash_lights.is_empty())
+	var any_pool_inited: bool = false
+	for st_chk in d3._omni_pool_state:
+		if st_chk is Dictionary and bool((st_chk as Dictionary).get("inited", false)):
+			any_pool_inited = true
+			break
+	var resort_now: bool = (float(d3._light_sort_accum) >= 0.065) or (not flash_lights.is_empty()) or (not any_pool_inited)
 	if not resort_now:
 		step_omni_pool_lerp(delta)
 		return
 	d3._light_sort_accum = 0.0
 
 	var cam_focus: Vector3 = d3._cam_focus_3d
+	if cam_focus == Vector3.ZERO:
+		cam_focus = hero_3d
 	var cands: Array = []
 	# Priority 1: Live spell/explosion flashes (intense violent transient illumination!)
 	for fd in flash_lights:
@@ -1505,6 +1610,67 @@ func step_omni_pool_lerp(delta: float) -> void:
 			ol.omni_range = cur_r
 			ol.light_volumetric_fog_energy = cur_vf
 			ol.light_energy = cur_e * (0.91 + 0.11 * sin(t_now * 7.8 + float(i) * 2.1))
+	_sync_omni_shadow_casters(str(d3.atmosphere_preset) == "ULTRA")
+
+func _sync_godray_ultra_atten() -> void:
+	if d3 == null or not is_instance_valid(d3):
+		return
+	var atten: float = 0.45 if str(d3.atmosphere_preset) == "ULTRA" else 1.0
+	var mats: Dictionary = d3._mats
+	for gk in ["godray", "godray_cool", "godray_crimson", "godray_slate", "godray_amethyst"]:
+		var gm: Variant = mats.get(gk)
+		if gm is ShaderMaterial and is_instance_valid(gm):
+			(gm as ShaderMaterial).set_shader_parameter("ultra_atten", atten)
+
+func _sync_omni_shadow_casters(enable_ultra: bool) -> void:
+	if d3 == null or not is_instance_valid(d3):
+		return
+	var hl: OmniLight3D = d3.hero_lantern
+	var hr: OmniLight3D = d3.hero_rim_light
+	var omni_pool: Array = d3._omni_pool
+	var omni_state: Array = d3._omni_pool_state
+	if hr != null and is_instance_valid(hr):
+		hr.shadow_enabled = false
+	if not enable_ultra:
+		if hl != null and is_instance_valid(hl):
+			hl.shadow_enabled = false
+		for ol_off in omni_pool:
+			if ol_off is OmniLight3D and is_instance_valid(ol_off):
+				(ol_off as OmniLight3D).shadow_enabled = false
+		return
+	if hl != null and is_instance_valid(hl):
+		hl.shadow_enabled = true
+		hl.shadow_bias = 0.04
+		hl.shadow_blur = 1.4
+		hl.shadow_opacity = 0.85
+	var active_cands: Array = []
+	for i in range(omni_pool.size()):
+		var ol: OmniLight3D = omni_pool[i] as OmniLight3D
+		if ol == null or not is_instance_valid(ol):
+			continue
+		var tgt_e: float = 0.0
+		var st_active: bool = false
+		if i < omni_state.size() and omni_state[i] is Dictionary:
+			var st_d: Dictionary = omni_state[i] as Dictionary
+			st_active = bool(st_d.get("active", false))
+			tgt_e = float(st_d.get("tgt_e", 0.0))
+		if ol.visible and (ol.light_energy > 0.05 or (st_active and tgt_e > 0.05)):
+			active_cands.append({"idx": i, "e": maxf(ol.light_energy, tgt_e)})
+	active_cands.sort_custom(func(a: Dictionary, b: Dictionary) -> bool: return float(a["e"]) > float(b["e"]))
+	var shadow_set: Dictionary = {}
+	for k in range(mini(3, active_cands.size())):
+		shadow_set[int(active_cands[k]["idx"])] = true
+	for i in range(omni_pool.size()):
+		var ol_u: OmniLight3D = omni_pool[i] as OmniLight3D
+		if ol_u == null or not is_instance_valid(ol_u):
+			continue
+		if shadow_set.has(i):
+			ol_u.shadow_enabled = true
+			ol_u.shadow_bias = 0.05
+			ol_u.shadow_blur = 1.6
+			ol_u.shadow_opacity = 0.80
+		else:
+			ol_u.shadow_enabled = false
 
 func mark_gi_dirty(smooth_spill: bool = false) -> void:
 	if d3 == null or not is_instance_valid(d3):
@@ -1544,6 +1710,7 @@ func _release_cathedral_vault_arch_gi() -> void:
 func clear_cathedral_data() -> void:
 	if d3 == null or not is_instance_valid(d3):
 		return
+	_act_heat = 1
 	_release_cathedral_vault_arch_gi()
 	d3._cat_data.clear()
 	d3._exit_iris_open = 0.0
@@ -1670,6 +1837,9 @@ func dispose() -> void:
 		d3._env_hdr_cache.clear()
 		d3._foundry_pbr_bound = false
 		d3._hero_high_rim_blend = 0.0
+	_act_heat = 1
+	_base_lights_captured = false
+	_base_contrast_captured = false
 	d3 = null
 	m = null
 
@@ -1801,7 +1971,7 @@ func _sync_portrait_backdrop_preset() -> void:
 		target_sz = Vector2i(128, 128)
 		target_far = 12.0
 		target_lod = 4.0
-	elif preset == "CINEMATIC":
+	elif preset == "CINEMATIC" or preset == "ULTRA":
 		target_sz = Vector2i(128, 128)
 		target_far = 14.0
 		target_lod = 4.0

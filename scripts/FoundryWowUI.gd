@@ -179,11 +179,15 @@ func setup(host: Node2D) -> void:
 
 func reset_floor() -> void:
 	_opening_key_e_event = null
-	for slot: _BarkSlot in _bark_slots:
-		_clear_bark_slot(slot)
+	hush_all_barks()
 	hide_boss_banner()
 	hide_overlook_whisper()
 	close_blueprint()
+
+
+func hush_all_barks() -> void:
+	for slot: _BarkSlot in _bark_slots:
+		_clear_bark_slot(slot)
 
 
 func show_bark(
@@ -393,6 +397,9 @@ func show_overlook_whisper(text: String) -> void:
 
 
 func show_tether_whisper(text: String, duration: float = 4.8) -> void:
+	if is_instance_valid(_m) and bool(_m.get("has_crown")):
+		hide_overlook_whisper()
+		return
 	var clean_text: String = text.strip_edges()
 	if clean_text.is_empty():
 		hide_overlook_whisper()
@@ -403,7 +410,10 @@ func show_tether_whisper(text: String, duration: float = 4.8) -> void:
 	_whisper_duration = maxf(2.4, duration)
 	if is_instance_valid(_whisper_lbl) and _whisper_lbl is Label:
 		_whisper_lbl.add_theme_color_override("font_color", Color(0.84, 0.78, 1.0, 0.96))
-		_whisper_lbl.text = "ARCHMAGE GIDEON:  \"%s\"" % clean_text
+		if clean_text.begins_with("ARCHMAGE GIDEON:") or clean_text.begins_with("TORVALD:") or clean_text.begins_with("OVERSEER KAEL:") or clean_text.begins_with("FREED SMITHS:"):
+			_whisper_lbl.text = clean_text
+		else:
+			_whisper_lbl.text = "ARCHMAGE GIDEON:  \"%s\"" % clean_text
 	_sync_whisper_layout()
 	_sync_clip_visibility()
 	if is_instance_valid(_whisper_root) and _whisper_root is Control:
@@ -1512,12 +1522,12 @@ func _configure_bark_slot_visuals(slot: _BarkSlot, raw_text: String) -> void:
 			border_col = Color("#e2c07d")
 			text_col = Color("#f8fafc")
 			emph_hex = "#fde68a"
-		"thrall":
-			border_col = Color("#b48a54")
-			text_col = Color("#efe1c6")
-			emph_hex = "#e7c38a"
-			kicker_text = "THRALL"
-			kicker_col = Color("#d8b07a")
+		"thrall", "smith", "freed_smith":
+			border_col = Color("#f59e0b") if slot.tone in ["smith", "freed_smith"] else Color("#b48a54")
+			text_col = Color("#fef3c7") if slot.tone in ["smith", "freed_smith"] else Color("#efe1c6")
+			emph_hex = "#fde68a" if slot.tone in ["smith", "freed_smith"] else "#e7c38a"
+			kicker_text = "SMITH" if slot.tone in ["smith", "freed_smith"] else "THRALL"
+			kicker_col = Color("#fbbf24") if slot.tone in ["smith", "freed_smith"] else Color("#d8b07a")
 		_:
 			border_col = Color("#94a3b8")
 			text_col = Color("#f1f5f9")

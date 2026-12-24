@@ -197,6 +197,18 @@ var _draining_input_buffer: bool = false # Re-entrancy guard while draining 115m
 var active_tethers: Array = []           # [{"a_id": String, "b_id": String, "ttl": float, "line": Line2D}]
 var ricochet_wards: Array = []           # [{"pos": Vector2i, "wpos": Vector2, "ttl": float, "node": Node2D}]
 var _tether_propagating: bool = false
+var _wasd_latch_timer: float = 0.0
+var _wasd_latch_world_vec: Vector2 = Vector2.ZERO
+var _wasd_latch_raw_key: Vector2 = Vector2.ZERO
+var _last_step_world_move_vec: Vector2 = Vector2.ZERO
+var _last_step_raw_move_key: Vector2 = Vector2.ZERO
+var _fp_magnet_deg: float = 0.0
+var _fp_magnet_target: Dictionary = {}
+var _fp_chasm_edge_warn: float = 0.0
+var _fp_chasm_edge_sfx_cd: float = 0.0
+var _voice_slam_cd: float = 0.0
+var _voice_parry_cd: float = 0.0
+var _last_prowl_quiet_sfx: int = -1
 const _NAV_DIRS_8: Array[Vector2i] = [
 	Vector2i(1, 0), Vector2i(-1, 0), Vector2i(0, 1), Vector2i(0, -1),
 	Vector2i(1, 1), Vector2i(-1, 1), Vector2i(1, -1), Vector2i(-1, -1),
@@ -519,6 +531,112 @@ func _resolve_audio_surface(tile: Vector2i, raw_surf: String, on_metal: bool, on
 		return "OIL"
 	return "STONE"
 
+var _rig_recoil_arity_cache: Dictionary = {}
+
+func _sim_wpos_to_3d(sim_wpos: Vector2, y_offset: float = 0.0) -> Vector3:
+	var scale_3d: float = 2.0 / float(TILE_SIZE)
+	var y3: float = 0.0
+	if m != null and m.diorama_3d != null and m.diorama_3d.has_method("sample_height_3d"):
+		y3 = float(m.diorama_3d.sample_height_3d(sim_wpos))
+	return Vector3(sim_wpos.x * scale_3d, y3 + y_offset, sim_wpos.y * scale_3d)
+
+func _get_combat_vfx_3d() -> Variant:
+	if m == null or m.diorama_3d == null or not m.diorama_3d.active:
+		return null
+	return m.diorama_3d.get("combat_vfx")
+
+func _spawn_impact_flash_55ms_at(sim_wpos: Vector2, energy: float = 3.2, y_offset: float = 0.85) -> void:
+	var cvfx: Variant = _get_combat_vfx_3d()
+	if cvfx != null and cvfx.has_method("spawn_impact_flash_55ms"):
+		cvfx.call("spawn_impact_flash_55ms", _sim_wpos_to_3d(sim_wpos, y_offset), energy)
+
+func _spawn_directional_spark_fan_at(sim_wpos: Vector2, impact_dir: Vector2, count: int = 16, molten: bool = true, y_offset: float = 0.92) -> void:
+	var cvfx: Variant = _get_combat_vfx_3d()
+	if cvfx != null and cvfx.has_method("spawn_directional_spark_fan"):
+		cvfx.call("spawn_directional_spark_fan", _sim_wpos_to_3d(sim_wpos, y_offset), impact_dir, count, molten)
+
+func _spawn_maul_scrape_sparks_trace(start_w2: Vector2, end_w2: Vector2, count: int = 12) -> void:
+	var cvfx: Variant = _get_combat_vfx_3d()
+	if cvfx != null and cvfx.has_method("spawn_maul_scrape_sparks"):
+		cvfx.call("spawn_maul_scrape_sparks", _sim_wpos_to_3d(start_w2, 0.08), _sim_wpos_to_3d(end_w2, 0.08), count)
+
+func _is_iron_deck_surface_at(sim_wpos: Vector2) -> bool:
+	if m == null:
+		return false
+	var tp: Vector2i = _world_to_tile(sim_wpos)
+	if m.has_method("is_foundry_metal_plate_at") and bool(m.is_foundry_metal_plate_at(tp)):
+		return true
+	if m.has_method("is_foundry_floor_grate_at") and bool(m.is_foundry_floor_grate_at(tp)):
+		return true
+	return false
+
+func _trigger_rig_impact_recoil(rig_v: Variant, impact_dir: Vector2, strength: float = 1.0) -> void:
+	if rig_v == null or not is_instance_valid(rig_v) or not rig_v.has_method("trigger_impact_recoil"):
+		return
+	var dir_n: Vector2 = impact_dir.normalized() if impact_dir.length_squared() > 0.0001 else Vector2.RIGHT
+	var sc_key: Variant = rig_v.get_script()
+	var key_id: int = sc_key.get_instance_id() if sc_key != null else rig_v.get_instance_id()
+	var arg_cnt: int = int(_rig_recoil_arity_cache.get(key_id, -1))
+	if arg_cnt < 0:
+		arg_cnt = 1
+		for m_info in rig_v.get_method_list():
+			if str(m_info.get("name", "")) == "trigger_impact_recoil":
+				var args_arr: Array = m_info.get("args", [])
+				arg_cnt = args_arr.size()
+				break
+		_rig_recoil_arity_cache[key_id] = arg_cnt
+	if arg_cnt >= 2:
+		rig_v.call("trigger_impact_recoil", dir_n, strength)
+	else:
+		rig_v.call("trigger_impact_recoil", strength)
+
+func _sync_rig_combat_grime(rig_v: Variant, soot_amt: float, ember_amt: float) -> void:
+	if rig_v == null or not is_instance_valid(rig_v):
+		return
+	if rig_v.has_method("set_combat_grime"):
+		rig_v.call("set_combat_grime", clampf(soot_amt, 0.0, 1.0), clampf(ember_amt, 0.0, 1.0))
+
+func _update_entity_combat_grime(ent: Dictionary, sim_dt: float, is_player: bool = false) -> void:
+	if ent.is_empty() or not is_instance_valid(ent.get("rig3d")):
+		return
+	var rig_v: Variant = ent.get("rig3d")
+	var gp: Vector2i = ent.get("pos", Vector2i.ZERO)
+	var surf_s: String = str(m.surfaces.get(gp, "")) if m != null else ""
+	var in_water: bool = (surf_s == "WET") or (m != null and m.wet_film.has(gp))
+	var in_fire: bool = (surf_s == "BURNING") or (m != null and m.burning_oil_water.has(gp)) or int(ent.get("burn_turns", 0)) > 0
+	var in_soot_surf: bool = (surf_s in ["SMOKE", "OIL", "SCORCHED"])
+	var soot_amt: float = float(ent.get("combat_soot", 0.0))
+	var ember_amt: float = float(ent.get("combat_ember_grime", 0.0))
+	if in_water:
+		soot_amt = maxf(0.0, soot_amt - sim_dt * 1.4)
+		ember_amt = maxf(0.0, ember_amt - sim_dt * 2.4)
+	else:
+		if in_fire:
+			soot_amt = minf(1.0, maxf(soot_amt, 0.55) + sim_dt * 0.45)
+			ember_amt = minf(1.0, maxf(ember_amt, 0.65) + sim_dt * 0.60)
+		else:
+			ember_amt = maxf(0.0, ember_amt - sim_dt * 0.14)
+		if in_soot_surf:
+			soot_amt = minf(0.85, soot_amt + sim_dt * 0.25)
+		else:
+			soot_amt = maxf(0.0, soot_amt - sim_dt * 0.04)
+	if is_player and m != null and m.diorama_3d != null:
+		var d3_soot: float = clampf(maxf(float(m.diorama_3d.get("_hero_soot_level")), float(m.diorama_3d.get("_hero_floor_soot"))), 0.0, 1.0)
+		var d3_fire: float = clampf(float(m.diorama_3d.get("_hero_fire_glow")), 0.0, 1.0)
+		soot_amt = maxf(soot_amt, d3_soot)
+		if not in_water and d3_fire > 0.28:
+			ember_amt = maxf(ember_amt, clampf((d3_fire - 0.28) * 0.65, 0.0, 0.55))
+	elif not is_player:
+		if (_is_overseer_kael(ent) or bool(ent.get("is_boss", false))) and (is_kael_phase2(ent) or (m != null and m.living != null and m.living.has_method("is_kael_phase2") and bool(m.living.call("is_kael_phase2")))):
+			ember_amt = maxf(ember_amt, 0.85)
+			soot_amt = maxf(soot_amt, 0.45)
+		elif float(ent.get("armor_crack_timer", 0.0)) > 0.0:
+			soot_amt = maxf(soot_amt, 0.35)
+			ember_amt = maxf(ember_amt, 0.30)
+	ent["combat_soot"] = soot_amt
+	ent["combat_ember_grime"] = ember_amt
+	_sync_rig_combat_grime(rig_v, soot_amt, ember_amt)
+
 func _stop_rt_audio_loops(fade_sec: float = 0.12) -> void:
 	if m != null and m.sfx != null:
 		if _flume_loop_active:
@@ -594,8 +712,163 @@ func _add_inertia_burst(amount: float, carry_sec: float = 0.65) -> float:
 	torvald_momentum = val
 	return val
 
+func _is_overseer_kael(ent: Dictionary) -> bool:
+	if ent.is_empty():
+		return false
+	if bool(ent.get("is_overseer", false)) or str(ent.get("id", "")) == "overseer_vip":
+		return true
+	if bool(ent.get("is_boss", false)):
+		var arch_u: String = str(ent.get("archetype", "")).to_upper()
+		if arch_u in ["KAEL", "OVERSEER"] or str(ent.get("name", "")).to_lower().contains("kael"):
+			return true
+	return false
+
+func is_kael_phase2(kael: Dictionary) -> bool:
+	if not _is_overseer_kael(kael):
+		return false
+	if int(kael.get("phase", 1)) >= 2 or bool(kael.get("overstoked", false)):
+		return true
+	var hp_k: int = int(kael.get("hp", 0))
+	var max_hp_k: int = maxi(1, int(kael.get("max_hp", hp_k)))
+	return hp_k > 0 and hp_k * 2 < max_hp_k
+
+func is_kael_clean_accident_kill(kael: Dictionary) -> bool:
+	if kael.is_empty() or not _is_overseer_kael(kael):
+		return false
+	return int(kael.get("hp", 0)) <= 0 and not bool(kael.get("damaged_by_player_weapon", false))
+
+func _sync_kael_phase_state(kael: Dictionary) -> void:
+	if not _is_overseer_kael(kael) or int(kael.get("hp", 0)) <= 0:
+		return
+	if float(kael.get("poise_max", 0.0)) < 40.0:
+		kael["poise_max"] = 40.0
+		if not kael.has("poise") or float(kael.get("poise", 0.0)) <= 0.0:
+			kael["poise"] = 40.0
+	if is_kael_phase2(kael) and not bool(kael.get("_kael_p2_engaged", false)):
+		kael["_kael_p2_engaged"] = true
+		kael["phase"] = 2
+		kael["overstoked"] = true
+		kael["hyper_armor"] = true
+		kael["_crust_shattered"] = false
+		kael["_p2_init_ts"] = bool(m.thermal_shock_triggered) if m != null else false
+		kael["_p2_entry_dmg_label"] = str(kael.get("_last_dmg_label", ""))
+		if is_instance_valid(kael.get("rig3d")):
+			var rig_p2: Variant = kael.get("rig3d")
+			if rig_p2.has_method("set_boss_phase2_glow"):
+				rig_p2.call("set_boss_phase2_glow", true)
+			if rig_p2.has_method("play_foundry_action"):
+				rig_p2.call("play_foundry_action", "Boss_Armor_Shatter_Roar", 0.08)
+		if m != null:
+			var kp2: Vector2i = kael.get("pos", Vector2i.ZERO)
+			m._spawn_popup(kp2, "🔥 OVERSTOKED CRUCIBLE!", Color("#fb923c"))
+			m._spawn_shockwave(kp2, 160.0, Color(1.0, 0.38, 0.14, 0.65), 0.020)
+
+func shatter_kael_crust(kael: Dictionary, source_tag: String = "THERMAL_SHOCK") -> bool:
+	if kael.is_empty() or not _is_overseer_kael(kael) or int(kael.get("hp", 0)) <= 0:
+		return false
+	if not bool(kael.get("hyper_armor", false)) and bool(kael.get("_crust_shattered", false)):
+		return false
+	kael["hyper_armor"] = false
+	kael["_crust_shattered"] = true
+	kael["stagger_timer"] = 3.2
+	kael["armor_crack_timer"] = 3.2
+	kael["temp_armor_shred"] = maxi(2, int(kael.get("temp_armor_shred", 2)))
+	kael["poise"] = 0.0
+	kael["poise_regen_delay"] = 3.2
+	kael["windup_timer"] = 0.0
+	kael["windup_kind"] = ""
+	kael["charge_active"] = false
+	kael["combat_phase"] = "RECOVERY"
+	kael["recovery_timer"] = 3.2
+	if kael.has("intent"):
+		kael["intent"] = {}
+	if kael.has("shield_dir"):
+		kael["_saved_shield_dir"] = kael["shield_dir"]
+		kael.erase("shield_dir")
+	if is_instance_valid(kael.get("rig3d")):
+		var r3_sh: Variant = kael.get("rig3d")
+		if r3_sh.has_method("stop_windup"):
+			r3_sh.call("stop_windup")
+	var kp_sh: Vector2i = kael.get("pos", Vector2i.ZERO)
+	var kw_sh: Vector2 = kael.get("wpos", _tile_center(kp_sh))
+	var sh_dir: Vector2 = (kael.get("facing_dir", Vector2.RIGHT) as Vector2)
+	if sh_dir.length_squared() < 0.001:
+		sh_dir = Vector2.RIGHT
+	else:
+		sh_dir = sh_dir.normalized()
+	if m != null:
+		if m.has_method("_update_enemy_poise_bar"):
+			m._update_enemy_poise_bar(kael)
+		m._spawn_popup(kp_sh, "CRUST SHATTERED!", Color("#67e8f9"))
+		m._spawn_hit_sparks(kp_sh, Color("#67e8f9"), 22)
+		m._spawn_shockwave(kp_sh, 155.0, Color("#67e8f9"), 0.022)
+		if m.combo != null:
+			m.combo.register_link("CRUST SHATTERED!")
+		m.trigger_hitstop(0.050)
+		m.shake_strength = maxf(m.shake_strength, 6.8)
+		_spawn_impact_flash_55ms_at(kw_sh, 4.2, 1.05)
+		_spawn_directional_spark_fan_at(kw_sh, sh_dir, 22, true, 1.05)
+		var played_anim: bool = false
+		if m.has_method("play_entity_foundry_action"):
+			played_anim = bool(m.call("play_entity_foundry_action", kael, "Kael_Armor_Shatter_P2", 0.08))
+			if not played_anim:
+				played_anim = bool(m.call("play_entity_foundry_action", kael, "Enemy_Poise_Break_Fall", 0.08))
+		if not played_anim and is_instance_valid(kael.get("rig3d")):
+			var r3_a: Variant = kael.get("rig3d")
+			if r3_a.has_method("play_foundry_action"):
+				played_anim = bool(r3_a.call("play_foundry_action", "Kael_Armor_Shatter_P2", 0.08))
+				if not played_anim:
+					r3_a.call("play_foundry_action", "Enemy_Poise_Break_Fall", 0.08)
+		if m.sfx != null:
+			m.sfx.play_at("shield_shatter", kw_sh, -3.5, 0.90, true)
+			if m.sfx.has_method("play_voice_line"):
+				m.sfx.play_voice_line("kael_crust_shatter_01", kw_sh, {"speaker": "kael", "force": true, "source_tag": source_tag})
+	return true
+
+func _check_kael_auto_shatter(kael: Dictionary) -> bool:
+	if m == null or kael.is_empty() or not _is_overseer_kael(kael) or int(kael.get("hp", 0)) <= 0:
+		return false
+	if not bool(kael.get("hyper_armor", false)):
+		return false
+	var kp: Vector2i = kael.get("pos", Vector2i.ZERO)
+	var sz_t: int = maxi(1, int(kael.get("size_tiles", 1)))
+	# 1) Water / Steam / Thermal Shock quench on Kael's tile(s)
+	for dy in range(sz_t):
+		for dx in range(sz_t):
+			var tp := Vector2i(kp.x + dx, kp.y + dy)
+			var sf: String = str(m.surfaces.get(tp, ""))
+			if sf in ["WET", "STEAM", "SCALDING_STEAM"] or m.wet_film.has(tp):
+				return shatter_kael_crust(kael, "THERMAL_SHOCK")
+	if bool(m.thermal_shock_triggered) and not bool(kael.get("_p2_init_ts", false)):
+		kael["_p2_init_ts"] = true
+		return shatter_kael_crust(kael, "THERMAL_SHOCK")
+	# 2) Furnace Pour slag root or Ladle drop
+	if bool(kael.get("slag_rooted", false)) or float(kael.get("slag_root_timer", 0.0)) > 0.0:
+		return shatter_kael_crust(kael, "FURNACE_POUR")
+	if bool(kael.get("_last_hit_by_ladle", false)):
+		return shatter_kael_crust(kael, "CHANDELIER")
+	if m.living != null:
+		var uid_k: String = str(kael.get("id", ""))
+		var pours_v: Variant = m.living.get("_active_pours")
+		if pours_v is Array:
+			for pr_v in pours_v as Array:
+				if pr_v is Dictionary:
+					var hids_v: Variant = (pr_v as Dictionary).get("hit_ids")
+					if hids_v is Dictionary and (hids_v as Dictionary).has(uid_k):
+						return shatter_kael_crust(kael, "FURNACE_POUR")
+	# 3) Heavy Industrial Mass or Quench/Thermal damage label updates while in Phase 2
+	var cur_lbl: String = str(kael.get("_last_dmg_label", ""))
+	var entry_lbl: String = str(kael.get("_p2_entry_dmg_label", ""))
+	if cur_lbl != "" and cur_lbl != entry_lbl:
+		var up_l: String = cur_lbl.to_upper()
+		if up_l.contains("THERMAL") or up_l.contains("QUENCH") or up_l.contains("STEAM"):
+			return shatter_kael_crust(kael, "THERMAL_SHOCK")
+		if up_l.contains("ORE CART") or up_l.contains("LADLE") or up_l.contains("CHANDELIER") or up_l.contains("CRUSH") or up_l.contains("BOULDER") or up_l.contains("MOLTEN POUR") or up_l.contains("CAST IN IRON") or up_l.contains("PILLAR") or up_l.contains("DOMINO") or up_l.contains("PISTON"):
+			return shatter_kael_crust(kael, "HEAVY_INDUSTRIAL_MASS")
+	return false
+
 func _get_archetype_poise_max(ent: Dictionary) -> float:
-	if bool(ent.get("is_boss", false)) or int(ent.get("size_tiles", 1)) >= 2:
+	if _is_overseer_kael(ent) or bool(ent.get("is_boss", false)) or int(ent.get("size_tiles", 1)) >= 2:
 		return 40.0
 	var arch_p: String = str(ent.get("archetype", "GOBLIN")).to_upper()
 	match arch_p:
@@ -611,10 +884,12 @@ func _get_archetype_poise_max(ent: Dictionary) -> float:
 			return 10.0
 
 func is_windup_unblockable(wkind: String) -> bool:
-	return wkind in ["BRUTE_CHARGE", "SHIELD_BASH", "HEAVY_SLAM"]
+	return wkind in ["BRUTE_CHARGE", "SHIELD_BASH", "HEAVY_SLAM", "MOLTEN_SLAG_SWEEP", "SEISMIC_ANVIL_SLAM"]
 
 func apply_poise_damage(ent: Dictionary, amount: float, src_dir: Vector2 = Vector2.ZERO) -> bool:
 	if ent.is_empty() or ent.get("kind") != "MONSTER" or int(ent.get("hp", 0)) <= 0 or amount <= 0.0:
+		return false
+	if _is_overseer_kael(ent) and bool(ent.get("hyper_armor", false)):
 		return false
 	var pmax: float = float(ent.get("poise_max", 0.0))
 	if pmax <= 0.0:
@@ -662,6 +937,10 @@ func apply_poise_damage(ent: Dictionary, amount: float, src_dir: Vector2 = Vecto
 		m._spawn_popup(ep_st, "STAGGERED!", Color("#fef08a"))
 		m.combo.register_link("POISE BREAK!")
 		m.trigger_hitstop(0.045)
+		var pb_dir: Vector2 = src_dir.normalized() if src_dir.length_squared() > 0.001 else aim_dir
+		_spawn_impact_flash_55ms_at(ew_st, 3.6, 0.95)
+		_spawn_directional_spark_fan_at(ew_st, pb_dir, 16, true, 0.95)
+		_trigger_rig_impact_recoil(ent.get("rig3d"), pb_dir, 1.30)
 		if src_dir.length_squared() > 0.001:
 			m.trigger_directional_camera_impulse(src_dir.normalized(), 4.2)
 		if m.sfx != null:
@@ -709,11 +988,17 @@ func _resolve_player_incoming_hit(
 		m._spawn_hit_sparks(pp, Color("#fef08a"), 18)
 		m._spawn_popup(pp, "PARRY! (+%d INERTIA)" % int(round(p_inertia)), Color("#fef08a"))
 		_emit_combat_callout_fx(pw, "PERFECT_PARRY", -hdir_n, 1)
+		_spawn_impact_flash_55ms_at(pw + (-hdir_n) * 14.0, 3.6, 0.95)
+		_spawn_directional_spark_fan_at(pw + (-hdir_n) * 18.0, -hdir_n, 16, true, 0.95)
+		_trigger_rig_impact_recoil(p.get("rig3d"), hdir_n, 1.05)
+		p["combat_soot"] = minf(1.0, float(p.get("combat_soot", 0.0)) + 0.12)
+		p["combat_ember_grime"] = minf(1.0, float(p.get("combat_ember_grime", 0.0)) + 0.16)
 		trigger_adrenaline_beat(0.28, 0.42)
 		if m.has_method("record_chain_event"):
 			m.record_chain_event("PARRY_OR_DEFLECT", {"kind": "TIMED_PARRY", "pos": pp, "is_proj": is_proj, "attacker": attacker})
 		if m.sfx != null:
 			m.sfx.play_at("parry", pw, -4.5, 1.12, true)
+			_play_torvald_combat_voice("torvald_parry_01", pw)
 		if m.ui != null and m.ui.has_method("trigger_portrait_expression"):
 			m.ui.trigger_portrait_expression("PARRY", 1.20, -hdir_n.x)
 		if is_proj and not proj_ref.is_empty():
@@ -726,6 +1011,7 @@ func _resolve_player_incoming_hit(
 			proj_ref["life"] = 2.0
 			proj_ref["perfect_parried"] = true
 		elif not attacker.is_empty() and attacker.get("kind") == "MONSTER":
+			_trigger_rig_impact_recoil(attacker.get("rig3d"), -hdir_n, 1.10)
 			apply_poise_damage(attacker, 18.0, -hdir_n)
 			if int(attacker.get("hp", 0)) > 0:
 				apply_impulse(attacker, -hdir_n * 180.0, 3)
@@ -740,6 +1026,9 @@ func _resolve_player_incoming_hit(
 		guard_lockout_t = 0.35
 		m._spawn_hit_sparks(pp, Color("#ef4444"), 16)
 		m._spawn_popup(pp, "GUARD BROKEN! -%d" % final_dmg, Color("#ef4444"))
+		_spawn_impact_flash_55ms_at(pw, 3.4, 0.95)
+		_spawn_directional_spark_fan_at(pw, hdir_n, 16, true, 0.92)
+		_trigger_rig_impact_recoil(p.get("rig3d"), hdir_n, 1.25)
 		if m.sfx != null:
 			m.sfx.play_at("shield_block", pw, -3.5, 0.72)
 		if m.ui != null:
@@ -984,6 +1273,18 @@ func reset_floor_state() -> void:
 	_kick_runup_t = 0.0
 	_last_stepped_player_vel = Vector2.ZERO
 	_has_stepped_player_move = false
+	_wasd_latch_timer = 0.0
+	_wasd_latch_world_vec = Vector2.ZERO
+	_wasd_latch_raw_key = Vector2.ZERO
+	_last_step_world_move_vec = Vector2.ZERO
+	_last_step_raw_move_key = Vector2.ZERO
+	_fp_magnet_deg = 0.0
+	_fp_magnet_target = {}
+	_fp_chasm_edge_warn = 0.0
+	_fp_chasm_edge_sfx_cd = 0.0
+	_voice_slam_cd = 0.0
+	_voice_parry_cd = 0.0
+	_last_prowl_quiet_sfx = -1
 	_active_swing_lock_t = 0.0
 	_last_swing_verb = ""
 	_draining_input_buffer = false
@@ -1187,8 +1488,26 @@ func init_entity(ent: Dictionary, force_pos: bool = false) -> void:
 				ent["facing_dir"] = fv.normalized() if fv.length_squared() > 0.01 else Vector2(-1.0, 0.0)
 			else:
 				ent["facing_dir"] = Vector2(-1.0, 0.0)
-		if not ent.has("damaged_by_player_weapon"):
+		if force_pos or not ent.has("damaged_by_player_weapon"):
 			ent["damaged_by_player_weapon"] = false
+		if _is_overseer_kael(ent):
+			if force_pos or not ent.has("phase"):
+				ent["phase"] = 1
+			if force_pos or not ent.has("overstoked"):
+				ent["overstoked"] = false
+			if force_pos or not ent.has("hyper_armor"):
+				ent["hyper_armor"] = false
+			if force_pos or not ent.has("_kael_p2_engaged"):
+				ent["_kael_p2_engaged"] = false
+			if force_pos or not ent.has("_crust_shattered"):
+				ent["_crust_shattered"] = false
+			if force_pos or not ent.has("kael_rallied"):
+				ent["kael_rallied"] = false
+			if force_pos or not ent.has("kael_p2_combo_idx"):
+				ent["kael_p2_combo_idx"] = 0
+			ent["poise_max"] = 40.0
+			if force_pos or not ent.has("poise"):
+				ent["poise"] = 40.0
 	_sync_entity_visual(ent, 1.0)
 
 func get_entity_mass(ent: Dictionary) -> float:
@@ -1462,6 +1781,17 @@ func step(real_dt: float) -> void:
 	sim_time += sim_dt
 	if _fluid_micro_wake_cd > 0.0:
 		_fluid_micro_wake_cd = maxf(0.0, _fluid_micro_wake_cd - sim_dt)
+	if _voice_slam_cd > 0.0:
+		_voice_slam_cd = maxf(0.0, _voice_slam_cd - real_dt)
+	if _voice_parry_cd > 0.0:
+		_voice_parry_cd = maxf(0.0, _voice_parry_cd - real_dt)
+	if _fp_chasm_edge_sfx_cd > 0.0:
+		_fp_chasm_edge_sfx_cd = maxf(0.0, _fp_chasm_edge_sfx_cd - real_dt)
+	var quiet_prowl_i: int = 1 if (m != null and not m.lantern_lit) else 0
+	if quiet_prowl_i != _last_prowl_quiet_sfx:
+		_last_prowl_quiet_sfx = quiet_prowl_i
+		if m != null and m.sfx != null and m.sfx.has_method("set_prowl_quiet_mode"):
+			m.sfx.call("set_prowl_quiet_mode", quiet_prowl_i == 1)
 	if apex != null:
 		apex.step(real_dt, sim_dt, focus_active, prev_focus_active)
 	if martial_combos != null:
@@ -1579,11 +1909,16 @@ func step(real_dt: float) -> void:
 			elif cur_ms.distance_squared_to(_spawn_mouse_screen) > 9.0:
 				_mouse_aim_locked_until_move = false
 		var ots_cap_aim: bool = (m.diorama_3d != null and m.diorama_3d.active and bool(m.diorama_3d.get("_cam_ots_mouse_captured")))
+		if not ots_cap_aim:
+			_fp_magnet_deg = 0.0
+			_fp_magnet_target = {}
 		if ots_cap_aim:
 			var yr_ca: float = deg_to_rad(float(m.diorama_3d.get("_cam_yaw_deg")))
-			aim_dir = Vector2(-sin(yr_ca), -cos(yr_ca))
+			aim_dir = _apply_fp_reticle_magnetism(p_wpos, Vector2(-sin(yr_ca), -cos(yr_ca)))
 			var hit_w_ca: Vector2 = p_wpos + aim_dir * 160.0
-			if m.diorama_3d.cam3d != null and m.diorama_3d.cam3d.is_inside_tree():
+			if not _fp_magnet_target.is_empty() and _fp_magnet_target.has("wpos"):
+				hit_w_ca = _fp_magnet_target["wpos"]
+			elif m.diorama_3d.cam3d != null and m.diorama_3d.cam3d.is_inside_tree():
 				var ray_hit_ca: Vector2 = m.diorama_3d.screen_to_sim_world(vp_sz_rt * 0.5, false)
 				if ray_hit_ca.is_finite():
 					var to_hit_ca: Vector2 = ray_hit_ca - p_wpos
@@ -2293,7 +2628,16 @@ func _step_player_movement(player_dt: float, real_dt: float, sim_dt_in: float = 
 			move_in.x -= 1.0
 		if Input.is_key_pressed(KEY_D) or Input.is_key_pressed(KEY_RIGHT):
 			move_in.x += 1.0
-	if move_in.length_squared() > 0.001:
+	var raw_move_in := move_in.normalized() if move_in.length_squared() > 0.001 else Vector2.ZERO
+	var used_wasd_latch: bool = false
+	if _wasd_latch_timer > 0.0:
+		_wasd_latch_timer = maxf(0.0, _wasd_latch_timer - player_dt)
+		if raw_move_in.length_squared() <= 0.001 or _wasd_latch_raw_key.length_squared() <= 0.001 or raw_move_in.dot(_wasd_latch_raw_key) < 0.85:
+			clear_wasd_latch()
+		else:
+			move_in = _wasd_latch_world_vec
+			used_wasd_latch = true
+	if not used_wasd_latch and move_in.length_squared() > 0.001:
 		move_in = move_in.normalized()
 		if move_in_override.length_squared() <= 0.001 and not (m.is_sandbox_mode and m.sandbox != null and m.sandbox.is_demo_active()):
 			if m.diorama_3d != null and m.diorama_3d.active:
@@ -2303,6 +2647,8 @@ func _step_player_movement(player_dt: float, real_dt: float, sim_dt_in: float = 
 					var cy_mv: float = cos(yr_mv)
 					var sy_mv: float = sin(yr_mv)
 					move_in = Vector2(move_in.x * cy_mv + move_in.y * sy_mv, -move_in.x * sy_mv + move_in.y * cy_mv)
+	_last_step_raw_move_key = raw_move_in
+	_last_step_world_move_vec = move_in.normalized() if move_in.length_squared() > 0.001 else Vector2.ZERO
 
 	var active_plat_id: String = str(p.get("platform_id", ""))
 	var active_plat: Dictionary = {}
@@ -2446,8 +2792,10 @@ func _step_player_movement(player_dt: float, real_dt: float, sim_dt_in: float = 
 		var settle_drag: float = float(CombatFootsiesScript.BALANCE["jump_land_settle_mult"]) if jump_land_settle_t > 0.0 else 1.0
 		var charge_drag: float = 0.68 if (lmb_charging and not ram_active_now) else 1.0
 		var guard_drag: float = 0.65 if (guard_active and not ram_active_now) else 1.0
+		var quiet_prowl_gait: bool = (not m.lantern_lit) and (not lmb_charging) and (not ram_active_now)
+		var prowl_drag: float = 0.84 if quiet_prowl_gait else 1.0
 		if not ram_active_now:
-			desired_vel = move_in * (spd * takeoff_ease * dir_speed_mult * whiff_drag * settle_drag * charge_drag * guard_drag)
+			desired_vel = move_in * (spd * takeoff_ease * dir_speed_mult * whiff_drag * settle_drag * charge_drag * guard_drag * prowl_drag)
 
 		# High-Speed 180-deg Cut-Plant Trigger (grounded only — evaluated before steering lerp)
 		if move_in.length_squared() > 0.25 and _cut_plant_cd <= 0.0:
@@ -2814,6 +3162,7 @@ func _step_player_movement(player_dt: float, real_dt: float, sim_dt_in: float = 
 		r3.set_locomotion(vel, aim_dir, base_spd, desired_vel, surf, player_move_hold_t, (player_move_hold_t < 0.18 and not is_airborne_now))
 		if r3.has_method("set_momentum_stride"):
 			r3.set_momentum_stride(cur_momentum_stride)
+		_update_entity_combat_grime(p, player_dt, true)
 
 	# Footsteps, bootprints, sprint-brake scuffs & water splashes synced directly to exact L/R mocap boot coordinates (grounded only!)
 	var used_mocap_steps: bool = false
@@ -2829,10 +3178,11 @@ func _step_player_movement(player_dt: float, real_dt: float, sim_dt_in: float = 
 					continue
 				var wp3: Vector3 = _se.get("world_pos", Vector3.ZERO) as Vector3
 				var foot_w_m: Vector2 = Vector2(wp3.x * 24.0, wp3.z * 24.0) if (is_3d_act and wp3.length_squared() > 0.01) else (new_wpos if is_3d_act else (new_wpos + Vector2(0.0, 12.0 + float(p.get("visual_elev_y", 0.0)))))
-				# Subtle footstep dust: only every 3rd step (every 2nd for heavy Torvald), small & faint.
+				# Subtle footstep dust: suppressed during quiet prowl gait ([L] dimmed lantern).
+				var prowl_quiet_on: bool = not m.lantern_lit
 				step_dust_count += 1
 				var dust_every: int = 2 if hid_s == "crag_forge" else 3
-				var dust_now: bool = (step_dust_count % dust_every) == 0
+				var dust_now: bool = (not prowl_quiet_on) and ((step_dust_count % dust_every) == 0)
 				var dust_k: float = 0.42 if hid_s == "crag_forge" else 0.32
 				var on_plat_m: bool = (str(p.get("platform_id", "")) != "")
 				var step_surf_m: String = _resolve_audio_surface(new_tile, surf, m.is_foundry_metal_plate_at(new_tile), on_plat_m)
@@ -2849,11 +3199,13 @@ func _step_player_movement(player_dt: float, real_dt: float, sim_dt_in: float = 
 					else:
 						m._spawn_footstep_dust(foot_w_m)
 				if m.sfx != null:
-					m.sfx.play_footstep(step_surf_m, hid_s, clampf(vel.length() / maxf(base_spd, 1.0), 0.15, 1.25), foot_w_m, true)
+					var pace_m: float = clampf(vel.length() / maxf(base_spd, 1.0), 0.15, 1.25) * (0.55 if prowl_quiet_on else 1.0)
+					m.sfx.play_footstep(step_surf_m, hid_s, pace_m, foot_w_m, true)
 
 			# Crisp Sprint-Brake & 180-deg Hairpin Cut Scuff Dust + Scuff SFX right under lead braking boot!
 			if r3_st.has_method("consume_brake_scuff_events"):
 				var scuff_evts: Array = r3_st.call("consume_brake_scuff_events") as Array
+				var prowl_quiet_sc: bool = not m.lantern_lit
 				for _sc in scuff_evts:
 					var sw3: Vector3 = _sc.get("world_pos", Vector3.ZERO) as Vector3
 					var sc_w: Vector2 = Vector2(sw3.x * 24.0, sw3.z * 24.0) if (is_3d_act and sw3.length_squared() > 0.01) else new_wpos
@@ -2861,26 +3213,31 @@ func _step_player_movement(player_dt: float, real_dt: float, sim_dt_in: float = 
 					var sc_surf_a: String = _resolve_audio_surface(new_tile, surf, m.is_foundry_metal_plate_at(new_tile), str(p.get("platform_id", "")) != "")
 					if surf == "WET":
 						m._spawn_water_splash(sc_w, is_cut, false)
-					elif surf != "ICE" and surf != "OIL" and sc_surf_a != "GRATE":
+					elif not prowl_quiet_sc and surf != "ICE" and surf != "OIL" and sc_surf_a != "GRATE":
 						if is_3d_act:
 							m.diorama_3d.spawn_skid_dust_3d(sc_w, 2 if is_cut else 1, 0.6)
 						else:
 							m._spawn_footstep_dust(sc_w)
 					if m.sfx != null:
-						m.sfx.play_footstep(sc_surf_a, hid_s, clampf(vel.length() / maxf(base_spd, 1.0), 0.35, 1.15), sc_w, true)
+						var pace_sc: float = clampf(vel.length() / maxf(base_spd, 1.0), 0.35, 1.15) * (0.55 if prowl_quiet_sc else 1.0)
+						m.sfx.play_footstep(sc_surf_a, hid_s, pace_sc, sc_w, true)
 	if not used_mocap_steps and vel.length() > 28.0 and not is_airborne_now:
 		step_sfx_accum += player_dt
-		var step_int: float = clampf(54.0 / maxf(vel.length(), 40.0), 0.22, 0.44)
+		var prowl_quiet_f: bool = not m.lantern_lit
+		var step_int: float = clampf(54.0 / maxf(vel.length(), 40.0), 0.22, 0.44) * (1.45 if prowl_quiet_f else 1.0)
 		if step_sfx_accum >= step_int:
 			step_sfx_accum = 0.0
 			var foot_w: Vector2 = new_wpos if (m.diorama_3d != null and m.diorama_3d.active) else (new_wpos + Vector2(0.0, 12.0 + float(p.get("visual_elev_y", 0.0))))
 			var step_surf_f: String = _resolve_audio_surface(new_tile, surf, m.is_foundry_metal_plate_at(new_tile), str(p.get("platform_id", "")) != "")
 			if step_surf_f == "WATER":
 				m._spawn_water_splash(foot_w, false)
-			elif step_surf_f != "METAL" and step_surf_f != "GRATE":
+			elif not prowl_quiet_f and step_surf_f != "METAL" and step_surf_f != "GRATE":
 				m._spawn_footstep_dust(foot_w)
 			if m.sfx != null:
-				m.sfx.play_footstep(step_surf_f, _get_active_hero_id(), clampf(vel.length() / maxf(base_spd, 1.0), 0.15, 1.25), foot_w, true)
+				var pace_f: float = clampf(vel.length() / maxf(base_spd, 1.0), 0.15, 1.25) * (0.55 if prowl_quiet_f else 1.0)
+				m.sfx.play_footstep(step_surf_f, _get_active_hero_id(), pace_f, foot_w, true)
+
+	_update_fp_chasm_edge_warning(new_wpos, new_tile, is_airborne_now, active_plat_id, player_dt)
 
 	if new_tile != old_tile:
 		if not tile_is_chasm_air and not m.chasms.has(new_tile):
@@ -3417,6 +3774,8 @@ func _collides_world(ent: Dictionary, from_w: Vector2, to_w: Vector2, rad: float
 
 func apply_impulse(ent: Dictionary, impulse_vel: Vector2, force_level: int = 3) -> void:
 	if ent.is_empty() or m._is_immovable(ent) or int(ent.get("hp", 0)) <= 0:
+		return
+	if _is_overseer_kael(ent) and bool(ent.get("hyper_armor", false)) and force_level < 5:
 		return
 	if not ent.has("wpos"):
 		init_entity(ent)
@@ -5447,6 +5806,8 @@ func _check_kinetic_entity_collisions(ent: Dictionary, cur_force: int, is_boulde
 
 		# 4) Rolling Boulder BOWLS STRAIGHT THROUGH monsters with mass-weighted scatter angles!
 		if is_boulder and other.get("kind") == "MONSTER":
+			if _is_overseer_kael(other) and bool(other.get("hyper_armor", false)):
+				shatter_kael_crust(other, "BOULDER")
 			if m.is_sandbox_mode and m.sandbox != null:
 				m.sandbox.record_physics_event("DOMINO", spd, "Boulder Crush")
 			if bool(ent.get("drop_kicked", false)):
@@ -5973,7 +6334,10 @@ func trigger_jump(move_in_override: Vector2 = Vector2.ZERO) -> void:
 		if Input.is_key_pressed(KEY_S) or Input.is_key_pressed(KEY_DOWN): move_in.y += 1.0
 		if Input.is_key_pressed(KEY_A) or Input.is_key_pressed(KEY_LEFT): move_in.x -= 1.0
 		if Input.is_key_pressed(KEY_D) or Input.is_key_pressed(KEY_RIGHT): move_in.x += 1.0
-	if move_in.length_squared() > 0.001:
+	var raw_move_in_j := move_in.normalized() if move_in.length_squared() > 0.001 else Vector2.ZERO
+	if is_wasd_latch_active() and raw_move_in_j.length_squared() > 0.001 and raw_move_in_j.dot(_wasd_latch_raw_key) >= 0.85:
+		move_in = _wasd_latch_world_vec
+	elif move_in.length_squared() > 0.001:
 		move_in = move_in.normalized()
 		if move_in_override.length_squared() <= 0.001 and not (m.is_sandbox_mode and m.sandbox != null and m.sandbox.is_demo_active()):
 			if m.diorama_3d != null and m.diorama_3d.active:
@@ -6303,6 +6667,13 @@ func trigger_charged_heavy(is_sweet_spot: bool = false) -> void:
 		if pi_triggered and m.diorama_3d.has_method("spawn_inertia_discharge_3d"):
 			m.diorama_3d.spawn_inertia_discharge_3d(pw, aim_n, pi_super_h)
 	m._spawn_hit_sparks(_world_to_tile(pw + aim_n * 42.0), hcol, 16 if is_sweet_spot else 10)
+	if _get_player_weapon_cat() == "MAUL" and (_is_iron_deck_surface_at(pw) or _is_iron_deck_surface_at(pw + aim_n * 42.0)):
+		_spawn_maul_scrape_sparks_trace(pw + aim_n * 10.0, pw + aim_n * 54.0, 14 if is_sweet_spot else 10)
+	if is_sweet_spot:
+		_spawn_impact_flash_55ms_at(pw + aim_n * 42.0, 3.8, 0.95)
+		_spawn_directional_spark_fan_at(pw + aim_n * 42.0, aim_n, 18, true, 0.92)
+		p["combat_soot"] = minf(1.0, float(p.get("combat_soot", 0.0)) + 0.14)
+		p["combat_ember_grime"] = minf(1.0, float(p.get("combat_ember_grime", 0.0)) + 0.18)
 	if pi_triggered:
 		m._spawn_popup(pp, "⚡ SUPERCHARGED HEAVY!" if pi_super_h else "⚡ INERTIA HEAVY!", Color("#fef08a") if pi_super_h else Color("#fb923c"))
 	m.trigger_directional_camera_impulse(aim_n, 2.2)
@@ -6330,7 +6701,9 @@ func trigger_charged_heavy(is_sweet_spot: bool = false) -> void:
 		if ent.get("kind") == "MONSTER":
 			hit_any_h = true
 			# Charged Heavy cracks Shield-Warden frontal guard!
+			var guard_cracked_h: bool = false
 			if ent.has("shield_dir"):
+				guard_cracked_h = true
 				ent["_saved_shield_dir"] = ent["shield_dir"]
 				ent.erase("shield_dir")
 				ent["armor_crack_timer"] = maxf(float(ent.get("armor_crack_timer", 0.0)), 4.0)
@@ -6364,29 +6737,43 @@ func trigger_charged_heavy(is_sweet_spot: bool = false) -> void:
 			})
 			if is_riposte_h:
 				consumed_riposte = true
-			if bool(roll_h.get("armor_dent", false)):
+			var armor_dented_h: bool = bool(roll_h.get("armor_dent", false))
+			if armor_dented_h:
 				ent["armor_crack_timer"] = maxf(float(ent.get("armor_crack_timer", 0.0)), 3.5)
 				ent["temp_armor_shred"] = maxi(1, int(ent.get("temp_armor_shred", 1)))
+			var hit_d_h: Vector2 = (ew - pw).normalized() if ew.distance_squared_to(pw) > 4.0 else aim_n
+			if guard_cracked_h or armor_dented_h:
+				_spawn_impact_flash_55ms_at(ew, 3.6 if guard_cracked_h else 3.2, 0.95)
+				_spawn_directional_spark_fan_at(ew, hit_d_h, 18 if guard_cracked_h else 14, true, 0.95)
+				ent["combat_soot"] = minf(1.0, float(ent.get("combat_soot", 0.0)) + 0.25)
+				ent["combat_ember_grime"] = minf(1.0, float(ent.get("combat_ember_grime", 0.0)) + 0.32)
+			elif is_sweet_spot:
+				_spawn_directional_spark_fan_at(ew, hit_d_h, 16, true, 0.95)
+			_trigger_rig_impact_recoil(ent.get("rig3d"), hit_d_h, 1.35 if is_sweet_spot else 1.10)
 			var dmg_h: int = int(roll_h.get("damage", 1))
 			var crit_h: bool = bool(roll_h.get("is_crit", false))
 			var lbl_h: String = str(roll_h.get("label", "-%d" % dmg_h))
 			if pi_triggered and is_sweet_spot:
 				lbl_h = "⚡ " + lbl_h
+			var kael_ha_h: bool = _is_overseer_kael(ent) and bool(ent.get("hyper_armor", false))
+			if kael_ha_h and not is_sweet_spot:
+				dmg_h = maxi(1, int(round(float(dmg_h) * 0.45)))
+				lbl_h = "🛡 CRUST -%d" % dmg_h
 			ent["alert"] = "HOSTILE"
 			ent["ai_state"] = "CHASE"
 			ent["idle_activity"] = ""
 			ent["damaged_by_player_weapon"] = true
 			m._update_alert_badge(ent)
-			m._spawn_hit_sparks(ent["pos"], hcol, 20 if is_sweet_spot else 12)
-			m._damage_entity(ent, dmg_h, hcol if crit_h else Color("#fb923c"), lbl_h, true)
-			if int(ent.get("hp", 0)) > 0:
+			m._spawn_hit_sparks(ent["pos"], Color("#94a3b8") if kael_ha_h else hcol, 20 if is_sweet_spot else 12)
+			m._damage_entity(ent, dmg_h, Color("#94a3b8") if kael_ha_h else (hcol if crit_h else Color("#fb923c")), lbl_h, not kael_ha_h)
+			if int(ent.get("hp", 0)) > 0 and not kael_ha_h:
 				var p_dmg_tot: float = base_poise_h + float(roll_h.get("poise_bonus", 0))
 				apply_poise_damage(ent, p_dmg_tot, aim_n)
 				trigger_air_intercept(ent, "MELEE")
 				if int(ent.get("hp", 0)) > 0:
 					var kb_v: Vector2 = aim_n * (hero_m_kb * atk_mult_h * float(hg_h["kb_mult"]) * float(m_hs_h.get("impulse_mult", 1.0)) * pi_kb_mult)
 					apply_impulse(ent, kb_v, 4 + pi_force_bonus + (1 if is_sweet_spot else 0))
-			else:
+			elif int(ent.get("hp", 0)) <= 0:
 				refund_focus(20.0)
 		elif ent.get("kind") == "PROP":
 			hit_any_h = true
@@ -6424,9 +6811,10 @@ func trigger_charged_heavy(is_sweet_spot: bool = false) -> void:
 		m.trigger_hitstop(0.050 if is_sweet_spot else 0.036)
 		m.trigger_directional_camera_impulse(aim_n, 5.4 if is_sweet_spot else 4.0)
 		m.combo.register_link("SWEET-SPOT HEAVY!" if is_sweet_spot else "CHARGED HEAVY!")
+		if is_sweet_spot:
+			_play_torvald_combat_voice("torvald_slam_01", pw)
 		m.alert_noise_grid(pp, 7.0)
-		if is_instance_valid(p.get("rig3d")):
-			(p["rig3d"] as CharacterRig3D).trigger_impact_recoil(1.35 if is_sweet_spot else 1.15)
+		_trigger_rig_impact_recoil(p.get("rig3d"), -aim_n, 1.35 if is_sweet_spot else 1.15)
 		if footsies != null:
 			footsies.open_hit_cancel("HEAVY_MELEE")
 			footsies.open_move_cancel()
@@ -6503,10 +6891,13 @@ func trigger_melee() -> void:
 		m.diorama_3d.spawn_melee_slash_3d(pw, aim_dir, Color("#fef08a") if pi_super_m else hero_cleave_col, (hero_m_reach / 72.0) * (1.14 if pi_triggered_m else 1.0))
 		if pi_triggered_m and m.diorama_3d.has_method("spawn_inertia_discharge_3d"):
 			m.diorama_3d.spawn_inertia_discharge_3d(pw, aim_dir, pi_super_m)
+	var wcat_m: String = _get_player_weapon_cat()
+	if wcat_m == "MAUL" and (_is_iron_deck_surface_at(pw) or _is_iron_deck_surface_at(pw + aim_dir * 38.0)):
+		var side_m := Vector2(-aim_dir.y, aim_dir.x)
+		_spawn_maul_scrape_sparks_trace(pw + aim_dir * 24.0 - side_m * 24.0, pw + aim_dir * 38.0 + side_m * 24.0, 10)
 	if pi_triggered_m:
 		m._spawn_popup(p["pos"], "⚡ SUPERCHARGED!" if pi_super_m else "⚡ INERTIA CLEAVE!", Color("#fef08a") if pi_super_m else Color("#fb923c"))
 		m.trigger_hitstop(0.016)
-	var wcat_m: String = _get_player_weapon_cat()
 	var is_heavy_m_swing: bool = (m_quirk == "EARTHBREAKER")
 	if m.sfx != null:
 		m.sfx.play_weapon_whoosh(wcat_m, pw, 0.85 if is_heavy_m_swing else 0.60)
@@ -6580,6 +6971,8 @@ func trigger_melee() -> void:
 				var pp_lbl: String = ("✨ PERFECT PARRY! x%d" % chain_n) if chain_n >= 2 else "✨ PERFECT PARRY!"
 				m._spawn_popup(_world_to_tile(pr_w), pp_lbl, Color("#fef08a"))
 				_emit_combat_callout_fx(pr_w, "PERFECT_PARRY", ret_dir, chain_n)
+				_spawn_impact_flash_55ms_at(pr_w, 3.6, 0.95)
+				_spawn_directional_spark_fan_at(pr_w, ret_dir, 16, true, 0.95)
 				trigger_adrenaline_beat(0.28, 0.42)
 				if m.has_method("record_chain_event"):
 					m.record_chain_event("PARRY_OR_DEFLECT", {"kind": "PROJ_PERFECT_PARRY", "pos": _world_to_tile(pr_w), "proj": proj})
@@ -6600,6 +6993,8 @@ func trigger_melee() -> void:
 				m.sfx.play_at("parry", pr_w, -5.0, 1.0, true)
 				m._spawn_hit_sparks(_world_to_tile(pr_w), Color("#fde047") if m_quirk == "SOLAR_RIPOSTE" else Color("#38bdf8"), 14)
 				m._spawn_popup(_world_to_tile(pr_w), "☀ SOLAR RIPOSTE!" if m_quirk == "SOLAR_RIPOSTE" else "⚔ PARRIED!", Color("#fde047") if m_quirk == "SOLAR_RIPOSTE" else Color("#38bdf8"))
+				_spawn_impact_flash_55ms_at(pr_w, 2.8, 0.95)
+				_spawn_directional_spark_fan_at(pr_w, aim_dir, 12, false, 0.95)
 				if m.has_method("record_chain_event"):
 					m.record_chain_event("PARRY_OR_DEFLECT", {"kind": "PROJ_PARRY", "pos": _world_to_tile(pr_w), "proj": proj})
 	if m.obstacles_sys != null and m.obstacles_sys.try_parry_saw(pw, aim_dir, hero_m_reach):
@@ -6628,8 +7023,7 @@ func trigger_melee() -> void:
 	if parried_any:
 		m.trigger_directional_camera_impulse(aim_dir, 4.8 if perfect_parry_any else 3.8)
 		m.trigger_hitstop(0.045)
-		if is_instance_valid(p.get("rig3d")):
-			(p["rig3d"] as CharacterRig3D).trigger_impact_recoil(1.15)
+		_trigger_rig_impact_recoil(p.get("rig3d"), -aim_dir, 1.15)
 		if apex != null and apex.nyx != null:
 			apex.nyx.on_bolt_parry()
 		if m.ui != null and m.ui.has_method("trigger_portrait_expression"):
@@ -6691,12 +7085,14 @@ func trigger_melee() -> void:
 					var cl_lbl: String = ("⚔ PERFECT CLASH! x%d" % c_chain) if c_chain >= 2 else "⚔ PERFECT CLASH!"
 					m._spawn_popup(ent["pos"], cl_lbl, Color("#fef08a"))
 					_emit_combat_callout_fx(ew, "PERFECT_PARRY", aim_dir, c_chain)
+					_spawn_impact_flash_55ms_at(ew, 3.8, 0.95)
+					_spawn_directional_spark_fan_at(pw.lerp(ew, 0.55), aim_dir, 18, true, 0.95)
+					_trigger_rig_impact_recoil(ent.get("rig3d"), aim_dir, 1.25)
 					trigger_adrenaline_beat(0.28, 0.42)
 					if m.has_method("record_chain_event"):
 						m.record_chain_event("PARRY_OR_DEFLECT", {"kind": "MELEE_CLASH_PARRY", "pos": ent["pos"], "attacker": ent})
 					m.trigger_directional_camera_impulse(aim_dir, 4.4)
-					if is_instance_valid(p.get("rig3d")):
-						(p["rig3d"] as CharacterRig3D).trigger_impact_recoil(1.15)
+					_trigger_rig_impact_recoil(p.get("rig3d"), -aim_dir, 1.15)
 					if m.ui != null and m.ui.has_method("trigger_portrait_expression"):
 						m.ui.trigger_portrait_expression("PARRY", 1.15, aim_dir.x)
 					if apex != null and apex.has_method("report_timing"):
@@ -6764,7 +7160,8 @@ func trigger_melee() -> void:
 				_last_parry_riposte_t = 0.0
 			if _ram_cleave_prime_t > 0.0:
 				_ram_cleave_prime_t = 0.0
-			if bool(roll_m.get("armor_dent", false)):
+			var armor_dented_m: bool = bool(roll_m.get("armor_dent", false))
+			if armor_dented_m:
 				ent["armor_crack_timer"] = maxf(float(ent.get("armor_crack_timer", 0.0)), 3.5)
 				ent["temp_armor_shred"] = maxi(1, int(ent.get("temp_armor_shred", 1)))
 			var dmg: int = int(roll_m.get("damage", 1))
@@ -6783,8 +7180,16 @@ func trigger_melee() -> void:
 			m._spawn_hit_sparks(ent["pos"], Color("#fde047") if is_crit else hero_cleave_col, 14 if is_crit else 8)
 			var was_brittle_m: bool = int(ent.get("brittle_turns", 0)) > 0
 			var mat_m: String = _get_entity_hit_material(ent)
-			if mat_m == "ARMOR" or mat_m == "IRON":
+			var hit_d_m: Vector2 = (ew - pw).normalized() if ew.distance_squared_to(pw) > 4.0 else aim_dir
+			if armor_dented_m:
+				_spawn_impact_flash_55ms_at(ew, 3.2, 0.95)
+				_spawn_directional_spark_fan_at(ew, hit_d_m, 16, true, 0.92)
+				ent["combat_soot"] = minf(1.0, float(ent.get("combat_soot", 0.0)) + 0.20)
+				ent["combat_ember_grime"] = minf(1.0, float(ent.get("combat_ember_grime", 0.0)) + 0.25)
+			elif mat_m == "ARMOR" or mat_m == "IRON":
 				_emit_combat_callout_fx(ew, "CLANG", aim_dir, 1)
+				_spawn_directional_spark_fan_at(ew, hit_d_m, 12, true, 0.92)
+			_trigger_rig_impact_recoil(ent.get("rig3d"), hit_d_m, 1.15 if is_crit else 0.85)
 			var hit_col_m: Color = Color("#fde047") if is_crit else Color("#f87171")
 			var hit_lbl_m: String = str(roll_m.get("label", "-%d" % dmg))
 			if m.wow != null:
@@ -6794,8 +7199,13 @@ func trigger_melee() -> void:
 					var tmp_lbl: String = str(tmp_s.get("label", ""))
 					hit_lbl_m = ("%s -%d" % [tmp_lbl, dmg]) if tmp_lbl != "" else hit_lbl_m
 					hit_col_m = Color("#67e8f9") if bool(tmp_s.get("quench_crack", false)) else Color("#fb923c")
-			m._damage_entity(ent, dmg, hit_col_m, hit_lbl_m, is_crit or was_brittle_m)
-			if int(ent.get("hp", 0)) > 0:
+			var kael_ha_m: bool = _is_overseer_kael(ent) and bool(ent.get("hyper_armor", false))
+			if kael_ha_m:
+				dmg = maxi(1, int(round(float(dmg) * 0.45)))
+				hit_lbl_m = "🛡 CRUST -%d" % dmg
+				hit_col_m = Color("#94a3b8")
+			m._damage_entity(ent, dmg, hit_col_m, hit_lbl_m, (is_crit or was_brittle_m) and not kael_ha_m)
+			if int(ent.get("hp", 0)) > 0 and not kael_ha_m:
 				var poise_hit_m: float = ((6.0 if m_quirk == "EARTHBREAKER" else 4.0) * pi_poise_mult_m) + float(roll_m.get("poise_bonus", 0))
 				apply_poise_damage(ent, poise_hit_m, aim_dir)
 			if m.sfx != null:
@@ -6844,9 +7254,9 @@ func trigger_melee() -> void:
 					m._ignite_connected_oil(etp, 12)
 				elif m.air_gases.has(etp):
 					m._detonate_explosive_gas(etp, 12)
-			if int(ent.get("hp", 0)) > 0:
+			if int(ent.get("hp", 0)) > 0 and not (_is_overseer_kael(ent) and bool(ent.get("hyper_armor", false))):
 				trigger_air_intercept(ent, "MELEE")
-			if int(ent.get("hp", 0)) > 0:
+			if int(ent.get("hp", 0)) > 0 and not (_is_overseer_kael(ent) and bool(ent.get("hyper_armor", false))):
 				var push_v_m: Vector2 = aim_dir * hero_m_kb * atk_mult_m * float(hg_m["kb_mult"]) * m_hs_imp_mult
 				var melee_force_lvl: int = (3 if m_quirk == "EARTHBREAKER" else 2) + pi_force_bonus_m
 				var is_boss_m: bool = bool(ent.get("is_boss", false)) or (str(ent.get("archetype", "")) == "BOSS")
@@ -6980,6 +7390,8 @@ func trigger_melee() -> void:
 		melee_cd = minf(melee_cd, 0.06)
 
 	if hit_any or parried_any or clash_parried_any:
+		if parried_any or clash_parried_any:
+			_play_torvald_combat_voice("torvald_parry_01", pw)
 		if footsies != null:
 			footsies.open_hit_cancel("PARRY" if (parried_any or clash_parried_any) else "MELEE")
 			footsies.open_move_cancel()
@@ -6992,8 +7404,7 @@ func trigger_melee() -> void:
 
 	if hit_any:
 		m.trigger_directional_camera_impulse(aim_dir, 3.6 if m_quirk == "EARTHBREAKER" else 2.6)
-		if is_instance_valid(p.get("rig3d")):
-			(p["rig3d"] as CharacterRig3D).trigger_impact_recoil(1.20 if m_quirk == "EARTHBREAKER" else 0.78)
+		_trigger_rig_impact_recoil(p.get("rig3d"), -aim_dir, 1.20 if m_quirk == "EARTHBREAKER" else 0.78)
 		m.alert_noise_grid(p["pos"], 5.5)
 	if martial_combos != null:
 		martial_combos.on_basic_melee_resolved(hit_any, false, first_hit_ent)
@@ -7399,8 +7810,12 @@ func trigger_kick(dir_override: Vector2 = Vector2.ZERO) -> void:
 			if float(k_def_foot.get("dmg_taken_mult", 1.0)) > 1.01:
 				m._spawn_popup(ent["pos"], "NO TRACTION!" if str(k_def_foot.get("surf", "")) == "ICE" else "OFF-BALANCE!", k_def_foot["hud_col"])
 			var was_brittle_k: bool = int(ent.get("brittle_turns", 0)) > 0
-			ent["damaged_by_player_weapon"] = true
-			m._damage_entity(ent, k_dmg, Color("#fb923c"), "🥾 -%d" % k_dmg, true)
+			var kael_ha_k: bool = _is_overseer_kael(ent) and bool(ent.get("hyper_armor", false))
+			if kael_ha_k:
+				k_dmg = maxi(1, int(round(float(k_dmg) * 0.45)))
+			if not _is_overseer_kael(ent):
+				ent["damaged_by_player_weapon"] = true
+			m._damage_entity(ent, k_dmg, Color("#94a3b8") if kael_ha_k else Color("#fb923c"), ("🛡 CRUST -%d" if kael_ha_k else "🥾 -%d") % k_dmg, not kael_ha_k)
 			if was_brittle_k and int(ent.get("brittle_turns", 0)) <= 0 and m.sfx != null:
 				m.sfx.play_at("ice_shatter", ew, -4.5, 1.0, true)
 
@@ -9046,11 +9461,14 @@ func _step_projectiles(sim_dt: float) -> void:
 					var dmg_m_raw: int = int(pr.get("dmg", 8)) + (2 if is_ff else 0)
 					var dmg_m_scale: float = float(hg_pm["dmg_mult"]) * float(mf_pm["dmg_taken_mult"])
 					var dmg_m: int = maxi(1, int(round(float(dmg_m_raw) * dmg_m_scale))) if absf(dmg_m_scale - 1.0) > 0.001 else dmg_m_raw
+					var kael_ha_pr: bool = (not is_ff) and _is_overseer_kael(ent) and bool(ent.get("hyper_armor", false))
+					if kael_ha_pr:
+						dmg_m = maxi(1, int(round(float(dmg_m) * 0.45)))
 					if int(hg_pm["tiers"]) >= 1:
 						m._spawn_popup(ent["pos"], str(hg_pm["label"]), Color("#fde047"))
 					if float(mf_pm["dmg_taken_mult"]) > 1.01:
 						m._spawn_popup(ent["pos"], "NO TRACTION!" if str(mf_pm["surf"]) == "ICE" else "OFF-BALANCE!", mf_pm["hud_col"])
-					m._damage_entity(ent, dmg_m, Color("#fde047") if is_ff else Color("#38bdf8"), ("🎯 FRIENDLY FIRE -%d!" if is_ff else "⚡ HIT -%d!") % dmg_m, true)
+					m._damage_entity(ent, dmg_m, Color("#94a3b8") if kael_ha_pr else (Color("#fde047") if is_ff else Color("#38bdf8")), ("🛡 CRUST -%d" if kael_ha_pr else ("🎯 FRIENDLY FIRE -%d!" if is_ff else "⚡ HIT -%d!")) % dmg_m, not kael_ha_pr)
 					if apex != null and apex.seraphina != null:
 						apex.seraphina.on_orrery_entity_collision(pr, ent)
 					if not is_ff and int(ent.get("hp", 0)) > 0:
@@ -9863,7 +10281,8 @@ func _step_enemies(sim_dt: float) -> void:
 	var pw: Vector2 = m.player_ent.get("wpos", _tile_center(m.player_ent["pos"]))
 	var pp: Vector2i = m.player_ent["pos"]
 	var p_in_smoke: bool = str(m.surfaces.get(pp, "")) in ["SMOKE", "STEAM"]
-	var detect_px: float = (3.0 if (not m.lantern_lit or p_in_smoke) else 6.0) * TILE_SIZE
+	var quiet_prowl_det: bool = not m.lantern_lit
+	var detect_px: float = (2.65 if quiet_prowl_det else (3.0 if p_in_smoke else 6.0)) * TILE_SIZE
 	var nav_occ: Dictionary = _build_nav_occupancy()
 	_frame_repath_budget = _NAV_REPATH_BUDGET_PER_FRAME
 	var hostile_live_cnt: int = 0
@@ -9894,6 +10313,10 @@ func _step_enemies(sim_dt: float) -> void:
 			continue
 		if not e.has("wpos"):
 			init_entity(e)
+		_update_entity_combat_grime(e, sim_dt, false)
+		if _is_overseer_kael(e):
+			_sync_kael_phase_state(e)
+			_check_kael_auto_shatter(e)
 		# Tick Armor Crack debuff (from PUNISH! — reduces effective armor by 1 for 3.5s, floor 0)
 		var ac_rem_e: float = float(e.get("armor_crack_timer", 0.0))
 		if ac_rem_e > 0.0:
@@ -9980,10 +10403,12 @@ func _step_enemies(sim_dt: float) -> void:
 			fdir = Vector2(-1.0, 0.0)
 		else:
 			fdir = fdir.normalized()
-		# Hitman Directional Vision Cone (±52° forward arc, plus close-proximity 1.25-tile bump detection)
-		var in_prox: bool = (dist_p <= 1.25 * TILE_SIZE)
+		# Hitman Directional Vision Cone (tightened when Torvald dims lantern for Quiet Prowl)
+		var prox_tiles: float = 1.05 if quiet_prowl_det else 1.25
+		var cone_dot_min: float = 0.74 if quiet_prowl_det else 0.62
+		var in_prox: bool = (dist_p <= prox_tiles * TILE_SIZE)
 		var eff_detect_px: float = detect_px * float(e.get("vision_mult", 1.0))
-		var in_cone: bool = (dist_p <= eff_detect_px and dist_p > 1.0 and to_p.normalized().dot(fdir) >= 0.62)
+		var in_cone: bool = (dist_p <= eff_detect_px and dist_p > 1.0 and to_p.normalized().dot(fdir) >= cone_dot_min)
 		var can_see_p: bool = (in_prox or in_cone) and m.visible_tiles.has(ep) and m.enemy_ai._has_clear_los(ep, pp)
 
 		# Detection transition
@@ -10166,9 +10591,26 @@ func _step_enemies(sim_dt: float) -> void:
 			var fg: Vector2i = e.get("kite_goal", ep)
 			move_dir = _steer_enemy_along_path(e, ew, ep, fg, _entity_ground_center(fg, sz_t), true, sim_dt, nav_occ, 0.38, 384)
 		else:
+			if _is_overseer_kael(e) and not is_kael_phase2(e) and not bool(e.get("kael_rallied", false)):
+				_trigger_kael_garrison_rally(e)
 			# HOSTILE: check windup attack triggers first!
 			if float(e["attack_cd"]) <= 0.0 and dist_p > 1.0:
 				var aim_to_p: Vector2 = to_p.normalized()
+				if _is_overseer_kael(e) and absi(m._get_elev(ep) - m._get_elev(eff_pp)) < 2:
+					if is_kael_phase2(e):
+						var k_idx: int = int(e.get("kael_p2_combo_idx", 0))
+						if k_idx % 2 == 0 and dist_p <= 145.0:
+							e["kael_p2_combo_idx"] = k_idx + 1
+							_begin_enemy_windup(e, "MOLTEN_SLAG_SWEEP", 0.86, aim_to_p, eff_pw)
+							continue
+						elif dist_p <= 156.0:
+							e["kael_p2_combo_idx"] = k_idx + 1
+							_begin_enemy_windup(e, "SEISMIC_ANVIL_SLAM", 1.04, aim_to_p, eff_pw)
+							continue
+					else:
+						if dist_p <= (104.0 if sz_t >= 2 else 96.0):
+							_begin_enemy_windup(e, "HEAVY_SLAM", 0.92, aim_to_p, eff_pw)
+							continue
 				if arch == "MARKSMAN" and dist_p <= 7.5 * TILE_SIZE and m.enemy_ai._has_clear_los(ep, eff_pp):
 					_begin_enemy_windup(e, "MARKSMAN_SHOT", 0.72, aim_to_p, eff_pw)
 					continue
@@ -10409,9 +10851,12 @@ func _begin_enemy_windup(e: Dictionary, wkind: String, dur: float, wdir: Vector2
 		elif wkind == "BRUTE_CHARGE":
 			m.sfx.play_cue("brute_horn", ew_u, {"spatial": true, "elev_delta": ed_u})
 			m.sfx.play_enemy_bark("BRUTE", "charge", ew_u)
-		elif wkind == "HEAVY_SLAM":
+		elif wkind in ["HEAVY_SLAM", "SEISMIC_ANVIL_SLAM"]:
 			m.sfx.play_cue("brute_horn", ew_u, {"spatial": true, "pitch_mult": 0.80, "elev_delta": ed_u})
 			m.sfx.play_cue("melee_windup", ew_u, {"spatial": true, "pitch_mult": 0.75, "elev_delta": ed_u})
+		elif wkind == "MOLTEN_SLAG_SWEEP":
+			m.sfx.play_cue("melee_windup", ew_u, {"spatial": true, "pitch_mult": 0.82, "elev_delta": ed_u})
+			m.sfx.play_at("fire", ew_u, -7.5)
 		elif wkind in ["ZEALOT_ARC", "ZEALOT_PYRE"]:
 			m.sfx.play_cue("mage_charge", ew_u, {"spatial": true, "pitch_mult": 0.96, "elev_delta": ed_u})
 		elif wkind == "SHIELD_BASH":
@@ -10479,6 +10924,8 @@ func _fire_enemy_windup(e: Dictionary) -> void:
 			var slam_r: float = 116.0 if int(e.get("size_tiles", 1)) >= 2 else 96.0
 			m._spawn_shockwave(ep, slam_r, Color("#ef4444"), 0.022)
 			m.shake_strength = maxf(m.shake_strength, 6.0)
+			if _is_iron_deck_surface_at(ew) or _is_iron_deck_surface_at(ew + wdir.normalized() * 36.0):
+				_spawn_maul_scrape_sparks_trace(ew, ew + wdir.normalized() * 44.0, 12)
 			if m.sfx != null:
 				m.sfx.play_at("boom", ew, -5.5, 0.82)
 			var p_hz_sl: float = float(m.player_ent.get("height_z", 0.0))
@@ -10490,6 +10937,12 @@ func _fire_enemy_windup(e: Dictionary) -> void:
 				var sl_dir: Vector2 = (pw - ew).normalized() if ew.distance_squared_to(pw) > 4.0 else wdir
 				var sl_res: String = _resolve_player_incoming_hit(e, sl_dmg, "HEAVY_SLAM", sl_dir, Color("#ef4444"), "💥 HEAVY SLAM -%d!", 360.0 * float(hg_sl["kb_mult"]) * float(pf_sl["kb_taken_mult"]), false, false, {})
 				hit_player_now = (sl_res in ["HIT", "GUARD_BROKEN", "GUARDED"])
+				if sl_res == "HIT":
+					_trigger_rig_impact_recoil(m.player_ent.get("rig3d"), sl_dir, 1.10)
+		"MOLTEN_SLAG_SWEEP":
+			hit_player_now = _execute_kael_molten_slag_sweep(e, wdir)
+		"SEISMIC_ANVIL_SLAM":
+			hit_player_now = _execute_kael_seismic_anvil_slam(e, wdir)
 		"SHIELD_BASH":
 			if m.has_method("record_chain_event"):
 				m.record_chain_event("ENEMY_CHARGE_COMMIT", {"entity": e, "wkind": "SHIELD_BASH", "pos": ep, "dir": wdir})
@@ -10530,10 +10983,180 @@ func _fire_enemy_windup(e: Dictionary) -> void:
 		e["recovery_timer"] = 0.0
 	else:
 		var rec_dur: float = 0.46
-		if wkind in ["MELEE", "SHIELD_BASH", "HEAVY_SLAM"]:
-			rec_dur = 0.45 if hit_player_now else (0.72 if wkind == "HEAVY_SLAM" else 0.56)
+		if wkind in ["MELEE", "SHIELD_BASH", "HEAVY_SLAM", "MOLTEN_SLAG_SWEEP", "SEISMIC_ANVIL_SLAM"]:
+			rec_dur = 0.45 if hit_player_now else (0.76 if wkind in ["HEAVY_SLAM", "SEISMIC_ANVIL_SLAM"] else (0.64 if wkind == "MOLTEN_SLAG_SWEEP" else 0.56))
 		e["combat_phase"] = "RECOVERY"
 		e["recovery_timer"] = rec_dur
+
+func _trigger_kael_garrison_rally(kael: Dictionary) -> void:
+	if m == null or kael.is_empty() or bool(kael.get("kael_rallied", false)):
+		return
+	kael["kael_rallied"] = true
+	var kp: Vector2i = kael.get("pos", Vector2i.ZERO)
+	var kw: Vector2 = kael.get("wpos", _tile_center(kp))
+	var rallied: int = 0
+	for other in m.entities:
+		if other == kael or str(other.get("kind", "")) != "MONSTER" or int(other.get("hp", 0)) <= 0:
+			continue
+		if str(other.get("alert", "UNWARY")) in ["UNWARY", "INVESTIGATING"]:
+			var op: Vector2i = other.get("pos", Vector2i.ZERO)
+			if Vector2(op - kp).length() <= 10.0:
+				other["alert"] = "HOSTILE"
+				other["ai_state"] = "CHASE"
+				other["idle_activity"] = ""
+				m._update_alert_badge(other)
+				rallied += 1
+	m._spawn_popup(kp, "📣 GARRISON RALLY!", Color("#fb923c"))
+	if m.sfx != null:
+		m.sfx.play_cue("brute_horn", kw, {"spatial": true, "pitch_mult": 0.92, "elev_delta": _elev_delta_from_player(kp)})
+
+func _execute_kael_molten_slag_sweep(e: Dictionary, wdir: Vector2) -> bool:
+	var ew: Vector2 = e.get("wpos", _tile_center(e["pos"]))
+	var ep: Vector2i = e["pos"]
+	var pw: Vector2 = m.player_ent.get("wpos", _tile_center(m.player_ent["pos"]))
+	var aim_n: Vector2 = wdir.normalized() if wdir.length_squared() > 0.001 else Vector2.RIGHT
+	e["_has_swung"] = true
+	e["attack_cd"] = 1.95
+	if m.has_method("record_chain_event"):
+		m.record_chain_event("ENEMY_CHARGE_COMMIT", {"entity": e, "wkind": "MOLTEN_SLAG_SWEEP", "pos": ep, "dir": aim_n})
+	if m.has_method("play_entity_foundry_action"):
+		m.call("play_entity_foundry_action", e, "Kael_Heavy_Slam_Impact", 0.08)
+	_spawn_cleave_arc_fx(ew + Vector2(0.0, float(e.get("visual_elev_y", 0.0))), aim_n, Color("#fb923c"), 1.85)
+	var cvfx: Variant = _get_combat_vfx_3d()
+	if cvfx != null and cvfx.has_method("spawn_molten_slag_sweep_3d"):
+		cvfx.call("spawn_molten_slag_sweep_3d", ew, aim_n, 140.0)
+	elif m.diorama_3d != null and m.diorama_3d.has_method("stamp_history_scorch"):
+		for ang_deg in [-50.0, -25.0, 0.0, 25.0, 50.0]:
+			m.diorama_3d.call("stamp_history_scorch", ew + aim_n.rotated(deg_to_rad(ang_deg)) * 82.0, 0.90, 0.82, 0.95)
+	if m.sfx != null:
+		m.sfx.play_at("fire", ew, -4.5, 0.92, true)
+		m.sfx.play_at("slash", ew, -5.0, 0.78)
+	m.shake_strength = maxf(m.shake_strength, 5.5)
+	# Eject molten slag embers that ignite OIL tiles in the wide sweeping arc!
+	var ignited_oil: Dictionary = {}
+	var arc_r_tiles: int = 3
+	for dy in range(-arc_r_tiles, arc_r_tiles + 1):
+		for dx in range(-arc_r_tiles, arc_r_tiles + 1):
+			var tp := ep + Vector2i(dx, dy)
+			if tp.x <= 0 or tp.y <= 0 or tp.x >= m.map_w - 1 or tp.y >= m.map_h - 1:
+				continue
+			if m.walls.has(tp) or m.chasms.has(tp):
+				continue
+			var tw: Vector2 = _tile_center(tp)
+			var to_t: Vector2 = tw - ew
+			var d_t: float = to_t.length()
+			if d_t > 144.0:
+				continue
+			if d_t > 28.0 and to_t.normalized().dot(aim_n) < 0.34:
+				continue
+			if not _has_world_los(ew, tw):
+				continue
+			if m.diorama_3d != null and m.diorama_3d.has_method("stamp_history_scorch"):
+				m.diorama_3d.call("stamp_history_scorch", tw, 0.78, 0.75, 0.90)
+			if m.air_gases.has(tp):
+				m._detonate_explosive_gas(tp, 12)
+			var sf_t: String = str(m.surfaces.get(tp, ""))
+			if (sf_t == "OIL" or m.oil_slick.has(tp) or m.oil_film.has(tp)) and not ignited_oil.has(tp):
+				ignited_oil[tp] = true
+				if m.elemental != null and m.elemental.has_method("ignite_connected_oil"):
+					m.elemental.ignite_connected_oil(tp, 12)
+				else:
+					m._ignite_connected_oil(tp, 12)
+	# Damage player if caught in the molten slag sweep arc
+	var to_p: Vector2 = pw - ew
+	var dist_p: float = to_p.length()
+	var p_hz: float = float(m.player_ent.get("height_z", 0.0))
+	if dist_p <= 140.0 and (dist_p <= 36.0 or to_p.normalized().dot(aim_n) >= 0.34) and absi(m._get_elev(ep) - m._get_elev(m.player_ent["pos"])) <= 1 and p_hz <= 0.48:
+		var hg: Dictionary = get_high_ground_modifiers(m._get_elev(ep), m._get_elev(m.player_ent["pos"]))
+		var pf: Dictionary = get_footing_modifiers(m.player_ent)
+		var base_d: float = 8.0 if m.depth == 1 else 10.0
+		var dmg: int = maxi(1, int(round(base_d * float(hg["dmg_mult"]) * float(pf["dmg_taken_mult"]))))
+		var hit_d: Vector2 = to_p.normalized() if dist_p > 4.0 else aim_n
+		var res: String = _resolve_player_incoming_hit(e, dmg, "MOLTEN_SLAG_SWEEP", hit_d, Color("#fb923c"), "🔥 MOLTEN SLAG SWEEP -%d!", 310.0 * float(hg["kb_mult"]) * float(pf["kb_taken_mult"]), true, false, {})
+		if res == "HIT":
+			_trigger_rig_impact_recoil(m.player_ent.get("rig3d"), hit_d, 1.15)
+		return res in ["HIT", "GUARD_BROKEN", "GUARDED"]
+	return false
+
+func _execute_kael_seismic_anvil_slam(e: Dictionary, wdir: Vector2) -> bool:
+	var ew: Vector2 = e.get("wpos", _tile_center(e["pos"]))
+	var ep: Vector2i = e["pos"]
+	var pw: Vector2 = m.player_ent.get("wpos", _tile_center(m.player_ent["pos"]))
+	var aim_n: Vector2 = wdir.normalized() if wdir.length_squared() > 0.001 else Vector2.RIGHT
+	var dir_i := Vector2i(signi(int(round(aim_n.x))), signi(int(round(aim_n.y))))
+	e["_has_swung"] = true
+	e["attack_cd"] = 2.35
+	if m.has_method("record_chain_event"):
+		m.record_chain_event("ENEMY_CHARGE_COMMIT", {"entity": e, "wkind": "SEISMIC_ANVIL_SLAM", "pos": ep, "dir": aim_n})
+	if m.has_method("play_entity_foundry_action"):
+		m.call("play_entity_foundry_action", e, "Kael_Heavy_Slam_Impact", 0.08)
+	var slam_r: float = 156.0
+	var cvfx: Variant = _get_combat_vfx_3d()
+	if cvfx != null and cvfx.has_method("spawn_seismic_anvil_slam_3d"):
+		cvfx.call("spawn_seismic_anvil_slam_3d", ew, slam_r)
+	m._spawn_shockwave(ep, slam_r, Color("#ef4444"), 0.025)
+	m._spawn_hit_sparks(ep, Color("#fb923c"), 20)
+	m._spawn_popup(ep, "⚒ SEISMIC ANVIL SLAM!", Color("#ef4444"))
+	m.shake_strength = maxf(m.shake_strength, 8.2)
+	if m.sfx != null:
+		m.sfx.play_at("boom", ew, -4.0, 0.76, true)
+	# Crack / damage nearby destructible pillars, props, ledges & decor safely!
+	for ent_p in m.entities.duplicate():
+		if ent_p == e or ent_p == m.player_ent or int(ent_p.get("hp", 0)) <= 0:
+			continue
+		if ent_p.get("kind") != "PROP":
+			continue
+		var pw_p: Vector2 = ent_p.get("wpos", _tile_center(ent_p["pos"]))
+		if pw_p.distance_to(ew) > slam_r:
+			continue
+		var pk_p: String = str(ent_p.get("prop_kind", ""))
+		var p_out: Vector2 = (pw_p - ew).normalized() if pw_p.distance_squared_to(ew) > 4.0 else aim_n
+		var p_dir_i := Vector2i(signi(int(round(p_out.x))), signi(int(round(p_out.y))))
+		if p_dir_i == Vector2i.ZERO:
+			p_dir_i = Vector2i(0, 1)
+		if pk_p == "CRUMBLING_PILLAR" and not bool(ent_p.get("collapsed", false)):
+			if m.arch != null and m.arch.has_method("collapse_pillar"):
+				m.arch.collapse_pillar(ent_p, p_dir_i)
+			else:
+				m._collapse_pillar(ent_p, p_dir_i)
+		elif pk_p == "OIL_CASK" and not bool(ent_p.get("ruptured", false)):
+			m._rupture_oil_cask_at(ent_p, ent_p["pos"], false)
+		elif m.destruct != null and not (pk_p in ["FORGE_ANVIL", "SHRINE", "ARC_PYLON"]):
+			m.destruct.damage_prop(ent_p, 16, "SEISMIC", p_dir_i)
+	for dy in range(-2, 3):
+		for dx in range(-2, 3):
+			if dx * dx + dy * dy > 6:
+				continue
+			var tp := ep + Vector2i(dx, dy)
+			if tp.x <= 0 or tp.y <= 0 or tp.x >= m.map_w - 1 or tp.y >= m.map_h - 1:
+				continue
+			if m.arch != null:
+				if m.weak_ledges.has(tp):
+					m.arch.collapse_weak_ledge(tp)
+				if m.wooden_bridges.has(tp):
+					m.arch.damage_or_collapse_bridge(tp, "SEISMIC", false, 2)
+				if m.walls.has(tp) and str(m.walls.get(tp, "")) == "CRACKED_WALL":
+					m.arch.breach_cracked_wall(tp)
+			if m.destruct != null:
+				m.destruct.damage_clutter_at(tp, 14, "SEISMIC", dir_i)
+			if m.diorama_3d != null and m.diorama_3d.has_method("remove_solid_decor_at_tile"):
+				if m.wow == null or not m.wow.is_active_foundry():
+					m.diorama_3d.call("remove_solid_decor_at_tile", tp)
+	if m.wow != null:
+		m.wow.on_explosion_or_blast(ep, 2, false, true)
+	# Damage player in radial shockwave
+	var p_hz_s: float = float(m.player_ent.get("height_z", 0.0))
+	if ew.distance_to(pw) <= slam_r and absi(m._get_elev(ep) - m._get_elev(m.player_ent["pos"])) <= 1 and p_hz_s <= 0.55:
+		var hg_s: Dictionary = get_high_ground_modifiers(m._get_elev(ep), m._get_elev(m.player_ent["pos"]))
+		var pf_s: Dictionary = get_footing_modifiers(m.player_ent)
+		var base_s: float = 10.0 if m.depth == 1 else 13.0
+		var dmg_s: int = maxi(1, int(round(base_s * float(hg_s["dmg_mult"]) * float(pf_s["dmg_taken_mult"]))))
+		var sl_dir: Vector2 = (pw - ew).normalized() if ew.distance_squared_to(pw) > 4.0 else aim_n
+		var res_s: String = _resolve_player_incoming_hit(e, dmg_s, "SEISMIC_ANVIL_SLAM", sl_dir, Color("#ef4444"), "⚒ SEISMIC SLAM -%d!", 410.0 * float(hg_s["kb_mult"]) * float(pf_s["kb_taken_mult"]), false, false, {})
+		if res_s == "HIT":
+			_trigger_rig_impact_recoil(m.player_ent.get("rig3d"), sl_dir, 1.30)
+		return res_s in ["HIT", "GUARD_BROKEN", "GUARDED"]
+	return false
 
 # ------------------------------------------------------------------------------
 # Real-Time World Chemistry Heartbeat (Conserved Fluids, Racing Fire, Gas, Burn)
@@ -10867,9 +11490,9 @@ func _rebuild_rt_telegraphs() -> void:
 				dot.material = m.add_blend_mat
 			m.surface_layer.add_child(dot)
 			telegraph_nodes.append(dot)
-		elif wkind == "HEAVY_SLAM":
+		elif wkind == "HEAVY_SLAM" or wkind == "SEISMIC_ANVIL_SLAM":
 			# Full 360° Red Unblockable overhead slam ring (jump or step out!)
-			var slam_r_t: float = 116.0 if int(e.get("size_tiles", 1)) >= 2 else 96.0
+			var slam_r_t: float = 156.0 if wkind == "SEISMIC_ANVIL_SLAM" else (116.0 if int(e.get("size_tiles", 1)) >= 2 else 96.0)
 			var cur_r_t: float = lerpf(28.0, slam_r_t, u_loom)
 			var ring_full := Line2D.new()
 			ring_full.z_index = 6
@@ -10914,9 +11537,10 @@ func _rebuild_rt_telegraphs() -> void:
 			ring.default_color = arc_col
 			var rpts := PackedVector2Array()
 			var center_a: float = wdir.angle()
-			var r_arc: float = lerpf(26.0, 60.0, u_loom) + 4.0 * hv_k
+			var half_arc: float = 1.12 if wkind == "MOLTEN_SLAG_SWEEP" else 0.85
+			var r_arc: float = (lerpf(36.0, 140.0, u_loom) if wkind == "MOLTEN_SLAG_SWEEP" else lerpf(26.0, 60.0, u_loom)) + 4.0 * hv_k
 			for k in range(11):
-				var a: float = center_a - 0.85 + (1.70 * float(k) / 10.0)
+				var a: float = center_a - half_arc + (half_arc * 2.0 * float(k) / 10.0)
 				rpts.append(base_p + Vector2(cos(a), sin(a)) * r_arc)
 			ring.points = rpts
 			if m.vfx != null and m.vfx.has_method("apply_telegraph_mat"):
@@ -11387,25 +12011,28 @@ func _update_rt_previews(real_dt: float) -> void:
 		_preview_refresh_accum = 0.0
 		var kick_t: Dictionary = _find_best_kick_target()
 		if is_instance_valid(kick_preview_line) and is_instance_valid(kick_preview_lbl):
+			var shown_kick_pv: bool = false
 			if not kick_t.is_empty():
 				var tw: Vector2 = kick_t.get("wpos", _tile_center(kick_t["pos"]))
-				var tey: float = float(kick_t.get("visual_elev_y", 0.0))
-				var hit_info: Dictionary = _trace_kick_preview(tw, aim_dir, kick_t)
-				last_kick_preview = hit_info
-				var pv_pts: PackedVector2Array = PackedVector2Array()
-				var raw_ppts: Array = hit_info.get("points", [tw, hit_info["end_w"]])
-				for rpt in raw_ppts:
-					var pv_w: Vector2 = rpt
-					pv_pts.append(pv_w + Vector2(0.0, tey))
-				kick_preview_line.points = pv_pts
-				kick_preview_line.width = lerpf(3.4, 6.2, float(hit_info.get("power_frac", 0.35)))
-				kick_preview_line.default_color = hit_info["col"]
-				kick_preview_line.visible = true
-				kick_preview_lbl.text = str(hit_info["label"])
-				kick_preview_lbl.add_theme_color_override("font_color", hit_info["col"])
-				kick_preview_lbl.position = (hit_info["end_w"] as Vector2) + Vector2(-46.0, tey - 28.0)
-				kick_preview_lbl.visible = true
-			else:
+				if _is_kick_preview_intent_active(tw, pw):
+					var tey: float = float(kick_t.get("visual_elev_y", 0.0))
+					var hit_info: Dictionary = _trace_kick_preview(tw, aim_dir, kick_t)
+					last_kick_preview = hit_info
+					var pv_pts: PackedVector2Array = PackedVector2Array()
+					var raw_ppts: Array = hit_info.get("points", [tw, hit_info["end_w"]])
+					for rpt in raw_ppts:
+						var pv_w: Vector2 = rpt
+						pv_pts.append(pv_w + Vector2(0.0, tey))
+					kick_preview_line.points = pv_pts
+					kick_preview_line.width = lerpf(3.4, 6.2, float(hit_info.get("power_frac", 0.35)))
+					kick_preview_line.default_color = hit_info["col"]
+					kick_preview_line.visible = true
+					kick_preview_lbl.text = str(hit_info["label"])
+					kick_preview_lbl.add_theme_color_override("font_color", hit_info["col"])
+					kick_preview_lbl.position = (hit_info["end_w"] as Vector2) + Vector2(-46.0, tey - 28.0)
+					kick_preview_lbl.visible = true
+					shown_kick_pv = true
+			if not shown_kick_pv:
 				var shown_wow_tile_pv: bool = false
 				if m.wow != null and m.wow.is_active_foundry():
 					var pp_pv: Vector2i = m.player_ent["pos"]
@@ -11425,9 +12052,11 @@ func _update_rt_previews(real_dt: float) -> void:
 							continue
 						if ct_pv != pp_pv and not _has_world_los(pw, _tile_center(ct_pv), true):
 							continue
+						var ctw: Vector2 = _tile_center(ct_pv)
+						if not _is_kick_preview_intent_active(ctw, pw):
+							continue
 						var wpv_e: Dictionary = m.wow.preview_kick_payoff({}, ct_pv, ct_pv + pv_dir_i, pv_dir_i, [])
 						if not wpv_e.is_empty():
-							var ctw: Vector2 = _tile_center(ct_pv)
 							var ctey: float = m._elev_y_offset(m._get_elev(ct_pv))
 							var wcol_v: Variant = wpv_e.get("color", Color("#fbbf24"))
 							var wcol: Color = (wcol_v as Color) if (wcol_v is Color) else Color("#fbbf24")
@@ -11555,6 +12184,21 @@ func _update_rt_hover_inspector() -> void:
 		best_ent = m._get_entity_at(gp)
 	var surf: String = str(m.surfaces.get(gp, "")) if m.explored_tiles.has(gp) else ""
 	m.ui.update_hover_inspector(gp, best_ent, surf)
+
+func _is_kick_preview_intent_active(target_w: Vector2, pw_cur: Vector2) -> bool:
+	if Input.is_key_pressed(KEY_E) or focus_active or kick_cd > 0.0:
+		return true
+	if _mouse_aim_locked_until_move:
+		return false
+	if aim_world.distance_to(target_w) <= KICK_REACH + 24.0:
+		return true
+	var pv_k: Vector2 = m.player_ent.get("vel", Vector2.ZERO) if (m != null and not m.player_ent.is_empty()) else Vector2.ZERO
+	if pv_k.length_squared() > 100.0 and pv_k.normalized().dot((target_w - pw_cur).normalized()) > 0.35:
+		return true
+	var ots_cap_k: bool = (m != null and m.diorama_3d != null and m.diorama_3d.active and bool(m.diorama_3d.get("_cam_ots_mouse_captured")))
+	if ots_cap_k and target_w.distance_to(pw_cur) <= KICK_REACH + 16.0 and (target_w - pw_cur).normalized().dot(aim_dir) >= 0.86:
+		return true
+	return false
 
 func _find_best_kick_target() -> Dictionary:
 	var pw: Vector2 = m.player_ent.get("wpos", _tile_center(m.player_ent["pos"]))
@@ -12026,9 +12670,10 @@ func _rebuild_instinct_overlay() -> void:
 		if ent.get("kind") == "MONSTER" and str(ent.get("alert", "")) in ["UNWARY", "INVESTIGATING"]:
 			var fdir_i: Vector2 = (ent.get("facing_dir", Vector2(-1.0, 0.0)) as Vector2).normalized()
 			var p_in_smk: bool = str(m.surfaces.get(m.player_ent["pos"], "")) in ["SMOKE", "STEAM"]
-			var cone_len: float = (3.0 if (not m.lantern_lit or p_in_smk) else 6.0) * TILE_SIZE
+			var quiet_prowl_ov: bool = not m.lantern_lit
+			var cone_len: float = (2.65 if quiet_prowl_ov else (3.0 if p_in_smk else 6.0)) * TILE_SIZE
 			var base_a: float = fdir_i.angle()
-			var half_ang: float = acos(0.62) # ~51.7 deg
+			var half_ang: float = acos(0.74 if quiet_prowl_ov else 0.62)
 			var origin_v: Vector2 = ew + Vector2(0.0, ey)
 			var cone_pts := PackedVector2Array([origin_v])
 			for ray_i in range(11):
@@ -12431,9 +13076,13 @@ func execute_combo_shunt_punt(is_spell_infused: bool, spell_id: String) -> void:
 	var shunt_title: String = "INERTIA SHUNT" if is_inertia_shunt else ("CATALYST PUNT" if is_catalyst_punt else "FORGE SHUNT")
 	var shunt_dmg: int = (6 if is_inertia_shunt else (5 if is_catalyst_punt else 4)) + int(pi_shunt.get("dmg_bonus", 0))
 	if tgt.get("kind") == "MONSTER":
-		tgt["damaged_by_player_weapon"] = true
-		m._damage_entity(tgt, shunt_dmg, fx_col, "%s -%d!" % [shunt_title, shunt_dmg], true)
-		if int(tgt.get("hp", 0)) > 0:
+		var kael_ha_fs: bool = _is_overseer_kael(tgt) and bool(tgt.get("hyper_armor", false))
+		if kael_ha_fs:
+			shunt_dmg = maxi(1, int(round(float(shunt_dmg) * 0.45)))
+		if not _is_overseer_kael(tgt):
+			tgt["damaged_by_player_weapon"] = true
+		m._damage_entity(tgt, shunt_dmg, fx_col, "%s -%d!" % [shunt_title, shunt_dmg], not kael_ha_fs)
+		if int(tgt.get("hp", 0)) > 0 and not kael_ha_fs:
 			apply_poise_damage(tgt, (14.0 if is_inertia_shunt else 10.0) * float(pi_shunt.get("poise_mult", 1.0)), k_dir)
 	if not is_inertia_shunt:
 		_add_inertia_burst(15.0, 0.70)
@@ -12595,7 +13244,10 @@ func execute_combo_siege_breaker(grade: String) -> void:
 			var sb_dmg: int = maxi(3, int(round(float(base_raw) * mult_sb)) - eff_arm)
 			var pop_lbl: String = ("🛡 GUARD SHATTER -%d! (-3 ARM)" if broke_guard else "🔨 SIEGE-BREAKER -%d! (-3 ARM)") % sb_dmg
 			ent["damaged_by_player_weapon"] = true
+			ent["combat_soot"] = minf(1.0, float(ent.get("combat_soot", 0.0)) + 0.30)
+			ent["combat_ember_grime"] = minf(1.0, float(ent.get("combat_ember_grime", 0.0)) + 0.35)
 			m._damage_entity(ent, sb_dmg, Color("#fde047") if is_perf else Color("#f97316"), pop_lbl, true)
+			_trigger_rig_impact_recoil(ent.get("rig3d"), k_dir, 1.35 if is_perf else 1.15)
 			if int(ent.get("hp", 0)) > 0:
 				ent["knockdown_timer"] = maxf(float(ent.get("knockdown_timer", 0.0)), 0.55)
 				apply_impulse(ent, k_dir * (340.0 if is_perf else 275.0), 5)
@@ -12627,6 +13279,11 @@ func execute_combo_siege_breaker(grade: String) -> void:
 		m.combo.register_link("SIEGE-BREAKER!")
 		_record_combo_event("SIEGE_BREAKER", 1.0, grade)
 		m._spawn_hit_sparks(_world_to_tile(pw + k_dir * 38.0), Color("#fde047"), 22)
+		_spawn_impact_flash_55ms_at(pw + k_dir * 38.0, 3.8, 0.95)
+		_spawn_directional_spark_fan_at(pw + k_dir * 38.0, k_dir, 18, true, 0.95)
+		if _get_player_weapon_cat() == "MAUL" and (_is_iron_deck_surface_at(pw) or _is_iron_deck_surface_at(pw + k_dir * 38.0)):
+			_spawn_maul_scrape_sparks_trace(pw + k_dir * 12.0, pw + k_dir * 52.0, 12)
+		_trigger_rig_impact_recoil(p.get("rig3d"), -k_dir, 1.30)
 		m.trigger_directional_camera_impulse(k_dir, 6.4)
 		if is_perf and m.diorama_3d != null and m.diorama_3d.has_method("trigger_pre_impact_dip"):
 			m.diorama_3d.call("trigger_pre_impact_dip", 0.016)
@@ -12657,6 +13314,9 @@ func execute_combo_furnace_cyclone(grade: String) -> void:
 	if m.diorama_3d != null and m.diorama_3d.active:
 		m.diorama_3d.spawn_melee_slash_3d(pw, k_dir, Color("#fb923c"), 1.35)
 		m.diorama_3d.spawn_melee_slash_3d(pw, -k_dir, Color("#fbbf24"), 1.30)
+	if _get_player_weapon_cat() == "MAUL" and (_is_iron_deck_surface_at(pw) or _is_iron_deck_surface_at(pw + k_dir * 36.0)):
+		var side_c := Vector2(-k_dir.y, k_dir.x)
+		_spawn_maul_scrape_sparks_trace(pw + k_dir * 26.0 - side_c * 26.0, pw - k_dir * 26.0 + side_c * 26.0, 12)
 	var hit_cnt_c: int = 0
 	var cyc_rad: float = 96.0 if is_perf else 88.0
 	var base_c_dmg: int = 6 + int(p.get("str_bonus", 6)) + int(_pstat("melee_dmg_bonus", 4))
@@ -12674,9 +13334,12 @@ func execute_combo_furnace_cyclone(grade: String) -> void:
 			hit_cnt_c += 1
 			var c_arm: int = _get_effective_enemy_armor(ent)
 			var c_dmg: int = maxi(2, int(round(float(base_c_dmg) * (1.30 if is_perf else 1.10))) - c_arm)
+			var kael_ha_fc: bool = _is_overseer_kael(ent) and bool(ent.get("hyper_armor", false))
+			if kael_ha_fc:
+				c_dmg = maxi(1, int(round(float(c_dmg) * 0.45)))
 			ent["damaged_by_player_weapon"] = true
-			m._damage_entity(ent, c_dmg, Color("#fb923c"), "🌪 CYCLONE -%d!" % c_dmg, is_perf)
-			if int(ent.get("hp", 0)) > 0:
+			m._damage_entity(ent, c_dmg, Color("#94a3b8") if kael_ha_fc else Color("#fb923c"), ("🛡 CRUST -%d" if kael_ha_fc else "🌪 CYCLONE -%d!") % c_dmg, is_perf and not kael_ha_fc)
+			if int(ent.get("hp", 0)) > 0 and not kael_ha_fc:
 				apply_impulse(ent, rad_dir * (315.0 if is_perf else 255.0), 4)
 		elif ent.get("kind") == "PROP" and not m._is_immovable(ent):
 			hit_cnt_c += 1
@@ -12851,7 +13514,8 @@ func execute_combo_skyhook_meteor(pref_target: Dictionary, grade: String) -> voi
 		tgt["kick_elem"] = "FIRE"
 	apply_impulse(tgt, k_dir * met_spd, 7)
 	if tgt.get("kind") == "MONSTER":
-		tgt["damaged_by_player_weapon"] = true
+		if not _is_overseer_kael(tgt):
+			tgt["damaged_by_player_weapon"] = true
 		m._damage_entity(tgt, 6, Color("#f97316"), "☄ CRUCIBLE METEOR -6!", true)
 	_add_inertia_burst(30.0, 0.75)
 	shave_active_rmb_cooldown(0.85)
@@ -12875,7 +13539,8 @@ func _detonate_slag_meteor_impact(meteor_ent: Dictionary, impact_tile: Vector2i)
 			continue
 		var ow: Vector2 = other.get("wpos", _tile_center(other["pos"]))
 		if ow.distance_to(imp_w) <= rad_px:
-			other["damaged_by_player_weapon"] = true
+			if not _is_overseer_kael(other):
+				other["damaged_by_player_weapon"] = true
 			m._damage_entity(other, 7, Color("#fb923c"), "💥 SLAG BLAST -7!", true)
 	if m.air_gases.has(impact_tile):
 		m._detonate_explosive_gas(impact_tile, 12)
@@ -12921,10 +13586,172 @@ func execute_combo_skyhook_overcast(pref_target: Dictionary, grade: String) -> b
 		discount_spell_cooldown_fraction(aid, 0.45)
 	if not tgt.is_empty() and tgt.get("kind") == "MONSTER" and int(tgt.get("hp", 0)) > 0:
 		var bonus_o: int = 6 if is_perf else 4
-		tgt["damaged_by_player_weapon"] = true
+		if not _is_overseer_kael(tgt):
+			tgt["damaged_by_player_weapon"] = true
 		m._damage_entity(tgt, bonus_o, Color("#38bdf8"), "⚡ OVERCAST SURGE -%d! (▲ HIGH GROUND)" % bonus_o, true)
 	_add_inertia_burst(20.0, 0.70)
 	m.combo.register_link("SKYHOOK OVERCAST!")
 	_record_combo_event("SKYHOOK_OVERCAST", 1.0, aid)
 	m._spawn_popup(m.player_ent["pos"], "⚡ SKYHOOK OVERCAST! (-45% CD)", Color("#38bdf8"))
 	return true
+
+func engage_pullout_wasd_latch(override_world_vec: Vector2 = Vector2.ZERO, override_raw_key: Vector2 = Vector2.ZERO) -> void:
+	var wv: Vector2 = override_world_vec if override_world_vec.length_squared() > 0.001 else _last_step_world_move_vec
+	var rk: Vector2 = override_raw_key if override_raw_key.length_squared() > 0.001 else _last_step_raw_move_key
+	if wv.length_squared() <= 0.001 or rk.length_squared() <= 0.001:
+		clear_wasd_latch()
+		return
+	_wasd_latch_timer = 0.25
+	_wasd_latch_world_vec = wv.normalized()
+	_wasd_latch_raw_key = rk.normalized()
+
+func clear_wasd_latch() -> void:
+	_wasd_latch_timer = 0.0
+	_wasd_latch_world_vec = Vector2.ZERO
+	_wasd_latch_raw_key = Vector2.ZERO
+
+func is_wasd_latch_active() -> bool:
+	return _wasd_latch_timer > 0.0 and _wasd_latch_world_vec.length_squared() > 0.001
+
+func get_wasd_latch_world_vec() -> Vector2:
+	return _wasd_latch_world_vec if is_wasd_latch_active() else Vector2.ZERO
+
+func get_fp_reticle_magnet_deg() -> float:
+	return _fp_magnet_deg
+
+func get_fp_magnet_target() -> Dictionary:
+	return _fp_magnet_target
+
+func get_fp_chasm_edge_warning() -> float:
+	return _fp_chasm_edge_warn
+
+func evaluate_fp_reticle_magnetism(p_wpos: Vector2, base_dir: Vector2, attunement_override: float = -1.0) -> Dictionary:
+	var base_n: Vector2 = base_dir.normalized() if base_dir.length_squared() > 0.0001 else Vector2(0.0, -1.0)
+	if m == null:
+		return {"dir": base_n, "deg": 0.0, "target": {}}
+	var att_u: float = attunement_override
+	if att_u < 0.0:
+		if m.diorama_3d != null and m.diorama_3d.has_method("get_view_attunement"):
+			att_u = float(m.diorama_3d.call("get_view_attunement"))
+		elif m.has_method("get_view_attunement"):
+			att_u = float(m.call("get_view_attunement"))
+		else:
+			att_u = 1.0
+	if att_u < 0.65:
+		return {"dir": base_n, "deg": 0.0, "target": {}}
+	var candidates: Array = []
+	for ch_mg in m.chandeliers:
+		if bool(ch_mg.get("dropped", false)):
+			continue
+		if ch_mg.has("winch_pos"):
+			candidates.append({"kind": "RIGGING_WINCH", "pos": ch_mg["winch_pos"], "wpos": _tile_center(ch_mg["winch_pos"])})
+		if ch_mg.has("pos"):
+			candidates.append({"kind": "CHANDELIER_DROP", "pos": ch_mg["pos"], "wpos": _tile_center(ch_mg["pos"])})
+	for wh_p in m.wall_hazards.keys():
+		if not bool(m.wall_hazards[wh_p].get("ruptured", false)):
+			candidates.append({"kind": "WALL_HAZARD", "pos": wh_p, "wpos": _tile_center(wh_p)})
+	for ent_mg in m.entities:
+		if int(ent_mg.get("hp", 0)) <= 0:
+			continue
+		var ek_mg: String = str(ent_mg.get("kind", ""))
+		if ek_mg == "MONSTER":
+			if not m.is_entity_in_fov(ent_mg):
+				continue
+			var ew_m: Vector2 = ent_mg["wpos"] if ent_mg.has("wpos") else _tile_center(ent_mg.get("pos", Vector2i.ZERO))
+			candidates.append({"kind": "WEAKPOINT_MONSTER", "pos": ent_mg.get("pos", Vector2i.ZERO), "wpos": ew_m, "name": str(ent_mg.get("name", ""))})
+		elif ek_mg == "PROP":
+			var pk_mg: String = str(ent_mg.get("prop_kind", ""))
+			if pk_mg in ["SHRINE", "BRAZIER", "OIL_CASK", "FORGE_ANVIL", "PRISM", "ARC_PYLON", "CROWN", "BARREL", "STEAM_VALVE"]:
+				var ew_p: Vector2 = ent_mg["wpos"] if ent_mg.has("wpos") else _tile_center(ent_mg.get("pos", Vector2i.ZERO))
+				candidates.append({"kind": "RIGGING_PROP", "prop_kind": pk_mg, "pos": ent_mg.get("pos", Vector2i.ZERO), "wpos": ew_p})
+	const MAX_MAG_DEG: float = 4.5
+	var cos_min: float = cos(deg_to_rad(MAX_MAG_DEG))
+	var best_dot: float = cos_min
+	var best_cand: Dictionary = {}
+	var best_dir: Vector2 = base_n
+	var p_tile_m: Vector2i = _world_to_tile(p_wpos)
+	for cand in candidates:
+		var cw: Vector2 = cand["wpos"]
+		var to_c: Vector2 = cw - p_wpos
+		var d_c: float = to_c.length()
+		if d_c < 28.0 or d_c > 420.0:
+			continue
+		var cp_m: Vector2i = cand.get("pos", _world_to_tile(cw))
+		if absi(m._get_elev(p_tile_m) - m._get_elev(cp_m)) >= 3:
+			continue
+		var cn: Vector2 = to_c / d_c
+		var dp: float = clampf(cn.dot(base_n), -1.0, 1.0)
+		if dp > best_dot:
+			best_dot = dp
+			best_cand = cand
+			best_dir = cn
+	if best_cand.is_empty():
+		return {"dir": base_n, "deg": 0.0, "target": {}}
+	var ang_rad: float = acos(clampf(best_dot, -1.0, 1.0))
+	var ang_deg: float = rad_to_deg(ang_rad)
+	if ang_deg > MAX_MAG_DEG or ang_deg < 0.02:
+		return {"dir": base_n, "deg": 0.0, "target": {}}
+	# Gentle reticle magnetism strictly clamped <= 4.5 deg
+	var blend_u: float = clampf((att_u - 0.65) / 0.35, 0.0, 1.0)
+	var steer_rad: float = minf(ang_rad * (0.45 + 0.30 * blend_u), deg_to_rad(MAX_MAG_DEG))
+	var cross_z: float = base_n.x * best_dir.y - base_n.y * best_dir.x
+	var sgn: float = 1.0 if cross_z >= 0.0 else -1.0
+	var out_dir: Vector2 = base_n.rotated(sgn * steer_rad).normalized()
+	var out_deg: float = rad_to_deg(acos(clampf(out_dir.dot(base_n), -1.0, 1.0)))
+	return {"dir": out_dir, "deg": minf(out_deg, MAX_MAG_DEG), "target": best_cand}
+
+func _apply_fp_reticle_magnetism(p_wpos: Vector2, base_dir: Vector2) -> Vector2:
+	var in_fp_now: bool = (m != null and ((m.diorama_3d != null and m.diorama_3d.active and bool(m.diorama_3d.get("_cam_fp_active"))) or m.target_zoom >= 2.95))
+	if not in_fp_now:
+		_fp_magnet_deg = 0.0
+		_fp_magnet_target = {}
+		return base_dir.normalized() if base_dir.length_squared() > 0.0001 else Vector2(0.0, -1.0)
+	var res: Dictionary = evaluate_fp_reticle_magnetism(p_wpos, base_dir)
+	_fp_magnet_deg = float(res.get("deg", 0.0))
+	_fp_magnet_target = res.get("target", {})
+	return res.get("dir", base_dir)
+
+func _update_fp_chasm_edge_warning(p_wpos: Vector2, p_tile: Vector2i, airborne_now: bool, active_plat_id: String, dt: float) -> void:
+	var in_fp_chk: bool = (m != null and ((m.diorama_3d != null and m.diorama_3d.active and bool(m.diorama_3d.get("_cam_fp_active"))) or m.target_zoom >= 2.95))
+	if not in_fp_chk or m == null or airborne_now or active_plat_id != "" or m.chasms.has(p_tile):
+		_fp_chasm_edge_warn = maxf(0.0, _fp_chasm_edge_warn - dt * 5.5)
+		return
+	var best_w: float = 0.0
+	for d in _NAV_DIRS_8:
+		var nt: Vector2i = p_tile + d
+		if not m.chasms.has(nt) or m.wooden_bridges.has(nt):
+			continue
+		var min_x: float = float(nt.x) * TILE_SIZE
+		var max_x: float = min_x + TILE_SIZE
+		var min_y: float = float(nt.y) * TILE_SIZE
+		var max_y: float = min_y + TILE_SIZE
+		var dx: float = maxf(min_x - p_wpos.x, maxf(0.0, p_wpos.x - max_x))
+		var dy: float = maxf(min_y - p_wpos.y, maxf(0.0, p_wpos.y - max_y))
+		var edge_d: float = sqrt(dx * dx + dy * dy)
+		if edge_d < 30.0:
+			best_w = maxf(best_w, clampf((30.0 - edge_d) / 24.0, 0.25, 1.0))
+	var prev_w: float = _fp_chasm_edge_warn
+	_fp_chasm_edge_warn = lerpf(_fp_chasm_edge_warn, best_w, minf(1.0, dt * 10.0))
+	if best_w >= 0.45 and prev_w < 0.35 and _fp_chasm_edge_sfx_cd <= 0.0 and m.sfx != null:
+		_fp_chasm_edge_sfx_cd = 1.10
+		m.sfx.play_footstep("STONE", _get_active_hero_id(), 0.22, p_wpos, true)
+
+func _play_torvald_combat_voice(line_id: String, pos_w: Vector2) -> void:
+	if m == null or m.sfx == null or not m.sfx.has_method("play_voice_line"):
+		return
+	if _get_active_hero_id() != "crag_forge":
+		return
+	if m.is_map_maker_mode and m.map_maker != null and m.map_maker.is_editing:
+		return
+	var sd_v: Variant = m.get("slice_director")
+	if sd_v != null and sd_v.has_method("is_title_vista_active") and bool(sd_v.call("is_title_vista_active")):
+		return
+	if line_id == "torvald_slam_01":
+		if _voice_slam_cd > 0.0:
+			return
+		_voice_slam_cd = 14.0
+	elif line_id == "torvald_parry_01":
+		if _voice_parry_cd > 0.0:
+			return
+		_voice_parry_cd = 14.0
+	m.sfx.call("play_voice_line", line_id, pos_w, {"hero_id": "crag_forge"})

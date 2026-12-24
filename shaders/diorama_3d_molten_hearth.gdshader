@@ -509,7 +509,9 @@ void fragment() {
 		float outer_shadow = 1.0 - smoothstep(0.0, 0.032, edge_d);
 		float outer_flange = smoothstep(0.026, 0.048, edge_d) * (1.0 - smoothstep(0.068, 0.095, edge_d));
 
-		// Macro foundry soot, grease grime, cross-tile ash drifts & heavy-boot metallic scuff wear
+		// Macro foundry soot, grease grime, cross-tile ash drifts & multi-tile (3x3-6x6 plate) battle-wear masks (0 extra taps!)
+		vec2 wp_rot = vec2(wp.x * 0.7986 - wp.y * 0.6018, wp.x * 0.6018 + wp.y * 0.7986);
+		vec2 wp_rot2 = vec2(wp.x * 0.6018 + wp.y * 0.7986, -wp.x * 0.7986 + wp.y * 0.6018);
 		vec4 wn_d = texture(noise_lut, wp * 0.030);
 		float lut_d_ok = step(wn_d.r + wn_d.b, 1.98);
 		float dm1;
@@ -518,14 +520,18 @@ void fragment() {
 		float n_soot;
 		float n_scuff;
 		float temper_n;
+		float macro_band_a;
+		float macro_band_b;
 		if (lut_d_ok > 0.5) {
-			vec4 wn_hi = texture(noise_lut, wp * 0.145 + vec2(0.17, -0.31));
+			vec4 wn_hi = texture(noise_lut, wp_rot * 0.092 + (wn_d.rg - 0.5) * 0.28 + vec2(0.17, -0.31));
 			dm1 = wn_d.r;
 			dm2 = wn_d.g;
 			dm_crk = wn_d.b;
 			n_soot = wn_hi.r * 0.62 + wn_d.r * 0.38;
 			n_scuff = wn_hi.g;
 			temper_n = smoothstep(0.34, 0.82, wn_hi.b * 0.65 + dm2 * 0.35);
+			macro_band_a = clamp(0.5 + 0.30 * sin(wp_rot.x * 0.34 + wn_d.r * 3.8) * cos(wp_rot.y * 0.29 - wn_hi.r * 3.2) + 0.20 * sin(wp_rot2.x * 0.56 + wn_d.g * 2.7), 0.0, 1.0);
+			macro_band_b = clamp(0.5 + 0.30 * cos(wp_rot2.x * 0.38 + wn_hi.g * 3.6) * sin(wp_rot2.y * 0.33 - wn_d.b * 3.4) + 0.20 * cos(wp_rot.y * 0.62 + wn_hi.b * 2.5), 0.0, 1.0);
 		} else {
 			dm1 = fbm3(wp * 0.42 + vec2(4.1, -9.3));
 			dm2 = vnoise(wp * 1.15 + vec2(-2.7, 5.4));
@@ -533,36 +539,45 @@ void fragment() {
 			n_soot = fbm3(wp * 0.68 + vec2(4.1, -9.3));
 			n_scuff = vnoise(wp * 3.8 + vec2(n_soot * 1.6, -n_soot * 1.2));
 			temper_n = smoothstep(0.34, 0.82, fbm3(wp * 0.95 + vec2(plate_var * 7.0, -plate_var * 5.0)) * 0.65 + dm2 * 0.35);
+			macro_band_a = clamp(dm1 * 0.65 + dm2 * 0.35, 0.0, 1.0);
+			macro_band_b = clamp(n_soot * 0.55 + n_scuff * 0.45, 0.0, 1.0);
 		}
-		float ash_drift = smoothstep(0.36, 0.78, dm1) * smoothstep(0.24, 0.74, dm2);
-		float ash_pocket = clamp(ash_drift * 0.72 + smoothstep(0.46, 0.86, n_soot) * 0.42, 0.0, 1.0);
-		seam_groove *= (1.0 - ash_pocket * 0.72);
-		seam_bevel *= (1.0 - ash_pocket * 0.52);
-		float soot_patch = clamp(smoothstep(0.40, 0.84, n_soot * 0.54 + n_scuff * 0.24 + ash_drift * 0.34), 0.0, 1.0);
+		float cluster_var = hash21(floor(wp * 0.25) + vec2(3.7, 9.1));
+		float plate_tone = cluster_var * 0.62 + plate_var * 0.38;
+		float ash_drift = smoothstep(0.34, 0.78, dm1 * 0.45 + macro_band_a * 0.55) * smoothstep(0.22, 0.74, dm2 * 0.60 + macro_band_b * 0.40);
+		float ash_pocket = clamp(ash_drift * 0.74 + smoothstep(0.46, 0.86, n_soot) * 0.42, 0.0, 1.0);
+		seam_groove *= (1.0 - ash_pocket * 0.74);
+		seam_bevel *= (1.0 - ash_pocket * 0.54);
+		float soot_patch = clamp(smoothstep(0.38, 0.84, n_soot * 0.46 + n_scuff * 0.20 + macro_band_a * 0.34), 0.0, 1.0);
 
-		// Dark gunmetal cast-iron palette + heat-blued & rusted slag patina islands + worn boot-traffic lanes
-		vec3 iron_base = vec3(0.074, 0.082, 0.098) * mix(0.80, 1.16, plate_var);
-		vec3 iron_worn = vec3(0.162, 0.170, 0.188);
-		vec3 iron_soot = vec3(0.036, 0.036, 0.040);
-		vec3 ash_col = vec3(0.056, 0.054, 0.056);
-		float rust_island = smoothstep(0.58, 0.86, dm2 * 0.62 + n_scuff * 0.38) * (1.0 - ash_drift * 0.65);
+		// Dark gunmetal cast-iron palette + multi-tile slag stains, soot drifts, oil slicks & worn boot-traffic lanes
+		vec3 iron_base = vec3(0.072, 0.080, 0.096) * mix(0.82, 1.14, plate_tone);
+		vec3 iron_worn = vec3(0.148, 0.156, 0.174);
+		vec3 iron_soot = vec3(0.032, 0.032, 0.036);
+		vec3 ash_col = vec3(0.052, 0.050, 0.052);
+		float rust_island = smoothstep(0.54, 0.86, macro_band_b * 0.48 + dm2 * 0.32 + n_scuff * 0.20) * (1.0 - ash_drift * 0.65);
 		vec3 heat_blue = mix(vec3(0.064, 0.090, 0.144), vec3(0.118, 0.084, 0.114), smoothstep(0.42, 0.85, n_scuff));
-		vec3 rust_slag = mix(vec3(0.128, 0.064, 0.040), vec3(0.088, 0.048, 0.034), n_soot);
-		float worn_lane = smoothstep(0.50, 0.84, 1.0 - dm1) * smoothstep(0.26, 0.74, dm2);
+		vec3 rust_slag = mix(vec3(0.122, 0.060, 0.038), vec3(0.082, 0.044, 0.032), n_soot);
+		float worn_lane = smoothstep(0.48, 0.84, (1.0 - macro_band_a) * 0.54 + macro_band_b * 0.46) * smoothstep(0.24, 0.76, dm2 * 0.55 + n_scuff * 0.45);
+		float oil_slick = smoothstep(0.66, 0.88, macro_band_b * 0.58 + n_scuff * 0.42) * (1.0 - worn_lane * 0.55) * (1.0 - ash_drift * 0.80);
 
 		alb = mix(iron_base, heat_blue, temper_n * 0.30 * (1.0 - soot_patch * 0.68));
-		alb = mix(alb, rust_slag, rust_island * 0.42);
-		alb = mix(alb, iron_soot, soot_patch * 0.56);
-		alb = mix(alb, ash_col, ash_drift * 0.42);
+		alb = mix(alb, rust_slag, rust_island * 0.44);
+		alb = mix(alb, iron_soot, soot_patch * 0.58);
+		alb = mix(alb, ash_col, ash_drift * 0.44);
+		alb *= mix(1.0, 0.52, oil_slick);
 		// Boot-polished steel highlights along raised diamond treads, rivet crowns, chamfered plate lips & cross-seam traffic lanes
+		float lug_vis = lug_top * mix(0.32, 1.0, clamp(1.0 - soot_patch * 0.68 + worn_lane * 0.35, 0.0, 1.0));
 		float lane_wear = worn_lane * 0.34 * (1.0 - ash_drift * 0.78) * (1.0 - seam_groove * 0.55);
-		alb = mix(alb, iron_worn, clamp(lug_top * 0.48 + rivet_cap * 0.64 + seam_bevel * 0.30 + outer_flange * 0.36 + lane_wear, 0.0, 0.76));
+		alb = mix(alb, iron_worn, clamp(lug_vis * 0.46 + rivet_cap * 0.58 + seam_bevel * 0.28 + outer_flange * 0.34 + lane_wear, 0.0, 0.74));
 		// Deep grime inside plate seam channels, rivet sockets & outer walkway grounding shadow
 		alb *= (1.0 - seam_groove * 0.72 - rivet_ring * 0.42 - outer_shadow * 0.78);
 
-		// Metallic 0.72 & Roughness 0.48 calibrated baseline with physical soot/rust/traffic modulation
-		metal = clamp(0.72 + lug_top * 0.10 + rivet_cap * 0.12 + lane_wear * 0.22 - soot_patch * 0.22 - rust_island * 0.32 - ash_drift * 0.24 - seam_groove * 0.45, 0.14, 0.88);
-		rough = clamp(0.48 + soot_patch * 0.20 + rust_island * 0.24 + ash_drift * 0.26 + seam_groove * 0.32 - lug_top * 0.10 - rivet_cap * 0.12 - lane_wear * 0.28, 0.28, 0.92);
+		// Metallic 0.72 & Roughness 0.48 calibrated baseline with physical soot/slag/oil/traffic modulation (bw98-safe)
+		metal = clamp(0.72 + lug_vis * 0.10 + rivet_cap * 0.12 + lane_wear * 0.22 - soot_patch * 0.24 - rust_island * 0.34 - ash_drift * 0.26 - oil_slick * 0.36 - seam_groove * 0.45, 0.14, 0.88);
+		rough = clamp(0.48 + soot_patch * 0.22 + rust_island * 0.24 + ash_drift * 0.26 + seam_groove * 0.32 - lug_vis * 0.10 - rivet_cap * 0.12 - lane_wear * 0.26, 0.30, 0.94);
+		rough = mix(rough, 0.26, oil_slick);
+		spec_out = mix(0.50, 0.42, oil_slick);
 		ao = clamp(1.0 - seam_groove * 0.62 - rivet_ring * 0.36 - outer_shadow * 0.65 - soot_patch * 0.12, 0.26, 1.0);
 
 		// Persistent Battlefield History on horizontal deck plates (R=scorch, G=wet sheen, B=ash scuffs, A=cooling slag cracks)

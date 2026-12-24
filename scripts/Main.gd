@@ -21,6 +21,8 @@ const GAMEPLAY_ZOOM_FP: float = 3.20
 const GAMEPLAY_ZOOM_MAX: float = 3.20
 const GAMEPLAY_ZOOM_PRESETS := [GAMEPLAY_ZOOM_DEFAULT, GAMEPLAY_ZOOM_OTS, GAMEPLAY_ZOOM_FP]
 const ZOOM_WHEEL_DEBOUNCE_MS: int = 120
+const ZOOM_OTS_DETENT_MS: int = 120
+const CAM_ATTUNEMENT_SETTLE_SEC: float = 0.35
 const RelicSys = preload("res://scripts/RelicSystem.gd")
 const ProgressionSys = preload("res://scripts/ProgressionSystem.gd")
 const PropRig3DScript = preload("res://scripts/PropRig3D.gd")
@@ -321,6 +323,7 @@ var reduced_motion_enabled: bool = false
 var high_vis_telegraphs_enabled: bool = false
 var smart_zoom_enabled: bool = true
 var painted_portraits_enabled: bool = true
+var _silent_floor_init: bool = false
 var _cam_spring_pos: Vector2 = Vector2.ZERO
 var _cam_spring_vel: Vector2 = Vector2.ZERO
 var hitstop_timer: float = 0.0
@@ -331,6 +334,12 @@ var _last_iso_zoom: float = GAMEPLAY_ZOOM_DEFAULT
 var _last_action_zoom: float = GAMEPLAY_ZOOM_OTS
 var _last_zoom_wheel_ms: int = 0
 var _last_zoom_wheel_dir: int = 0
+var _zoom_ots_detent_until_ms: int = 0
+var _cam_attunement_t: float = 1.0
+var _cam_attunement_view_idx: int = 0
+var _voice_low_spark_played_floor: bool = false
+var _voice_clean_kill_played_floor: bool = false
+var _voice_clean_acc_played_floor: bool = false
 var hover_tile: Vector2i = Vector2i(-1, -1)
 var last_mouse_vp: Vector2 = Vector2(-1.0, -1.0)
 var _last_hover_preview_key: String = ""
@@ -609,6 +618,10 @@ func _process(delta: float) -> void:
 		cam.zoom = cam.zoom.lerp(Vector2(focus_z, focus_z), zoom_alpha)
 		if absf(cam.zoom.x - focus_z) < 0.0015:
 			cam.zoom = Vector2(focus_z, focus_z)
+		_cam_attunement_t = 1.0 if reduced_motion_enabled else minf(1.0, _cam_attunement_t + clampf(delta, 0.0, 1.0) / CAM_ATTUNEMENT_SETTLE_SEC)
+		if (diorama_3d == null or not diorama_3d.active) and sfx != null and sfx.has_method("set_camera_perspective_blend"):
+			var p_blend_m: float = clampf((cam.zoom.x - GAMEPLAY_ZOOM_DEFAULT) / maxf(0.01, GAMEPLAY_ZOOM_FP - GAMEPLAY_ZOOM_DEFAULT), 0.0, 1.0)
+			sfx.call("set_camera_perspective_blend", p_blend_m)
 	else:
 		cam_look_offset = cam_look_offset.lerp(m_rel, minf(1.0, delta * 6.0))
 		cam.offset = cam_look_offset + shake_off
@@ -889,6 +902,9 @@ func _input(event: InputEvent) -> void:
 			KEY_TAB:
 				if is_sandbox_mode and sandbox_ui != null:
 					sandbox_ui.toggle_drawer()
+				elif ui != null and ui.foundry_hud != null:
+					ui.foundry_hud.set_chain_panel_expanded(not ui.foundry_hud.is_chain_panel_expanded())
+					get_viewport().set_input_as_handled()
 			KEY_F1, KEY_F2, KEY_F3, KEY_F4, KEY_F5, KEY_F6:
 				if is_sandbox_mode and sandbox != null:
 					var bay_i: int = int(key_ev.keycode) - int(KEY_F1) + 1
@@ -1007,6 +1023,9 @@ func _input(event: InputEvent) -> void:
 		KEY_TAB:
 			if not spell_stack.is_empty():
 				_unwind_entire_stack()
+			elif ui != null and ui.foundry_hud != null:
+				ui.foundry_hud.set_chain_panel_expanded(not ui.foundry_hud.is_chain_panel_expanded())
+				get_viewport().set_input_as_handled()
 			return
 		KEY_ENTER, KEY_KP_ENTER:
 			if player_ent.get("pos") == stairs_pos:
@@ -1068,12 +1087,18 @@ func _unhandled_input(event: InputEvent) -> void:
 	if mb.button_index == MOUSE_BUTTON_WHEEL_UP or mb.button_index == MOUSE_BUTTON_WHEEL_DOWN:
 		var z_dir: int = 1 if mb.button_index == MOUSE_BUTTON_WHEEL_UP else -1
 		var now_ms: int = Time.get_ticks_msec()
+		if now_ms < _zoom_ots_detent_until_ms:
+			get_viewport().set_input_as_handled()
+			return
 		if z_dir == _last_zoom_wheel_dir and (now_ms - _last_zoom_wheel_ms) < ZOOM_WHEEL_DEBOUNCE_MS:
 			get_viewport().set_input_as_handled()
 			return
+		var prev_z_idx: int = get_gameplay_zoom_level_index()
 		if _step_gameplay_zoom_level(z_dir):
 			_last_zoom_wheel_ms = now_ms
 			_last_zoom_wheel_dir = z_dir
+			if get_gameplay_zoom_level_index() == 1 and prev_z_idx != 1:
+				_zoom_ots_detent_until_ms = now_ms + ZOOM_OTS_DETENT_MS
 		get_viewport().set_input_as_handled()
 		return
 
@@ -2405,6 +2430,13 @@ func complete_accident_challenge(cid: String) -> bool:
 			if ui != null:
 				ui.show_challenge_toast(str(ch.get("title", "Accident Challenge")), rew)
 			_log("🏆 ACCIDENT CHALLENGE COMPLETE: %s — +%d Crucible Slag & +25 Focus!" % [str(ch.get("title", cid)), rew])
+			if not _voice_clean_acc_played_floor and not has_crown and _can_play_narrative_voice():
+				_voice_clean_acc_played_floor = true
+				if sfx != null and sfx.has_method("play_voice_line"):
+					var p_w_acc: Vector2 = player_ent.get("wpos", Vector2.ZERO) if not player_ent.is_empty() else Vector2.ZERO
+					sfx.call("play_voice_line", "gideon_clean_accident_01", p_w_acc, {"hero_id": str(hero_data.get("id", "sun_vanguard")), "depth": depth})
+				if wow_ui != null and wow_ui.has_method("show_tether_whisper"):
+					wow_ui.show_tether_whisper("A tragic structural failure. Nothing you did at all.", 4.6)
 			_refresh_hud()
 			return true
 	return false
@@ -2644,11 +2676,13 @@ func _step_gameplay_zoom_level(dir: int) -> bool:
 		_last_iso_zoom = GAMEPLAY_ZOOM_DEFAULT
 	else:
 		_last_action_zoom = target_zoom
+	_notify_camera_view_transition(cur_idx, next_idx)
 	_apply_camera_zoom()
 	return true
 
 func _cycle_gameplay_zoom_preset() -> void:
-	var next_idx: int = (get_gameplay_zoom_level_index() + 1) % GAMEPLAY_ZOOM_PRESETS.size()
+	var prev_idx: int = get_gameplay_zoom_level_index()
+	var next_idx: int = (prev_idx + 1) % GAMEPLAY_ZOOM_PRESETS.size()
 	target_zoom = float(GAMEPLAY_ZOOM_PRESETS[next_idx])
 	var mode_tag: String = "ISOMETRIC"
 	if next_idx == 0:
@@ -2660,10 +2694,12 @@ func _cycle_gameplay_zoom_preset() -> void:
 	else:
 		_last_action_zoom = target_zoom
 		mode_tag = "FIRST-PERSON"
+	_notify_camera_view_transition(prev_idx, next_idx)
 	_apply_camera_zoom()
 	_log("🔍 Camera Zoom: %s %d%% (Mouse Wheel, Z, or V)" % [mode_tag, int(round(target_zoom * 100.0))])
 
 func _toggle_action_tactical_view() -> void:
+	var prev_idx: int = get_gameplay_zoom_level_index()
 	if target_zoom > 2.20:
 		_last_action_zoom = target_zoom
 		target_zoom = GAMEPLAY_ZOOM_DEFAULT
@@ -2672,8 +2708,36 @@ func _toggle_action_tactical_view() -> void:
 		_last_iso_zoom = GAMEPLAY_ZOOM_DEFAULT
 		target_zoom = clampf(_last_action_zoom, GAMEPLAY_ZOOM_OTS, GAMEPLAY_ZOOM_FP)
 	var mode_tag: String = "FIRST-PERSON" if target_zoom > 2.90 else ("OTS" if target_zoom > 2.20 else "ISOMETRIC")
+	_notify_camera_view_transition(prev_idx, get_gameplay_zoom_level_index())
 	_apply_camera_zoom()
 	_log("🎥 Camera View: %s %d%% (V to toggle, Wheel/Z to step)" % [mode_tag, int(round(target_zoom * 100.0))])
+
+func _notify_camera_view_transition(prev_idx: int, next_idx: int) -> void:
+	if prev_idx == next_idx:
+		return
+	if prev_idx >= 1 and next_idx == 0 and realtime != null and realtime.has_method("engage_pullout_wasd_latch"):
+		realtime.call("engage_pullout_wasd_latch")
+	_cam_attunement_view_idx = next_idx
+	_cam_attunement_t = 1.0 if reduced_motion_enabled else 0.0
+	if diorama_3d != null and diorama_3d.active:
+		diorama_3d._cam_attunement_view_idx = next_idx
+		diorama_3d._cam_attunement_t = _cam_attunement_t
+
+func get_view_attunement() -> float:
+	if diorama_3d != null and diorama_3d.active and diorama_3d.has_method("get_view_attunement"):
+		return float(diorama_3d.call("get_view_attunement"))
+	return clampf(_cam_attunement_t, 0.0, 1.0)
+
+func _can_play_narrative_voice() -> bool:
+	if _autonomous_env_depth > 0:
+		return false
+	if is_sandbox_mode and sandbox != null and sandbox.is_demo_active():
+		return false
+	if is_map_maker_mode and map_maker != null and map_maker.is_editing:
+		return false
+	if slice_director != null and slice_director.has_method("is_title_vista_active") and bool(slice_director.call("is_title_vista_active")):
+		return false
+	return true
 
 func _should_auto_load_visual_settings() -> bool:
 	if DisplayServer.get_name() == "headless":
@@ -2683,11 +2747,15 @@ func _should_auto_load_visual_settings() -> bool:
 	return true
 
 func save_visual_settings() -> bool:
+	var atmo_s: String = "CINEMATIC"
+	if diorama_3d != null and is_instance_valid(diorama_3d) and "atmosphere_preset" in diorama_3d:
+		atmo_s = str(diorama_3d.atmosphere_preset)
 	return SaveManager.save_visual_settings({
 		"reduced_motion_enabled": reduced_motion_enabled,
 		"high_vis_telegraphs_enabled": high_vis_telegraphs_enabled,
 		"smart_zoom_enabled": smart_zoom_enabled,
 		"painted_portraits_enabled": painted_portraits_enabled,
+		"atmosphere_preset": atmo_s,
 	})
 
 func load_visual_settings() -> bool:
@@ -2700,6 +2768,8 @@ func load_visual_settings() -> bool:
 		set_high_vis_telegraphs(bool(data["high_vis_telegraphs_enabled"]))
 	set_smart_zoom(bool(data.get("smart_zoom_enabled", true)))
 	set_painted_portraits(bool(data.get("painted_portraits_enabled", true)))
+	if data.has("atmosphere_preset") and diorama_3d != null and is_instance_valid(diorama_3d) and diorama_3d.has_method("set_atmosphere_preset"):
+		diorama_3d.call("set_atmosphere_preset", str(data["atmosphere_preset"]))
 	return true
 
 func trigger_visual_warp(duration: float = 0.55) -> void:
@@ -2729,6 +2799,10 @@ func _on_overseer_slain(ent: Dictionary) -> void:
 	var clean_kill: bool = not bool(ent.get("damaged_by_player_weapon", false))
 	if clean_kill:
 		complete_accident_challenge("clean_overseer")
+		if not _voice_clean_kill_played_floor and str(hero_data.get("id", "")) == "crag_forge" and _can_play_narrative_voice():
+			_voice_clean_kill_played_floor = true
+			if sfx != null and sfx.has_method("play_voice_line"):
+				sfx.call("play_voice_line", "torvald_clean_kill_01", ent.get("wpos", Vector2.ZERO) as Vector2, {"hero_id": "crag_forge"})
 	else:
 		# Loud weapon kill on an Overseer alerts nearby garrison into Lockdown if any other guard is awake/nearby!
 		var ov_p: Vector2i = ent.get("pos", Vector2i.ZERO)
@@ -2955,6 +3029,9 @@ func _generate_and_build_floor() -> void:
 	fluid_geom_rev += 1
 	fluid_drain_cache.clear()
 	_fov_2d_synced_for_floor = false
+	_voice_low_spark_played_floor = false
+	_voice_clean_kill_played_floor = false
+	_voice_clean_acc_played_floor = false
 	_last_pan_reveal_2d = false
 	_batch_depth = 0
 	_fov_dirty = false
@@ -2977,6 +3054,7 @@ func _generate_and_build_floor() -> void:
 	hot_casting_beds.clear()
 	quenched_casting_beds.clear()
 	ladle_molten_timers.clear()
+	_silent_floor_init = true
 	waterfall_flumes.clear()
 	aqueduct_flowing = false
 	furnace_overstoked = false
@@ -3465,6 +3543,7 @@ func _generate_and_build_floor() -> void:
 	hot_casting_beds.clear()
 	quenched_casting_beds.clear()
 	ladle_molten_timers.clear()
+	_silent_floor_init = true
 	for sl_cb in scenic_landmarks:
 		var slk_cb: String = str((sl_cb as Dictionary).get("kind", ""))
 		if slk_cb == "CASTING_BED" or slk_cb == "COLOSSUS_MOLD":
@@ -3488,7 +3567,7 @@ func _generate_and_build_floor() -> void:
 		if sk == "WET" or sk == "OIL" or sk == "ACID":
 			liquid_volume[sp] = int(gen_vols.get(sp, 4 if _get_elev(sp) >= 2 else 2))
 	for sp in gen_surfaces.keys():
-		_set_surface(sp, str(gen_surfaces[sp]))
+		_set_surface(sp, str(gen_surfaces[sp]), true)
 	for sp in gen_surfaces.keys():
 		var sk_d: String = str(gen_surfaces[sp])
 		if sk_d == "WET" or sk_d == "OIL":
@@ -3501,7 +3580,7 @@ func _generate_and_build_floor() -> void:
 			wh_d["ruptured"] = false
 			aqueduct_flowing = true
 			if arch != null and arch.has_method("prime_aqueduct_spillway"):
-				arch.prime_aqueduct_spillway(wh_k as Vector2i, false, true)
+				arch.prime_aqueduct_spillway(wh_k as Vector2i, false, true, true)
 
 	# Pre-placed Air-Layer Explosive Gas pockets (from Diorama Sockets / Volatile Air condition!)
 	var gen_air: Dictionary = gen.get("air_gases_init", {})
@@ -3671,6 +3750,7 @@ func _generate_and_build_floor() -> void:
 	_recompute_fov_and_minimap()
 	if not realtime_mode:
 		_rebuild_active_telegraphs()
+	_silent_floor_init = false
 	_refresh_hud()
 	if slice_director != null:
 		slice_director.on_after_floor_build()
@@ -4261,9 +4341,9 @@ func _clear_surface_at(p: Vector2i) -> void:
 	elemental.clear_surface_at(p)
 	if diorama_3d != null and diorama_3d.has_method("mark_gi_dirty"):
 		diorama_3d.call("mark_gi_dirty", false)
-func _set_surface(p: Vector2i, kind: String) -> void:
+func _set_surface(p: Vector2i, kind: String, silent_init: bool = false) -> void:
 	var old_kind: String = str(surfaces.get(p, ""))
-	elemental.set_surface(p, kind)
+	elemental.set_surface(p, kind, silent_init)
 	if diorama_3d != null and diorama_3d.has_method("mark_gi_dirty") and (kind == "BURNING" or kind == "ACID" or kind == "WET" or kind == ""):
 		diorama_3d.call("mark_gi_dirty", false)
 	if kind == "BURNING" and old_kind != "BURNING" and wow != null and not _wow_in_fire_hook:
@@ -5634,9 +5714,10 @@ func check_thermal_shock_cataclysm(origin_tile: Vector2i = Vector2i(-1, -1)) -> 
 	_refresh_hud()
 	return true
 
-func quench_casting_bed(p: Vector2i) -> bool:
+func quench_casting_bed(p: Vector2i, silent_init: bool = false) -> bool:
 	if not is_tile_hot_casting_bed(p):
 		return false
+	var is_silent: bool = silent_init or _silent_floor_init
 	quenched_casting_beds[p] = true
 	hot_casting_beds.erase(p)
 	ladle_molten_timers.erase(p)
@@ -5658,25 +5739,26 @@ func quench_casting_bed(p: Vector2i) -> bool:
 				continue
 			if cur_s in ["OIL", "ACID", "BURNING"]:
 				continue
-			_set_surface(tp, "STEAM")
+			_set_surface(tp, "STEAM", is_silent)
 			steam_timers[tp] = 5
 			_refresh_surface_neighbors(tp)
 			steam_spawned += 1
 	if steam_spawned == 0 and not walls.has(p) and not chasms.has(p):
-		_set_surface(p, "STEAM")
+		_set_surface(p, "STEAM", is_silent)
 		steam_timers[p] = 5
 		_refresh_surface_neighbors(p)
 		steam_spawned = 1
-	if sfx != null:
-		var p_ref_q: Vector2i = player_ent.get("pos", p) if not player_ent.is_empty() else p
-		sfx.play_cue("casting_bed_quench_blast", _grid_to_world(p), {"spatial": true, "elev_delta": _get_elev(p) - _get_elev(p_ref_q)})
-	_spawn_hit_sparks(p, Color("#e2e8f0"), 14)
-	if combo != null:
-		combo.register_link("QUENCH STEAM")
-	complete_accident_challenge("thermal_shock")
-	record_chain_event("CASTING_BED_QUENCH", {"pos": p, "steam_tiles": steam_spawned})
-	_spawn_popup(p, "QUENCH STEAM!", Color("#e2e8f0"))
-	_log("☁ Water quenched the molten Casting Bed in a billowing 3×3 cloud of scalding steam!")
+	if not is_silent:
+		if sfx != null:
+			var p_ref_q: Vector2i = player_ent.get("pos", p) if not player_ent.is_empty() else p
+			sfx.play_cue("casting_bed_quench_blast", _grid_to_world(p), {"spatial": true, "elev_delta": _get_elev(p) - _get_elev(p_ref_q)})
+		_spawn_hit_sparks(p, Color("#e2e8f0"), 14)
+		if combo != null:
+			combo.register_link("QUENCH STEAM")
+		complete_accident_challenge("thermal_shock")
+		record_chain_event("CASTING_BED_QUENCH", {"pos": p, "steam_tiles": steam_spawned})
+		_spawn_popup(p, "QUENCH STEAM!", Color("#e2e8f0"))
+		_log("☁ Water quenched the molten Casting Bed in a billowing 3×3 cloud of scalding steam!")
 	for e in entities.duplicate():
 		if str(e.get("kind", "")) != "MONSTER" or int(e.get("hp", 0)) <= 0:
 			continue
@@ -8795,6 +8877,15 @@ func _damage_entity(ent: Dictionary, dmg: int, color: Color, label_txt: String, 
 		floor_dmg_taken += final_dmg
 		if realtime_mode and realtime != null:
 			realtime.interrupt_action_channel("INTERRUPTED!")
+		var hp_now_v: int = int(ent.get("hp", 0))
+		var max_hp_v: int = maxi(1, int(ent.get("max_hp", 1)))
+		if hp_now_v > 0 and hp_now_v <= int(ceil(float(max_hp_v) * 0.30)) and not has_crown and not _voice_low_spark_played_floor and _can_play_narrative_voice():
+			_voice_low_spark_played_floor = true
+			if sfx != null and sfx.has_method("play_voice_line"):
+				var p_w_ls: Vector2 = ent.get("wpos", Vector2.ZERO) if ent.get("wpos") is Vector2 else Vector2.ZERO
+				sfx.call("play_voice_line", "gideon_low_spark_01", p_w_ls, {"hero_id": str(hero_data.get("id", "sun_vanguard")), "depth": depth})
+			if wow_ui != null and wow_ui.has_method("show_tether_whisper"):
+				wow_ui.show_tether_whisper("Careful! If your vessel breaks, the spark scatters before it reaches the vault!", 4.8)
 	elif ent.get("kind") == "MONSTER" and final_dmg > 0 and _autonomous_env_depth == 0:
 		ent["player_touched_t"] = maxf(float(ent.get("player_touched_t", 0.0)), 6.0)
 	_spawn_popup(ent["pos"], final_lbl, final_col)
@@ -9397,6 +9488,8 @@ func _toggle_lantern() -> void:
 		(player_ent["rig3d"] as CharacterRig3D).set_lantern_lit(lantern_lit)
 	if sfx != null:
 		sfx.play("fire" if lantern_lit else "void_snuff", -11.5, 1.15)
+		if sfx.has_method("set_prowl_quiet_mode"):
+			sfx.call("set_prowl_quiet_mode", not lantern_lit)
 	_recompute_fov_and_minimap()
 	_spawn_popup(player_ent["pos"], "🔦 LANTERN ON" if lantern_lit else "🌑 STEALTH MODE", Color("#fde047") if lantern_lit else Color("#94a3b8"))
 	_log("Lantern %s — %s" % ["LIT (FOV 8)" if lantern_lit else "DIMMED (Stealth FOV 4)", "Foes spot you at 5 tiles." if lantern_lit else "Foes only spot you at 2 tiles!"])
@@ -9655,6 +9748,10 @@ func _seize_crown(crown: Dictionary) -> void:
 	if sfx != null:
 		sfx.play_stinger("crown_seized")
 		sfx.set_music_state("APEX", 1.0)
+	if wow_ui != null and wow_ui.has_method("hide_overlook_whisper"):
+		wow_ui.hide_overlook_whisper()
+	if diorama_3d != null and diorama_3d.has_method("trigger_tether_snap_ink_fade"):
+		diorama_3d.call("trigger_tether_snap_ink_fade")
 	_spawn_popup(player_ent["pos"], "👑 CROWN SEIZED!", Color("#fde047"))
 	_log("👑 YOU SEIZED THE CROWN OF THE CRUCIBLE! Survive the Ascent back to Depth 1 to win!")
 	_refresh_hud()

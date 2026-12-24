@@ -60,6 +60,15 @@ var _p4_cache_vis: bool = false
 var _p4_cache_has_sb: bool = false
 var _p4_cache_top_y: float = -1.0
 var _p4_cache_epitaph: String = ""
+var _chain_panel_expanded: bool = false
+var _chain_panel_pulse_t: float = 0.0
+var _p4_prev_disc_cnt: int = 0
+var _p4_prev_act_idx: int = 1
+var _p4_prev_stamp: String = ""
+var _p4_refreshing_pulse: bool = false
+var _tutorial_badges_elapsed: float = 0.0
+var _tutorial_badges_dismissed: bool = false
+var _tutorial_badges_alpha: float = 1.0
 
 
 func setup(ui_ref: RefCounted, main_ref: Node2D) -> void:
@@ -88,6 +97,15 @@ func dispose() -> void:
 	_p4_cache_has_sb = false
 	_p4_cache_top_y = -1.0
 	_p4_cache_epitaph = ""
+	_chain_panel_expanded = false
+	_chain_panel_pulse_t = 0.0
+	_p4_prev_disc_cnt = 0
+	_p4_prev_act_idx = 1
+	_p4_prev_stamp = ""
+	_p4_refreshing_pulse = false
+	_tutorial_badges_elapsed = 0.0
+	_tutorial_badges_dismissed = false
+	_tutorial_badges_alpha = 1.0
 	_portrait_tex_cache.clear()
 	_portrait_mask_bound_hid = ""
 	_portrait_active_variant = "base"
@@ -499,7 +517,90 @@ func step_hud_fx(delta: float) -> void:
 		if r_sz.x > 64.0 and r_sz.y > 64.0:
 			vp_sz = r_sz
 	mediate_subtitle_and_whisper_rects(vp_sz)
+	if _chain_panel_pulse_t > 0.0:
+		_chain_panel_pulse_t = maxf(0.0, _chain_panel_pulse_t - dt)
+		if _chain_panel_pulse_t <= 0.0 and not _chain_panel_expanded and not _p4_refreshing_pulse and ui != null and ui.has_method("refresh_hud"):
+			_p4_refreshing_pulse = true
+			ui.refresh_hud()
+			_p4_refreshing_pulse = false
+	_step_tutorial_badges_fade(dt)
 	sync_phase4_chain_panel()
+
+
+func reset_floor_hud_state() -> void:
+	_chain_panel_expanded = false
+	_chain_panel_pulse_t = 0.0
+	_p4_prev_disc_cnt = 0
+	_p4_prev_act_idx = 1
+	_p4_prev_stamp = ""
+	_tutorial_badges_elapsed = 0.0
+	_tutorial_badges_dismissed = false
+	_tutorial_badges_alpha = 1.0
+
+
+func is_chain_panel_expanded() -> bool:
+	return _chain_panel_expanded
+
+
+func is_chain_hud_expanded() -> bool:
+	return _chain_panel_expanded or _chain_panel_pulse_t > 0.0
+
+
+func set_chain_panel_expanded(expanded: bool) -> void:
+	_chain_panel_expanded = expanded
+	if not expanded:
+		_chain_panel_pulse_t = 0.0
+	if not _p4_refreshing_pulse and ui != null and ui.has_method("refresh_hud"):
+		_p4_refreshing_pulse = true
+		ui.refresh_hud()
+		_p4_refreshing_pulse = false
+	sync_phase4_chain_panel()
+
+
+func are_tutorial_badges_dismissed() -> bool:
+	return _tutorial_badges_dismissed
+
+
+func get_tutorial_badges_alpha() -> float:
+	return _tutorial_badges_alpha
+
+
+func _step_tutorial_badges_fade(dt: float) -> void:
+	if m == null or not is_instance_valid(m) or _tutorial_badges_dismissed:
+		return
+	var title_hidden: bool = (ui != null and (bool(ui.get("_title_hud_hidden")) or bool(ui.get("_title_open"))))
+	var modal_up: bool = (m.modal_overlay != null and is_instance_valid(m.modal_overlay) and m.modal_overlay.visible)
+	var sd_v: Variant = m.get("slice_director")
+	var fly_on: bool = (sd_v != null and (sd_v as Object).has_method("is_title_fly_in_active") and bool((sd_v as Object).call("is_title_fly_in_active")))
+	if not m.realtime_mode or m.realtime == null or title_hidden or modal_up or bool(m.get("intro_pan_active")) or fly_on or bool(m.get("clip_mode")):
+		return
+	_tutorial_badges_elapsed += dt
+	var rt_f = m.realtime
+	var did_combat: bool = (
+		float(rt_f.melee_cd) > 0.0
+		or bool(rt_f.lmb_charging)
+		or bool(rt_f.guard_active)
+		or float(rt_f.parry_window_t) > 0.0
+		or float(rt_f._fp_parry_flash_t) > 0.0
+		or float(rt_f.kick_cd) > 0.0
+		or float(rt_f.jump_cd) > 0.0
+		or float(rt_f.lure_cd) > 0.0
+		or rt_f.is_player_airborne()
+	)
+	if did_combat or _tutorial_badges_elapsed >= 6.0:
+		var fade_rate: float = 1.0 if (m != null and bool(m.get("reduced_motion_enabled"))) else (dt / 0.45)
+		_tutorial_badges_alpha = maxf(0.0, _tutorial_badges_alpha - fade_rate)
+		if _tutorial_badges_alpha <= 0.005:
+			_tutorial_badges_alpha = 0.0
+			_tutorial_badges_dismissed = true
+	if m.ability_bar != null and is_instance_valid(m.ability_bar):
+		for ch in m.ability_bar.get_children():
+			if ch is Control and ch.has_meta("is_tutorial_micro_badge"):
+				var c_b := ch as Control
+				if _tutorial_badges_dismissed:
+					c_b.visible = false
+				else:
+					c_b.modulate.a = _tutorial_badges_alpha
 
 
 func _get_pending_level_ups() -> int:
@@ -1603,6 +1704,18 @@ func sync_phase4_chain_panel() -> void:
 			else:
 				_phase4_chain_panel.remove_theme_stylebox_override("normal")
 
+	var prev_expanded_pulse: bool = is_chain_hud_expanded()
+	if disc_cnt > _p4_prev_disc_cnt or act_idx > _p4_prev_act_idx or (not raw_stamp_str.is_empty() and raw_stamp_str != _p4_prev_stamp):
+		_chain_panel_pulse_t = 4.5
+	_p4_prev_disc_cnt = disc_cnt
+	_p4_prev_act_idx = act_idx
+	_p4_prev_stamp = raw_stamp_str
+	var now_expanded_pulse: bool = is_chain_hud_expanded()
+	if now_expanded_pulse and not prev_expanded_pulse and not _p4_refreshing_pulse and ui != null and ui.has_method("refresh_hud"):
+		_p4_refreshing_pulse = true
+		ui.refresh_hud()
+		_p4_refreshing_pulse = false
+
 	var hide_for_mm_edit: bool = (bool(m.get("is_map_maker_mode")) and m.get("map_maker") != null and bool(m.get("map_maker").get("is_editing")))
 	var title_hidden: bool = (ui != null and (bool(ui.get("_title_hud_hidden")) or bool(ui.get("_title_open"))))
 	var sd_vista: Variant = m.get("slice_director")
@@ -1624,6 +1737,7 @@ func sync_phase4_chain_panel() -> void:
 		and not bool(m.get("is_sandbox_mode"))
 		and not hide_for_mm_edit
 		and _is_foundry_hud_context()
+		and now_expanded_pulse
 	)
 	if show_p4 != _p4_cache_vis:
 		_p4_cache_vis = show_p4

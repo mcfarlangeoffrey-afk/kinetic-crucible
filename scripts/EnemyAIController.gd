@@ -126,6 +126,15 @@ func execute_telegraphed_intents() -> bool:
 			"POWDER_TOSS":
 				var t_pos: Vector2i = intent.get("target_pos", ep)
 				_execute_powder_toss(e, t_pos)
+			"HEAVY_SLAM":
+				var hs_dir: Vector2i = intent.get("dir", Vector2i(-1, 0))
+				_execute_kael_heavy_slam_tb(e, hs_dir)
+			"MOLTEN_SLAG_SWEEP":
+				var ms_dir: Vector2i = intent.get("dir", Vector2i(-1, 0))
+				_execute_kael_molten_slag_sweep_tb(e, ms_dir)
+			"SEISMIC_ANVIL_SLAM":
+				var sa_dir: Vector2i = intent.get("dir", Vector2i(-1, 0))
+				_execute_kael_seismic_anvil_slam_tb(e, sa_dir)
 			"ZEALOT_CAST":
 				var z_dir: Vector2i = intent.get("dir", Vector2i(-1, 0))
 				var z_tgt: Vector2i = intent.get("target_pos", ep + z_dir * 3)
@@ -411,6 +420,15 @@ func _run_monster_turns(pp: Vector2i, danger_lanes: Dictionary) -> void:
 			update_alert_badge(e)
 			continue
 
+		if _is_overseer_kael(e):
+			_sync_kael_phase_state_tb(e)
+			if float(e.get("stagger_timer", 0.0)) > 0.0:
+				e["stagger_timer"] = maxf(0.0, float(e.get("stagger_timer", 0.0)) - 1.0)
+				e["armor_crack_timer"] = maxf(0.0, float(e.get("armor_crack_timer", 0.0)) - 1.0)
+				e["intent"] = {}
+				update_alert_badge(e)
+				continue
+
 		var diff: Vector2i = pp - ep
 		var dist: int = m._entity_chebyshev_dist(e, pp)
 		var alert_state: String = str(e.get("alert", "UNWARY"))
@@ -446,6 +464,10 @@ func _run_monster_turns(pp: Vector2i, danger_lanes: Dictionary) -> void:
 
 		var already_acted: bool = (int(e.get("acted_turn", -1)) == m.turn_num)
 		var arch: String = str(e.get("archetype", "GOBLIN"))
+
+		if _is_overseer_kael(e):
+			if _plan_overseer_kael_turn(e, ep, pp, diff, dist, already_acted):
+				continue
 
 		# Archetype-specific tactical planning & movement!
 		match arch:
@@ -821,3 +843,244 @@ func _resolve_monster_melee(e: Dictionary, ep: Vector2i, pp: Vector2i, diff: Vec
 			m._spawn_popup(pp, "🛡 WARDED!", Color("#38bdf8"))
 	else:
 		m._spawn_popup(pp, str(res["label"]), Color("#7dd3fc"))
+
+# ------------------------------------------------------------------------------
+# Overseer Kael Multi-Stage Boss Logic (Phase 1 / Phase 2 OVERSTOKED CRUCIBLE)
+# ------------------------------------------------------------------------------
+
+func _is_overseer_kael(ent: Dictionary) -> bool:
+	if ent.is_empty():
+		return false
+	if bool(ent.get("is_overseer", false)) or str(ent.get("id", "")) == "overseer_vip":
+		return true
+	if bool(ent.get("is_boss", false)):
+		var arch_u: String = str(ent.get("archetype", "")).to_upper()
+		if arch_u in ["KAEL", "OVERSEER"] or str(ent.get("name", "")).to_lower().contains("kael"):
+			return true
+	return false
+
+func is_kael_phase2(kael: Dictionary) -> bool:
+	if not _is_overseer_kael(kael):
+		return false
+	if int(kael.get("phase", 1)) >= 2 or bool(kael.get("overstoked", false)):
+		return true
+	var hp_k: int = int(kael.get("hp", 0))
+	var max_hp_k: int = maxi(1, int(kael.get("max_hp", hp_k)))
+	return hp_k > 0 and hp_k * 2 < max_hp_k
+
+func is_kael_clean_accident_kill(kael: Dictionary) -> bool:
+	if kael.is_empty() or not _is_overseer_kael(kael):
+		return false
+	return int(kael.get("hp", 0)) <= 0 and not bool(kael.get("damaged_by_player_weapon", false))
+
+func shatter_kael_crust(kael: Dictionary, source_tag: String = "THERMAL_SHOCK") -> bool:
+	if m != null and m.realtime != null and m.realtime.has_method("shatter_kael_crust"):
+		return bool(m.realtime.call("shatter_kael_crust", kael, source_tag))
+	if kael.is_empty() or not _is_overseer_kael(kael) or int(kael.get("hp", 0)) <= 0:
+		return false
+	if not bool(kael.get("hyper_armor", false)) and bool(kael.get("_crust_shattered", false)):
+		return false
+	kael["hyper_armor"] = false
+	kael["_crust_shattered"] = true
+	kael["stagger_timer"] = 3.2
+	kael["armor_crack_timer"] = 3.2
+	kael["temp_armor_shred"] = maxi(2, int(kael.get("temp_armor_shred", 2)))
+	kael["poise"] = 0.0
+	kael["windup_timer"] = 0.0
+	kael["windup_kind"] = ""
+	kael["charge_active"] = false
+	kael["intent"] = {}
+	kael["combat_phase"] = "RECOVERY"
+	kael["recovery_timer"] = 3.2
+	if is_instance_valid(kael.get("rig3d")):
+		var r3_sh: Variant = kael.get("rig3d")
+		if r3_sh.has_method("stop_windup"):
+			r3_sh.call("stop_windup")
+	var kp_sh: Vector2i = kael.get("pos", Vector2i.ZERO)
+	if m != null:
+		var kw_sh: Vector2 = kael.get("wpos", m._grid_to_world(kp_sh))
+		m._spawn_popup(kp_sh, "CRUST SHATTERED!", Color("#67e8f9"))
+		m._spawn_hit_sparks(kp_sh, Color("#67e8f9"), 20)
+		m._spawn_shockwave(kp_sh, 150.0, Color("#67e8f9"), 0.022)
+		if m.diorama_3d != null and m.diorama_3d.active and m.diorama_3d.get("combat_vfx") != null:
+			var cvfx: Variant = m.diorama_3d.get("combat_vfx")
+			var scale_3d: float = 2.0 / 48.0
+			var y3: float = float(m.diorama_3d.sample_height_3d(kw_sh)) if m.diorama_3d.has_method("sample_height_3d") else 0.0
+			var p3 := Vector3(kw_sh.x * scale_3d, y3 + 1.0, kw_sh.y * scale_3d)
+			if cvfx.has_method("spawn_impact_flash_55ms"):
+				cvfx.call("spawn_impact_flash_55ms", p3, 4.2)
+			if cvfx.has_method("spawn_directional_spark_fan"):
+				cvfx.call("spawn_directional_spark_fan", p3, Vector2.RIGHT, 20, true)
+		var played_anim: bool = false
+		if m.has_method("play_entity_foundry_action"):
+			played_anim = bool(m.call("play_entity_foundry_action", kael, "Kael_Armor_Shatter_P2", 0.08))
+			if not played_anim:
+				played_anim = bool(m.call("play_entity_foundry_action", kael, "Enemy_Poise_Break_Fall", 0.08))
+		if not played_anim and is_instance_valid(kael.get("rig3d")):
+			var r3_a: Variant = kael.get("rig3d")
+			if r3_a.has_method("play_foundry_action"):
+				played_anim = bool(r3_a.call("play_foundry_action", "Kael_Armor_Shatter_P2", 0.08))
+				if not played_anim:
+					r3_a.call("play_foundry_action", "Enemy_Poise_Break_Fall", 0.08)
+		if m.sfx != null:
+			m.sfx.play_at("shield_shatter", kw_sh, -3.5, 0.90, true)
+			if m.sfx.has_method("play_voice_line"):
+				m.sfx.play_voice_line("kael_crust_shatter_01", kw_sh, {"speaker": "kael", "force": true, "source_tag": source_tag})
+	return true
+
+func _sync_kael_phase_state_tb(kael: Dictionary) -> void:
+	if not _is_overseer_kael(kael) or int(kael.get("hp", 0)) <= 0:
+		return
+	if float(kael.get("poise_max", 0.0)) < 40.0:
+		kael["poise_max"] = 40.0
+		if not kael.has("poise") or float(kael.get("poise", 0.0)) <= 0.0:
+			kael["poise"] = 40.0
+	if not kael.has("damaged_by_player_weapon"):
+		kael["damaged_by_player_weapon"] = false
+	if is_kael_phase2(kael) and not bool(kael.get("_kael_p2_engaged", false)):
+		kael["_kael_p2_engaged"] = true
+		kael["phase"] = 2
+		kael["overstoked"] = true
+		kael["hyper_armor"] = true
+		kael["_crust_shattered"] = false
+		if is_instance_valid(kael.get("rig3d")) and kael["rig3d"].has_method("set_boss_phase2_glow"):
+			kael["rig3d"].call("set_boss_phase2_glow", true)
+		m._spawn_popup(kael.get("pos", Vector2i.ZERO), "🔥 OVERSTOKED CRUCIBLE!", Color("#fb923c"))
+	if bool(kael.get("hyper_armor", false)):
+		var kp: Vector2i = kael.get("pos", Vector2i.ZERO)
+		var sf: String = str(m.surfaces.get(kp, ""))
+		if sf in ["WET", "STEAM", "SCALDING_STEAM"] or m.wet_film.has(kp) or bool(kael.get("slag_rooted", false)):
+			shatter_kael_crust(kael, "THERMAL_SHOCK")
+
+func _plan_overseer_kael_turn(e: Dictionary, ep: Vector2i, pp: Vector2i, diff: Vector2i, dist: int, already_acted: bool) -> bool:
+	var step_dir := Vector2i(signi(diff.x), signi(diff.y))
+	if step_dir == Vector2i.ZERO:
+		step_dir = Vector2i(0, 1)
+	if not is_kael_phase2(e) and not bool(e.get("kael_rallied", false)):
+		e["kael_rallied"] = true
+		for other in m.entities:
+			if other == e or str(other.get("kind", "")) != "MONSTER" or int(other.get("hp", 0)) <= 0:
+				continue
+			if str(other.get("alert", "UNWARY")) in ["UNWARY", "INVESTIGATING"] and Vector2((other["pos"] as Vector2i) - ep).length() <= 10.0:
+				other["alert"] = "HOSTILE"
+				m._update_alert_badge(other)
+		m._spawn_popup(ep, "📣 GARRISON RALLY!", Color("#fb923c"))
+	if already_acted:
+		return true
+	if is_kael_phase2(e):
+		var k_idx: int = int(e.get("kael_p2_combo_idx", 0))
+		if dist <= 3 and _can_melee_reach(ep, pp, e):
+			e["kael_p2_combo_idx"] = k_idx + 1
+			if k_idx % 2 == 0:
+				e["intent"] = {"kind": "MOLTEN_SLAG_SWEEP", "dir": step_dir, "label": "🔥 MOLTEN SLAG SWEEP"}
+				m._spawn_popup(ep, "🔥 CHARGING SLAG SWEEP!", Color("#fb923c"))
+			else:
+				e["intent"] = {"kind": "SEISMIC_ANVIL_SLAM", "dir": step_dir, "label": "⚒ SEISMIC ANVIL SLAM"}
+				m._spawn_popup(ep, "⚒ CHARGING ANVIL SLAM!", Color("#ef4444"))
+			return true
+	else:
+		if dist <= 2 and _can_melee_reach(ep, pp, e):
+			e["intent"] = {"kind": "HEAVY_SLAM", "dir": step_dir, "windup": 0.92, "unblockable": true, "label": "💥 HEAVY SLAM"}
+			m._spawn_popup(ep, "💥 HEAVY SLAM WINDUP!", Color("#ef4444"))
+			return true
+	if dist <= 11:
+		_step_monster_toward(e, ep, step_dir)
+	return true
+
+func _execute_kael_heavy_slam_tb(e: Dictionary, dir: Vector2i) -> void:
+	var ep: Vector2i = e["pos"]
+	var pp: Vector2i = m.player_ent["pos"]
+	e["_has_swung"] = true
+	m._lunge_entity(e, dir)
+	m._spawn_shockwave(ep, 116.0, Color("#ef4444"), 0.022)
+	if m.sfx != null:
+		m.sfx.play_at("boom", m._grid_to_world(ep), -5.5, 0.82)
+	if m._entity_chebyshev_dist(e, pp) <= 2 and absi(m._get_elev(ep) - m._get_elev(pp)) <= 1:
+		_damage_player_ai(9 if m.depth == 1 else 12, Color("#ef4444"), "💥 HEAVY SLAM -%d!")
+
+func _execute_kael_molten_slag_sweep_tb(e: Dictionary, dir: Vector2i) -> void:
+	var ep: Vector2i = e["pos"]
+	var ew: Vector2 = m._grid_to_world(ep)
+	var pp: Vector2i = m.player_ent["pos"]
+	var aim_n: Vector2 = Vector2(dir).normalized() if dir != Vector2i.ZERO else Vector2.RIGHT
+	e["_has_swung"] = true
+	m._lunge_entity(e, dir)
+	if m.diorama_3d != null and m.diorama_3d.active and m.diorama_3d.get("combat_vfx") != null:
+		var cvfx: Variant = m.diorama_3d.get("combat_vfx")
+		if cvfx.has_method("spawn_molten_slag_sweep_3d"):
+			cvfx.call("spawn_molten_slag_sweep_3d", ew, aim_n, 140.0)
+	elif m.diorama_3d != null and m.diorama_3d.has_method("stamp_history_scorch"):
+		m.diorama_3d.call("stamp_history_scorch", ew + aim_n * 72.0, 1.2, 0.82, 0.95)
+	for dy in range(-3, 4):
+		for dx in range(-3, 4):
+			var tp := ep + Vector2i(dx, dy)
+			if tp.x <= 0 or tp.y <= 0 or tp.x >= m.map_w - 1 or tp.y >= m.map_h - 1:
+				continue
+			if m.walls.has(tp) or m.chasms.has(tp):
+				continue
+			var tw: Vector2 = m._grid_to_world(tp)
+			var to_t: Vector2 = tw - ew
+			if to_t.length() > 144.0:
+				continue
+			if to_t.length() > 28.0 and to_t.normalized().dot(aim_n) < 0.34:
+				continue
+			if not _has_clear_los(ep, tp):
+				continue
+			if m.diorama_3d != null and m.diorama_3d.has_method("stamp_history_scorch"):
+				m.diorama_3d.call("stamp_history_scorch", tw, 0.78, 0.75, 0.90)
+			if str(m.surfaces.get(tp, "")) == "OIL" or m.oil_slick.has(tp) or m.oil_film.has(tp):
+				if m.elemental != null and m.elemental.has_method("ignite_connected_oil"):
+					m.elemental.ignite_connected_oil(tp, 12)
+				else:
+					m._ignite_connected_oil(tp, 12)
+	var to_p: Vector2 = m._grid_to_world(pp) - ew
+	if to_p.length() <= 140.0 and (to_p.length() <= 36.0 or to_p.normalized().dot(aim_n) >= 0.34) and absi(m._get_elev(ep) - m._get_elev(pp)) <= 1:
+		_damage_player_ai(8 if m.depth == 1 else 10, Color("#fb923c"), "🔥 MOLTEN SLAG SWEEP -%d!", true)
+
+func _execute_kael_seismic_anvil_slam_tb(e: Dictionary, dir: Vector2i) -> void:
+	var ep: Vector2i = e["pos"]
+	var ew: Vector2 = m._grid_to_world(ep)
+	var pp: Vector2i = m.player_ent["pos"]
+	e["_has_swung"] = true
+	m._lunge_entity(e, dir)
+	if m.diorama_3d != null and m.diorama_3d.active and m.diorama_3d.get("combat_vfx") != null:
+		var cvfx: Variant = m.diorama_3d.get("combat_vfx")
+		if cvfx.has_method("spawn_seismic_anvil_slam_3d"):
+			cvfx.call("spawn_seismic_anvil_slam_3d", ew, 156.0)
+	m._spawn_shockwave(ep, 156.0, Color("#ef4444"), 0.025)
+	m._spawn_hit_sparks(ep, Color("#fb923c"), 18)
+	m._spawn_popup(ep, "⚒ SEISMIC ANVIL SLAM!", Color("#ef4444"))
+	for ent_p in m.entities.duplicate():
+		if ent_p == e or ent_p == m.player_ent or int(ent_p.get("hp", 0)) <= 0 or ent_p.get("kind") != "PROP":
+			continue
+		if m._grid_to_world(ent_p["pos"]).distance_to(ew) > 156.0:
+			continue
+		var pk_p: String = str(ent_p.get("prop_kind", ""))
+		if pk_p == "CRUMBLING_PILLAR" and not bool(ent_p.get("collapsed", false)):
+			if m.arch != null and m.arch.has_method("collapse_pillar"):
+				m.arch.collapse_pillar(ent_p, dir if dir != Vector2i.ZERO else Vector2i(0, 1))
+			else:
+				m._collapse_pillar(ent_p, dir if dir != Vector2i.ZERO else Vector2i(0, 1))
+		elif m.destruct != null and not (pk_p in ["FORGE_ANVIL", "SHRINE", "ARC_PYLON"]):
+			m.destruct.damage_prop(ent_p, 16, "SEISMIC", dir)
+	for dy in range(-2, 3):
+		for dx in range(-2, 3):
+			if dx * dx + dy * dy > 6:
+				continue
+			var tp := ep + Vector2i(dx, dy)
+			if tp.x <= 0 or tp.y <= 0 or tp.x >= m.map_w - 1 or tp.y >= m.map_h - 1:
+				continue
+			if m.arch != null:
+				if m.weak_ledges.has(tp):
+					m.arch.collapse_weak_ledge(tp)
+				if m.wooden_bridges.has(tp):
+					m.arch.damage_or_collapse_bridge(tp, "SEISMIC", false, 2)
+				if m.walls.has(tp) and str(m.walls.get(tp, "")) == "CRACKED_WALL":
+					m.arch.breach_cracked_wall(tp)
+			if m.diorama_3d != null and m.diorama_3d.has_method("remove_solid_decor_at_tile"):
+				if m.wow == null or not m.wow.is_active_foundry():
+					m.diorama_3d.call("remove_solid_decor_at_tile", tp)
+	if m.wow != null:
+		m.wow.on_explosion_or_blast(ep, 2, false, true)
+	if m._entity_chebyshev_dist(e, pp) <= 3 and absi(m._get_elev(ep) - m._get_elev(pp)) <= 1:
+		_damage_player_ai(10 if m.depth == 1 else 13, Color("#ef4444"), "⚒ SEISMIC SLAM -%d!")

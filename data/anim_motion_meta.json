@@ -401,6 +401,128 @@
       "loop": false,
       "kind": "windup",
       "upper_safe": false
+    },
+    "Hero_Cleave_Combo1": {
+      "source": "FOUNDRY_V2_AUTHORED",
+      "library": "aaa_v2",
+      "duration": 0.867,
+      "loop": false,
+      "kind": "combat",
+      "upper_safe": false,
+      "impact_t": 0.4,
+      "cancel_t": 0.64
+    },
+    "Hero_Cleave_Combo2": {
+      "source": "FOUNDRY_V2_AUTHORED",
+      "library": "aaa_v2",
+      "duration": 0.867,
+      "loop": false,
+      "kind": "combat",
+      "upper_safe": false,
+      "impact_t": 0.42,
+      "cancel_t": 0.66
+    },
+    "Hero_Heavy_Slam_Charge": {
+      "source": "FOUNDRY_V2_AUTHORED",
+      "library": "aaa_v2",
+      "duration": 0.9,
+      "loop": false,
+      "kind": "windup",
+      "upper_safe": false
+    },
+    "Hero_Heavy_Slam_Release": {
+      "source": "FOUNDRY_V2_AUTHORED",
+      "library": "aaa_v2",
+      "duration": 1.033,
+      "loop": false,
+      "kind": "combat",
+      "upper_safe": false,
+      "impact_t": 0.38,
+      "cancel_t": 0.7
+    },
+    "Hero_Parry_Brace": {
+      "source": "FOUNDRY_V2_AUTHORED",
+      "library": "aaa_v2",
+      "duration": 0.5,
+      "loop": false,
+      "kind": "combat",
+      "upper_safe": false,
+      "impact_t": 0.22,
+      "cancel_t": 0.7
+    },
+    "Hero_Parry_Riposte": {
+      "source": "FOUNDRY_V2_AUTHORED",
+      "library": "aaa_v2",
+      "duration": 0.767,
+      "loop": false,
+      "kind": "combat",
+      "upper_safe": false,
+      "impact_t": 0.36,
+      "cancel_t": 0.64
+    },
+    "Hero_Kick_Spartan": {
+      "source": "FOUNDRY_V2_AUTHORED",
+      "library": "aaa_v2",
+      "duration": 0.667,
+      "loop": false,
+      "kind": "kick",
+      "upper_safe": false,
+      "impact_t": 0.4,
+      "cancel_t": 0.68
+    },
+    "Kael_Heavy_Slam_Windup": {
+      "source": "FOUNDRY_V2_AUTHORED",
+      "library": "aaa_v2",
+      "duration": 0.933,
+      "loop": false,
+      "kind": "windup",
+      "upper_safe": false
+    },
+    "Kael_Heavy_Slam_Impact": {
+      "source": "FOUNDRY_V2_AUTHORED",
+      "library": "aaa_v2",
+      "duration": 1.067,
+      "loop": false,
+      "kind": "combat",
+      "upper_safe": false,
+      "impact_t": 0.36,
+      "cancel_t": 0.74
+    },
+    "Kael_Armor_Shatter_P2": {
+      "source": "FOUNDRY_V2_AUTHORED",
+      "library": "aaa_v2",
+      "duration": 1.4,
+      "loop": false,
+      "kind": "combat",
+      "upper_safe": false,
+      "impact_t": 0.42,
+      "cancel_t": 0.82
+    },
+    "Enemy_Light_Windup": {
+      "source": "FOUNDRY_V2_AUTHORED",
+      "library": "aaa_v2",
+      "duration": 0.567,
+      "loop": false,
+      "kind": "windup",
+      "upper_safe": false
+    },
+    "Enemy_Stagger_Loop": {
+      "source": "FOUNDRY_V2_AUTHORED",
+      "library": "aaa_v2",
+      "duration": 0.9,
+      "loop": true,
+      "kind": "hit",
+      "upper_safe": false
+    },
+    "Enemy_Poise_Break_Fall": {
+      "source": "FOUNDRY_V2_AUTHORED",
+      "library": "aaa_v2",
+      "duration": 0.933,
+      "loop": false,
+      "kind": "hit",
+      "upper_safe": false,
+      "impact_t": 0.35,
+      "cancel_t": 0.78
     }
   }
 }

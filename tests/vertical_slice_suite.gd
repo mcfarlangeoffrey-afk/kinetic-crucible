@@ -400,6 +400,14 @@ func _run_suite() -> void:
 		ma.ui.dismiss_modal_overlay()
 	ma.finish_floor_intro_pan(true)
 
+	var f0_biome_txt: String = ma.lbl_biome.text if ma.lbl_biome != null else ""
+	var f0_log_txt: String = ma.lbl_log.text if ma.lbl_log != null else ""
+	var f0_log_hist_has_quench: bool = false
+	for hl_v in ma.combat_log_history:
+		if str(hl_v).to_lower().contains("quenched"):
+			f0_log_hist_has_quench = true
+			break
+
 	_check(
 		(not ma.is_map_maker_mode)
 		and str(ma.active_campaign_map_slug) == "crucible_foundry_grand_01"
@@ -1013,7 +1021,7 @@ func _run_suite() -> void:
 	d3.step(0.016)
 	var fly_prog: Array[float] = []
 	for _ff in range(2):
-		ma.slice_director.step_title_fly_in(1.45 * 0.25)
+		ma.slice_director.step_title_fly_in(ma.slice_director.TITLE_FLY_IN_DEFAULT_SEC * 0.25)
 		d3.step(0.016)
 		fly_prog.append(float(ma.slice_director.get_title_fly_in_progress()))
 	var fly_mid_active: bool = ma.slice_director.is_title_fly_in_active()
@@ -1578,53 +1586,79 @@ func _run_suite() -> void:
 		]
 	)
 
-	# 9f.3 Title hero showcase front-3/4 yaw (deg_to_rad(18.0), bounded sway, static under reduced_motion)
+	# 9f.3 Heroic Title Vista (TitleHeroShowcaseRig removed, left dock <= 356px, 1.85s fly-in) & Frame-1 collapsed HUD + [Tab]/chain expand
 	ma.reduced_motion_enabled = false
 	ma.ui.show_title_screen()
 	await process_frame
 	fh.sync_phase4_chain_panel()
 	var p4_hidden_on_title: bool = (fh._phase4_chain_panel == null or not fh._phase4_chain_panel.visible)
 	var sc_rig_9f3: Node = ma.modal_overlay.find_child("TitleHeroShowcaseRig", true, false)
-	var sc_rig_found: bool = (sc_rig_9f3 != null)
-	var yaw_init_ok: bool = false
-	var yaw_sway_ok: bool = true
-	var yaw_dbg_9f3: String = "null"
-	if sc_rig_found:
-		var y0: float = float(sc_rig_9f3.get("current_yaw"))
-		yaw_init_ok = absf(wrapf(y0 - deg_to_rad(18.0), -PI, PI)) < 0.05 and absf(wrapf(y0, -PI, PI)) < PI * 0.45
-		yaw_dbg_9f3 = "y0=%.3f" % y0
-		for _si in range(8):
-			sc_rig_9f3._process(0.35)
-			var y_s: float = float(sc_rig_9f3.get("current_yaw"))
-			if absf(wrapf(y_s, -PI, PI)) >= PI * 0.45:
-				yaw_sway_ok = false
-				yaw_dbg_9f3 += " bad_sway=%.3f" % y_s
-				break
-	ma.reduced_motion_enabled = true
-	ma.ui.show_title_screen()
-	await process_frame
-	var sc_rig_rm: Node = ma.modal_overlay.find_child("TitleHeroShowcaseRig", true, false)
-	var yaw_rm_ok: bool = false
-	if sc_rig_rm != null:
-		var spin_rm: bool = bool(sc_rig_rm.get("showcase_spin"))
-		sc_rig_rm._process(0.5)
-		var y_rm: float = float(sc_rig_rm.get("current_yaw"))
-		yaw_rm_ok = (not spin_rm) and absf(wrapf(y_rm - deg_to_rad(18.0), -PI, PI)) < 0.01
-		yaw_dbg_9f3 += " rm_spin=%s y_rm=%.3f" % [str(spin_rm), y_rm]
-	ma.reduced_motion_enabled = false
+	var sc_rig_absent: bool = (sc_rig_9f3 == null)
+	var dock_w_off: float = float(ma.modal_overlay.offset_right - ma.modal_overlay.offset_left) if ma.modal_overlay != null else 999.0
+	var dock_w_sz: float = float(ma.modal_overlay.size.x) if ma.modal_overlay != null else 999.0
+	var dock_slim_ok: bool = (dock_w_off <= 356.0 and dock_w_sz <= 356.0)
+	var fly_dur_ok: bool = is_equal_approx(float(ma.slice_director.TITLE_FLY_IN_DEFAULT_SEC), 1.85)
 	ma.ui.dismiss_title_screen()
-	ma.start_crucible_descent("torvald")
-	if ma.ui != null:
-		ma.ui.dismiss_modal_overlay()
+	ma.start_crucible_descent("torvald", true)
+	ma.slice_director.finish_title_fly_in()
 	ma.finish_floor_intro_pan(true)
+	fh.reset_floor_hud_state()
+	ma.ui.refresh_hud()
 	d3 = ma.diorama_3d
 	d3.step(0.016)
 	fh.sync_phase4_chain_panel()
-	var p4_visible_after_land: bool = (fh._phase4_chain_panel != null and fh._phase4_chain_panel.visible)
+	await process_frame
+	var f1_chain_collapsed: bool = (not fh.is_chain_hud_expanded()) and (fh._phase4_chain_panel == null or not fh._phase4_chain_panel.visible)
+	var f1_obj_collapsed: bool = (ma.obj_panel == null or not ma.obj_panel.visible or (ma.obj_list_box != null and ma.obj_list_box.get_child_count() <= 1))
+	var f1_tab_btn: Button = ma.obj_panel.find_child("ObjExpandTabBtn", true, false) as Button if ma.obj_panel != null else null
+	var f1_tab_collapsed_txt: bool = (f1_tab_btn != null and f1_tab_btn.text.contains("▾"))
+
+	# Expand via set_chain_panel_expanded(true)
+	fh.set_chain_panel_expanded(true)
+	await process_frame
+	var exp_api_ok: bool = fh.is_chain_panel_expanded() and (fh._phase4_chain_panel != null and fh._phase4_chain_panel.visible) and (ma.obj_list_box != null and ma.obj_list_box.get_child_count() > 1)
+	fh.set_chain_panel_expanded(false)
+	await process_frame
+	var col_api_ok: bool = (not fh.is_chain_panel_expanded()) and (fh._phase4_chain_panel == null or not fh._phase4_chain_panel.visible)
+
+	# Expand via [Tab] input
+	var tab_ev := InputEventKey.new()
+	tab_ev.keycode = KEY_TAB
+	tab_ev.pressed = true
+	ma._input(tab_ev)
+	await process_frame
+	var tab_exp_ok: bool = fh.is_chain_panel_expanded() and (fh._phase4_chain_panel != null and fh._phase4_chain_panel.visible)
+	ma._input(tab_ev)
+	await process_frame
+	var tab_col_ok: bool = (not fh.is_chain_panel_expanded()) and (fh._phase4_chain_panel == null or not fh._phase4_chain_panel.visible)
+
+	# Auto-pulse expand on emergent chain event
+	var ect_9f3 = ma.get("emergent_chains")
+	if ect_9f3 != null:
+		ect_9f3.reset_run()
+		ect_9f3.reset_floor()
+		ect_9f3.record_event("FLUID_SPREAD", {"pos": Vector2i(15, 2), "fluid_kind": "WET"})
+		ect_9f3.record_event("WET_CONDUCTION", {"pos": Vector2i(15, 23)})
+		ect_9f3.record_event("SHOCK_COIL", {"pos": Vector2i(13, 23)})
+		ect_9f3.on_entity_killed({"id": "k_9f3", "name": "Zealot", "kind": "MONSTER", "pos": Vector2i(14, 23), "hp": 0}, "SHOCK_COIL", "SHOCK!", false)
+	fh.sync_phase4_chain_panel()
+	var pulse_exp_ok: bool = fh.is_chain_hud_expanded() and (fh._phase4_chain_panel != null and fh._phase4_chain_panel.visible)
+	if ect_9f3 != null:
+		ect_9f3.reset_run()
+		ect_9f3.reset_floor()
+	fh.reset_floor_hud_state()
+	ma.ui.refresh_hud()
+	fh.sync_phase4_chain_panel()
 	_check(
-		sc_rig_found and yaw_init_ok and yaw_sway_ok and yaw_rm_ok and p4_hidden_on_title and p4_visible_after_land,
-		"9f.3. Title hero showcase front-3/4 yaw (~18 deg, bounded sway, RM static) & Phase4ChainPanel hidden on Title",
-		"%s p4_title_hid=%s p4_land_vis=%s" % [yaw_dbg_9f3, str(p4_hidden_on_title), str(p4_visible_after_land)]
+		sc_rig_absent and dock_slim_ok and fly_dur_ok and p4_hidden_on_title
+		and f1_chain_collapsed and f1_obj_collapsed and f1_tab_collapsed_txt
+		and exp_api_ok and col_api_ok and tab_exp_ok and tab_col_ok and pulse_exp_ok,
+		"9f.3. Heroic Title Vista (no showcase rig, dock<=356px, 1.85s fly-in) & Frame-1 collapsed HUD + [Tab]/chain expand",
+		"rig_abs=%s dock=(%.1f,%.1f) fly=%.2f p4_t=%s f1=(%s,%s,%s) api=(%s,%s) tab=(%s,%s) pulse=%s" % [
+			str(sc_rig_absent), dock_w_off, dock_w_sz, float(ma.slice_director.TITLE_FLY_IN_DEFAULT_SEC), str(p4_hidden_on_title),
+			str(f1_chain_collapsed), str(f1_obj_collapsed), str(f1_tab_collapsed_txt),
+			str(exp_api_ok), str(col_api_ok), str(tab_exp_ok), str(tab_col_ok), str(pulse_exp_ok),
+		]
 	)
 
 	# 9f.4 Goblin foot sole grounded (abs(skinned_sole_y) <= 0.03 m across goblin.glb surfaces)
@@ -2067,6 +2101,734 @@ func _run_suite() -> void:
 		"9i.1. Titan AAA Overhaul: 5-mesh/17-node Kaiju rig, shader hygiene, furnace flipbook bind/clear, 2K BC7+mip atlas & colossus_bust 1-mesh/4-slot/COLOR_0",
 		"glb=%s(m=%d,n=%d) sh=%s tex=%s fb=%s cln=%s bust=%s" % [str(ti_glb_ok), ti_meshes, ti_nodes, str(ti_sh_ok), str(ti_tex_ok), str(ti_fb_ok), str(ti_cln_ok), str(cb_ok)]
 	)
+
+	# --------------------------------------------------------------------------
+	# 9j. Wave 1: Dual-Tier ULTRA vs CINEMATIC, Frame-0/1 Cleanliness & Sculpted GLBs
+	# --------------------------------------------------------------------------
+	# 9j.1 ULTRA vs CINEMATIC tier contracts & shader hygiene (0 discard in opaque, 0 pow|exp|exp2 in godray & void light())
+	d3 = ma.diorama_3d
+	var j1_bad: Array[String] = []
+	var j1_prev_atmo: String = str(d3.atmosphere_preset)
+	var j1_vp: Viewport = d3.get_viewport()
+	var j1_we := ma.get_node_or_null("WorldEnvironment") as WorldEnvironment
+	var j1_env: Environment = j1_we.environment if j1_we != null else null
+	d3.set_atmosphere_preset("ULTRA")
+	d3.step(0.016)
+	var u_sh_cnt: int = 0
+	if d3.hero_lantern != null and d3.hero_lantern.shadow_enabled:
+		u_sh_cnt += 1
+	for u_ol in d3._omni_pool:
+		if u_ol is OmniLight3D and (u_ol as OmniLight3D).shadow_enabled:
+			u_sh_cnt += 1
+	var u_rim_off: bool = (d3.hero_rim_light == null or not d3.hero_rim_light.shadow_enabled)
+	var u_gm: ShaderMaterial = d3._mats.get("godray") as ShaderMaterial
+	var u_atten_val: float = float(u_gm.get_shader_parameter("ultra_atten")) if u_gm != null else -1.0
+	if j1_vp == null or j1_vp.positional_shadow_atlas_size != 4096 or absf(j1_vp.mesh_lod_threshold - 0.65) > 0.02:
+		j1_bad.append("ultra_vp(atlas=%d,lod=%.2f)" % [j1_vp.positional_shadow_atlas_size if j1_vp != null else -1, j1_vp.mesh_lod_threshold if j1_vp != null else -1.0])
+	if j1_env == null or not j1_env.ssil_enabled or not j1_env.ssr_enabled or absf(j1_env.ssao_detail - 0.35) > 0.02:
+		j1_bad.append("ultra_env(ssil=%s,ssr=%s,ssao=%.2f)" % [str(j1_env.ssil_enabled if j1_env != null else false), str(j1_env.ssr_enabled if j1_env != null else false), j1_env.ssao_detail if j1_env != null else -1.0])
+	if u_sh_cnt != 4 or not u_rim_off or absf(u_atten_val - 0.45) > 0.02:
+		j1_bad.append("ultra_lights(sh=%d,rim_off=%s,atten=%.2f)" % [u_sh_cnt, str(u_rim_off), u_atten_val])
+
+	d3.set_atmosphere_preset("CINEMATIC")
+	d3.step(0.016)
+	var c_sh_cnt: int = 0
+	for c_ol in [d3.hero_lantern, d3.hero_rim_light]:
+		if c_ol is OmniLight3D and (c_ol as OmniLight3D).shadow_enabled:
+			c_sh_cnt += 1
+	for c_ol2 in d3._omni_pool:
+		if c_ol2 is OmniLight3D and (c_ol2 as OmniLight3D).shadow_enabled:
+			c_sh_cnt += 1
+	var c_atten_val: float = float(u_gm.get_shader_parameter("ultra_atten")) if u_gm != null else -1.0
+	if j1_vp == null or j1_vp.positional_shadow_atlas_size != 0 or absf(j1_vp.mesh_lod_threshold - 3.5) > 0.05:
+		j1_bad.append("cin_vp(atlas=%d,lod=%.2f)" % [j1_vp.positional_shadow_atlas_size if j1_vp != null else -1, j1_vp.mesh_lod_threshold if j1_vp != null else -1.0])
+	if j1_env == null or j1_env.ssil_enabled or j1_env.ssr_enabled or absf(j1_env.ssao_detail) > 0.001:
+		j1_bad.append("cin_env(ssil=%s,ssr=%s,ssao=%.2f)" % [str(j1_env.ssil_enabled if j1_env != null else true), str(j1_env.ssr_enabled if j1_env != null else true), j1_env.ssao_detail if j1_env != null else -1.0])
+	if c_sh_cnt != 0 or absf(c_atten_val - 1.0) > 0.02:
+		j1_bad.append("cin_lights(sh=%d,atten=%.2f)" % [c_sh_cnt, c_atten_val])
+
+	for opq_sh in ["res://shaders/diorama_3d_world.gdshader", "res://shaders/diorama_3d_molten_hearth.gdshader", "res://shaders/diorama_3d_character_opaque.gdshader", "res://shaders/diorama_3d_abyss.gdshader"]:
+		if _shader_has_discard(opq_sh):
+			j1_bad.append("discard:" + opq_sh.get_file())
+	var gr_sh_p := "res://shaders/diorama_3d_godray.gdshader"
+	var gr_clean: String = _strip_shader_comments(FileAccess.get_file_as_string(gr_sh_p))
+	var re_sfu := RegEx.new()
+	re_sfu.compile("\\b(pow|exp|exp2)\\s*\\(")
+	if re_sfu.search(gr_clean) != null:
+		j1_bad.append("godray_sfu")
+	if _shader_light_has_pow_exp("res://shaders/diorama_3d_world.gdshader") or _shader_light_has_pow_exp("res://shaders/diorama_3d_molten_hearth.gdshader"):
+		j1_bad.append("light_sfu")
+	d3.set_atmosphere_preset(j1_prev_atmo)
+	_check(j1_bad.is_empty(), "9j.1. Wave 1 ULTRA (4096/4-shadow/SSIL/SSR/0.35/0.65) vs CINEMATIC (0/0/3.5) & shader hygiene", str(j1_bad))
+
+	# 9j.2 Frame-0/1 cleanliness: zero '...' in lbl_biome, zero 'quenched' in Frame-0 lbl_log, kick_preview_lbl hidden on idle Frame-1 spawn
+	rt = ma.realtime
+	var j2_rt_bak: bool = ma.realtime_mode
+	ma.realtime_mode = true
+	ma.player_ent["vel"] = Vector2.ZERO
+	rt.kick_cd = 0.0
+	rt.focus_active = false
+	rt._mouse_aim_locked_until_move = true
+	rt._preview_refresh_accum = 1.0
+	rt._update_rt_previews(0.016)
+	var j2_biome_now: String = ma.lbl_biome.text if ma.lbl_biome != null else ""
+	var j2_kick_vis: bool = (rt.kick_preview_lbl != null and is_instance_valid(rt.kick_preview_lbl) and rt.kick_preview_lbl.visible)
+	ma.realtime_mode = j2_rt_bak
+	_check(
+		(not f0_biome_txt.contains("..."))
+		and (not j2_biome_now.contains("..."))
+		and (not f0_log_txt.to_lower().contains("quenched"))
+		and (not f0_log_hist_has_quench)
+		and (not j2_kick_vis),
+		"9j.2. Frame-0/1 cleanliness: zero '...' in lbl_biome, zero 'quenched' in Frame-0 log, kick_preview_lbl hidden on idle spawn",
+		"f0_b='%s' now_b='%s' f0_log='%s' hist_q=%s kick_vis=%s" % [f0_biome_txt, j2_biome_now, f0_log_txt, str(f0_log_hist_has_quench), str(j2_kick_vis)]
+	)
+
+	# 9j.3 Sculpted foundry_vault_arch.glb <= 6500 tris ["iron", "stone"], caldera-reef foundry_colossus_kaiju.glb & WAIST_MIST_POOL == 16
+	var j3_bad: Array[String] = []
+	var va_gdoc := GLTFDocument.new()
+	var va_gst := GLTFState.new()
+	var va_abs: String = ProjectSettings.globalize_path("res://models/foundry/foundry_vault_arch.glb")
+	var va_tris_9j: int = 0
+	var va_surfs_9j: Array[String] = []
+	if not FileAccess.file_exists(va_abs) or va_gdoc.append_from_file(va_abs, va_gst) != OK:
+		j3_bad.append("vault_arch_load")
+	else:
+		var va_root_9j: Node = va_gdoc.generate_scene(va_gst)
+		var va_mis_9j: Array[MeshInstance3D] = []
+		if va_root_9j != null:
+			var va_stk_9j: Array[Node] = [va_root_9j]
+			while not va_stk_9j.is_empty():
+				var vn: Node = va_stk_9j.pop_back()
+				if vn is MeshInstance3D and (vn as MeshInstance3D).mesh != null:
+					va_mis_9j.append(vn as MeshInstance3D)
+				for vc in vn.get_children():
+					va_stk_9j.append(vc)
+		if va_mis_9j.size() != 1:
+			j3_bad.append("va_mi=%d" % va_mis_9j.size())
+		else:
+			var vam_9j: Mesh = va_mis_9j[0].mesh
+			for vsi in range(vam_9j.get_surface_count()):
+				var vsn: String = vam_9j.surface_get_name(vsi).strip_edges().to_lower()
+				if vsn == "" and vam_9j.surface_get_material(vsi) != null:
+					vsn = vam_9j.surface_get_material(vsi).resource_name.strip_edges().to_lower()
+				va_surfs_9j.append(vsn)
+				var varr: Array = vam_9j.surface_get_arrays(vsi)
+				var vva: PackedVector3Array = varr[Mesh.ARRAY_VERTEX]
+				var via: Variant = varr[Mesh.ARRAY_INDEX]
+				var vic: int = (via as PackedInt32Array).size() if (via is PackedInt32Array and (via as PackedInt32Array).size() > 0) else vva.size()
+				va_tris_9j += int(vic / 3)
+			if va_tris_9j <= 0 or va_tris_9j > 6500 or va_surfs_9j != ["iron", "stone"]:
+				j3_bad.append("va_spec(tris=%d,surfs=%s)" % [va_tris_9j, str(va_surfs_9j)])
+		if va_root_9j != null:
+			va_root_9j.free()
+	var os_scr: Script = load("res://scripts/FoundryOuterSiege3D.gd") as Script
+	var os_src: String = FileAccess.get_file_as_string("res://scripts/FoundryOuterSiege3D.gd")
+	var mist_pool_ok: bool = (os_scr != null and os_src.contains("const WAIST_MIST_POOL: int = 16"))
+	if not mist_pool_ok:
+		j3_bad.append("waist_mist_pool_not_16")
+	if not ti_glb_ok:
+		j3_bad.append("colossus_kaiju_invalid")
+	_check(
+		j3_bad.is_empty(),
+		"9j.3. Wave 1 foundry_vault_arch.glb (%d<=6500 tris, ['iron','stone']), foundry_colossus_kaiju.glb & FoundryOuterSiege3D WAIST_MIST_POOL==16" % va_tris_9j,
+		str(j3_bad)
+	)
+
+	# --------------------------------------------------------------------------
+	# 9k. Wave 2: Hero/Enemy/Boss Rebuilds, "aaa_v2" Combat Anims & Hit-Feel
+	# --------------------------------------------------------------------------
+	# 9k.1 GLB tri caps, 41-joint KayKit skeleton, BossPoleMaul, Goblin sole ground clamp & BC7+mip .png.import parity
+	var k1_bad: Array[String] = []
+	var k1_specs := [
+		["res://models/hero_barbarian.glb", 28000],
+		["res://models/boss.glb", 22000],
+		["res://models/orc.glb", 14000],
+		["res://models/goblin.glb", 14000],
+	]
+	for k1_sp in k1_specs:
+		var k1_rp: String = str(k1_sp[0])
+		var k1_cap: int = int(k1_sp[1])
+		var k1_gd := GLTFDocument.new()
+		var k1_gs := GLTFState.new()
+		var k1_abs: String = ProjectSettings.globalize_path(k1_rp)
+		if not FileAccess.file_exists(k1_abs) or k1_gd.append_from_file(k1_abs, k1_gs) != OK:
+			k1_bad.append("load:" + k1_rp.get_file())
+			continue
+		var k1_r: Node = k1_gd.generate_scene(k1_gs)
+		if k1_r == null:
+			k1_bad.append("scene:" + k1_rp.get_file())
+			continue
+		var k1_tris: int = 0
+		var k1_bones: int = -1
+		var k1_has_polemaul: bool = false
+		var k1_stk: Array[Node] = [k1_r]
+		while not k1_stk.is_empty():
+			var kn: Node = k1_stk.pop_back()
+			if kn.name == "BossPoleMaul":
+				k1_has_polemaul = true
+			if kn is Skeleton3D and k1_bones < 0:
+				k1_bones = (kn as Skeleton3D).get_bone_count()
+			if kn is MeshInstance3D and (kn as MeshInstance3D).mesh != null:
+				var km: Mesh = (kn as MeshInstance3D).mesh
+				for ksi in range(km.get_surface_count()):
+					var karr: Array = km.surface_get_arrays(ksi)
+					var kva: PackedVector3Array = karr[Mesh.ARRAY_VERTEX]
+					var kia: Variant = karr[Mesh.ARRAY_INDEX]
+					var kic: int = (kia as PackedInt32Array).size() if (kia is PackedInt32Array and (kia as PackedInt32Array).size() > 0) else kva.size()
+					k1_tris += int(kic / 3)
+			for kc in kn.get_children():
+				k1_stk.append(kc)
+		k1_r.free()
+		if k1_tris <= 0 or k1_tris > k1_cap:
+			k1_bad.append("tris:%s=%d>%d" % [k1_rp.get_file(), k1_tris, k1_cap])
+		if k1_bones != 41:
+			k1_bad.append("bones:%s=%d!=41" % [k1_rp.get_file(), k1_bones])
+		if k1_rp.ends_with("boss.glb") and not k1_has_polemaul:
+			k1_bad.append("boss_missing_BossPoleMaul")
+	if not bool(gob_spawn_eval.get("ok", false)) or absf(float(gob_spawn_eval.get("min_y", 99.0))) > 0.03:
+		k1_bad.append("gob_sole=%.4f" % float(gob_spawn_eval.get("min_y", 99.0)))
+	var k1_md := DirAccess.open("res://models")
+	var k1_imp_chk: int = 0
+	if k1_md == null:
+		k1_bad.append("models_dir_missing")
+	else:
+		k1_md.list_dir_begin()
+		var k1_fn: String = k1_md.get_next()
+		while k1_fn != "":
+			if not k1_md.current_is_dir() and k1_fn.ends_with(".png.import"):
+				var is_w2_tex: bool = (
+					k1_fn.begins_with("hero_barbarian_torvald_")
+					or k1_fn.begins_with("hero_barbarian_iris_pro_torvald_")
+					or k1_fn.begins_with("boss_boss_")
+					or k1_fn.begins_with("orc_orc_")
+					or k1_fn.begins_with("goblin_goblin_")
+				)
+				if is_w2_tex:
+					k1_imp_chk += 1
+					var itxt: String = FileAccess.get_file_as_string("res://models/" + k1_fn)
+					if not (itxt.contains("compress/mode=2") and itxt.contains("compress/high_quality=true") and itxt.contains("mipmaps/generate=true")):
+						k1_bad.append("bc7_flags:" + k1_fn)
+					if k1_fn.contains("_normal.") and not itxt.contains("compress/normal_map=1"):
+						k1_bad.append("normal_map:" + k1_fn)
+					if k1_fn.contains("_orm.") and not itxt.contains("process/fix_alpha_border=false"):
+						k1_bad.append("fix_alpha:" + k1_fn)
+					var re_bptc := RegEx.new()
+					re_bptc.compile("path\\.bptc=\"([^\"]+\\.bptc\\.ctex)\"")
+					var m_bp: RegExMatch = re_bptc.search(itxt)
+					if m_bp == null or not FileAccess.file_exists(m_bp.get_string(1)):
+						k1_bad.append("missing_bptc:" + k1_fn)
+			k1_fn = k1_md.get_next()
+		k1_md.list_dir_end()
+	if k1_imp_chk < 42:
+		k1_bad.append("w2_imp_cnt=%d<42" % k1_imp_chk)
+	_check(k1_bad.is_empty(), "9k.1. Wave 2 GLBs (poly caps, 41-joint rig, BossPoleMaul, Goblin sole clamp & %d BC7+mip .png.import)" % k1_imp_chk, str(k1_bad))
+
+	# 9k.2 "aaa_v2" AnimationLibrary mount alongside "aaa" (57 clips) & untouched models/animations/*
+	var k2_bad: Array[String] = []
+	var k2_v2_raw: AnimationLibrary = CharacterRig3D._ensure_foundry_v2_raw_library()
+	if k2_v2_raw == null:
+		k2_bad.append("v2_raw_null")
+	var k2_rig := CharacterRig3D.new()
+	root.add_child(k2_rig)
+	k2_rig.setup("HERO", 128, "barbarian", "crag_forge")
+	if k2_rig.glb_anim_player == null or not k2_rig.glb_anim_player.has_animation_library("aaa") or not k2_rig.glb_anim_player.has_animation_library("aaa_v2"):
+		k2_bad.append("missing_aaa_or_aaa_v2")
+	else:
+		var k2_aaa_cnt: int = k2_rig.glb_anim_player.get_animation_library("aaa").get_animation_list().size()
+		var k2_v2_lib: AnimationLibrary = k2_rig.glb_anim_player.get_animation_library("aaa_v2")
+		var k2_v2_cnt: int = k2_v2_lib.get_animation_list().size()
+		if k2_aaa_cnt != 57:
+			k2_bad.append("aaa_cnt=%d!=57" % k2_aaa_cnt)
+		if k2_v2_cnt < 13:
+			k2_bad.append("v2_cnt=%d<13" % k2_v2_cnt)
+		for need_c in ["Hero_Cleave_Combo1", "Hero_Heavy_Slam_Release", "Hero_Parry_Riposte", "Hero_Kick_Spartan", "Kael_Heavy_Slam_Impact", "Enemy_Stagger_Loop"]:
+			if not k2_v2_lib.has_animation(need_c):
+				k2_bad.append("missing_clip:" + need_c)
+	var k2_brig := CharacterRig3D.new()
+	root.add_child(k2_brig)
+	k2_brig.setup("BOSS", 128, "boss")
+	if not k2_brig._gear_attach_nodes.is_empty():
+		k2_bad.append("boss_dup_war_hammer=%d" % k2_brig._gear_attach_nodes.size())
+	k2_rig.queue_free()
+	k2_brig.queue_free()
+	for legacy_anim in ["res://models/animations/humanoid_aaa_anims.glb", "res://models/animations/foundry_aaa_anims.glb", "res://models/animations/foundry_thrall_anims.glb"]:
+		if not FileAccess.file_exists(legacy_anim):
+			k2_bad.append("missing_legacy:" + legacy_anim.get_file())
+	_check(k2_bad.is_empty(), "9k.2. Wave 2 'aaa_v2' AnimationLibrary alongside 'aaa' (57 clips), BossPoleMaul dedup & models/animations/* intact", str(k2_bad))
+
+	# 9k.3 Synced character shader hygiene + 55ms impact flash, spark fan, maul scrape, recoil & grime within caps
+	var k3_bad: Array[String] = []
+	var ch_p := "res://shaders/diorama_3d_character.gdshader"
+	var cho_p := "res://shaders/diorama_3d_character_opaque.gdshader"
+	if _shader_has_discard(cho_p):
+		k3_bad.append("char_opaque_has_discard")
+	if _shader_light_has_pow_exp(ch_p) or _shader_light_has_pow_exp(cho_p):
+		k3_bad.append("char_light_pow_exp")
+	var ch_src: String = _strip_shader_comments(FileAccess.get_file_as_string(ch_p))
+	var cho_src: String = _strip_shader_comments(FileAccess.get_file_as_string(cho_p))
+	var ch_l_idx: int = ch_src.find("void light()")
+	var cho_l_idx: int = cho_src.find("void light()")
+	var re_ws_k3 := RegEx.new()
+	re_ws_k3.compile("\\s+")
+	var ch_l_norm: String = re_ws_k3.sub(ch_src.substr(ch_l_idx), "", true) if ch_l_idx >= 0 else ""
+	var cho_l_norm: String = re_ws_k3.sub(cho_src.substr(cho_l_idx), "", true) if cho_l_idx >= 0 else ""
+	if ch_l_idx < 0 or cho_l_idx < 0 or ch_l_norm != cho_l_norm:
+		k3_bad.append("char_void_light_desync")
+	d3 = ma.diorama_3d
+	var k3_cvfx = d3.combat_vfx
+	var k3_p_rig: CharacterRig3D = ma.player_ent.get("rig3d") as CharacterRig3D
+	if k3_cvfx == null or k3_p_rig == null:
+		k3_bad.append("missing_cvfx_or_rig")
+	else:
+		k3_cvfx.spawn_impact_flash_55ms(Vector3(10.0, 1.0, 10.0), 3.6)
+		k3_cvfx.spawn_directional_spark_fan(Vector3(10.0, 1.0, 10.0), Vector2.RIGHT, 16, true)
+		k3_cvfx.spawn_maul_scrape_sparks(Vector3(9.5, 0.2, 10.0), Vector3(11.5, 0.2, 10.5), 12)
+		k3_p_rig.trigger_impact_recoil(Vector2.LEFT, 1.2)
+		k3_p_rig.set_combat_grime(0.45, 0.35)
+		d3.step(0.016)
+		k3_p_rig.set_combat_grime(0.0, 0.0)
+	var k3_counts: Vector2i = _count_live_nodes(d3, d3.actors_root)
+	var k3_arch_mi: int = 0
+	for k3_ar in [d3.level_root, d3.clutter_root, d3.chandeliers_root, d3.obstacles_root, d3.surfaces_root]:
+		k3_arch_mi += _count_live_nodes(k3_ar, d3.actors_root).x
+	if k3_counts.y > 10 or k3_arch_mi > 290:
+		k3_bad.append("budgets(omni=%d,arch_mi=%d)" % [k3_counts.y, k3_arch_mi])
+	await process_frame
+	_check(k3_bad.is_empty(), "9k.3. Wave 2 synced char shaders (0 discard opaque, 0 light SFU), 55ms flash/sparks/recoil/grime & world_omni<=10/MI<=290", str(k3_bad))
+
+	# 9l.1 Wave 3 Spatial Lens (S7) & [L] Quiet Prowl
+	var l1_bad: Array[String] = []
+	if ma.ZOOM_OTS_DETENT_MS != 120:
+		l1_bad.append("ots_detent_ms=%d!=120" % ma.ZOOM_OTS_DETENT_MS)
+	var l1_prev_zoom: float = ma.target_zoom
+	var l1_prev_cam_zoom: Vector2 = ma.cam.zoom
+	var l1_prev_rm: bool = ma.reduced_motion_enabled
+	var l1_prev_hover: Vector2i = ma.hover_tile
+	var l1_prev_lantern: bool = ma.lantern_lit
+	var l1_prev_fp_act: bool = bool(d3._cam_fp_active)
+	var l1_prev_att_idx: int = int(d3._cam_attunement_view_idx)
+	var l1_prev_att_t: float = float(d3._cam_attunement_t)
+	var l1_prev_ots_snap: bool = bool(d3._cam_ots_snap_active)
+	var l1_prev_atmo: String = d3.atmosphere_preset
+	ma.reduced_motion_enabled = false
+
+	# WASD pull-out latch (0.25s) + Iso->OTS attunement settle (~0.35s) & yaw alignment
+	ma.realtime.engage_pullout_wasd_latch(Vector2(0.0, -1.0), Vector2(0.0, -1.0))
+	if not ma.realtime.is_wasd_latch_active() or ma.realtime.get_wasd_latch_world_vec().y >= -0.5:
+		l1_bad.append("wasd_latch_not_active")
+	ma.realtime.clear_wasd_latch()
+	if ma.realtime.is_wasd_latch_active():
+		l1_bad.append("wasd_latch_not_cleared")
+
+	ma.target_zoom = ma.GAMEPLAY_ZOOM_DEFAULT
+	ma.cam.zoom = Vector2(ma.GAMEPLAY_ZOOM_DEFAULT, ma.GAMEPLAY_ZOOM_DEFAULT)
+	d3.step(0.05)
+	d3._cam_attunement_view_idx = 0
+	ma.target_zoom = ma.GAMEPLAY_ZOOM_OTS
+	ma.cam.zoom = Vector2(ma.GAMEPLAY_ZOOM_OTS, ma.GAMEPLAY_ZOOM_OTS)
+	d3.step(0.016)
+	var l1_att0: float = ma.get_view_attunement()
+	d3.step(0.09)
+	d3.step(0.09)
+	var l1_att_mid: float = ma.get_view_attunement()
+	d3.step(0.09)
+	d3.step(0.09)
+	var l1_att1: float = ma.get_view_attunement()
+	if l1_att0 > 0.25 or l1_att_mid < 0.30 or l1_att_mid > 0.92 or l1_att1 < 0.99:
+		l1_bad.append("attunement_settle(%.2f,%.2f,%.2f)" % [l1_att0, l1_att_mid, l1_att1])
+	if not is_finite(float(d3._cam_yaw_deg)):
+		l1_bad.append("ots_yaw_nan")
+
+	# FP rigging reticle magnetism (<= 4.5 deg) & chasm edge-step warning
+	var l1_pt: Vector2i = ma.player_ent.get("pos", Vector2i(10, 10))
+	var l1_pw: Vector2 = Vector2((float(l1_pt.x) + 0.5) * float(ma.TILE_SIZE), (float(l1_pt.y) + 0.5) * float(ma.TILE_SIZE))
+	var l1_ch_pos: Vector2i = l1_pt + Vector2i(3, 0)
+	var l1_tmp_ch := {"pos": l1_ch_pos, "winch_pos": l1_ch_pos, "dropped": false}
+	ma.chandeliers.append(l1_tmp_ch)
+	var l1_mag_dir := Vector2(1.0, tan(deg_to_rad(2.2))).normalized()
+	var l1_mag_ok: Dictionary = ma.realtime.evaluate_fp_reticle_magnetism(l1_pw, l1_mag_dir, 1.0)
+	var l1_mag_deg: float = float(l1_mag_ok.get("deg", 0.0))
+	if l1_mag_deg <= 0.1 or l1_mag_deg > 4.5 or (l1_mag_ok.get("target", {}) as Dictionary).is_empty():
+		l1_bad.append("fp_magnet_ok(deg=%.2f)" % l1_mag_deg)
+	var l1_mag_settle: Dictionary = ma.realtime.evaluate_fp_reticle_magnetism(l1_pw, l1_mag_dir, 0.2)
+	var l1_mag_far: Dictionary = ma.realtime.evaluate_fp_reticle_magnetism(l1_pw, Vector2(0.0, -1.0), 1.0)
+	if float(l1_mag_settle.get("deg", 0.0)) != 0.0 or float(l1_mag_far.get("deg", 0.0)) != 0.0:
+		l1_bad.append("fp_magnet_guard")
+
+	var l1_edge_nt: Vector2i = l1_pt + Vector2i(1, 0)
+	var l1_had_chasm: bool = ma.chasms.has(l1_edge_nt)
+	ma.chasms[l1_edge_nt] = true
+	ma.target_zoom = ma.GAMEPLAY_ZOOM_FP
+	d3._cam_fp_active = true
+	var l1_edge_w := Vector2((float(l1_pt.x) + 0.92) * float(ma.TILE_SIZE), (float(l1_pt.y) + 0.5) * float(ma.TILE_SIZE))
+	ma.realtime._update_fp_chasm_edge_warning(l1_edge_w, l1_pt, false, "", 0.15)
+	if ma.realtime.get_fp_chasm_edge_warning() <= 0.20:
+		l1_bad.append("fp_chasm_edge_warn=%.2f" % ma.realtime.get_fp_chasm_edge_warning())
+	if not l1_had_chasm:
+		ma.chasms.erase(l1_edge_nt)
+	ma.realtime._fp_chasm_edge_warn = 0.0
+
+	# Passive Iso machine-link hover traces & overhead rafter tells (MI <= 290)
+	ma.target_zoom = ma.GAMEPLAY_ZOOM_DEFAULT
+	ma.cam.zoom = Vector2(ma.GAMEPLAY_ZOOM_DEFAULT, ma.GAMEPLAY_ZOOM_DEFAULT)
+	d3._cam_fp_active = false
+	d3._cam_ots_snap_active = false
+	d3._cam_attunement_t = 1.0
+	ma.hover_tile = l1_ch_pos
+	if d3.get_active_iso_hover_links().is_empty():
+		l1_bad.append("iso_hover_links_empty")
+	ma.target_zoom = ma.GAMEPLAY_ZOOM_OTS
+	if not d3.get_active_iso_hover_links().is_empty():
+		l1_bad.append("iso_hover_links_leaked_to_ots")
+
+	var l1_had_vis: bool = ma.visible_tiles.has(l1_ch_pos)
+	ma.visible_tiles[l1_ch_pos] = true
+	d3.atmosphere_preset = "CINEMATIC"
+	d3._overhead_tell_accum = 0.30
+	var l1_t0: int = d3.get_overhead_tell_count()
+	d3._step_overhead_rafter_tells(0.05)
+	if d3.get_overhead_tell_count() <= l1_t0:
+		l1_bad.append("overhead_rafter_tell_not_spawned")
+	if not l1_had_vis:
+		ma.visible_tiles.erase(l1_ch_pos)
+	ma.chandeliers.erase(l1_tmp_ch)
+	var l1_arch_mi: int = 0
+	for l1_ar in [d3.level_root, d3.clutter_root, d3.chandeliers_root, d3.obstacles_root, d3.surfaces_root]:
+		l1_arch_mi += _count_live_nodes(l1_ar, d3.actors_root).x
+	if l1_arch_mi > 290:
+		l1_bad.append("arch_mi=%d>290" % l1_arch_mi)
+
+	# [L] Dim Lantern Quiet Prowl (AI detection 5 -> 2 + sfx.is_prowl_quiet_mode())
+	if not ma.lantern_lit:
+		ma._toggle_lantern()
+	var l1_m_pos: Vector2i = l1_pt + Vector2i(3, 0)
+	var l1_had_surf_p: bool = ma.surfaces.has(l1_pt)
+	var l1_surf_p: Variant = ma.surfaces.get(l1_pt, "")
+	var l1_had_surf_m: bool = ma.surfaces.has(l1_m_pos)
+	var l1_surf_m: Variant = ma.surfaces.get(l1_m_pos, "")
+	ma.surfaces.erase(l1_pt)
+	ma.surfaces.erase(l1_m_pos)
+	var l1_had_mvis: bool = ma.visible_tiles.has(l1_m_pos)
+	ma.visible_tiles[l1_m_pos] = true
+	var l1_saved_ents: Array = ma.entities.duplicate()
+	var l1_tmp_mon := {"kind": "MONSTER", "name": "ProbeGuard", "archetype": "GUARD", "pos": l1_m_pos, "hp": 10, "max_hp": 10, "size_tiles": 1, "alert": "UNWARY"}
+	ma.entities = [l1_tmp_mon]
+	ma._toggle_lantern()
+	if ma.lantern_lit or not ma.sfx.is_prowl_quiet_mode():
+		l1_bad.append("prowl_quiet_mode_off")
+	ma.enemy_ai._run_monster_turns(l1_pt, {})
+	if str(l1_tmp_mon.get("alert", "")) != "UNWARY":
+		l1_bad.append("prowl_spotted_at_dist3")
+	ma._toggle_lantern()
+	if not ma.lantern_lit or ma.sfx.is_prowl_quiet_mode():
+		l1_bad.append("lantern_restore_failed")
+	ma.enemy_ai._run_monster_turns(l1_pt, {})
+	if str(l1_tmp_mon.get("alert", "")) != "HOSTILE":
+		l1_bad.append("lit_not_spotted_at_dist3")
+	ma.entities = l1_saved_ents
+	if not l1_had_mvis:
+		ma.visible_tiles.erase(l1_m_pos)
+	if l1_had_surf_p:
+		ma.surfaces[l1_pt] = l1_surf_p
+	if l1_had_surf_m:
+		ma.surfaces[l1_m_pos] = l1_surf_m
+	ma.reduced_motion_enabled = l1_prev_rm
+	ma.target_zoom = l1_prev_zoom
+	ma.cam.zoom = l1_prev_cam_zoom
+	ma.hover_tile = l1_prev_hover
+	d3._cam_fp_active = l1_prev_fp_act
+	d3._cam_attunement_view_idx = l1_prev_att_idx
+	d3._cam_attunement_t = l1_prev_att_t
+	d3._cam_ots_snap_active = l1_prev_ots_snap
+	d3.atmosphere_preset = l1_prev_atmo
+	if ma.lantern_lit != l1_prev_lantern:
+		ma._toggle_lantern()
+	_check(l1_bad.is_empty(), "9l.1. Wave 3 Spatial Lens (120ms detent, 0.25s WASD latch, 0.35s attunement, <=4.5deg magnetism, edge warn, Iso links, rafter tells MI<=290) & [L] Quiet Prowl", str(l1_bad))
+
+	# 9l.2 Wave 3 Spatial Audio & Canon Voice Runtime
+	var l2_bad: Array[String] = []
+	var l2_sfx: AudioFX = ma.sfx
+	var l2_prev_sfx_en: bool = l2_sfx.enabled
+	l2_sfx.set_enabled(true)
+	l2_sfx.set_camera_perspective_blend(1.0)
+	l2_sfx._process(0.04)
+	l2_sfx._process(0.04)
+	var l2_p_mid: float = l2_sfx.get_camera_perspective_blend()
+	l2_sfx._process(0.16)
+	var l2_p_hi: float = l2_sfx.get_camera_perspective_blend()
+	if l2_p_mid < 0.40 or l2_p_mid > 0.96 or l2_p_hi < 0.95:
+		l2_bad.append("persp_shift(%.2f,%.2f)" % [l2_p_mid, l2_p_hi])
+	l2_sfx.set_camera_perspective_blend(0.0)
+	l2_sfx._process(0.25)
+
+	l2_sfx.set_overlook_swell(1.0)
+	l2_sfx._process(0.60)
+	if l2_sfx.get_overlook_swell() < 0.85:
+		l2_bad.append("overlook_swell=%.2f" % l2_sfx.get_overlook_swell())
+	var l2_clamped: float = l2_sfx._clamp_swell_db_for_headroom(-2.0, AudioFX.OVERLOOK_SWELL_MAX_DB, null)
+	if AudioFX.OVERLOOK_SWELL_MAX_DB < 3.0 or AudioFX.OVERLOOK_SWELL_MAX_DB > 4.5 or AudioFX.OVERLOOK_TRUE_PEAK_CEIL_DB != -1.5 or l2_clamped > -1.5:
+		l2_bad.append("overlook_headroom(max=%.2f,ceil=%.2f,clamped=%.2f)" % [AudioFX.OVERLOOK_SWELL_MAX_DB, AudioFX.OVERLOOK_TRUE_PEAK_CEIL_DB, l2_clamped])
+	ma.reduced_motion_enabled = false
+	d3.trigger_overlook_micro_tremor(0.045)
+	if d3.camera_rig.get_overlook_micro_tremor_amp() <= 0.02:
+		l2_bad.append("overlook_tremor_zero")
+	l2_sfx.set_overlook_swell(0.0)
+	l2_sfx._process(1.0)
+	d3.step(0.35)
+	ma.reduced_motion_enabled = l1_prev_rm
+
+	var l2_vm_raw: String = FileAccess.get_file_as_string("res://data/voice_manifest.json")
+	if l2_vm_raw.to_lower().contains("caelum"):
+		l2_bad.append("voice_manifest_has_caelum")
+	var l2_vm_v: Variant = JSON.parse_string(l2_vm_raw)
+	if not (l2_vm_v is Dictionary) or not ((l2_vm_v as Dictionary).get("lines", null) is Dictionary):
+		l2_bad.append("voice_manifest_schema")
+	else:
+		var l2_lines: Dictionary = (l2_vm_v as Dictionary)["lines"]
+		var l2_vs_cnt: int = 0
+		for l2_lk in l2_lines.keys():
+			var l2_en: Dictionary = l2_lines[l2_lk] as Dictionary
+			var l2_vp: String = str(l2_en.get("path", ""))
+			if l2_vp.begins_with("res://audio/voices_vs/"):
+				l2_vs_cnt += 1
+				if not l2_vp.ends_with(".ogg") or str(l2_en.get("text", "")).strip_edges().is_empty():
+					l2_bad.append("bad_voice_entry:" + str(l2_lk))
+		if l2_vs_cnt != 18:
+			l2_bad.append("voices_vs_cnt=%d!=18" % l2_vs_cnt)
+		for l2_gid in ["gideon_arrival_01", "gideon_overlook_01", "gideon_act2_01", "gideon_clean_accident_01", "gideon_act3_coverup_01", "gideon_low_spark_01"]:
+			if not l2_lines.has(l2_gid):
+				l2_bad.append("missing_gid:" + l2_gid)
+	var l2_vr1: Dictionary = l2_sfx.play_voice_line("gideon_arrival_01", Vector2.ZERO, {"force": true})
+	var l2_vr2: Dictionary = l2_sfx.play_voice_line("kael_aggro_01", Vector2(128.0, 128.0), {"force": true})
+	if str((l2_vr1.get("line", {}) as Dictionary).get("speaker", "")) != "gideon" or not (bool(l2_vr1.get("played_audio", false)) or bool(l2_vr1.get("fallback_emblem", false))):
+		l2_bad.append("play_voice_line_gideon_failed")
+	if str((l2_vr2.get("line", {}) as Dictionary).get("speaker", "")) != "kael" or not (bool(l2_vr2.get("played_audio", false)) or bool(l2_vr2.get("fallback_emblem", false))):
+		l2_bad.append("play_voice_line_kael_failed")
+	l2_sfx.set_enabled(l2_prev_sfx_en)
+
+	var l2_pcm: Vector2i = _count_pcm16_wav_imports("res://audio/sfx")
+	if l2_pcm.x != 488 or l2_pcm.y != 488:
+		l2_bad.append("sfx_pcm16=%d/%d" % [l2_pcm.x, l2_pcm.y])
+	if l2_sfx.music_director == null or not FileAccess.file_exists("res://scripts/MusicDirector.gd"):
+		l2_bad.append("music_director_missing")
+	for l2_mus in ["res://audio/music/mus_title.ogg", "res://audio/music/mus_explore_ch5.ogg", "res://audio/music/mus_boss_kael_base.ogg", "res://audio/music/mus_boss_kael_p2_lead.ogg"]:
+		if not FileAccess.file_exists(l2_mus):
+			l2_bad.append("missing_music:" + l2_mus.get_file())
+	_check(l2_bad.is_empty(), "9l.2. Wave 3 ~120ms perspective shift, Overlook swell (<=-1.5dBFS) & tremor, 18-line canon voice_manifest/play_voice_line & protected audio intact", str(l2_bad))
+
+	# 9m.1 Kael Phase 2 OVERSTOKED CRUCIBLE (MOLTEN_SLAG_SWEEP oil ignition, SEISMIC_ANVIL_SLAM prop dmg, 3.2s crust shatter)
+	var m1_bad: Array[String] = []
+	var m1_saved_surf: Dictionary = ma.surfaces.duplicate(true)
+	var m1_saved_walls: Dictionary = ma.walls.duplicate(true)
+	var m1_saved_chasms: Dictionary = ma.chasms.duplicate(true)
+	var m1_saved_ents: Array = ma.entities.duplicate()
+	var m1_pt: Vector2i = ma.player_ent.get("pos", Vector2i(10, 10))
+	var m1_kp := Vector2i(clampi(m1_pt.x + 4, 2, ma.map_w - 4), clampi(m1_pt.y, 2, ma.map_h - 4))
+	var m1_oil_t := m1_kp + Vector2i(1, 0)
+	var m1_prop_t := m1_kp + Vector2i(0, 1)
+	for m1_clr in [m1_kp, m1_oil_t, m1_prop_t]:
+		ma.walls.erase(m1_clr)
+		ma.chasms.erase(m1_clr)
+	ma.surfaces[m1_oil_t] = "OIL"
+	var m1_kael := {
+		"kind": "MONSTER", "is_boss": true, "name": "Overseer Kael", "archetype": "KAEL",
+		"pos": m1_kp, "wpos": Vector2((float(m1_kp.x) + 0.5) * float(ma.TILE_SIZE), (float(m1_kp.y) + 0.5) * float(ma.TILE_SIZE)),
+		"hp": 40, "max_hp": 40, "phase": 2, "overstoked": true, "hyper_armor": true, "size_tiles": 2, "alert": "HOSTILE",
+	}
+	var m1_prop := {
+		"kind": "PROP", "prop_kind": "BARREL", "pos": m1_prop_t,
+		"wpos": Vector2((float(m1_prop_t.x) + 0.5) * float(ma.TILE_SIZE), (float(m1_prop_t.y) + 0.5) * float(ma.TILE_SIZE)),
+		"hp": 10, "max_hp": 10,
+	}
+	ma.entities = [m1_kael, m1_prop]
+	ma.realtime._sync_kael_phase_state(m1_kael)
+	if not ma.realtime.is_kael_phase2(m1_kael) or not bool(m1_kael.get("_kael_p2_engaged", false)):
+		m1_bad.append("kael_p2_not_engaged")
+	ma.realtime._execute_kael_molten_slag_sweep(m1_kael, Vector2.RIGHT)
+	if str(ma.surfaces.get(m1_oil_t, "")) == "OIL":
+		m1_bad.append("slag_sweep_oil_not_ignited")
+	ma.realtime._execute_kael_seismic_anvil_slam(m1_kael, Vector2.DOWN)
+	if int(m1_prop.get("hp", 10)) >= 10:
+		m1_bad.append("seismic_slam_prop_hp=%d" % int(m1_prop.get("hp", 10)))
+	var m1_sh1: bool = ma.realtime.shatter_kael_crust(m1_kael, "THERMAL_SHOCK")
+	if not m1_sh1 or not bool(m1_kael.get("_crust_shattered", false)) or bool(m1_kael.get("hyper_armor", true)) or not is_equal_approx(float(m1_kael.get("stagger_timer", 0.0)), 3.2):
+		m1_bad.append("shatter_thermal_failed")
+	if ma.realtime.shatter_kael_crust(m1_kael, "THERMAL_SHOCK"):
+		m1_bad.append("double_shatter_not_guarded")
+	m1_kael["hyper_armor"] = true
+	m1_kael["_crust_shattered"] = false
+	m1_kael["stagger_timer"] = 0.0
+	var m1_sh2: bool = ma.realtime.shatter_kael_crust(m1_kael, "HEAVY_INDUSTRIAL_MASS")
+	if not m1_sh2 or not is_equal_approx(float(m1_kael.get("stagger_timer", 0.0)), 3.2):
+		m1_bad.append("shatter_heavy_mass_failed")
+	ma.surfaces = m1_saved_surf
+	ma.walls = m1_saved_walls
+	ma.chasms = m1_saved_chasms
+	ma.entities = m1_saved_ents
+	ma.hitstop_timer = 0.0
+	ma.shake_strength = 0.0
+	_check(m1_bad.is_empty(), "9m.1. Wave 4 Kael Phase 2 OVERSTOKED CRUCIBLE (MOLTEN_SLAG_SWEEP oil ignition, SEISMIC_ANVIL_SLAM prop dmg, 3.2s crust shatter)", str(m1_bad))
+
+	# 9m.2 Zero-weapon Clean Accident kill vs direct weapon kill
+	var m2_bad: Array[String] = []
+	var m2_saved_ents: Array = ma.entities.duplicate()
+	var m2_saved_vca: bool = ma._voice_clean_acc_played_floor
+	var m2_saved_hc: bool = ma.has_crown
+	var m2_saved_sfx: bool = ma.sfx.enabled
+	var m2_saved_exit: bool = ma.exit_unsealed_announced
+	var m2_clean_chal: Dictionary = {}
+	for m2_ch in ma.accident_challenges:
+		if str(m2_ch.get("id", "")) == "clean_overseer":
+			m2_clean_chal = m2_ch
+			break
+	var m2_added_chal: bool = m2_clean_chal.is_empty()
+	if m2_added_chal:
+		m2_clean_chal = {"id": "clean_overseer", "title": "Clean Industrial Accident", "done": false, "reward_slag": 50}
+		ma.accident_challenges.append(m2_clean_chal)
+	var m2_prev_chal_done: bool = bool(m2_clean_chal.get("done", false))
+	ma.sfx.set_enabled(true)
+	ma.has_crown = false
+	ma.entities = []
+
+	m2_clean_chal["done"] = false
+	ma._voice_clean_acc_played_floor = false
+	ma.sfx.voice_line_history.clear()
+	ma.sfx.last_voice_line_id = ""
+	var m2_k_clean := {"kind": "MONSTER", "is_boss": true, "name": "Overseer Kael", "archetype": "KAEL", "pos": m1_kp, "wpos": Vector2(500.0, 500.0), "hp": 0, "max_hp": 40, "damaged_by_player_weapon": false}
+	if not ma.realtime.is_kael_clean_accident_kill(m2_k_clean):
+		m2_bad.append("clean_pred_false")
+	ma._on_overseer_slain(m2_k_clean)
+	if not bool(m2_clean_chal.get("done", false)) or not ma._voice_clean_acc_played_floor or not ma.sfx.voice_line_history.has("gideon_clean_accident_01"):
+		m2_bad.append("clean_kill_unrewarded(done=%s,vca=%s,hist=%s)" % [str(m2_clean_chal.get("done", false)), str(ma._voice_clean_acc_played_floor), str(ma.sfx.voice_line_history)])
+
+	m2_clean_chal["done"] = false
+	ma._voice_clean_acc_played_floor = false
+	ma.sfx.voice_line_history.clear()
+	ma.sfx.last_voice_line_id = ""
+	var m2_k_wep := {"kind": "MONSTER", "is_boss": true, "name": "Overseer Kael", "archetype": "KAEL", "pos": m1_kp, "wpos": Vector2(500.0, 500.0), "hp": 0, "max_hp": 40, "damaged_by_player_weapon": true}
+	if ma.realtime.is_kael_clean_accident_kill(m2_k_wep):
+		m2_bad.append("weapon_pred_true")
+	ma._on_overseer_slain(m2_k_wep)
+	if bool(m2_clean_chal.get("done", false)) or ma._voice_clean_acc_played_floor or ma.sfx.voice_line_history.has("gideon_clean_accident_01"):
+		m2_bad.append("weapon_kill_awarded_clean_accident")
+
+	if m2_added_chal:
+		ma.accident_challenges.erase(m2_clean_chal)
+	else:
+		m2_clean_chal["done"] = m2_prev_chal_done
+	ma.entities = m2_saved_ents
+	ma._voice_clean_acc_played_floor = m2_saved_vca
+	ma.has_crown = m2_saved_hc
+	ma.sfx.set_enabled(m2_saved_sfx)
+	ma.exit_unsealed_announced = m2_saved_exit
+	ma.hitstop_timer = 0.0
+	_check(m2_bad.is_empty(), "9m.2. Wave 4 Zero-weapon Clean Accident epitaph & Gideon line vs direct weapon kill denial", str(m2_bad))
+
+	# 9m.3 Tempered Stalker bulkhead reveal (5 beats, post_wv_mi==2, MI<=290, omni<=10, ts==1.0) & Mastery Dossier
+	var m3_bad: Array[String] = []
+	var m3_saved_sfx: bool = ma.sfx.enabled
+	ma.sfx.set_enabled(true)
+	ma.sfx.voice_line_history.clear()
+	ma.slice_director.trigger_stalker_bulkhead_reveal(ma.stairs_pos)
+	if int(ma.slice_director.get("_stalker_beat_fired")) != 31 or not bool(ma.slice_director.get("_stalker_reveal_done")) or bool(ma.slice_director.get("_stalker_reveal_active")):
+		m3_bad.append("stalker_beats(%s,%s)" % [str(ma.slice_director.get("_stalker_beat_fired")), str(ma.slice_director.get("_stalker_reveal_done"))])
+	if not ma.sfx.voice_line_history.has("gideon_act3_coverup_01"):
+		m3_bad.append("stalker_gideon_hist=%s" % str(ma.sfx.voice_line_history))
+	var m3_wv: FoundryWowVFX3D = d3.get_wow_vfx()
+	var m3_wv_mi: int = int(m3_wv.get_active_stats().get("mi_count", -1)) if m3_wv != null else -1
+	if m3_wv_mi != 2:
+		m3_bad.append("post_wv_mi=%d!=2" % m3_wv_mi)
+	var m3_counts: Vector2i = _count_live_nodes(d3, d3.actors_root)
+	var m3_arch_mi: int = 0
+	for m3_ar in [d3.level_root, d3.clutter_root, d3.chandeliers_root, d3.obstacles_root, d3.surfaces_root]:
+		m3_arch_mi += _count_live_nodes(m3_ar, d3.actors_root).x
+	if m3_arch_mi > 290 or m3_counts.y > 10 or not is_equal_approx(Engine.time_scale, 1.0):
+		m3_bad.append("caps(arch=%d,omni=%d,ts=%.2f)" % [m3_arch_mi, m3_counts.y, Engine.time_scale])
+
+	var m3_chal_ref: Dictionary = {}
+	for m3_ch in ma.accident_challenges:
+		if str(m3_ch.get("id", "")) == "clean_overseer":
+			m3_chal_ref = m3_ch
+			break
+	var m3_added_c: bool = m3_chal_ref.is_empty()
+	if m3_added_c:
+		m3_chal_ref = {"id": "clean_overseer", "title": "Clean Industrial Accident", "done": false, "reward_slag": 50}
+		ma.accident_challenges.append(m3_chal_ref)
+	var m3_prev_c: bool = bool(m3_chal_ref.get("done", false))
+	var m3_prev_lv_ca: bool = bool(ma.living.clean_accident_awarded) if ma.living != null else false
+	var m3_prev_meta_ca: bool = ma.has_meta("clean_accident_awarded") and bool(ma.get_meta("clean_accident_awarded"))
+	var m3_prev_stamp: String = ma.emergent_chains.last_epitaph_stamp if ma.emergent_chains != null else ""
+	m3_chal_ref["done"] = false
+	if ma.emergent_chains != null:
+		ma.emergent_chains.last_epitaph_stamp = "Prior Foundry Stamp"
+	if ma.living != null:
+		ma.living._award_clean_accident_mastery(Vector2(500.0, 500.0))
+	else:
+		m3_chal_ref["done"] = true
+	ma.ui.show_chronicle_modal(true)
+	var m3_modal_txt: String = _collect_label_texts(ma.modal_overlay)
+	var m3_badge: Node = ma.modal_overlay.find_child("CrucibleMasterBadge", true, false)
+	var m3_rep_btn: Node = ma.modal_overlay.find_child("ReplayFoundryBtn", true, false)
+	var m3_cont_btn: Node = ma.modal_overlay.find_child("ContinueDeeperBtn", true, false)
+	if not (m3_badge is Label) or not (m3_badge as Label).text.contains("CRUCIBLE MASTER — CLEAN ACCIDENT"):
+		m3_bad.append("missing_master_badge")
+	if not m3_modal_txt.contains("Clockwork Chains ") or not m3_modal_txt.contains("/5"):
+		m3_bad.append("missing_clockwork_chains")
+	if not (m3_rep_btn is Button) or (m3_rep_btn as Button).text != "Replay Foundry" or not (m3_cont_btn is Button) or (m3_cont_btn as Button).text != "Continue Deeper":
+		m3_bad.append("missing_dossier_buttons")
+	if not _find_forbidden_emojis(m3_modal_txt).is_empty():
+		m3_bad.append("dossier_emojis")
+	ma.ui.dismiss_modal_overlay()
+	await process_frame
+	var m3_vsp_stk: Array[Node] = [ma.modal_overlay]
+	var m3_vsp_cnt: int = 0
+	while not m3_vsp_stk.is_empty():
+		var m3_vn: Node = m3_vsp_stk.pop_back()
+		if m3_vn is VideoStreamPlayer and not m3_vn.is_queued_for_deletion():
+			m3_vsp_cnt += 1
+		for m3_vc in m3_vn.get_children():
+			m3_vsp_stk.append(m3_vc)
+	if m3_vsp_cnt != 0:
+		m3_bad.append("leaked_vsp=%d" % m3_vsp_cnt)
+
+	# [BUG 1] Mid-reveal reset check + [BUG 2] Post-Act-3 reuse guard check
+	ma.slice_director._stalker_reveal_active = true
+	Engine.time_scale = 0.25
+	ma.slice_director.on_foundry_trigger("reset", {"act": 1})
+	ma.slice_director.step_slice(0.05)
+	var m3_reset_wv_mi: int = int(m3_wv.get_active_stats().get("mi_count", -1)) if m3_wv != null else -1
+	if bool(ma.slice_director.get("_stalker_reveal_active")) or m3_reset_wv_mi != 2 or not is_equal_approx(Engine.time_scale, 1.0):
+		m3_bad.append("mid_reveal_reset(actv=%s,wv=%d,ts=%.2f)" % [str(ma.slice_director.get("_stalker_reveal_active")), m3_reset_wv_mi, Engine.time_scale])
+	Engine.time_scale = 1.0
+
+	var m3_prev_ft: int = ma.floor_turns
+	var m3_prev_act: int = int(ma.slice_director.get("_foundry_act"))
+	var m3_prev_sd_done: bool = bool(ma.slice_director.get("_stalker_reveal_done"))
+	var m3_prev_exit_un: bool = ma.exit_unsealed_announced
+	ma.floor_turns = 0
+	ma.slice_director._foundry_act = 3
+	ma.slice_director._stalker_reveal_done = true
+	ma.exit_unsealed_announced = true
+	if ma.slice_director.can_reuse_loaded_foundry_slice(""):
+		m3_bad.append("post_act3_reuse_allowed")
+	ma.floor_turns = m3_prev_ft
+	ma.slice_director._foundry_act = m3_prev_act
+	ma.slice_director._stalker_reveal_done = m3_prev_sd_done
+	ma.exit_unsealed_announced = m3_prev_exit_un
+
+	if m3_added_c:
+		ma.accident_challenges.erase(m3_chal_ref)
+	else:
+		m3_chal_ref["done"] = m3_prev_c
+	if ma.living != null:
+		ma.living.clean_accident_awarded = m3_prev_lv_ca
+	if not m3_prev_meta_ca and ma.has_meta("clean_accident_awarded"):
+		ma.remove_meta("clean_accident_awarded")
+	if ma.emergent_chains != null:
+		ma.emergent_chains.last_epitaph_stamp = m3_prev_stamp
+	ma.sfx.set_enabled(m3_saved_sfx)
+	_check(m3_bad.is_empty(), "9m.3. Wave 4 Tempered Stalker bulkhead reveal (5 beats, post_wv_mi==2, MI<=290) & Mastery Dossier (0 emojis, 0 VideoStreamPlayers)", str(m3_bad))
 
 	var elapsed_s: float = float(Time.get_ticks_usec() - _t0_usec) / 1000000.0
 	_check(elapsed_s < 60.0, "7c. Timing budget (< 60.0 s): %.3f s" % elapsed_s)

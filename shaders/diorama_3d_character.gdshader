@@ -52,6 +52,7 @@ uniform float wet_level : hint_range(0.0, 1.0) = 0.0;
 uniform float oil_level : hint_range(0.0, 1.0) = 0.0;
 uniform float fire_glow : hint_range(0.0, 1.0) = 0.0;
 uniform float soot_level : hint_range(0.0, 1.0) = 0.0;
+uniform float ember_grime_level : hint_range(0.0, 1.0) = 0.0;
 uniform float feet_world_y = 0.0;
 uniform float rim_boost : hint_range(0.0, 1.0) = 0.18;
 uniform bool is_hero_doll = false;
@@ -198,12 +199,13 @@ void fragment() {
 	float spec = 0.50;
 
 	if (mat_class == 0) {
-		// SKIN: Warm dermal hemoglobin crevice tint + regional pore roughness (ZERO fake unlit emission!)
-		vec3 sss_crevice = mix(vec3(0.60, 0.30, 0.23), vec3(1.0), ao);
+		// SKIN: Warm dermal hemoglobin crevice & scatter tint + regional pore roughness (ZERO fake unlit emission!)
+		vec3 sss_crevice = mix(vec3(0.60, 0.28, 0.21), vec3(1.0), ao);
 		alb *= sss_crevice;
-		rough = clamp(rough, 0.24, 0.82);
+		alb = mix(alb, alb * vec3(1.04, 0.96, 0.92), curv_pos * 0.28);
+		rough = clamp(rough, 0.34, 0.82);
 		metal = 0.0;
-		spec = 0.26;
+		spec = 0.28;
 	} else if (mat_class == 1) {
 		// HAIR / VIKING BEARD / LASHES / BROWS: Deep root/lock crevice AO + low IBL mirror wash so raven & chestnut stay dark!
 		alb *= mix(0.42, 1.0, ao);
@@ -238,11 +240,11 @@ void fragment() {
 		alb *= mix(0.36, 1.0, ao);
 		alb = mix(alb, alb * 0.56 + vec3(0.012, 0.011, 0.010), crevice_3 * 0.42);
 		alb = mix(alb, alb * 1.15 + vec3(0.020, 0.014, 0.010), curv_pos * 0.40 * (1.0 - is_metal_3));
-		alb = mix(alb, min(alb * 1.20 + vec3(0.040), vec3(0.86)), is_metal_3 * clamp(curv_pos * 0.55 + geom_edge * 0.65, 0.0, 1.0) * 0.50);
-		rough = clamp(rough - curv_pos * 0.06 + crevice_3 * 0.14 - is_metal_3 * geom_edge * 0.08, 0.24, 0.88);
-		spec = mix(0.38, 0.86, is_metal_3);
+		alb = mix(alb, min(alb * 1.20 + vec3(0.040), vec3(0.84)), is_metal_3 * clamp(curv_pos * 0.55 + geom_edge * 0.65, 0.0, 1.0) * 0.50);
+		rough = clamp(rough - curv_pos * 0.06 + crevice_3 * 0.14 - is_metal_3 * (geom_edge * 0.12 + curv_pos * 0.05), 0.20, 0.88);
+		spec = mix(0.38, 0.88, is_metal_3);
 	} else if (mat_class == 4) {
-		// BATTLE-WORN FORGED METAL: Object-space hammered micro-pitting + burnished bevel breakup + forge soot cavity grime!
+		// BATTLE-WORN FORGED METAL: Object-space hammered micro-pitting + sharper burnished bevel contrast + forge soot cavity grime!
 		vec3 p_hm4 = v_local_tempered_pos * 34.0;
 		float hm4_a = sin(p_hm4.x * 1.27 + sin(p_hm4.y * 1.53 + p_hm4.z * 1.11) * 1.45);
 		float hm4_b = cos(p_hm4.y * 1.83 - sin(p_hm4.z * 1.41 - p_hm4.x * 1.67) * 1.35);
@@ -253,11 +255,11 @@ void fragment() {
 		float edge_wear4 = clamp((curv_pos * 0.62 + geom_edge * 0.70) * (0.62 + 0.48 * iron_dimple4) * (1.0 - crevice * 0.65), 0.0, 1.0);
 		alb *= mix(0.34, 1.0, ao);
 		alb = mix(alb, alb * 0.50 + vec3(0.010, 0.010, 0.011), crevice * 0.52);
-		alb *= mix(0.92, 0.78, iron_pit4 * 0.65) * mix(0.88, 1.0, iron_dimple4);
-		alb = mix(alb, min(alb * 1.20 + vec3(0.032), vec3(0.78)), edge_wear4 * 0.46);
-		rough = clamp(rough - edge_wear4 * 0.09 + iron_pit4 * 0.15 + (0.5 - iron_dimple4) * 0.07 + crevice * 0.28, 0.24, 0.84);
-		metal = clamp(max(metal, 0.78) - crevice * 0.20 - iron_pit4 * 0.08, 0.40, 0.94);
-		spec = 0.86;
+		alb *= mix(0.92, 0.76, iron_pit4 * 0.70) * mix(0.86, 1.02, iron_dimple4);
+		alb = mix(alb, min(alb * 1.20 + vec3(0.032), vec3(0.76)), edge_wear4 * 0.48);
+		rough = clamp(rough - edge_wear4 * 0.14 - smoothstep(0.62, 0.92, iron_dimple4) * 0.06 + iron_pit4 * 0.18 + (0.5 - iron_dimple4) * 0.08 + crevice * 0.30, 0.20, 0.86);
+		metal = clamp(max(metal, 0.80) - crevice * 0.22 - iron_pit4 * 0.10, 0.42, 0.94);
+		spec = 0.88;
 	} else if (mat_class == 5) {
 		// LIVING WET CORNEA EYE: Crisp moist off-white sclera + vivid iris + ultra-glossy HDRI cornea catchlight!
 		alb *= mix(0.76, 1.0, ao);
@@ -288,14 +290,14 @@ void fragment() {
 		alb = mix(alb, alb * 0.68 + vec3(0.012, 0.011, 0.010), crevice7 * 0.26);
 		alb *= mix(1.0, 0.90 + 0.16 * cloth_w, is_cloth);
 		alb = mix(alb, alb * 1.14 + vec3(0.018, 0.012, 0.008), is_leather * l_edge7 * 0.50);
-		alb *= mix(1.0, 0.88 + 0.18 * iron_g - 0.12 * iron_pit7, is_metal);
-		alb = mix(alb, min(alb * 1.18 + vec3(0.032), vec3(0.82)), is_metal * edge_wear7 * 0.42);
+		alb *= mix(1.0, 0.86 + 0.20 * iron_g - 0.14 * iron_pit7, is_metal);
+		alb = mix(alb, min(alb * 1.18 + vec3(0.030), vec3(0.78)), is_metal * edge_wear7 * 0.46);
 		float r_cloth = clamp(max(rough, 0.78) + (0.5 - cloth_w) * 0.08, 0.78, 0.96);
 		float r_leather = clamp(rough * 1.02 - l_edge7 * 0.07 + crevice7 * 0.14, 0.42, 0.86);
-		float r_iron = clamp(rough * 0.92 + (0.5 - iron_g) * 0.10 + iron_pit7 * 0.12 - edge_wear7 * 0.09 + crevice7 * 0.16, 0.24, 0.76);
+		float r_iron = clamp(rough * 0.88 + (0.5 - iron_g) * 0.14 + iron_pit7 * 0.16 - edge_wear7 * 0.13 - smoothstep(0.62, 0.92, iron_g) * 0.05 + crevice7 * 0.18, 0.20, 0.80);
 		rough = r_cloth * is_cloth + r_leather * is_leather + r_iron * is_metal;
 		metal = mix(0.0, clamp(metal * 1.05 - iron_pit7 * 0.06, 0.56, 0.92), is_metal);
-		spec = 0.05 * is_cloth + 0.30 * is_leather + 0.82 * is_metal;
+		spec = 0.05 * is_cloth + 0.30 * is_leather + 0.88 * is_metal;
 		if (has_emit_tex) {
 			vec3 et = texture(emit_tex, UV).rgb;
 			emit = et * emission_color * min(emission_energy, 4.5);
@@ -347,11 +349,25 @@ void fragment() {
 		vec3 o_irid = vec3(0.14 + 0.10 * cos(o_ph), 0.16 + 0.10 * cos(o_ph + 2.1), 0.18 + 0.10 * cos(o_ph + 4.2));
 		emit += o_irid * o_f3 * oil_h * 0.28;
 	}
+	float grime_crevice = clamp(max(1.0 - ao, curv_neg * 0.85), 0.0, 1.0);
 	if (soot_level > 0.01 && mat_class != 5 && mat_class != 6) {
-		// Matte charcoal blast ash dusting armor & cloth after close-range detonations
-		float s_k = soot_level * 0.58;
-		alb = mix(alb, vec3(0.035, 0.035, 0.042), s_k);
-		rough = max(rough, mix(rough, 0.92, s_k));
+		// Live matte forge soot darkening crevices & dusting armor/cloth without graying eyes or glass
+		float soot_crev = mix(0.46, 0.84, grime_crevice);
+		float s_k = clamp(soot_level * soot_crev, 0.0, 0.82);
+		alb = mix(alb, vec3(0.026, 0.025, 0.030), s_k);
+		rough = max(rough, mix(rough, 0.94, s_k));
+		metal = mix(metal, metal * 0.55, s_k * 0.65);
+		spec = mix(spec, 0.14, s_k * 0.70);
+	}
+	if (ember_grime_level > 0.01 && mat_class != 5 && mat_class != 6) {
+		// Subtle cooling forge embers smoldering strictly along crevices & hammered armor edges
+		vec3 p_eg = v_local_tempered_pos * 26.0;
+		float eg_n = 0.5 + 0.30 * sin(p_eg.x * 1.37 + cos(p_eg.y * 1.61 + p_eg.z * 1.19) * 1.4) + 0.20 * cos(p_eg.z * 1.93 - p_eg.y * 1.27);
+		float eg_seam = smoothstep(0.32, 0.82, max(grime_crevice * 0.85, (curv_pos * 0.55 + geom_edge * 0.65) * 0.85)) * smoothstep(0.38, 0.78, eg_n);
+		float eg_pulse = 0.78 + 0.22 * sin(TIME * 4.5 + v_world_pos.x * 5.2 + v_world_pos.z * 4.7 + eg_n * 3.0);
+		float eg_cls = (mat_class == 0 || mat_class == 1) ? 0.18 : ((mat_class == 4 || mat_class == 7) ? 0.85 : 0.48);
+		vec3 eg_col = mix(vec3(0.55, 0.07, 0.008), vec3(1.15, 0.34, 0.03), smoothstep(0.45, 0.88, eg_n));
+		emit += min(eg_col * eg_seam * ember_grime_level * eg_cls * eg_pulse, vec3(0.68));
 	}
 	if (fire_glow > 0.01 && mat_class != 5) {
 		// Restrained downward/grazing warm molten bounce from nearby ground blazes (NEVER turns faces orange!)
@@ -536,27 +552,29 @@ void light() {
 			float f4 = f3 * f1;
 
 			if (mat_class == 0) {
-				// === CLASS 0: PENNER PRE-INTEGRATED CURVATURE-DEPENDENT SKIN SSS + DUAL-LOBE GGX SPECULAR ===
-				float wrap_r = mix(0.24, 0.54, curv_pos);
-				float wrap_g = mix(0.11, 0.24, curv_pos);
-				float wrap_b = mix(0.05, 0.12, curv_pos);
-				float diff_r = clamp((raw_ndl + wrap_r) / (1.0 + wrap_r), 0.0, 1.0);
+				// === CLASS 0: SFU-FREE WRAPPED DERMAL WARMTH & PRE-INTEGRATED SKIN SSS + DUAL-LOBE GGX SPECULAR ===
+				float wrap_r = mix(0.28, 0.58, curv_pos);
+				float wrap_g = mix(0.13, 0.27, curv_pos);
+				float wrap_b = mix(0.06, 0.13, curv_pos);
+				float diff_r = smoothstep(-wrap_r, 1.0, raw_ndl);
 				float diff_g = clamp((raw_ndl + wrap_g) / (1.0 + wrap_g), 0.0, 1.0);
 				float diff_b = clamp((raw_ndl + wrap_b) / (1.0 + wrap_b), 0.0, 1.0);
 				float td = (raw_ndl + 0.06) * 2.941;
 				float tb = max(0.0, 1.0 - td * td * 0.34);
-				float term_band = (tb * tb * tb) * (0.22 + 0.44 * curv_pos);
-				vec3 sss_diff = vec3(diff_r, diff_g, diff_b) + vec3(0.16, 0.038, 0.018) * term_band;
+				float term_band = (tb * tb * tb) * (0.26 + 0.46 * curv_pos);
+				float back_wrap = smoothstep(-0.32, 0.18, raw_ndl) * (1.0 - smoothstep(0.05, 0.55, raw_ndl));
+				vec3 dermal_scatter = vec3(0.20, 0.052, 0.020) * term_band + vec3(0.12, 0.036, 0.014) * back_wrap * (0.35 + 0.65 * curv_pos);
+				vec3 sss_diff = vec3(diff_r, diff_g, diff_b) + dermal_scatter;
 				DIFFUSE_LIGHT += (ALBEDO * sss_diff * 0.31830989) * light_rad * ao_d;
 
-				float r1 = max(ROUGHNESS, 0.20);
+				float r1 = max(ROUGHNESS, 0.26);
 				float r2 = min(ROUGHNESS + 0.28, 0.92);
 				float a1 = r1 * r1;
 				float a2 = r2 * r2;
 				vec3 F = fresnel_schlick(vdh, vec3(0.028));
 				float spec1 = ggx_d(ndh, a1) * ggx_vis_karis(ndv, ndl, a1);
 				float spec2 = ggx_d(ndh, a2) * ggx_vis_karis(ndv, ndl, a2);
-				SPECULAR_LIGHT += F * (spec1 * 0.65 + spec2 * 0.35) * ndl * light_rad;
+				SPECULAR_LIGHT += F * (spec1 * 0.62 + spec2 * 0.38) * ndl * light_rad;
 
 			} else if (mat_class == 1) {
 				// === CLASS 1: LIT MARSCHNER / KAJIYA-KAY DUAL-BAND ANISOTROPIC HAIR & BEARD ===
@@ -619,11 +637,11 @@ void light() {
 				vec3 kd = (vec3(1.0) - F) * (1.0 - METALLIC);
 				DIFFUSE_LIGHT += (kd * ALBEDO * (ndl * 0.31830989)) * light_rad * ao_d;
 
-				float r = max(ROUGHNESS, 0.20);
+				float r = max(ROUGHNESS, 0.18);
 				float a = r * r;
 				vec3 spec_t = (ggx_d(ndh, a) * ggx_vis_karis(ndv, ndl, a) * F) * ndl;
 				float sp_m = max(spec_t.r, max(spec_t.g, spec_t.b));
-				spec_t *= 1.0 / (1.0 + sp_m * 0.35);
+				spec_t *= 1.0 / (1.0 + sp_m * mix(0.38, 0.62, METALLIC));
 				float cloth_sheen_w = (1.0 - smoothstep(0.08, 0.22, SPECULAR_AMOUNT)) * (1.0 - METALLIC);
 				float cloth_graz = mix(f3, f4, 0.6) * smoothstep(0.0, 0.48, ndl);
 				vec3 cloth_sheen = mix(ALBEDO * 1.18 + vec3(0.015), vec3(0.46, 0.50, 0.58), 0.10) * cloth_graz * 0.075 * cloth_sheen_w * ao_d;
@@ -643,7 +661,7 @@ void light() {
 				float a = r * r;
 				vec3 spec_t = (ggx_d(ndh, a) * ggx_vis_karis(ndv, ndl, a) * F) * ndl;
 				float sp_m = max(spec_t.r, max(spec_t.g, spec_t.b));
-				spec_t *= 1.0 / (1.0 + sp_m * 0.35);
+				spec_t *= 1.0 / (1.0 + sp_m * mix(0.38, 0.62, METALLIC));
 				SPECULAR_LIGHT += spec_t * light_rad;
 			}
 

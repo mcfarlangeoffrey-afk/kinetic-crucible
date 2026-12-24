@@ -18,7 +18,7 @@ const TILE_SIZE := 48.0
 const TILE_3D := 2.0
 const SCALE_2D_TO_3D := TILE_3D / TILE_SIZE
 const OMNI_POOL_SIZE := 8
-const ATMOSPHERE_PRESETS := ["CINEMATIC", "CRISP", "PERFORMANCE"]
+const ATMOSPHERE_PRESETS := ["ULTRA", "CINEMATIC", "CRISP", "PERFORMANCE"]
 
 var atmosphere_preset: String = "CINEMATIC"
 var _shared_sky: Sky = null
@@ -325,6 +325,15 @@ var _cam_ots_reticle: Control = null
 var _cam_fp_active: bool = false
 var _cam_fp_blend: float = 0.0
 var _cam_fp_hide_hero: bool = false
+var _cam_attunement_t: float = 1.0
+var _cam_attunement_view_idx: int = 0
+var blueprint_static: float = 0.0
+var tether_ink_fade: float = 1.0
+var _tether_ink_fade_active: bool = false
+var _blueprint_fov_refresh_accum: float = 0.0
+var _overhead_tell_accum: float = 0.0
+var _overhead_tell_count: int = 0
+var _iso_hover_links_cache: Array = []
 var _last_cutaway_enabled: float = 1.0
 var _fp_weapon_root: Node3D = null
 var _fp_weapon_pivot: Node3D = null
@@ -1006,6 +1015,16 @@ func _exit_tree() -> void:
 	_crane_glide_active = false
 	_crane_glide_done_for_floor = false
 	_crane_glide_t = 0.0
+	_cam_attunement_t = 1.0
+	_cam_attunement_view_idx = 0
+	var ch_num_r: int = int(_current_chapter())
+	blueprint_static = 0.60 if ch_num_r == 4 else 0.0
+	tether_ink_fade = 0.0 if (m != null and bool(m.get("has_crown"))) else 1.0
+	_tether_ink_fade_active = false
+	_blueprint_fov_refresh_accum = 0.0
+	_overhead_tell_accum = 0.0
+	_overhead_tell_count = 0
+	_iso_hover_links_cache.clear()
 	_shared_sky = null
 	_shared_sky_mat = null
 	if _portrait_bg_cam != null and is_instance_valid(_portrait_bg_cam):
@@ -2613,8 +2632,13 @@ func _sync_portrait_backdrop_preset() -> void:
 		lighting_rig._sync_portrait_backdrop_preset()
 
 func set_atmosphere_preset(preset: String) -> void:
+	var chosen: String = preset.strip_edges().to_upper()
+	if not (chosen in ATMOSPHERE_PRESETS):
+		chosen = "CINEMATIC"
 	if lighting_rig != null:
-		lighting_rig.set_atmosphere_preset(preset)
+		lighting_rig.set_atmosphere_preset(chosen)
+	else:
+		atmosphere_preset = chosen
 
 func cycle_atmosphere_preset() -> String:
 	return lighting_rig.cycle_atmosphere_preset() if lighting_rig != null else atmosphere_preset
@@ -2661,6 +2685,16 @@ func rebuild_for_current_floor() -> void:
 	_crane_glide_active = false
 	_crane_glide_done_for_floor = false
 	_crane_glide_t = 0.0
+	_cam_attunement_t = 1.0
+	_cam_attunement_view_idx = 0
+	var ch_num_r: int = int(_current_chapter())
+	blueprint_static = 0.60 if ch_num_r == 4 else 0.0
+	tether_ink_fade = 0.0 if (m != null and bool(m.get("has_crown"))) else 1.0
+	_tether_ink_fade_active = false
+	_blueprint_fov_refresh_accum = 0.0
+	_overhead_tell_accum = 0.0
+	_overhead_tell_count = 0
+	_iso_hover_links_cache.clear()
 	_last_pan_reveal = -1.0
 	_last_surface_hash = -1
 	_last_surface_quick_sig = -1
@@ -3171,6 +3205,16 @@ func _clear_level_nodes() -> void:
 	_crane_glide_active = false
 	_crane_glide_done_for_floor = false
 	_crane_glide_t = 0.0
+	_cam_attunement_t = 1.0
+	_cam_attunement_view_idx = 0
+	var ch_num_r: int = int(_current_chapter())
+	blueprint_static = 0.60 if ch_num_r == 4 else 0.0
+	tether_ink_fade = 0.0 if (m != null and bool(m.get("has_crown"))) else 1.0
+	_tether_ink_fade_active = false
+	_blueprint_fov_refresh_accum = 0.0
+	_overhead_tell_accum = 0.0
+	_overhead_tell_count = 0
+	_iso_hover_links_cache.clear()
 	for parent_n in [level_root, clutter_root, chandeliers_root, obstacles_root, wall_wear_root, surfaces_root, vfx_root, apex_fx_root]:
 		if parent_n != null:
 			for ch in parent_n.get_children():
@@ -3363,10 +3407,17 @@ func sync_fov_texture() -> void:
 		if m_carp_r != null and _carpet_burn_tex != null:
 			m_carp_r.set_shader_parameter("carpet_burn_tex", _carpet_burn_tex)
 	_fov_img.fill(Color(0.0, 0.0, 0.0))
-	for p in m.blueprint_tiles.keys():
-		var gp: Vector2i = p
-		if gp.x >= 0 and gp.y >= 0 and gp.x < _fov_w and gp.y < _fov_h:
-			_fov_img.set_pixel(gp.x, gp.y, Color(0.0, 0.0, 1.0))
+	var bp_fade_now: float = clampf(tether_ink_fade, 0.0, 1.0)
+	var bp_static_now: float = clampf(blueprint_static, 0.0, 1.0)
+	if bp_fade_now > 0.001:
+		for p in m.blueprint_tiles.keys():
+			var gp: Vector2i = p
+			if gp.x >= 0 and gp.y >= 0 and gp.x < _fov_w and gp.y < _fov_h:
+				var bp_val: float = bp_fade_now
+				if bp_static_now > 0.01:
+					var wav: float = 0.55 + 0.45 * sin(float(gp.x) * 0.95 + float(gp.y) * 1.35 + _time * 4.8)
+					bp_val *= lerpf(1.0, wav, bp_static_now)
+				_fov_img.set_pixel(gp.x, gp.y, Color(0.0, 0.0, bp_val))
 	for p in m.explored_tiles.keys():
 		var gp: Vector2i = p
 		if gp.x >= 0 and gp.y >= 0 and gp.x < _fov_w and gp.y < _fov_h:
@@ -3398,8 +3449,8 @@ func sync_fov_texture() -> void:
 								max_g = 1.0
 							if m.explored_tiles.has(np):
 								max_g = 1.0
-							if m.blueprint_tiles.has(np):
-								max_b = 1.0
+							if m.blueprint_tiles.has(np) and bp_fade_now > 0.001:
+								max_b = maxf(max_b, bp_fade_now * (0.72 if bp_static_now > 0.01 else 1.0))
 			if max_r > 0.0 or max_g > 0.0 or max_b > 0.0:
 				_fov_img.set_pixel(x, y, Color(max_r, max_g, max_b))
 	_fov_tex.update(_fov_img)
@@ -4549,6 +4600,8 @@ func step(delta: float) -> void:
 		combat_vfx.step_vfx(delta)
 		combat_vfx.sync_apex_indicators_3d()
 	_step_wow_vfx_3d(delta, hero_3d)
+	_step_overhead_rafter_tells(delta)
+	_step_blueprint_ink_fx(delta)
 	_step_gi_and_history(delta)
 	if _overlay_ctrl != null and is_instance_valid(_overlay_ctrl):
 		_overlay_ctrl.queue_redraw()
@@ -8215,6 +8268,8 @@ func _draw_micro_hud() -> void:
 	# 0. Diegetic Precision-Zoom Jump Touchdown Ring (0 new MeshInstance3D / OmniLight3D nodes!)
 	var is_mm_edit_hud: bool = (m.is_map_maker_mode and m.map_maker != null and m.map_maker.is_editing)
 	var modal_up_hud: bool = (m.modal_overlay != null and m.modal_overlay.visible)
+	if not modal_up_hud and not is_mm_edit_hud and not m.intro_pan_active:
+		_draw_iso_hover_links_and_edge_warn(font)
 	if not modal_up_hud and not is_mm_edit_hud and not m.intro_pan_active and m.realtime != null and m.realtime.has_method("get_precision_jump_preview"):
 		var pv_v: Variant = m.realtime.call("get_precision_jump_preview")
 		if pv_v is Dictionary:
@@ -8553,6 +8608,7 @@ func _draw_micro_hud() -> void:
 	# 4. Elastic Spring Floating Combat Popups (CRIT!, PARRIED!, DOMINO SLAM!, Damage & Combos!)
 	var boss_bar_r := Rect2()
 	var chain_bar_r := Rect2()
+	var placed_popup_rects: Array[Rect2] = []
 	if not _popups_3d.is_empty():
 		boss_bar_r = _micro_hud_panel_rect(m.get("boss_bar_panel") as Control)
 		chain_bar_r = _micro_hud_panel_rect(m.get("chain_status_panel") as Control)
@@ -8628,6 +8684,20 @@ func _draw_micro_hud() -> void:
 					else:
 						draw_p.y = maxf(draw_p.y, ov_r.end.y + pop_asc + 10.0)
 				pop_rect = Rect2(draw_p.x - 2.0, draw_p.y - pop_asc, tw_p + 4.0, pop_h)
+		for _pass_idx: int in range(6):
+			var hit_prev: bool = false
+			for prev_r: Rect2 in placed_popup_rects:
+				if pop_rect.intersects(prev_r.grow(2.0)):
+					var cand_up_y: float = prev_r.position.y - (pop_h - pop_asc) - 4.0
+					if cand_up_y >= min_popup_y:
+						draw_p.y = cand_up_y
+					else:
+						draw_p.y = prev_r.end.y + pop_asc + 4.0
+					pop_rect = Rect2(draw_p.x - 2.0, draw_p.y - pop_asc, tw_p + 4.0, pop_h)
+					hit_prev = true
+			if not hit_prev:
+				break
+		placed_popup_rects.append(pop_rect)
 		# Crisp 4-way dark outline + bright vibrant popup fill
 		var sh_c := Color(0.0, 0.0, 0.0, alpha_p * 0.94)
 		_overlay_ctrl.draw_string(pop_font, draw_p + Vector2(1.5, 1.5), txt_p, HORIZONTAL_ALIGNMENT_LEFT, -1, fsz, sh_c)
@@ -11267,3 +11337,212 @@ func _step_campaign4_awakening(delta: float) -> void:
 		_c4_omen_awakening_01 = move_toward(_c4_omen_awakening_01, tgt_awaken, dt * (1.15 if _overlook_active else 0.85))
 		_chasm_omen_mat.set_shader_parameter("awakening_01", _c4_omen_awakening_01)
 		_chasm_omen_mat.set_shader_parameter("act_heat", act_heat)
+
+func get_view_attunement() -> float:
+	return clampf(_cam_attunement_t, 0.0, 1.0)
+
+func trigger_overlook_micro_tremor(amp: float = 0.04) -> void:
+	if camera_rig != null and camera_rig.has_method("trigger_overlook_micro_tremor"):
+		camera_rig.call("trigger_overlook_micro_tremor", amp)
+
+func trigger_tether_snap_ink_fade() -> void:
+	_tether_ink_fade_active = true
+	if m != null and m.blueprint_tiles.size() > 0:
+		sync_fov_texture()
+
+func get_blueprint_ink_state() -> Dictionary:
+	return {
+		"blueprint_static": blueprint_static,
+		"tether_ink_fade": tether_ink_fade,
+		"chapter": _current_chapter(),
+	}
+
+func get_overhead_tell_count() -> int:
+	return _overhead_tell_count
+
+func _step_blueprint_ink_fx(delta: float) -> void:
+	var dt_bp: float = maxf(0.0, delta)
+	var needs_sync: bool = false
+	if m != null and bool(m.get("has_crown")):
+		_tether_ink_fade_active = true
+	if _tether_ink_fade_active and tether_ink_fade > 0.0:
+		tether_ink_fade = maxf(0.0, tether_ink_fade - dt_bp / 1.35)
+		needs_sync = true
+	if blueprint_static > 0.01 and int(_current_chapter()) == 4:
+		_blueprint_fov_refresh_accum += dt_bp
+		if _blueprint_fov_refresh_accum >= 0.14:
+			_blueprint_fov_refresh_accum = 0.0
+			needs_sync = true
+	elif _tether_ink_fade_active and tether_ink_fade > 0.0:
+		_blueprint_fov_refresh_accum += dt_bp
+		if _blueprint_fov_refresh_accum >= 0.08:
+			_blueprint_fov_refresh_accum = 0.0
+		else:
+			needs_sync = false
+	if needs_sync and m != null and not m.blueprint_tiles.is_empty():
+		sync_fov_texture()
+
+func _step_overhead_rafter_tells(delta: float) -> void:
+	if m == null or not active or atmosphere_preset == "PERFORMANCE":
+		return
+	if m.is_map_maker_mode and m.map_maker != null and m.map_maker.is_editing:
+		return
+	_overhead_tell_accum += clampf(delta, 0.0, 0.10)
+	if _overhead_tell_accum < 0.28:
+		return
+	_overhead_tell_accum = 0.0
+	if _active_sparks.size() >= 96:
+		return
+	var spawned_beat: int = 0
+	for ch in m.chandeliers:
+		if spawned_beat >= 2 or _active_sparks.size() >= 96:
+			break
+		if bool(ch.get("dropped", false)):
+			continue
+		var ch_p: Vector2i = ch.get("pos", Vector2i(-1, -1))
+		if ch_p.x < 0 or (not m.visible_tiles.has(ch_p) and not m.explored_tiles.has(ch_p)):
+			continue
+		var wn_p: Vector2i = ch.get("winch_pos", ch_p)
+		var use_winch: bool = ((_overhead_tell_count % 2) == 1)
+		var tell_tile: Vector2i = wn_p if use_winch else ch_p
+		var wx: float = (float(tell_tile.x) + 0.5 + randf_range(-0.22, 0.22)) * TILE_3D
+		var wz: float = (float(tell_tile.y) + 0.5 + randf_range(-0.22, 0.22)) * TILE_3D
+		var fy: float = sample_height_3d(Vector2((float(tell_tile.x) + 0.5) * TILE_SIZE, (float(tell_tile.y) + 0.5) * TILE_SIZE)) + 0.05
+		var start_y: float = fy + randf_range(3.2, 4.4)
+		var is_oil_drop: bool = use_winch
+		_active_sparks.append({
+			"pos": Vector3(wx, start_y, wz),
+			"vel": Vector3(randf_range(-0.08, 0.08), -randf_range(0.85, 1.35), randf_range(-0.08, 0.08)),
+			"t": 0.0,
+			"dur": 1.15 if is_oil_drop else 1.45,
+			"col": Color(0.96, 0.62, 0.20) if is_oil_drop else Color(0.84, 0.78, 0.68),
+			"hdr_mult": 1.35 if is_oil_drop else 0.95,
+			"floor_y": fy,
+			"is_fire": false,
+			"is_water": false,
+			"grav_mult": 0.35 if is_oil_drop else 0.14,
+			"scale_mult": 0.75,
+			"len_mult": 0.65,
+		})
+		_overhead_tell_count += 1
+		spawned_beat += 1
+
+func find_machine_links_for_tile(ht: Vector2i) -> Array:
+	var out: Array = []
+	if m == null or ht.x < 0 or ht.y < 0:
+		return out
+	var seen_keys: Dictionary = {}
+	for ch in m.chandeliers:
+		if bool(ch.get("dropped", false)):
+			continue
+		var wp: Vector2i = ch.get("winch_pos", Vector2i(-1, -1))
+		var cp: Vector2i = ch.get("pos", Vector2i(-1, -1))
+		if wp.x < 0 or cp.x < 0:
+			continue
+		var dw: int = maxi(absi(ht.x - wp.x), absi(ht.y - wp.y))
+		var dc: int = maxi(absi(ht.x - cp.x), absi(ht.y - cp.y))
+		if dw <= 1 or dc <= 1:
+			var k_ch: String = "CH_%d_%d_%d_%d" % [wp.x, wp.y, cp.x, cp.y]
+			if not seen_keys.has(k_ch):
+				seen_keys[k_ch] = true
+				out.append({"from": wp, "to": cp, "kind": "WINCH_CHANDELIER", "color": Color(0.98, 0.80, 0.32, 0.74)})
+	var sources: Array = []
+	var sinks: Array = []
+	for e in m.entities:
+		if int(e.get("hp", 0)) <= 0:
+			continue
+		var ek: String = str(e.get("kind", ""))
+		if ek != "PROP" and ek != "MACHINE":
+			continue
+		var pk: String = str(e.get("prop_kind", e.get("machine_kind", ""))).to_upper()
+		var ep: Vector2i = e.get("pos", Vector2i(-1, -1))
+		if ep.x < 0:
+			continue
+		var lp_v: Variant = e.get("link_pos", e.get("target_pos", Vector2i(-1, -1)))
+		if lp_v is Vector2i and (lp_v as Vector2i).x >= 0:
+			var lp: Vector2i = lp_v as Vector2i
+			var d1: int = maxi(absi(ht.x - ep.x), absi(ht.y - ep.y))
+			var d2: int = maxi(absi(ht.x - lp.x), absi(ht.y - lp.y))
+			if d1 <= 1 or d2 <= 1:
+				var kl: String = "LINK_%d_%d_%d_%d" % [ep.x, ep.y, lp.x, lp.y]
+				if not seen_keys.has(kl):
+					seen_keys[kl] = true
+					out.append({"from": ep, "to": lp, "kind": "PIPE_VALVE" if pk.contains("VALVE") or pk.contains("PIPE") else "BELLOWS_FURNACE", "color": Color(0.45, 0.86, 0.98, 0.70)})
+		if pk in ["WINCH", "VALVE", "STEAM_VALVE", "BELLOWS", "PRESSURE_PLATE", "SWITCH", "LEVER"]:
+			sources.append({"pos": ep, "kind": pk})
+		elif pk in ["FURNACE", "PIPE", "STEAM_PIPE", "OIL_PIPE", "ARC_PYLON", "BRAZIER", "SLUICE", "GATE", "CHANDELIER"]:
+			sinks.append({"pos": ep, "kind": pk})
+	for wh_p in m.wall_hazards.keys():
+		if not bool(m.wall_hazards[wh_p].get("ruptured", false)):
+			sinks.append({"pos": wh_p, "kind": "PIPE"})
+	for sr in sources:
+		var sp: Vector2i = sr["pos"]
+		var sk: String = str(sr["kind"])
+		for sk_d in sinks:
+			var tp: Vector2i = sk_d["pos"]
+			var tk: String = str(sk_d["kind"])
+			var compat: bool = (
+				(sk.contains("BELLOWS") and (tk.contains("FURNACE") or tk.contains("BRAZIER") or tk.contains("SLUICE")))
+				or (sk.contains("VALVE") and (tk.contains("PIPE") or tk.contains("SLUICE")))
+				or ((sk.contains("PLATE") or sk.contains("SWITCH") or sk.contains("LEVER")) and (tk.contains("GATE") or tk.contains("PYLON") or tk.contains("FURNACE") or tk.contains("PIPE")))
+			)
+			if not compat:
+				continue
+			if Vector2(sp - tp).length() > 10.0:
+				continue
+			var ds: int = maxi(absi(ht.x - sp.x), absi(ht.y - sp.y))
+			var dt2: int = maxi(absi(ht.x - tp.x), absi(ht.y - tp.y))
+			if ds <= 1 or dt2 <= 1:
+				var kp: String = "PAIR_%d_%d_%d_%d" % [sp.x, sp.y, tp.x, tp.y]
+				if not seen_keys.has(kp):
+					seen_keys[kp] = true
+					var col_p := Color(0.98, 0.64, 0.28, 0.72) if sk.contains("BELLOWS") else Color(0.42, 0.86, 0.98, 0.70)
+					out.append({"from": sp, "to": tp, "kind": "%s_%s" % [sk, tk], "color": col_p})
+	return out
+
+func get_active_iso_hover_links() -> Array:
+	if m == null:
+		_iso_hover_links_cache = []
+		return []
+	if float(m.target_zoom) >= 2.25 or _cam_ots_snap_active:
+		_iso_hover_links_cache = []
+		return []
+	if get_view_attunement() < 0.65:
+		_iso_hover_links_cache = []
+		return []
+	var ht: Vector2i = m.hover_tile
+	if ht.x < 0 or ht.y < 0:
+		_iso_hover_links_cache = []
+		return []
+	var found: Array = find_machine_links_for_tile(ht)
+	_iso_hover_links_cache = found
+	return found.duplicate()
+
+func _draw_iso_hover_links_and_edge_warn(font: Font) -> void:
+	if _overlay_ctrl == null or cam3d == null:
+		return
+	var vp_sz_iso: Vector2 = _overlay_ctrl.get_viewport_rect().size
+	var vp_w: float = vp_sz_iso.x
+	var vp_h: float = vp_sz_iso.y
+	var links: Array = get_active_iso_hover_links()
+	for lk in links:
+		var a_t: Vector2i = lk["from"]
+		var b_t: Vector2i = lk["to"]
+		var c_lk: Color = lk["color"]
+		var a3 := Vector3((float(a_t.x) + 0.5) * TILE_3D, sample_height_3d(Vector2((float(a_t.x) + 0.5) * TILE_SIZE, (float(a_t.y) + 0.5) * TILE_SIZE)) + 0.42, (float(a_t.y) + 0.5) * TILE_3D)
+		var b3 := Vector3((float(b_t.x) + 0.5) * TILE_3D, sample_height_3d(Vector2((float(b_t.x) + 0.5) * TILE_SIZE, (float(b_t.y) + 0.5) * TILE_SIZE)) + 0.42, (float(b_t.y) + 0.5) * TILE_3D)
+		if cam3d.is_position_behind(a3) or cam3d.is_position_behind(b3):
+			continue
+		var p_a: Vector2 = cam3d.unproject_position(a3)
+		var p_b: Vector2 = cam3d.unproject_position(b3)
+		_overlay_ctrl.draw_line(p_a, p_b, Color(0.03, 0.025, 0.035, c_lk.a * 0.72), 3.4, true)
+		_overlay_ctrl.draw_line(p_a, p_b, c_lk, 1.7, true)
+		_overlay_ctrl.draw_circle(p_a, 4.2, c_lk)
+		_overlay_ctrl.draw_circle(p_b, 4.2, c_lk)
+	if camera_rig != null and camera_rig.has_method("get_fp_chasm_edge_warning"):
+		var edge_w: float = float(camera_rig.call("get_fp_chasm_edge_warning"))
+		if edge_w > 0.08 and (_cam_fp_active or _cam_fp_blend > 0.25):
+			var bar_a: float = clampf(edge_w * maxf(_cam_fp_blend, 1.0 if _cam_fp_active else 0.0) * 0.65, 0.0, 0.65)
+			var warn_r := Rect2(vp_w * 0.34, vp_h - 14.0, vp_w * 0.32, 4.0)
+			_overlay_ctrl.draw_rect(warn_r, Color(0.96, 0.44, 0.18, bar_a))
+			_overlay_ctrl.draw_string(font, Vector2(vp_w * 0.5 - 32.0, vp_h - 20.0), "CHASM EDGE", HORIZONTAL_ALIGNMENT_LEFT, -1, 11, Color(0.98, 0.68, 0.34, bar_a * 1.25))
